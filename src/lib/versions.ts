@@ -47,6 +47,44 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.15.5",
+    date: "2026-12-11",
+    name: "Setup works on more company computers",
+    summary: "Setup now gets Node.js and Git Credential Manager without an administrator, tries once more on company networks, and when it stops it says why and whose move it is.",
+    items: [
+      {
+        title: "Get Node.js and Git without an administrator",
+        text: "When Windows can't install Node.js for you, often because it asks for an administrator you don't have, setup now offers to download Node.js 24 from nodejs.org into its own folder and use it for {product} only. It checks the download against a fingerprint kept with setup before it runs anything. A Mac without Node.js gets the same, and Uninstall removes that copy. On Windows, setup without PowerShell now finds a Git installed just for you. When installing Git or Node.js fails, setup says what failed and whose move it is. A Git too old to prepare the app folder is named. On a Mac, setup says why Git won't run: its licence isn't accepted yet, or Apple's install of it was refused. On 32-bit Windows, setup stops before it installs anything.",
+        to: "/handbook",
+      },
+      {
+        title: "Sign in with Git Credential Manager ready",
+        text: "Signing in needs Git Credential Manager, the small program Git signs in with. Setup now checks for it before you sign in, instead of failing afterwards. On Windows, if your Git doesn't use it, setup stops and says how to get it. A Mac without it is asked first, then setup downloads its own copy into the setup folder, checks it, and uses it for {product}'s setup only; a Mac older than macOS 14 is told before anything is downloaded, and each failed step of that download says what failed.",
+        to: "/handbook",
+      },
+      {
+        title: "Set up on company networks",
+        text: "Some company networks check secure connections with their own certificate. There, npm, the setup tool and setup's Windows downloads now try once more with your computer's certificates, and if they still fail, the stop names certificates instead of guessing at the cause. On a network that needs a proxy, npm and the one-file installer's download try once more through your computer's proxy, and the stop names the proxy. Setup never turns off a security check and never changes a setting outside its own run.",
+        to: "/handbook",
+      },
+      {
+        title: "Stops say why, in plain words",
+        text: "When Windows blocks the installer before it starts, the install guide now says what to do, including when there is no Run anyway button, and what IT must allow. When Windows blocks the setup tool, setup says so and what to ask IT. If your app folder's name has an &, ^ or ; in it, or the folder is on a network share, setup stops before it starts and says why; names with [ ], ^ or % now work. The guide's zip steps now point to your user folder, not Documents. When your organization's data policy removes an action {product} calls, setup names the action, {product} shows it as a data policy block, and the next update connects it again once IT allows it.",
+        to: "/handbook",
+      },
+      {
+        title: "Icons and the weekly check, each on its own",
+        text: "On Windows, setup now makes the Desktop icons, the Start menu icons and the weekly check for new versions each on its own, so one that is refused no longer stops the others, and the closing words name only what was made. On a Mac, setup checks both Desktop copies the same way, and the Uninstall icon no longer carries the download mark that made the Mac refuse to open it. The Update icon no longer breaks when the update it runs rewrites it.",
+        to: "/handbook",
+      },
+      {
+        title: "Sharing says who can open it",
+        text: "On Windows, setup's closing words now say who can open the link to your app. If you chose to share later, an update asks about sharing again. When sharing with named people is refused, setup repeats the reason it was given, gives you no command to type, and asks again at the next update.",
+        to: "/handbook",
+      },
+    ],
+  },
+  {
     version: "1.15.4",
     date: "2026-12-10",
     name: "Setup says why an upload stopped",

@@ -189,11 +189,11 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/w" -w /w bash:3.2 bash -c 'for f in "$@"; do bash -n "$f" || exit 1; done' _ scripts/install/*.sh Install-Mordecai.command
 
-      # The Mac installer calls Microsoft's setup tool only through ms_call (install-mac.sh). Taken out by name and run on
-      # its own under bash 3.2 against a stand-in tool, it must leave the tool's standard output (its prompts) where it
-      # was, return the tool's exit code, and keep the error stream in the file a stop reads "Microsoft said" from. With
-      # CI=true set, as a deployment pipeline sets it, the tool must not receive CI (it would sign in as a service principal
-      # and refuse every call but --version), and the shell that called ms_call must still have it.
+      # The Mac installer runs Microsoft's setup tool only in ms_call (install-mac.sh; ms_with_retry and ms_read call it).
+      # Taken out by name and run on its own under bash 3.2 against a stand-in tool, it must leave the tool's standard
+      # output (its prompts) where it was, return the tool's exit code, and keep the error stream in the file a stop reads
+      # "Microsoft said" from. With CI=true set, as a deployment pipeline sets it, the tool must not receive CI (it would sign
+      # in as a service principal and refuse every call but --version), and the shell that called ms_call must still have it.
       - name: ms_call runs under bash 3.2
         run: |
           t="$RUNNER_TEMP/ms-call"
@@ -277,21 +277,27 @@ jobs:
   # The Mac installer, run end to end on a real Mac (spec #145). The entries a Manager runs (the Terminal line, Install-Mordecai.command in the
   # unzipped release, the Update and Uninstall Mordecai icons) run unchanged under a pseudo-terminal, with the programs they call by bare name
   # (osascript, pbcopy, open, launchctl, curl) swapped for stand-ins and Microsoft's setup tool swapped for tests/installer/fake-ms, so nothing
-  # signs in, opens a browser, shows a dialog or schedules anything. Five scenarios, one after another (a red one never hides the rest): fresh
-  # (with the real darwin npm install and build), update, gestalt-added, uninstall, and fault-build, which must come out red with "The app
-  # didn't build" (exit 1; any other verdict exits 3). Then setup's upload scenarios (spec #214), each the Mac twin of a Windows one: the stand-in
+  # signs in, opens a browser, shows a dialog or schedules anything. Eight scenarios, one after another (a red one never hides the rest): fresh
+  # (with the real darwin npm install and build), update, update-icon-older (an older Update icon that setup rewrites while it runs, #338),
+  # gestalt-added, uninstall, and fault-build, which must come out red with "The app didn't build" (exit 1; any other verdict exits 3), and desktop-unwritable (a Mac whose Desktop cannot be written, spec #280: setup warns, opens the setup folder and names it in both dialogs; green, exit 0), and uninstall-icon-quarantine (Apple's download mark on the Uninstall Mordecai icon, spec #280: setup clears it; green). Then setup's upload scenarios (spec #214), each the Mac twin of a Windows one: the stand-in
   # Git host and Git Credential Manager (tests/installer/fake-git.mjs, on 127.0.0.1) fail the upload the ways the platform does, and each must
-  # come out green. tests/installer/mac-selftest.mjs first shows the runner's own guards red on fixtures.
+  # come out green. Then the Git scenarios (spec #320): a stand-in git first on PATH (fake-git.mjs path-git) plays a Git the Mac may have,
+  # and each must come out green. Then the Apple Git and command line tools scenarios (spec #361), recorded red until their fix ticket lands, in a step of their own. Then the Git Credential Manager scenarios (spec #369), each green. Then the
+  # certificate scenarios (spec #339), the Windows ones' twins, each green. Which
+  # step runs which scenario, with which exit code, is tests/installer/mac-scenarios.mjs CI_GROUPS; tests/installer/mac-selftest.mjs first
+  # shows the runner's own guards red on fixtures, and holds every step here to its group.
   # The runner image is pinned, not macos-latest, so a new image is a deliberate edit. release.yml cuts a release only after this workflow
   # passed, so this job also gates releases. It needs no secret and calls no Microsoft system; the public npm registry is its only network.
   mac-installer:
     name: Mac installer runs end to end (macOS)
     runs-on: macos-15
-    # The harness's own limits add up to 80 minutes in the worst case for the five (40 for fresh with the real build, 10 for each of the
-    # other four). The scenarios step carries that limit, so one that runs out counts as a failure and the logs are still uploaded; the
-    # upload scenarios' step has a limit of its own (each takes well under a minute with the fake build). The job's own limit is above
-    # both, so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too.
-    timeout-minutes: 130
+    # The harness's own limits add up to 110 minutes in the worst case for the eight (40 for fresh with the real build, 10 for each of the
+    # other seven). The scenarios step carries that limit, so one that runs out counts as a failure and the logs are still uploaded; the
+    # upload, Node.js, Git Credential Manager, certificate, sign-in and register fault, connector action, Git, Git and Apple tool and pin-check
+    # steps have limits of their own (each scenario takes well under a minute with the fake build). The job's own limit is above their sum
+    # (285 minutes), so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too. A ticket that
+    # adds a step or raises a step's limit raises this one with it.
+    timeout-minutes: 300
     steps:
       - uses: actions/checkout@v7
 
@@ -303,8 +309,11 @@ jobs:
       - name: The runner's own guards hold (fixtures; no installer runs)
         run: node tests/installer/mac-selftest.mjs
 
-      - name: The five scenarios
-        timeout-minutes: 80
+      # The last scenario checks Apple's download mark on the Uninstall Mordecai icon (spec #280, #288, #289): the unzipped release's Mac
+      # uninstaller and the Desktop copy carry the mark (extended attributes: a real Mac, not the Docker bash 3.2 job), and the Mac installer
+      # removes the mark from each copy it makes. Gatekeeper itself is checked by the owner's run on a real Mac (#188).
+      - name: The eight scenarios
+        timeout-minutes: 110
         env:
           MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
         run: |
@@ -321,12 +330,16 @@ jobs:
           }
           run_one fresh 0
           run_one update 0
+          run_one update-icon-older 0
           run_one gestalt-added 0
           run_one uninstall 0
           run_one fault-build 1
+          run_one desktop-unwritable 0
+          run_one uninstall-icon-quarantine 0
           exit $status
 
-      # A step of its own, so a red among the five never hides these (and theirs never hides the five).
+      # Each group of mac-scenarios.mjs CI_GROUPS is a step of its own, so a red in one never hides another; every step is run_one lines
+      # with each scenario's expected exit code, exactly its group's (tests/installer/mac-selftest.mjs holds the two to each other).
       - name: The upload scenarios (#214)
         if: ${{ !cancelled() }}
         timeout-minutes: 30
@@ -334,18 +347,347 @@ jobs:
           MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
         run: |
           status=0
-          for s in upload-told-first upload-window-closed upload-window-closed-2.9 upload-code-window-closed upload-blocked \
-            upload-browser-refused upload-refused upload-forbidden upload-refused-once upload-rejected upload-check-timeout upload-behind upload-cut-off \
-            upload-update-expired upload-update-closed upload-update-shows-git upload-tracked-remote; do
-            echo "::group::$s"
+          run_one() {
+            echo "::group::$1"
             code=0
-            node tests/installer/mac-run.mjs --scenario "$s" || code=$?
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
             echo "::endgroup::"
-            if [ "$code" != 0 ]; then
-              echo "::error::Mac scenario $s exited $code, not 0 (1 red, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
               status=1
             fi
-          done
+          }
+          run_one upload-told-first 0
+          run_one upload-window-closed 0
+          run_one upload-window-closed-2.9 0
+          run_one upload-code-window-closed 0
+          run_one upload-blocked 0
+          run_one upload-browser-refused 0
+          run_one upload-refused 0
+          run_one upload-forbidden 0
+          run_one upload-refused-once 0
+          run_one upload-rejected 0
+          run_one upload-check-timeout 0
+          run_one upload-behind 0
+          run_one upload-cut-off 0
+          run_one upload-update-expired 0
+          run_one upload-update-closed 0
+          run_one upload-update-shows-git 0
+          run_one upload-tracked-remote 0
+          exit $status
+
+      # The Node.js step on a Mac with no Node.js and no administrator (spec #361, #364): a phase with no Node.js on PATH, stand-in chips, a stand-in
+      # download folder and the lever names. A step of its own, so a red here never hides the others. Each was recorded red (exit 1) on the code
+      # before #367, whose dialog had no download choice, and is green (exit 0) since, here and in mac-scenarios.mjs.
+      - name: The Node.js scenarios (#364)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one node-fallback 0
+          run_one node-fallback-x64 0
+          run_one node-fallback-older-node 0
+          run_one node-chip-unknown 0
+          run_one node-pin-missing-line 0
+          run_one node-pin-short-hash 0
+          run_one node-cancel 0
+          run_one node-open-page 0
+          run_one node-update-icon 0
+          run_one node-stale-own 0
+          run_one node-stop-download 0
+          run_one node-stop-mismatch 0
+          run_one node-stop-unpack 0
+          run_one node-stop-wont-run 0
+          run_one node-stop-other-version 0
+          run_one node-uninstall 0
+          run_one node-both-fallbacks 0
+          run_one node-stop-uninstall 0
+          exit $status
+
+      # Git Credential Manager (spec #369): the stand-in setup tool refuses registration without it, as the real one does. Each was recorded
+      # red (exit 1) on #370's code; since #372 each stops at registration with the Git Credential Manager stop (exit 0). Setup's own copy
+      # (#375): its scenarios were recorded red (exit 1) on #374's code, where the missing stop came before any question, and are green
+      # (exit 0) since. A later ticket that changes one changes its line here and in mac-scenarios.mjs.
+      - name: The Git Credential Manager scenarios (#369)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 40
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one gcm-none 0
+          run_one gcm-none-tool-fails 0
+          run_one gcm-declined 0
+          run_one gcm-not-set-up 0
+          run_one gcm-wont-run 0
+          run_one gcm-said-missing 0
+          run_one gcm-said-start 0
+          run_one gcm-fetch-missing 0
+          run_one gcm-fetch-mismatch 0
+          run_one gcm-fetch-no-chip-line 0
+          run_one gcm-fetch-short-hash 0
+          run_one gcm-fetch-bad-archive 0
+          run_one gcm-fetch-not-a-program 0
+          run_one gcm-fetch-other-version 0
+          run_one gcm-own-broken 0
+          run_one gcm-own-outdated 0
+          exit $status
+
+      # A network that checks secure connections (spec #339): the stand-in npm fails installs with npm's certificate failure until
+      # Node.js trusts the computer's certificates (FAKE_NPM_FAIL=cert, cert-always). Each is the Mac twin of a Windows one and must come
+      # out green: one retry with the trust option for the rest of the run, the certificate stop when that fails too, nothing changed
+      # outside the run, and a dropped connection keeps today's words. Microsoft's setup tool recovers the same way at sign-in, and its
+      # registering stops name certificates or the network (#342).
+      - name: The certificate scenarios (#339)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 30
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one cert-tool 0
+          run_one cert-every-run 0
+          run_one cert-always 0
+          run_one cert-keeps-node-options 0
+          run_one cert-already-trusted 0
+          run_one cert-signin 0
+          run_one cert-register-always 0
+          run_one cert-register-presented 0
+          run_one offline-register 0
+          run_one npm-network-unchanged 0
+          exit $status
+
+      # Microsoft's setup tool refuses sign-in or registering (#342): today's words, held so the certificate and network stops (in the step
+      # above) change no other stop. Each is the Mac twin of a Windows fault scenario and must come out green.
+      - name: The sign-in and register fault scenarios (#342)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one fault-signin 0
+          run_one fault-register 0
+          exit $status
+
+      # A network that needs a proxy (spec #377, #379): every phase reads the Mac's proxy from a settings fixture (what /usr/sbin/scutil
+      # --proxy prints, every host 127.0.0.1); npm tries once more through the Mac's proxy, and its stop names the proxy or the script.
+      - name: The proxy scenarios (#379)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one proxy-npm 0
+          run_one proxy-npm-fails 0
+          run_one proxy-npm-script 0
+          run_one proxy-npm-none 0
+          run_one proxy-npm-canary 0
+          exit $status
+
+      # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". All seven are
+      # green (exit 0): setup names the blocked action (#336), and an update connects the connector once more (#334).
+      - name: The connector action scenarios (#318)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one connector-action-skipped 0
+          run_one connector-action-unused-skipped 0
+          run_one connector-action-allowed-again 0
+          run_one connector-action-still-blocked 0
+          run_one connector-action-resume 0
+          run_one connector-action-reconnect-failed 0
+          run_one connector-action-reconnect-keeps-added 0
+          exit $status
+
+      # The scenarios with a stand-in Git (spec #320; a phase's git in mac-scenarios.mjs).
+      - name: The Git scenarios (#320)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          # The pipeline install-mac.sh runs when git init -b main fails, with the stand-in Git and nothing hidden: its exit codes and
+          # what it printed. The installer reads it with 2>/dev/null, so a failure there shows only as the plain stop. Then whether this
+          # Mac hands a reader a pipe whose writer is late as EAGAIN (why setup-check.mjs readStdin waits and reads again).
+          echo "::group::The Git-floor pipeline"
+          set +e
+          node tests/installer/fake-git.mjs path-git old "$(command -v git)" --version | node scripts/install/setup-check.mjs git-floor
+          echo "exit codes: ${PIPESTATUS[*]} (0 0: the stop that names both versions is above)"
+          set -e
+          (sleep 1; echo "git version 2.20.1") | node -e 'try { require("fs").readFileSync(0, "utf8"); console.log("a plain read of a late pipe: read"); } catch (e) { console.log("a plain read of a late pipe: " + e.code); }'
+          echo "::endgroup::"
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one git-too-old 0
+          exit $status
+
+      # Apple's Git that won't run and Apple's request to install the command line tools (spec #361; a stand-in git and xcode-select). A step of
+      # its own, so a red here never hides the steps above. Recorded red by #362 on the code before the fix (the false "a window to install
+      # them should be open now" dialog); #363's fix made each green (exit 0), here and in mac-scenarios.mjs.
+      - name: The Git and Apple tool scenarios (#362)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one git-licence-window 0
+          run_one git-licence-no-window 0
+          run_one git-licence-home 0
+          run_one tools-refused 0
+          run_one tools-refused-home 0
+          run_one tools-install-window 0
+          exit $status
+
+      # The pin-time check of the downloads list's Git Credential Manager lines (docs/adr/0021, "Git Credential Manager on the Mac"),
+      # on a pull request that changes them: each pinned archive is compared with the digest GitHub's release record lists, downloaded
+      # from the publisher's release and its SHA-256 recomputed, unpacked into a scratch folder, and the program and every library are
+      # checked for a valid signature by the publisher's Developer ID Application certificate and team identifier. It runs nothing it
+      # unpacked and is not a harness scenario. On any other pull request it says the pins are unchanged.
+      - name: The pinned Git Credential Manager is the publisher's, signed (pull requests that change its pins)
+        if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+        timeout-minutes: 10
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          list=scripts/install/downloads.txt
+          repo=git-ecosystem/git-credential-manager
+          authority='Developer ID Application: Microsoft Corporation (UBF8T346G9)'
+          team=UBF8T346G9
+          pins() { grep '^git-credential-manager ' || true; }
+          git fetch -q --no-tags --depth=1 origin "$BASE_SHA" || { echo "::error::Couldn't fetch the base commit to compare the pins."; exit 1; }
+          old=$( (git show "$BASE_SHA:$list" 2>/dev/null || true) | pins)
+          new=$(pins < "$list")
+          if [ "$old" = "$new" ]; then
+            echo "This pull request doesn't change the Git Credential Manager pins; nothing to check."
+            exit 0
+          fi
+          scratch="$RUNNER_TEMP/gcm-pin-check"
+          rm -rf "$scratch"
+          shopt -s nullglob
+          fail() { echo "::error::$1"; return 1; }
+          check_pin() {
+            local version=$1 chip=$2 hash=$3 file=$4 dir="$scratch/$2" digest got bin name info
+            mkdir -p "$dir/unpacked"
+            digest=$(gh api "repos/$repo/releases/tags/v$version" --jq ".assets[] | select(.name == \"$file\") | .digest") || return 1
+            echo "GitHub's listed digest:       $digest"
+            [ "$digest" = "sha256:$hash" ] || { fail "$file: GitHub's release lists ${digest:-no digest}; the downloads list has $hash."; return 1; }
+            /usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl -q --fail --silent --show-error \
+              --location --proto '=https' --proto-redir '=https' --max-redirs 1 --connect-timeout 30 \
+              -o "$dir/$file" "https://github.com/$repo/releases/download/v$version/$file" || { fail "$file: the download failed."; return 1; }
+            got=$(/usr/bin/shasum -a 256 "$dir/$file" | /usr/bin/awk '{print $1}')
+            echo "Recomputed from the download: sha256:$got"
+            [ "$got" = "$hash" ] || { fail "$file: the download's SHA-256 is $got; the downloads list has $hash."; return 1; }
+            /usr/bin/tar -xzf "$dir/$file" -C "$dir/unpacked" || { fail "$file: didn't unpack."; return 1; }
+            [ -f "$dir/unpacked/git-credential-manager" ] || { fail "$file: holds no git-credential-manager."; return 1; }
+            local status=0
+            for bin in "$dir/unpacked/git-credential-manager" "$dir/unpacked/"*.dylib; do
+              name=${bin##*/}
+              if ! /usr/bin/codesign --verify --strict "$bin"; then fail "$chip $name: codesign --verify --strict failed."; status=1; continue; fi
+              # The Authority lines show from verbosity 2 (-dvv); -dv prints TeamIdentifier but no Authority.
+              info=$(/usr/bin/codesign -dvv "$bin" 2>&1)
+              printf '%s\n' "$info" | grep -Fxq "Authority=$authority" || { fail "$chip $name: not signed by $authority (codesign -dvv shows: $(printf '%s\n' "$info" | grep -E '^(Authority|TeamIdentifier|Signature)=' | tr '\n' ';'))."; status=1; continue; }
+              printf '%s\n' "$info" | grep -Fxq "TeamIdentifier=$team" || { fail "$chip $name: team identifier isn't $team."; status=1; continue; }
+              echo "$chip $name: valid (codesign --verify --strict); Authority=$authority; TeamIdentifier=$team"
+            done
+            return $status
+          }
+          status=0
+          while read -r program version chip hash file; do
+            [ -n "$program" ] || continue
+            echo "::group::$program $version $chip $file"
+            check_pin "$version" "$chip" "$hash" "$file" || status=1
+            echo "::endgroup::"
+          done <<< "$new"
+          [ "$status" = 0 ] && echo "Every pinned Git Credential Manager archive matches GitHub's digest and its recomputed hash, and carries the publisher's signature."
           exit $status
 
       - name: Upload the logs

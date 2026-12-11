@@ -26,12 +26,55 @@
 #   LeaveOut    repository paths the release zip this phase installs from leaves out (get-mordecai-no-probe: a release cut
 #               before scripts/install/probe-windows.ps1 existed). On the package entry it counts where the phase unzips first.
 #   ToolReplaced  $true: an update from such a release, whose setup folder isn't the lock's, replaces the tool, once, with npm ci.
-#   Bare        a list of package ids: this phase runs on a bare computer, with no Git and no Node.js on PATH, a Program Files
+#   Bare        a list of package ids (@() for a run that must ask winget for nothing): this phase runs on a bare computer, with no Git and no Node.js on PATH, a Program Files
 #               folder of the run's own and a stand-in winget (tests/installer/winget-standin.cs) that records the request and
 #               installs nothing. The run must have asked winget for exactly those ids, one `install --id <id>` request each, and
 #               the Program Files folder must be as it was. The harness refuses a console answer of yes to "Install it now?" in a
 #               run where the first winget on PATH isn't the stand-in (Get-UnsafeWingetAnswer).
-#   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, ...)
+#   Folder      package, get-mordecai: the app folder, relative to the sandbox (not to the user folder), unzipped there only when
+#               it is missing; for get-mordecai MORDECAI_DIR is that folder. The user folder, the setup folder and the temporary
+#               folder stay clean, so a scenario puts the app folder under any parent name (an organization's OneDrive folder
+#               with an &, ^, ;, % or [ ] in it). harness.psm1: Resolve-AppFolder, Get-PackageEntry, Get-GetterEntry.
+#   Network     $true: the installer runs from the app folder's network form, \\<this computer>\<drive>$\..., for the file it starts and
+#               for MORDECAI_DIR. A computer that can't open that share, or an elevated run, ends the run with exit code 2 and says
+#               why (never green or red); the run also fails if any of ms.config.json, node_modules, dist or .git appears in the
+#               Windows folder, where cmd falls back to from a network folder (harness.psm1: Get-NetworkRunProblem,
+#               Test-WindowsFolderClean).
+#   WindowsFolder $true: the installer is expected to lose its working folder and stay in a Windows folder (PowerShell's own, when its
+#               Set-Location fails), so the run is refused when elevated (exit code 2) and fails if a stand-in file appears there,
+#               as for Network (harness.psm1: Get-ElevatedRunProblem, Get-FallbackFolders).
+#   NoNpmCalls  $true: this run must never have called npm (a stop before the app is installed; harness.psm1: Test-NoNpmCalls)
+#   Winget      a bare computer's stand-in winget answers per package id: @{ 'Git.Git' = @{ Code = '0x8A15003A'; Says = '<line>' } }
+#               (the code it exits with and the line it prints; an id without one exits 0), or @{ UserGit = $true }: Git installed
+#               for one user, a stub git.exe in the sandbox's per-user Git folder (harness.psm1: Get-UserGitDir) and exit 0. On the
+#               PowerShell route every id the installers can ask for must answer a code that didn't go in (Get-PathRebuildRisk).
+#   KeepGit     $true: the bare computer keeps Git on PATH, so only Node.js is missing.
+#   NoWinget    $true: a bare computer with no winget at all (Bare = @()); the run is refused if its PATH still finds one.
+#   OldNode     $true: a Node.js 22 first on PATH (old-node-standin.cs), older than the floor (a bare computer's).
+#   NodeDownload  the stand-in for nodejs.org (harness.psm1 New-NodeDownload): ok, missing, mismatch, no-chip, short-hash or
+#               wont-run. It sets MORDECAI_DOWNLOADS and MORDECAI_DOWNLOAD_DIR (the sandbox's download folder); a yes to
+#               "Download it now?" is refused before the run, and where it is typed, unless that folder is the sandbox's.
+#   Proxy       cert | reset: the stand-in Git host's inspecting proxy (fake-git.mjs) answers every curl call of the run: HTTPS_PROXY
+#               (and https_proxy) is its 127.0.0.1 address, and a getter entry runs with no MORDECAI_ARCHIVE. The run is refused unless
+#               NO_PROXY, ALL_PROXY and CURL_HOME are absent (harness.psm1 Get-ProxyGuardRisk, Get-GetterArchiveRisk); a yes to
+#               "Download it now?" with no MORDECAI_DOWNLOAD_DIR, or Download, is allowed only under that guard (#343)
+#   Connects    how many CONNECT requests the stand-in proxy answered in this run
+#   ConnectTo   the host:port every CONNECT of the run names (#380: github.com:443)
+#   ProxyAnswer refuse (403) | sign-in (407, Negotiate and NTLM): how the stand-in proxy answers each CONNECT; not with Proxy (#380)
+#   FirstTry    held (getter entries only, #380): no MORDECAI_ARCHIVE, and the first try goes to a closed port the phase holds, through
+#               the sandbox home's .curlrc (proxy = that port) so the run has no HTTPS_PROXY, or through HTTPS_PROXY with RunProxy canary.
+#               The run is refused unless NO_PROXY, ALL_PROXY, CURL_HOME and XDG_CONFIG_HOME are absent and curl is shown to read the
+#               .curlrc (harness.psm1 Get-HeldPortGuardRisk, Test-CurlSettingsRead)
+#   Archive     broken: the getter's MORDECAI_ARCHIVE is a file that isn't a zip (tar fails)
+#   ShareLater  yes | absent: the setup folder's 'share-later' setting after the phase (first line, trimmed, any letter case; yes asks the sharing question at the next update)
+#   SetupHas/SetupLacks  names in the setup folder that must (not) be there afterwards ('node\node.exe', 'node-download.zip')
+#   NoLocalPath  $true: the black window and the dialogs never show the sandbox's local app-data path
+#   Git         a stand-in git first on PATH (fake-git.mjs path-git, harness.psm1 New-Shims -Git): old = Git 2.20.1, which refuses
+#               `git init -b`. Every call its mode doesn't answer runs this computer's Git. Not with Bare (no Git there at all).
+#   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, FAKE_NPM_BUILD=shim, ...; a name set to $null is removed)
+#   Window      wow64: the installer starts in a 32-bit window on 64-bit Windows (SysWOW64's cmd), where Windows itself sets
+#               PROCESSOR_ARCHITECTURE=x86 and PROCESSOR_ARCHITEW6432=AMD64. Env can't show that: Windows gives a 64-bit program
+#               AMD64 and drops PROCESSOR_ARCHITEW6432 whenever its environment holds it. Env = $X86 alone is 32-bit Windows.
 #   Check       fresh | update | resume | uninstalled: what must be true afterwards (harness.psm1: Test-Install,
 #               Test-Uninstalled). resume: a first install run again after it stopped, which registers and connects nothing
 #               again (Test-Install -Update's checks). resume-connect: the same for a run that stopped while connecting, so
@@ -46,15 +89,48 @@
 #               (harness.psm1: Get-LastMessage). What Microsoft's setup tool printed in the black window above it doesn't count.
 #   Dialogs/Console  this phase's own dialog and console answers, tried before the ones below (an environment ID, a choice)
 #   MsCalls     regexes for ms calls this run must have made, matched against each call's arguments joined by spaces
+#   MsCallCounts  @{ <regex> = <count> }: the exact number of ms calls of each kind this run must make, matched as MsCalls
+#               ('^app deploy$' = 1: an Update icon that misreads its own rewritten text runs a second update and publishes twice)
 #   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
 #   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up with 1.13.2
 #               or earlier lacks: the update brings in the release's empty one)
+#   AppFileCounts  @{ '<file in the app folder>' = @{ '<regex>' = <count> } }: how many times each regex must match the file's text after the
+#               phase (the connector code holds a method once, or not at all; ms.config.json holds one reference per connector)
 #   NoMsCalls   ms verbs this run must never have reached (['app deploy']: a stop before publishing), as the log names them
 #   SawInWindow regexes the black window itself (not a dialog) must show; [\s\S]* between two parts holds them to that order
 #   GcmWindows  how many times the stand-in Git Credential Manager (fake-git.mjs) opened its sign-in window in this run
 #   NoPrivateText  $true: the last message shows no address of the Git host, no GUID-shaped id and no user folder
 #   Upstream    the remote the copy's branch must track afterwards ('origin')
+#   NoIcons     the icon folders ('Desktop', 'Programs') the install check expects to hold no icons (a refused folder); the other
+#               folder is still required, and an unknown name is refused (harness.psm1: Assert-IconFolders)
+#   A Before that calls Set-IconFolderDenied $Sandbox @('Desktop') denies the current user the right to create files in that sandbox
+#               icon folder (harness.psm1; it refuses any other folder, and Remove-Sandbox resets the rule before it deletes)
+#   NpmLogs     sandbox: npm's debug logs go to a folder of the run's own (npm_config_logs_dir), as a certificate scenario needs
+#   NpmInstalls 'plain' or 'trust' for each npm install and npm ci of the run, in order (trust: NODE_OPTIONS held --use-system-ca)
+#   TrustStays  $true: every npm and ms call from the first one with the trust option on carries it too (the rest of the run)
+#   NodeOptionsKept  text every call with the trust option still has in NODE_OPTIONS (the Manager's own options)
+#   NoTrust     $true: no npm or ms call carries the trust option
+#   MsTrust     @{ <regex> = 'plain'/'trust' for each ms call of that kind, in order }, matched as MsCalls (trust: NODE_OPTIONS held
+#               --use-system-ca): '^auth login$' = @('plain', 'trust') signs in once without the option and once with it
+#   GlobalUnchanged  $true: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, read only; the
+#               sandbox home's .npmrc and .gitconfig), and (#377) a SHA-256 of each current-user internet settings value and of each
+#               User and Machine proxy variable
+#   ProxySettings  none (default) | manual | manual-source | script | stand-in | stand-in-scheme | stand-in-http-only (the last three
+#               name the stand-in Git host, #380): the settings fixture every installer of the phase reads as this
+#               computer's proxy (MORDECAI_PROXY_SETTINGS; tests/installer/proxy-samples.mjs), its proxy a closed port on 127.0.0.1 the
+#               harness holds for the phase. A phase whose fixture or HTTPS_PROXY/HTTP_PROXY names anything but 127.0.0.1 is refused.
+#   RunProxy    fixture: the run's own HTTPS_PROXY and HTTP_PROXY are the fixture's proxy; canary (with FirstTry held): the run's
+#               HTTPS_PROXY is the held port with a user name holding & and echo (it must never run as a command or show)
+#   HandOn      $true: the run starts with the getter's hand-on (HTTPS_PROXY, HTTP_PROXY, NO_PROXY with loopback, NODE_USE_ENV_PROXY=1)
+#   NpmProxied  'direct'/'proxy' for each npm install and npm ci of the run, in order (proxy: through the fixture's proxy, loopback
+#               left out, NODE_USE_ENV_PROXY=1)
+#   ProxyStays  $true: every npm and ms call from the first one through the proxy on goes through it too
+#   NoProxyHas  a host every npm install after the first holds in NO_PROXY
+#   Gcm         this computer's Git Credential Manager in the phase (harness.psm1 Set-GcmPhase): set-up (default) the stand-in's
+#               launcher (gcm-standin.cs) on PATH and the sandbox's own Git settings set to use it; not-set-up the launcher on PATH
+#               and no helper setting; wont-run a git-credential-manager.exe and a -core.exe on PATH, ahead of Git's own folder,
+#               that aren't programs, so the real Git for Windows' copy is never reached
 # Every run uploads to the stand-in platform Git host (fake-git.mjs host) through the stand-in Git Credential Manager, with Git cut off
 # from this computer's own Git settings; a run in which Git reached any other credential helper is red (Test-CredentialHelpers).
 # Every phase is also held to Test-MsConsole: signing in, registering and adding a connector ran with standard output on the
@@ -62,7 +138,10 @@
 #   SetupFilesKept  files in the setup folder this phase must leave as they were
 #   NpmCache    empty: a cache of the run's own, so every package comes from the registry
 # A scenario with RealBuild = $true always runs the real npm install and vite build (as with -RealBuild).
-# Expect is what the scenario says today: green, or red with the symptom a person sees.
+# A scenario with Pristine = $true sets FAKE_MS_PRISTINE, for every phase, to the working tree's generated folder: the stand-in setup tool then
+# puts back a connector file it trimmed (FAKE_MS_SKIP) when a later add comes without the policy; a file it never trimmed is never touched.
+# Expect is what the scenario says today: green, or red with the symptom a person sees; ExpectSymptom, a regex, holds a red one to
+# that symptom (red with another is UNEXPECTED, exit 3).
 
 # Dialog answers (install-windows.ps1, window title "Mordecai setup"): the first rule whose Match fits the dialog's text.
 # Never "Open Mordecai", "Open download page", "Install" or "Check weekly": harness.psm1 refuses them.
@@ -71,6 +150,9 @@ $SetupDialogs = @(
   @{ Match = '^This sets up your own copy of Mordecai'; Click = 'Start' }
   @{ Match = '^Publish Mordecai'; Click = 'Update' }
   @{ Match = '^Mordecai needs '; Click = 'Cancel'; Symptom = $true }
+  # The Node.js download's question (#327): a phase that means to download clicks Download in its own rules (Get-ClickRisk allows it
+  # only with the sandbox's download folder); any other run that reaches it cancels, and that is its symptom.
+  @{ Match = 'Setup can download Node\.js'; Click = 'Cancel'; Symptom = $true }
   @{ Match = '^Next, a browser opens'; Click = 'OK' }
   @{ Match = '^What should the app be called'; Fill = 'Mordecai'; Click = 'OK' }
   @{ Match = '^Did your IT admin give you an environment ID'; Fill = ''; Click = 'OK' }
@@ -96,6 +178,7 @@ $ConsoleAnswers = @(
   @{ Prompt = 'Start now\? Press Y to start or N to cancel: '; Send = 'Y' }
   @{ Prompt = 'Press Y to update or N to cancel: '; Send = 'Y' }
   @{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'N'; Symptom = $true }
+  @{ Prompt = 'Download it now\? Press Y to download or N to cancel: '; Send = 'N'; Symptom = $true }
   @{ Prompt = 'Next, a browser opens\.[\s\S]*Press Enter to go on\. '; Send = "`r`n" }
   @{ Prompt = 'What should the app be called\?[^\n]*: '; Send = "`r`n" }
   @{ Prompt = 'developer environment: '; Send = "`r`n" }
@@ -177,6 +260,11 @@ $GestaltFileEmptyConnectedWords = @('Microsoft Copilot Studio is connected\. To 
 $GestaltFileEmptyOffWords = @('allow that connector, and put your agent in gestalt\.config\.json')
 $GestaltFileNamedNotSaw = @('put your agent in gestalt\.config\.json')
 $NoCopilotStudioWords = @('Copilot Studio', 'Gestalt')
+# A run that blocks nothing says nothing of a data policy (#336): the check of the connector code prints nothing when every action is there.
+$NoDataPolicyWords = @('data policy blocks')
+# A computer whose Git already uses Git Credential Manager (the default) never shows a line or question about it on fresh and update
+# (spec #369, #374), and reads no downloads list. The upload's "small window named Git Credential Manager" words are the upload's, not here.
+$NoGcmWords = @("Microsoft's setup tool needs Git Credential Manager", 'Git Credential Manager is on this', 'Using Git Credential Manager', '==== Downloading Git Credential Manager', 'Setup is using the downloads list named by MORDECAI_DOWNLOADS')
 # An organization's own Gestalt, named in the copy's gestalt.config.json (the release's own file names none).
 $OwnGestaltSettings = {
   param($Sandbox, $AppDir)
@@ -200,6 +288,10 @@ $CouldntSaveWords = @("Couldn't save your copy[^\n]*index\.lock")
 $NotTheUploadWords = @("Couldn't upload your copy")
 # Nothing is registered, connected or published after a failed save.
 $NothingAfterAFailedSave = @('app init', 'app add data-source', 'app deploy')
+# A Git older than 2.28 (the stand-in Git's old mode, 2.20.1) refuses `git init -b main`: the stop names the version found, the one
+# Mordecai needs, and the Manager's or IT's move, not Git's usage text alone. It comes before anything is registered.
+$GitTooOldStop = "Couldn't prepare this folder with Git\. Mordecai needs Git 2\.28 or newer, and this computer has Git 2\.20\.1\."
+$GitTooOldMove = @('Update Git \(git-scm\.com has the newest\), or ask your IT admin to update it')
 # The sentence a stop adds when running again would get further. A stop that says to start over must not carry it.
 $PicksUpWhereItStopped = @('picks up where it stopped')
 # A copy whose setup tool lock (scripts\install\cli\package-lock.json) is gone, or no longer pins the tool the installers
@@ -238,6 +330,15 @@ $SharePeopleConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "2`r`n" },
 $SharePeopleCall = '^app share ana@example\.com,ben@example\.com$'
 $ShareLinkDialogs = @(@{ Match = '^Mordecai is published\. Who else'; Choose = 'Anyone in my organization who has the link'; Click = 'OK' })
 $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
+# What the closing message says about who can open the link, by the state of the run (spec #295; the words are setup-check.mjs
+# shareClosing's): a first install that chose "Just me", one that shared with the two example people, an update that asked nothing,
+# and an update that asked and added the two example people. The paste sentence belongs to a made share link alone.
+$PasteWords = 'so you can paste it into an email or chat'
+$ClosingJustMe = @('Its link is copied\. Only you can open it for now:', 'see "Share it later" in INSTALL\.md')
+$ClosingPeople = 'Its link is copied\. Only you and the people you shared it with \(ana@example\.com,ben@example\.com\) can open it:'
+$ClosingUpdate = 'Its link is copied\. It opens for you and for anyone who already has access:'
+$ClosingUpdatePeople = 'Its link is copied\. It opens for you, for ana@example\.com,ben@example\.com and for anyone who already has access:'
+$NoPasteWords = @('paste it into an email')
 # The line the black window shows on each way into the Node.js route: where PowerShell is blocked outright (Get-Mordecai.cmd
 # says it before downloading; Install-Mordecai.cmd says nothing), and where PowerShell starts but won't run Mordecai's setup
 # script (a Group Policy execution policy; both shells say it after their second question). The PowerShell route shows neither.
@@ -253,14 +354,77 @@ $MissingFileWords = @('cannot find the path specified', 'to the -File parameter 
 # What a person sees when cmd reads on in a Get-Mordecai.cmd its own copy step replaced, from the wrong place: part of a line
 # run as a command, a false stop after a copy that worked, or the file gone from under it.
 $GetterMisreadWords = @('is not recognized as an internal or external command', "Setup stopped: couldn't copy the new version", 'The batch file cannot be found')
+# What a person sees when an Update icon reads on in its own file after the update it started wrote the icon again (cmd keeps its
+# place in a running batch file as a byte count): the getter misread words, a false "isn't in" stop after a copy that worked, or
+# the getter's download line twice (a second update, whatever its question was answered). Every phase that runs the Update icon
+# holds them, with one publish: on the pop-up route a second update publishes again; on the Node.js route its question reads the
+# closed input and cancels, so only the lines show it.
+$UpdateIconNotShown = $GetterMisreadWords + @("isn't in .* any more", 'Downloading (the latest )?Mordecai[\s\S]*Downloading (the latest )?Mordecai')
+$OneDeploy = @{ '^app deploy$' = 1 }
+# An Update icon an earlier release wrote, put over the setup folder's: 1.13.1's, rebuilt from its tag by the installer lint's
+# command-line mode (no copy of an old text is kept in the repository).
+$InstallerLint = Join-Path $PSScriptRoot '..\lint\installer.mjs'
+function New-ReleasedUpdateIcon([string]$Tag, [string]$Route) {
+  $lint = $InstallerLint
+  return {
+    param($Sandbox, $AppDir)
+    & node $lint --update-icon $Tag $Route (Join-Path $Sandbox.Setup 'Update Mordecai.cmd')
+    if ($LASTEXITCODE -ne 0) { throw "Couldn't write release $Tag's Update icon ($Route)." }
+  }.GetNewClosure()
+}
+# A stand-in for the pop-up route's icon from 1.8.0 to 1.13.0, which reads on at byte 404 once its update returns: its first two
+# lines as released, a remark sized so the next line ends at byte 404, a call of the app folder's getter (where the released one
+# started PowerShell with a download-and-run line, which no file here holds) that sets none of TOOLS, APPDIR or RUN, and its end.
+$UpdateIconFrom180 = {
+  param($Sandbox, $AppDir)
+  $head = @('@echo off', 'rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.')
+  $call = "call `"$AppDir\Get-Mordecai.cmd`""
+  $bytes = { param($lines) [Text.Encoding]::UTF8.GetByteCount((@($lines) | ForEach-Object { "$_`r`n" }) -join '') }
+  $pad = 404 - (& $bytes ($head + @('rem ', $call)))
+  if ($pad -lt 0) { throw "The app folder's path is too long for the 1.8.0 stand-in to end its call line at byte 404: $AppDir" }
+  $lines = $head + @("rem $('x' * $pad)", $call, 'echo.', 'pause')
+  [IO.File]::WriteAllText((Join-Path $Sandbox.Setup 'Update Mordecai.cmd'), (($lines | ForEach-Object { "$_`r`n" }) -join ''), [Text.UTF8Encoding]::new($false))
+}
+# The icon the install wrote, with one 40-byte remark line (CRLF included) after its second line: the update then writes the icon
+# with a text that differs from the running one, as the first release that changes it will.
+$UpdateIconRewritten = {
+  param($Sandbox, $AppDir)
+  $p = Join-Path $Sandbox.Setup 'Update Mordecai.cmd'
+  $lines = [Collections.Generic.List[string]]([IO.File]::ReadAllText($p) -split "`r`n")
+  $remark = "rem A remark this release's icon lacks"
+  if ($remark.Length -ne 38) { throw "The remark must be 38 characters and CRLF: $remark" }
+  $lines.Insert(2, $remark)
+  [IO.File]::WriteAllText($p, ($lines -join "`r`n"), [Text.ASCIIEncoding]::new())
+}
 # Every ms verb an installer can reach: a run that must start nothing reaches none.
 $EveryMsVerb = @('--version', 'auth status', 'auth login', 'app init', 'app add data-source', 'app deploy', 'app play', 'app share', 'app share link create')
+
+# winget's result (#321): the stand-in winget's answers (Winget = @{ <package id> = ... }), each the code real winget ends with
+# and the line it prints, and the stops both Windows routes show when the code means the install didn't happen.
+$WingetBlocked = @{ Code = '0x8A15003A'; Says = 'Operation is blocked by Group Policy' }
+$WingetCancelled = @{ Code = '0x8A15010C'; Says = 'You cancelled the installation' }
+# The black window wraps a sentence over two echo lines: a node-route ExpectStop reads any space as any run of white space.
+$GitStop0x8A15003A = "Windows couldn't install Git \(winget ended with code 0x8A15003A\)\. Install Git for Windows yourself from git-scm\.com, or ask your IT admin to install it, then double-click Install-Mordecai again\."
+# The codes that mean the program is there, with the line real winget prints for each: today's path, today's restart words.
+$WingetWentInAnswers = [ordered]@{
+  '0x8A15002B' = 'No applicable update found.'
+  '0x8A150061' = 'Package is already installed.'
+  '0x8A150109' = 'Restart your PC to finish installation.'
+  '0x8A15010D' = 'Another version of this application is already installed.'
+}
+# 32-bit Windows (#325): the chip the installer reads is the processor architecture (x86), unless Windows names a 64-bit one for a
+# 32-bit window (PROCESSOR_ARCHITEW6432, which Windows sets in a Window = 'wow64' phase). Node.js comes only for 64-bit Windows, so
+# setup stops there before any winget request.
+# The Node.js floor the stops name, read from install-windows.cmd (Get-NodePin), so a bump of NODE_FLOOR moves these words with it.
+$NodeFloor = (Get-NodePin).Floor
+$X86 = @{ PROCESSOR_ARCHITECTURE = 'x86'; PROCESSOR_ARCHITEW6432 = $null }
+$Stop32Bit = "Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node\.js $NodeFloor, which Mordecai needs, comes only for 64-bit Windows\. Set Mordecai up on a 64-bit Windows computer or a Mac\."
 
 $Scenarios = @{
   'fresh-ps' = @{
     Description = 'First install from the unzipped release (Install-Mordecai.cmd), PowerShell dialogs, fake build.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'fault-deploy' = @{
     Description = 'fresh-ps where publishing fails (FAKE_MS_FAIL=deploy): setup stops in plain words, adds what Microsoft said with its details on one line and never the session ID, and goes no further.'
@@ -315,32 +479,32 @@ $Scenarios = @{
   'env-id-share-ps' = @{
     Description = 'fresh-ps registering in a made-up environment ID, then sharing with two made-up example.com addresses: both calls carry what was typed.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Dialogs = $EnvIdDialogs + $SharePeopleDialogs; MsCalls = @($EnvIdCall, $SharePeopleCall); Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; Dialogs = $EnvIdDialogs + $SharePeopleDialogs; MsCalls = @($EnvIdCall, $SharePeopleCall); LastSaw = @($ClosingPeople); LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'env-id-share-node' = @{
     Description = 'env-id-share-ps where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $EnvIdConsole + $SharePeopleConsole; MsCalls = @($EnvIdCall, $SharePeopleCall); Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $EnvIdConsole + $SharePeopleConsole; MsCalls = @($EnvIdCall, $SharePeopleCall); LastSaw = @($ClosingPeople); LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'share-link-ps' = @{
     Description = 'fresh-ps sharing with anyone in the organization who has the link: a link is created, and the closing message gives it.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Dialogs = $ShareLinkDialogs; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/'); Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; Dialogs = $ShareLinkDialogs; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/', "Its link is copied, $PasteWords"); Check = 'fresh' })
   }
   'share-link-node' = @{
     Description = 'share-link-ps where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $ShareLinkConsole; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/'); Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $ShareLinkConsole; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/', "Its link is copied, $PasteWords"); Check = 'fresh' })
   }
   'fault-build' = @{
     Description = 'fresh-ps where the app does not build (FAKE_NPM_FAIL=build).'
-    Expect = "red: Setup stopped: The app didn't build. ..."
+    Expect = "red: Setup stopped: The app didn't build."
     Phases = @(@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'build' }; Check = 'fresh' })
   }
   'update-ps' = @{
     Description = 'fresh-ps, then Install-Mordecai.cmd again in the same folder: an update that keeps the registered app.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'package'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'package'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; LastSaw = @($ClosingUpdate); LastNotSaw = $NoPasteWords; Check = 'update' })
   }
   'get-mordecai-local' = @{
     Description = 'First install through Get-Mordecai.cmd, a local zip of this working tree standing in for the GitHub download.'
@@ -350,18 +514,48 @@ $Scenarios = @{
   'update-icon' = @{
     Description = 'fresh-ps, then the Update Mordecai icon (Update Mordecai.cmd -> a copy of Get-Mordecai.cmd), local zip.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-from-1.13.1' = @{
+    Description = 'fresh-ps, then release 1.13.1''s Update icon (rebuilt from its tag) over the setup folder''s, then that icon: the update writes this release''s icon over the running one, and cmd reads on in it at byte 486, where 1.13.1''s call line ended.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; Before = (New-ReleasedUpdateIcon 'v1.13.1' 'ps'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-from-1.13.1-node' = @{
+    Description = 'update-icon-from-1.13.1 where PowerShell is blocked (1.13.1''s icon as install-windows.mjs wrote it, the same text).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = (New-ReleasedUpdateIcon 'v1.13.1' 'node'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-from-1.8.0' = @{
+    Description = 'fresh-ps, then a stand-in for the pop-up route''s Update icon from 1.8.0 to 1.13.0 (its update returns at byte 404 and it sets no folder variables), then that icon.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; Before = $UpdateIconFrom180; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-rewritten' = @{
+    Description = 'fresh-ps, then the Update icon the install wrote with one 40-byte remark line more, so the update writes a different text over the running icon, as the first release that changes the icon will.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; Before = $UpdateIconRewritten; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-rewritten-node' = @{
+    Description = 'update-icon-rewritten where PowerShell is blocked (the icon install-windows.mjs wrote).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $UpdateIconRewritten; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'fresh-node' = @{
     Description = 'First install where PowerShell is blocked by a file Windows refuses to start (the others record every start instead): Install-Mordecai.cmd takes install-windows.cmd + .mjs.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked-file'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked-file'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'update-node' = @{
     Description = 'A first install where PowerShell is blocked, then Install-Mordecai.cmd again with PowerShell still blocked.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
-      @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
+      @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; LastSaw = @($ClosingUpdate); LastNotSaw = $NoPasteWords; Check = 'update' })
   }
   'get-mordecai-node' = @{
     Description = 'Get-Mordecai.cmd (local zip) where PowerShell is blocked.'
@@ -463,27 +657,27 @@ $Scenarios = @{
     Description = 'fresh-ps, the organization writes its Gestalt into gestalt.config.json, then the Update Mordecai icon (a newer release whose own file names no agent): the copy keeps its settings.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
-      @{ Entry = 'update-icon'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw; Gestalt = 'remembered'; Check = 'update' })
+      @{ Entry = 'update-icon'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Gestalt = 'remembered'; Check = 'update' })
   }
   'update-keeps-gestalt-settings-node' = @{
     Description = 'update-keeps-gestalt-settings where PowerShell is blocked (Get-Mordecai.cmd).'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
-      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw; Gestalt = 'remembered'; Check = 'update' })
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Gestalt = 'remembered'; Check = 'update' })
   }
   'update-from-1.13.2' = @{
     Description = 'Release 1.13.2 as published (its installers, its Get-Mordecai.cmd, the setup tool installed unlocked, Copilot Studio connected, no gestalt.config.json), then the Update icon it left, which runs 1.13.2''s own Get-Mordecai.cmd against this working tree''s release: the setup tool is replaced once, from the lock, the release''s empty gestalt.config.json comes in, the connection stays, and the real build works without it.'
     Expect = 'green'
     RealBuild = $true
     Phases = @(@{ Entry = 'get-mordecai'; Release = 'v1.13.2'; Check = 'released' },
-      @{ Entry = 'update-icon'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Gestalt = 'kept'; Check = 'update' })
+      @{ Entry = 'update-icon'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Gestalt = 'kept'; Check = 'update' })
   }
   'update-from-1.13.2-node' = @{
     Description = 'update-from-1.13.2 where PowerShell is blocked (1.13.2''s install-windows.mjs, then this release''s).'
     Expect = 'green'
     RealBuild = $true
     Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Release = 'v1.13.2'; Check = 'released' },
-      @{ Entry = 'update-icon'; PowerShell = 'blocked'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Gestalt = 'kept'; Check = 'update' })
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Gestalt = 'kept'; Check = 'update' })
   }
   'update-from-1.13.2-get' = @{
     Description = 'update-from-1.13.2 through a newly downloaded Get-Mordecai.cmd (this working tree''s) instead of the Update icon.'
@@ -522,14 +716,14 @@ $Scenarios = @{
     Description = 'update-icon for a person whose user folder has a space and accents (C:\Users\Zoë Núñez): the icon reads the app folder back right.'
     Expect = 'green'
     Home = 'Zoë Núñez'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'fresh-node-accents' = @{
     Description = 'fresh-ps-accents where PowerShell is blocked (the Update icon install-windows.mjs wrote).'
     Expect = 'green'
     Home = 'Zoë Núñez'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
-      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'policy-allsigned' = @{
     Description = 'fresh-ps where Group Policy allows only signed scripts (AllSigned): PowerShell starts but won''t run Mordecai''s setup script, so Install-Mordecai.cmd says so in one line and sets Mordecai up on the Node.js route.'
@@ -616,6 +810,16 @@ $Scenarios = @{
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $GitIndexLocked; ExpectStop = "Couldn't save your copy"; Saw = $CouldntSaveWords; NotSaw = $NotTheUploadWords; NoMsCalls = $NothingAfterAFailedSave })
   }
+  'git-too-old' = @{
+    Description = 'fresh-ps on a computer whose Git is 2.20.1 (the stand-in Git, old): git init -b main fails, and setup stops naming the Git found and the 2.28 Mordecai needs, and says to update Git or ask IT. Git is on PATH, so winget is never asked. Nothing is registered, connected or published.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NotSaw = $PicksUpWhereItStopped; NoMsCalls = $NothingAfterAFailedSave })
+  }
+  'git-too-old-node' = @{
+    Description = 'git-too-old where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NotSaw = $PicksUpWhereItStopped; NoMsCalls = $NothingAfterAFailedSave })
+  }
   'cli-lock-missing' = @{
     Description = 'fresh-ps where the release''s setup tool lock (scripts\install\cli\package-lock.json) is missing: setup stops before installing anything, says which file, and says to get Mordecai again, not that running again picks up.'
     Expect = 'green'
@@ -640,7 +844,7 @@ $Scenarios = @{
     Description = 'Get-Mordecai.cmd where Group Policy allows only signed scripts (AllSigned), then the Update Mordecai icon: both say in one line that PowerShell won''t run the setup script and set Mordecai up, then update it, on the Node.js route.'
     Expect = 'green'
     Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'policy-allsigned'; Route = 'node'; Saw = @($FallbackLine); NotSaw = @($BlockedLine); Check = 'fresh' },
-      @{ Entry = 'update-icon'; PowerShell = 'policy-allsigned'; Route = 'node'; Saw = @($FallbackLine) + $UpdateWordsNode; NotSaw = @($BlockedLine) + $NoFirstInstallWords; Check = 'update' })
+      @{ Entry = 'update-icon'; PowerShell = 'policy-allsigned'; Route = 'node'; Saw = @($FallbackLine) + $UpdateWordsNode; NotSaw = @($BlockedLine) + $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'get-mordecai-no-probe' = @{
     Description = 'Get-Mordecai.cmd where PowerShell runs scripts, against a release cut before the probe existed (no scripts\install\probe-windows.ps1; the getter on the installer release is republished from main ahead of the next release): the first answer stands, so it takes the PowerShell route as before, with no fallback line.'
@@ -657,6 +861,67 @@ $Scenarios = @{
         Saw = @("Start now\? Press Y to start[\s\S]*==== Checking for Git[\s\S]*Mordecai needs Git\.[\s\S]*Install it now\? Press Y to install[\s\S]*==== Installing Git[\s\S]*this window can't find it yet")
         NotSaw = @('download page opens now', '==== Checking for Node', 'Mordecai needs Node')
         LastSaw = @('Close this window and double-click Install-Mordecai again')
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'winget-git-blocked-node' = @{
+    Description = 'bare-computer where winget is turned off by Group Policy: winget ends Git''s install with 0x8A15003A. Setup stops with the Git stop, which names the code and says to install Git from git-scm.com or ask IT, and never reaches the Node.js step.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; PowerShell = 'blocked'; Bare = @('Git.Git'); Winget = @{ 'Git.Git' = $WingetBlocked }
+        Console = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+        ExpectStop = ("Setup stopped: $GitStop0x8A15003A" -replace ' ', '\s+')
+        Saw = @('==== Installing Git[\s\S]*Operation is blocked by Group Policy')
+        NotSaw = @('==== Checking for Node', "can't find it yet")
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'winget-git-blocked' = @{
+    Description = 'winget-git-blocked-node on the PowerShell route, every package id answering a code that didn''t go in: the same Git stop in the stop dialog.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; Bare = @('Git.Git'); Winget = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetBlocked }
+        Dialogs = @(@{ Match = '^Mordecai needs Git\. Install it now\?'; Click = 'Install' })
+        ExpectStop = ("Setup stopped: $GitStop0x8A15003A" -replace ' ', '\s+')
+        LastSaw = @($GitStop0x8A15003A)
+        NotSaw = @('==== Checking for Node', 'cannot find it yet')
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'winget-node-refused' = @{
+    Description = 'A computer with Git but no Node.js, on the PowerShell route, every package id answering a code that didn''t go in: the Manager clicks No in the administrator box, so winget ends Node.js''s install with 0x8A15010C, and setup offers to download Node.js (#327); the Manager clicks Cancel there: "Setup cancelled. Nothing more was changed.", nothing downloaded or marked (node-fallback-cancel-node on the route without PowerShell).'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Winget = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetCancelled }
+        Dialogs = @(@{ Match = '^Mordecai needs Node\.js[^\n]*Install it now\?'; Click = 'Install' }, @{ Match = 'Setup can download Node\.js'; Click = 'Cancel' })
+        ExpectStop = 'Setup cancelled\. Nothing more was changed\.'
+        Saw = @("Windows couldn't install Node\.js \(winget ended with code 0x8A15010C\)\.[\s\S]*Setup can download Node\.js")
+        NotSaw = @('was not found', 'Setup stopped', '==== Downloading')
+        SetupLacks = @('node', 'node-version', 'node-download.zip', 'node-unpack')
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'windows-32bit-node' = @{
+    Description = 'A bare computer running 32-bit Windows (x86), PowerShell blocked: Node.js has no build for it, so after the welcome setup stops with the 32-bit stop before the Git step, asks winget for nothing and installs nothing.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; PowerShell = 'blocked'; Bare = @(); Env = $X86
+        # Today's code would ask for Git: the yes lets that run reach its stop instead of waiting.
+        Console = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+        ExpectStop = ("Setup stopped: $Stop32Bit" -replace ' ', '\s+')
+        NotSaw = @('==== Checking for Git', 'Mordecai needs Git', "can't find it yet")
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'windows-32bit' = @{
+    Description = 'windows-32bit-node on the PowerShell route, every package id answering a code that didn''t go in: the same 32-bit stop in the stop dialog, and no winget request.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; Bare = @(); Env = $X86; Winget = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetBlocked }
+        ExpectStop = ("Setup stopped: $Stop32Bit" -replace ' ', '\s+')
+        LastSaw = @($Stop32Bit)
+        LastNotSaw = @('picks up where it stopped')
+        NotSaw = @('==== Checking for Git', 'Mordecai needs Git')
         NoMsCalls = $EveryMsVerb
       })
   }
@@ -677,6 +942,14 @@ $Scenarios = @{
     Phases = @(@{ Entry = 'get-mordecai'; Check = 'fresh' },
       @{ Entry = 'app-getter'; Release = 'v1.15.2'; NotSaw = $GetterMisreadWords; Check = 'released' })
   }
+}
+# A run that blocks nothing says nothing of a data policy (#336): the plain installs, their updates and every Gestalt scenario never show the warning.
+foreach ($name in @('fresh-ps', 'fresh-node', 'update-ps', 'update-node') + @($Scenarios.Keys | Where-Object { $_ -like 'gestalt-*' -or $_ -like 'update-keeps-gestalt-*' })) {
+  foreach ($ph in $Scenarios[$name].Phases) { $ph.NotSaw = @($ph.NotSaw | Where-Object { $_ }) + $NoDataPolicyWords }
+}
+# fresh and update on each route show no Git Credential Manager line (spec #369, #374's criterion).
+foreach ($name in @('fresh-ps', 'fresh-node', 'update-ps', 'update-node', 'update-icon')) {
+  foreach ($ph in $Scenarios[$name].Phases) { $ph.NotSaw = @($ph.NotSaw | Where-Object { $_ }) + $NoGcmWords }
 }
 
 # ---- Setup's upload (#214): the stand-in Git host and Git Credential Manager (fake-git.mjs) fail it the ways the platform does ----
@@ -720,28 +993,33 @@ $SecondRemoteSortsFirst = {
 # Run again with the fault gone: it publishes, registering and connecting nothing again (one registration across both runs).
 $ResumeAfterUploadStop = @{ Entry = 'package'; Check = 'resume' }
 
-# One upload scenario on both Windows routes: <name>-ps and <name>-node, the phases the same but for the route and its words
-# (a key ending in -ps or -node adds to that key on that route only).
-function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) {
+# One scenario on both Windows routes: <name>-ps and <name>-node, the phases the same but for the route and its words (a key
+# ending in -ps or -node adds to that key on that route only: Saw, NotSaw, SawInWindow, LastSaw and Console). $Expect and $ExpectSymptom as a scenario's. With -BarePs the
+# PowerShell route's is just <name>.
+function Add-RouteScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '', [switch]$BarePs) {
   foreach ($route in 'ps', 'node') {
     # Not $phases: PowerShell names are case-blind, so that would overwrite $Phases for the next route.
     $expanded = foreach ($ph in $Phases) {
       $copy = @{}
       foreach ($k in $ph.Keys) { $copy[$k] = $ph[$k] }
       if ($route -eq 'node') { $copy['PowerShell'] = 'blocked' }
-      foreach ($k in 'Saw', 'NotSaw', 'SawInWindow') {
+      foreach ($k in 'Saw', 'NotSaw', 'SawInWindow', 'LastSaw', 'Console') {
         if ($copy.ContainsKey("$k-$route")) { $copy[$k] = @($copy[$k] | Where-Object { $_ }) + @($copy["$k-$route"]) }
       }
       foreach ($k in @($copy.Keys | Where-Object { $_ -match '-(ps|node)$' })) { $copy.Remove($k) }
       $copy
     }
-    $To["$Name-$route"] = @{
+    $To[$(if ($BarePs -and $route -eq 'ps') { $Name } else { "$Name-$route" })] = @{
       Description = "$Description$(if ($route -eq 'node') { ' PowerShell blocked (install-windows.mjs).' } else { ' PowerShell dialogs.' })"
-      Expect = 'green'
+      Expect = $Expect
       Phases = @($expanded)
     }
+    if ($ExpectSymptom) { $To[$(if ($BarePs -and $route -eq 'ps') { $Name } else { "$Name-$route" })].ExpectSymptom = $ExpectSymptom }
   }
 }
+
+# One upload scenario on both routes (mac-scenarios.mjs has each one's Mac twin, under the same name).
+function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) { Add-RouteScenario $To $Name $Description $Phases }
 
 $Upload = @{}
 Add-UploadScenario $Upload 'upload-told-first' 'A first install: before the upload, setup says Git may ask for a sign-in in a window named Git Credential Manager (which button, which account, not to close it), in the black window before the window opens.' @(
@@ -794,5 +1072,787 @@ Add-UploadScenario $Upload 'upload-tracked-remote' 'An update where the copy als
   @{ Entry = 'package'; Check = 'fresh' },
   @{ Entry = 'package'; Before = $SecondRemoteSortsFirst; Upstream = 'origin'; Check = 'update' })
 foreach ($k in $Upload.Keys) { $Scenarios[$k] = $Upload[$k] }
+
+# ---- Sharing (spec #295): who can open the link, and the question an update asks only when sharing is open ----
+# Each scenario runs on the PowerShell route (-ps) and the Node.js route (-node), declared through one helper so a Mac self-test can
+# scan them (mac-scenarios.mjs has each one's Mac twin, under the same name). ShareLater (yes | absent) reads the setup folder's
+# 'share-later' setting after the phase.
+
+# One sharing scenario on both routes: <name>-ps and <name>-node.
+function Add-ShareScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) { Add-RouteScenario $To $Name $Description $Phases }
+
+# What the INSTALL.md line writes into the setup folder (echo yes>share-later: the word and a line break), made before a phase.
+$WriteShareLater = { param($Sandbox, $AppDir) [IO.File]::WriteAllText((Join-Path $Sandbox.Setup 'share-later'), "yes`r`n", [Text.ASCIIEncoding]::new()) }
+$AskedWhoElse = 'Who else should be able to open it'
+$NothingShared = @('app share', 'app share link create')
+$UninstallNodeConsole = @(@{ Prompt = 'Press Y to uninstall or N to cancel: '; Send = 'Y' }, @{ Prompt = 'Press any key to continue \. \. \. '; Close = $true; Done = $true })
+
+$Share = @{}
+Add-ShareScenario $Share 'share-later' 'A first install that chose "Just me" says only the Manager can open the link and where to read how to share later. The INSTALL.md line then writes yes into share-later: the update asks who else should open it, shares with two people, ends with the people it added and anyone who already has access, and the setting is gone. A third run asks nothing. A fourth is the uninstall, with the setting written again: no setup folder is left.' @(
+  @{ Entry = 'package'; LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'fresh' },
+  @{ Entry = 'package'; Before = $WriteShareLater; Dialogs = $SharePeopleDialogs; Console = $SharePeopleConsole; Saw = @($AskedWhoElse); MsCallCounts = @{ $SharePeopleCall = 1 }; LastSaw = @($ClosingUpdatePeople); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'update' },
+  @{ Entry = 'package'; NotSaw = @($AskedWhoElse); NoMsCalls = $NothingShared; LastSaw = @($ClosingUpdate); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'update' },
+  @{ Entry = 'uninstall'; Before = $WriteShareLater; 'Console-node' = $UninstallNodeConsole; Check = 'uninstalled' })
+# The stop for a refused share with named people (spec #295, shareStop kind people): the addresses setup sent, Microsoft's line, and, on the
+# PowerShell route alone, where the details are. No bare setup-tool command, and no advice to type one. The dialog rule clicks OK, so a
+# failure shows as the asserted words and not as "unexpected dialog".
+$StopPeople = "Sharing with ana@example\.com,ben@example\.com didn't work, so these people were not added\."
+$SaidShare = 'Microsoft said: The fake ms CLI was told to fail \(FAKE_MS_FAIL=share\)\.'
+$BlackWindowDetails = 'The black window shows the details\.'
+$NoShareAdvice = @('you can share later with', 'ms app ')
+$PeopleStopDialog = @{ Match = '^Sharing with ana@example\.com,ben@example\.com didn''t work'; Click = 'OK' }
+$ClosingFailed = @('Its link is copied\. Only you can open it for now, because sharing didn''t work:', 'Setup asks about sharing again the next time you update Mordecai\.')
+$ClosingUpdateFailed = @($ClosingUpdate, 'Sharing didn''t work this time\. Setup asks about sharing again the next time you update Mordecai\.')
+# "Specific people" with nothing typed: an update's answer that adds nobody and refuses nothing.
+$ShareNobodyDialogs = @(@{ Match = '^Mordecai is published\. Who else'; Choose = "Specific people (I'll type their work emails)"; Click = 'OK' }, @{ Match = '^Type their work emails'; Fill = ''; Click = 'OK' })
+$ShareNobodyConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "2`r`n" }, @{ Prompt = 'Type their work emails, separated by commas: '; Send = "`r`n" })
+Add-ShareScenario $Share 'share-people-fail' 'Sharing with two people is refused (FAKE_MS_FAIL=share): the stop names the addresses setup sent and repeats Microsoft''s line (on the PowerShell route it says where the details are), gives no command to type, and the closing words say only the Manager can open the link because sharing didn''t work, with the setting left on. An update with no fault asks the sharing question again: "Specific people" with nothing typed makes no share call, ends with the update words, and the setting is gone. An update where the share is refused again ends with the update-failed words, never "Only you", and the setting stays.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'share' }; Dialogs = $SharePeopleDialogs + @($PeopleStopDialog); Console = $SharePeopleConsole; MsCalls = @($SharePeopleCall)
+    Saw = @($StopPeople, $SaidShare); NotSaw = $NoShareAdvice; 'Saw-ps' = @($BlackWindowDetails); 'NotSaw-node' = @($BlackWindowDetails)
+    LastSaw = $ClosingFailed; LastNotSaw = $NoPasteWords; ShareLater = 'yes'; Check = 'fresh' },
+  @{ Entry = 'package'; Dialogs = $ShareNobodyDialogs; Console = $ShareNobodyConsole; Saw = @($AskedWhoElse); NoMsCalls = @('app share', 'app share link create'); NotSaw = $NoShareAdvice
+    LastSaw = @($ClosingUpdate); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'update' },
+  @{ Entry = 'package'; Before = $WriteShareLater; Env = @{ FAKE_MS_FAIL = 'share' }; Dialogs = $SharePeopleDialogs + @($PeopleStopDialog); Console = $SharePeopleConsole; MsCalls = @($SharePeopleCall)
+    Saw = @($StopPeople, $SaidShare); NotSaw = $NoShareAdvice; LastSaw = $ClosingUpdateFailed; LastNotSaw = @('Only you'); ShareLater = 'yes'; Check = 'update' })
+
+foreach ($k in $Share.Keys) { $Scenarios[$k] = $Share[$k] }
+
+# ---- The app folder (#307, spec #304): names the build or the hand-over can't read, a network share, a user folder with an & ----
+# The app folder sits under an organization-style OneDrive name (Folder, relative to the sandbox), the user folder staying clean.
+# FAKE_NPM_BUILD=shim makes the build the real one's: the stand-in npm lays a stub vite with the launcher npm itself writes, and
+# `npm run build` goes to the real npm, which runs it through cmd.exe, where an & cuts the launcher's path.
+$Shim = @{ FAKE_NPM_BUILD = 'shim' }
+$AppFolder = { param($parent) "$parent\Documents\Mordecai" }
+$Amp = & $AppFolder 'OneDrive - Smith & Jones'
+$Caret = & $AppFolder 'OneDrive - Smith ^ Jones'
+$Semicolon = & $AppFolder 'OneDrive - Smith; Jones'
+$Percent = & $AppFolder 'OneDrive - Smith%Jones'
+$Bracket = & $AppFolder 'OneDrive - Smith [Jones]'
+$OddName = & $AppFolder "OneDrive - Zoë Núñez (Org), Inc! a=b O'Brien"
+# The stops of the folder check (#308, setup-check.mjs folderStop): the sentence's opening, as the spec words it, any run of spaces
+# between words (a window may wrap them). The destination is the user folder here (the sandbox's own, which passes the check). An & is
+# optional in them: the harness reads a pop-up through UI Automation, whose name for a label leaves out an & even where the screen shows it
+# (UseMnemonic off), so the gate's text rule holds that setting (tests/lint/installer.mjs dialogMnemonicProblems), not a scenario.
+$FolderWordsOf = { param($t) (([regex]::Escape($t)) -replace '\\ ', '\s+') -replace '&', '&?' }
+$StopCharacters = & $FolderWordsOf "Mordecai can't be set up in this folder: its path has an &, a ^ or a ;"
+$StopShare = & $FolderWordsOf "Mordecai can't be set up in this folder: it is on a network share ("
+$StopSetupFolder = & $FolderWordsOf "Mordecai can't be set up on this computer yet: the setup folder ("
+$ToUserFolder = 'such\s+as\s+your\s+user\s+folder\s+\(.+\),\s+then\s+double-click\s+Install-Mordecai\s+in\s+the\s+moved\s+folder'
+$NotTheBuild = @("The app didn't build", 'is not recognized as an internal or external command', 'cannot find the path specified')
+# One phase that stops at the folder check: the route it must take, the stop, the destination, none of today's symptoms, and no call of
+# Microsoft's setup tool or npm (a stop before the app is installed).
+function New-FolderStopPhase([string]$Route, [string]$Stop, [string[]]$Said, [hashtable]$More) {
+  $phase = @{ Entry = 'package'; Route = $Route; ExpectStop = $Stop; LastSaw = $Said; NotSaw = $NotTheBuild; NoMsCalls = $EveryMsVerb; NoNpmCalls = $true }
+  if ($Route -eq 'node') { $phase.PowerShell = 'blocked' }
+  foreach ($k in $More.Keys) { $phase[$k] = $More[$k] }
+  return $phase
+}
+$Scenarios['amp-ps'] = @{
+  Description = 'First install from a folder whose parent has an & (OneDrive - Smith & Jones), PowerShell route: setup stops before the setup tool and npm and says the path has an &, a ^ or a ; and where to move the Mordecai folder. (Before #308: cmd cut npm''s launcher for the build tool at the &, and the build failed.)'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'ps' $StopCharacters @($StopCharacters, $ToUserFolder, 'Smith\s+&?\s*Jones') @{ Folder = $Amp; Env = $Shim }))
+}
+$Scenarios['amp-node'] = @{
+  Description = 'amp-ps where PowerShell is blocked (install-windows.cmd and .mjs).'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'node' $StopCharacters @($StopCharacters, $ToUserFolder, 'Smith\s+&?\s*Jones') @{ Folder = $Amp; Env = $Shim }))
+}
+$Scenarios['caret-ps'] = @{
+  Description = 'amp-ps with a ^ in the parent: the same stop (before #308 cmd mangled the launcher''s path).'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'ps' $StopCharacters @($StopCharacters, $ToUserFolder) @{ Folder = $Caret; Env = $Shim }))
+}
+$Scenarios['caret-node'] = @{
+  Description = 'caret-ps where PowerShell is blocked: Install-Mordecai.cmd enters a folder whose path has a ^ and starts install-windows.cmd by a relative name (call "<full path>" reads the path a second time and eats the ^), so setup reaches the same stop as caret-ps. (Before #310 the hand-over printed "The system cannot find the path specified.")'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'node' $StopCharacters @($StopCharacters, $ToUserFolder) @{ Folder = $Caret; Env = $Shim }))
+}
+$Scenarios['semicolon-ps'] = @{
+  Description = 'amp-ps with a ; in the parent: the same stop (before #308 npm put <folder>\node_modules\.bin on the search path and the ; split it, so the build tool was never found).'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'ps' $StopCharacters @($StopCharacters, $ToUserFolder) @{ Folder = $Semicolon; Env = $Shim }))
+}
+$Scenarios['percent-ps'] = @{
+  Description = 'Control: a % in the parent, PowerShell route. The PowerShell route installs from it today.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['percent-node'] = @{
+  Description = 'percent-ps where PowerShell is blocked: Install-Mordecai.cmd enters a folder whose path has a % and starts install-windows.cmd by a relative name, so the hand-over no longer reads the path a second time and eats the %. (Before #310 it printed "The system cannot find the path specified.")'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['percent-get-node'] = @{
+  Description = 'Get-Mordecai.cmd where PowerShell is blocked, copying the app into a folder with a % in its path (MORDECAI_DIR), then handing over to install-windows.cmd by a relative name from inside that folder (#310).'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['bracket-ps'] = @{
+  Description = 'A [ and ] in the parent, PowerShell route: the first two lines of install-windows.ps1 read and enter the app folder by literal path (before #309 Resolve-Path and Set-Location read it as a wildcard pattern, found nothing, and Git ran in the Windows PowerShell folder: Setup stopped at "Couldn''t prepare this folder with Git."). The Windows-folder guard stays: a red run would have run Git there.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Folder = $Bracket; WindowsFolder = $true; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['bracket-node'] = @{
+  Description = 'Control: bracket-ps where PowerShell is blocked; cmd and Node.js read the path as it is.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Bracket; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['unc-ps'] = @{
+  Description = 'The app folder reached through its network form (\\<this computer>\<drive>$\...), PowerShell route: setup stops before the setup tool and npm and says the folder is on a network share and where to move it. Nothing of the stand-ins may appear in the Windows folder (before #308 cmd fell back to the Windows folder and setup went on to the build).'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'ps' $StopShare @($StopShare, $ToUserFolder) @{ Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim }))
+}
+$Scenarios['unc-node'] = @{
+  Description = 'unc-ps where PowerShell is blocked: install-windows.mjs reads its own folder as a network path and stops with the same words (before #308 the launcher could not enter the network folder, ran on in the Windows folder, and Git had no repository to prepare there).'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'node' $StopShare @($StopShare, $ToUserFolder) @{ Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim }))
+}
+$Scenarios['home-amp-get'] = @{
+  Description = 'Get-Mordecai.cmd, PowerShell route, for a person whose Windows user folder has an & (C:\Users\Smith & Jones): the setup folder and the default app folder both hold it. Setup stops before the setup tool (whose launcher is cut at the &) with the setup folder''s words, for IT, and never the characters sentence.'
+  Expect = 'green'
+  Home = 'Smith & Jones'
+  Phases = @((New-FolderStopPhase 'ps' $StopSetupFolder @($StopSetupFolder, 'for\s+your\s+IT\s+admin') @{ Entry = 'get-mordecai'; Env = $Shim; NotSaw = $NotTheBuild + @('its path has an &') }))
+}
+$Scenarios['odd-name-ps'] = @{
+  Description = 'Control: a parent with spaces, accents, parentheses, a comma, an exclamation mark, an equals sign and an apostrophe, PowerShell route. Nothing stops a name that builds.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Folder = $OddName; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['odd-name-node'] = @{
+  Description = 'odd-name-ps where PowerShell is blocked.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $OddName; Env = $Shim; Check = 'fresh' })
+}
+
+# A refused icon folder (spec #280): the Desktop, the Start menu (Programs) or both are denied the right to create files, as Defender's
+# Controlled folder access or an offline redirected Desktop does. The folders are the sandbox's own (MORDECAI_SHORTCUT_DIR); the rule is reset
+# when the sandbox is removed. The install check expects no icons in a refused folder and both icons in the other. Each part of the last
+# step runs on its own: the other folder's icons are made, the weekly question is asked (PowerShell route), and the warning, the question's
+# last sentence and the closing words name only the places that were made. The warning is answered OK, as its own phase rule says: it is not
+# a symptom here, as it is anywhere else.
+$DenyDesktop = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Desktop') }
+$DenyPrograms = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Programs') }
+$DenyBoth = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Desktop', 'Programs') }
+$ClosingUpdateLine = 'To update later, double-click Update Mordecai'
+$WeeklyQuestion = 'Check for new versions of Mordecai each week'
+$IconsWarningDialogs = @(@{ Match = "^Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons"; Click = 'OK' })
+# The words as setup-check.mjs updates-words says them (spec #280), any run of spaces between words (a window may wrap them).
+function Get-IconWords([string]$Text) { return ([regex]::Escape($Text)) -replace '\\ ', '\s+' }
+$IconsLead = "Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons"
+$DesktopRefused = { param($Program) "Windows refused to change your desktop folder. If your company turned on Controlled folder access, ask your IT admin to allow $Program to change it, then run setup again." }
+$ProgramsRefused = { param($Program) "Windows refused to change your Start menu folder. Ask your IT admin to allow $Program to change it, then run setup again." }
+foreach ($case in @(
+    @{ Name = 'icons-desktop-denied'; What = 'the Desktop'; Before = $DenyDesktop; NoIcons = @('Desktop')
+       Lead = "$IconsLead on your desktop."; Reasons = @($DesktopRefused); Update = 'You can update any time with the Update Mordecai icon in the Start menu.'
+       Where = 'in the Start menu'; Never = @('on your desktop'); NeverWhere = 'Update Mordecai (icon )?on your desktop' },
+    @{ Name = 'icons-programs-denied'; What = 'the Start menu (Programs)'; Before = $DenyPrograms; NoIcons = @('Programs')
+       Lead = "$IconsLead in the Start menu."; Reasons = @($ProgramsRefused); Update = 'You can update any time with the Update Mordecai icon on your desktop.'
+       Where = 'on your desktop'; Never = @('in the Start menu'); NeverWhere = 'Update Mordecai (icon )?(on your desktop or )?in the Start menu' },
+    @{ Name = 'icons-both-denied'; What = 'the Desktop and the Start menu (Programs)'; Before = $DenyBoth; NoIcons = @('Desktop', 'Programs')
+       Lead = "$IconsLead on your desktop or in the Start menu."; Reasons = @($DesktopRefused, $ProgramsRefused); Update = 'You can update any time with Update Mordecai in this folder:'
+       Where = 'in this folder:'; Path = '[\s|]+\S*\\MordecaiSetup(?![\w\\])'; Never = @('on your desktop', 'in the Start menu'); NeverWhere = 'Update Mordecai (icon )?(on your desktop|in the Start menu)' })) {
+  foreach ($route in 'ps', 'node') {
+    $program = if ($route -eq 'ps') { 'powershell.exe' } else { 'node.exe' }
+    # With neither icon the place is the setup folder, so its path must follow the colon (the sandbox's MordecaiSetup), in every sentence.
+    $where = (Get-IconWords $case.Where) + $case.Path
+    $warning = (Get-IconWords ((@($case.Lead) + @($case.Reasons | ForEach-Object { & $_ $program }) + @($case.Update)) -join ' ')) + $case.Path
+    $phase = @{ Entry = 'package'; Before = $case.Before; NoIcons = $case.NoIcons; Saw = @($warning); NotSaw = @($case.NeverWhere); Check = 'fresh' }
+    if ($route -eq 'ps') {
+      # The question is asked whatever happened to the icons (answered Cancel, as every run does), with the Module's last sentence;
+      # the closing dialog names only a place that was made, and the warning dialog is the Module's.
+      $phase.Dialogs = $IconsWarningDialogs
+      $phase.Saw += @($WeeklyQuestion, ((Get-IconWords "You can also update any time with $(if ($case.Where -eq 'in this folder:') { 'Update Mordecai ' } else { 'the Update Mordecai icon ' })") + $where))
+      $phase.LastSaw = @(((Get-IconWords "$ClosingUpdateLine ") + $where))
+      $phase.LastNotSaw = $case.Never
+      $description = "fresh-ps where Windows refuses new files in $($case.What): the other icons are still made, the weekly question is still asked, and the warning, the question and the closing dialog name only what was made (spec #280, #285)."
+    } else {
+      # The route without PowerShell prints its closing lines in the "Setting up updates" step, above the last message's "==== Done".
+      $phase.PowerShell = 'blocked'
+      $phase.SawInWindow = @("$(Get-IconWords $ClosingUpdateLine)\s+$where[\s\S]*Uninstall\s+Mordecai,\s+next\s+to\s+it,\s+removes\s+Mordecai\s+from\s+this\s+computer\.")
+      $description = "$($case.Name)-ps where PowerShell is blocked (install-windows.mjs): the black window's warning is the Module's, naming node.exe, and its closing lines name only what was made (spec #280, #285)."
+    }
+    $Scenarios["$($case.Name)-$route"] = @{ Description = $description; Expect = 'green'; Phases = @($phase) }
+  }
+}
+
+# Each code that means the program is there, as winget answers Git.Git: today's path and today's restart words, on today's code
+# and after (#321). The route without PowerShell only: on the PowerShell route a code that went in rebuilds PATH from this
+# computer's saved PATH, which the PATH rebuild guard refuses.
+foreach ($code in $WingetWentInAnswers.Keys) {
+  $Scenarios["winget-went-in-$code-node"] = @{
+    Description = "bare-computer where winget ends Git's install with $code ($($WingetWentInAnswers[$code])): a code that means the program is there, so setup stops with today's restart words."
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; PowerShell = 'blocked'; Bare = @('Git.Git'); Winget = @{ 'Git.Git' = @{ Code = $code; Says = $WingetWentInAnswers[$code] } }
+        Console = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+        ExpectStop = "Setup stopped: the new program was installed, but this window can't find it yet\."
+        Saw = @("==== Installing Git[\s\S]*$([regex]::Escape($WingetWentInAnswers[$code]))")
+        NotSaw = @('==== Checking for Node', "Windows couldn't install Git")
+        LastSaw = @('Close this window and double-click Install-Mordecai again')
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+}
+# ---- Git Credential Manager (spec #369): the stand-in setup tool refuses registration without it, as the real one does ----
+# "app init --repo native" runs the tool's own check (fake-ms/bin/gcm-check.mjs); FAKE_MS_FAIL init-gcm-missing and init-gcm-start make it
+# refuse with the not-found and the could-not-be-started sentence whatever the computer holds. Each was recorded red on #370's code with
+# the symptom then: the registration stop that sent the person to IT about Copilot Managed Runtime, after the sign-in and both questions.
+# Since #372 the registration stop names Git Credential Manager and whose move it is (setup-check.mjs gcm-said), "Microsoft said:" quotes
+# the tool's sentence, and nothing after registration runs. The check before the sign-in (#374) moved gcm-not-set-up and gcm-wont-run
+# on. mac-scenarios.mjs has the Mac twins, under the same names, and gcm-none, the Mac's own. The sentences are written out as the spec
+# has them, any run of spaces between words (a window may wrap them): the harness never imports the installers' Module.
+function Get-WordsPattern([string]$Text) { return ([regex]::Escape($Text)) -replace '\\ ', '\s+' }
+$GcmNeeds = "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and"
+$GcmStopMissing = Get-WordsPattern "$GcmNeeds the Git on this computer doesn't use it. Install Git for Windows from git-scm.com and keep its default choices, which include Git Credential Manager, or ask your IT admin to."
+$GcmStopWontStart = Get-WordsPattern "$GcmNeeds Windows wouldn't start the one on this computer. Ask your IT admin whether security software blocks it."
+$NothingAfterRegister = @('app add data-source', 'app deploy', 'app play', 'app share', 'app share link create')
+# One phase that stops at registration with a Git Credential Manager stop: the stop, what Microsoft said, no Copilot Managed Runtime.
+function New-GcmStopPhase([string]$Stop, [hashtable]$More, [string[]]$Said = @()) {
+  $phase = @{ Entry = 'package'; ExpectStop = $Stop; LastSaw = @($Said); LastNotSaw = @('Copilot Managed Runtime'); NoMsCalls = $NothingAfterRegister }
+  foreach ($k in $More.Keys) { $phase[$k] = $More[$k] }
+  return $phase
+}
+function Add-GcmScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) { Add-RouteScenario $To $Name $Description $Phases }
+
+$Gcm = @{}
+# The check before the sign-in (#374): a computer whose Git doesn't use Git Credential Manager, or where it won't start, stops before
+# any setup-tool call, with the Windows sentence and no "Microsoft said:" line (the tool was never asked).
+function New-GcmCheckPhase([string]$Stop, [string]$Mode) {
+  return @{ Entry = 'package'; Gcm = $Mode; ExpectStop = $Stop; LastNotSaw = @('Copilot Managed Runtime', 'Microsoft said:'); NotSaw = @("==== Getting Microsoft's setup tool"); NoMsCalls = $EveryMsVerb }
+}
+Add-GcmScenario $Gcm 'gcm-not-set-up' 'Git Credential Manager on PATH but Git isn''t set to use it (Gcm not-set-up): setup stops before the setup tool, saying to install Git for Windows with its default choices or ask IT.' @(
+  (New-GcmCheckPhase $GcmStopMissing 'not-set-up'))
+Add-GcmScenario $Gcm 'gcm-wont-run' 'A Git Credential Manager on PATH that Windows won''t start, ahead of Git''s own (Gcm wont-run): setup stops before the setup tool and sends the person to IT.' @(
+  (New-GcmCheckPhase $GcmStopWontStart 'wont-run'))
+Add-GcmScenario $Gcm 'gcm-said-missing' 'The default computer, where the tool still refuses registration with its not-found sentence (FAKE_MS_FAIL=init-gcm-missing): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.' @(
+  (New-GcmStopPhase $GcmStopMissing @{ Env = @{ FAKE_MS_FAIL = 'init-gcm-missing' } } @(Get-WordsPattern 'Microsoft said: Git Credential Manager is required for the native app flow but was not found.')))
+Add-GcmScenario $Gcm 'gcm-said-start' 'The default computer, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.' @(
+  (New-GcmStopPhase $GcmStopWontStart @{ Env = @{ FAKE_MS_FAIL = 'init-gcm-start' } } @(Get-WordsPattern 'Microsoft said: Git Credential Manager was found but could not be started.')))
+foreach ($k in $Gcm.Keys) { $Scenarios[$k] = $Gcm[$k] }
+
+# ---- Windows blocks Microsoft's setup tool (#278) ----
+# AppLocker refuses to start the tool: Windows' own "This program is blocked by group policy" as plain text on the error stream, exit 1
+# (FAKE_MS_FAIL=version-blocked). Both routes stop with the same words (setup-check.mjs blockedToolStop): Windows blocked it, the rules
+# don't allow programs from the setup folder, this is for the IT admin and which paragraph of the guide to give them, then "Windows said:"
+# and the refusal line, never "Microsoft said:". Each shell's own closing sentence stays as it was. The setup folder the stop shows is the
+# sandbox's (MORDECAI_SETUP_DIR is set, so it is shown as set). The words as the spec has them (Get-WordsPattern, above).
+$BlockedStop = (Get-WordsPattern "Microsoft's setup tool didn't start: Windows blocked it. Your organization's rules don't let programs run from the setup folder (") + '[^)]+' + (Get-WordsPattern "). This is for your IT admin: ask them to allow the places listed in INSTALL.md under ""For your IT admin: where AppLocker blocks scripts and programs"".")
+$BlockedSaid = Get-WordsPattern 'Windows said: This program is blocked by group policy. For more information, contact your system administrator.'
+$NothingAfterTheStartCheck = @('auth status', 'auth login', 'app init', 'app add data-source', 'app deploy', 'app play', 'app share', 'app share link create')
+$Blocked = @{}
+Add-RouteScenario $Blocked 'fault-tool-blocked' 'fresh-ps where Windows refuses to start the setup tool (FAKE_MS_FAIL=version-blocked, "This program is blocked by group policy"): setup stops saying Windows blocked it, that it is for the IT admin and which paragraph of the guide to give them, quotes Windows as "Windows said:", never "Microsoft said:", and registers, builds and publishes nothing.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'version-blocked' }; ExpectStop = $BlockedStop; LastSaw = @($BlockedSaid) + $PicksUpWhereItStopped; LastNotSaw = @('Microsoft said:') + $NoSessionId; NoMsCalls = $NothingAfterTheStartCheck })
+foreach ($k in $Blocked.Keys) { $Scenarios[$k] = $Blocked[$k] }
+
+# ---- A network that checks secure connections (#339) ----
+# The stand-in npm fails every install with npm 11's certificate failure (FAKE_NPM_FAIL=cert) until Node.js trusts the computer's
+# certificates (the trust option in NODE_OPTIONS), or even then (cert-always). Setup tries once more with that option, keeps it
+# for the rest of the run, and changes nothing outside the run. Each runs with npm's logs in the sandbox (NpmLogs) and npm's
+# normal cache. The words as the spec says them, any run of spaces between words (Get-WordsPattern, above).
+$CertRetryLine = Get-WordsPattern "The network showed a certificate that Node.js doesn't trust. Company networks that check secure connections do this. Setup tries once more, and for the rest of this run it trusts the certificates this computer already trusts, as your browser does."
+$CertNpmWords = Get-WordsPattern "Node.js doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it."
+$CertNpmSaid = [regex]::Escape('npm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)')
+$CertToolStop = "Couldn't download Microsoft's setup tool \(@microsoft/cmr-cli@1\.1\.0\)\. $CertNpmWords"
+# The whole stop, npm's line after an empty line. The PowerShell route's dialog breaks the paragraph with CRLF CRLF, which the
+# harness reads as two line breaks (Read-Dialog folds CRLF); the bytes themselves are proven on npm-stop by tests/lint/installer-network.mjs.
+$CertToolStopWhole = @{ LastSaw = @("$CertToolStop\r?\n\r?\n$CertNpmSaid") }
+$NpmNetworkWords = 'Check your internet connection, or ask your IT admin whether a proxy is in the way\.'
+$CertRetried = "$CertRetryLine[\s\S]*added \d+ packages?"
+$Cert = @{}
+Add-RouteScenario $Cert 'cert-tool' 'A network that checks secure connections (FAKE_NPM_FAIL=cert): the setup tool''s npm ci fails on the certificate, setup says it tries once more with the certificates this computer trusts, and from then on every npm and ms call carries the trust option; it publishes, and no setting outside the run changed.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); TrustStays = $true; GlobalUnchanged = $true
+    SawInWindow = @($CertRetried); NotSaw = @($NpmNetworkWords); Check = 'fresh' }) -BarePs
+Add-RouteScenario $Cert 'cert-every-run' 'The trust option lasts one run: a first install on such a network retries the setup tool''s install; the update after it starts without the option again, retries the app''s install with it, and publishes. No setting outside either run changed.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); TrustStays = $true; GlobalUnchanged = $true; SawInWindow = @($CertRetried); Check = 'fresh' },
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust'); TrustStays = $true; GlobalUnchanged = $true; SawInWindow = @($CertRetried); Check = 'update' }) -BarePs
+Add-RouteScenario $Cert 'cert-always' 'A certificate this computer doesn''t trust either (cert-always), with a made-up company package source as npm''s registry: one retry, then the certificate stop with npm''s line, never the package source''s words, and no call to the setup tool.' @(
+  (@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert-always'; npm_config_registry = 'https://packages.contoso.invalid/npm/' }; NpmLogs = 'sandbox'; ExpectStop = $CertToolStop
+    LastNotSaw = @("didn't have a part", 'contoso\.invalid', '--use-system-ca'); NpmInstalls = @('plain', 'trust'); SawInWindow = @($CertRetryLine); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $CertToolStopWhole)) -BarePs
+Add-RouteScenario $Cert 'cert-keeps-node-options' 'The Manager''s own NODE_OPTIONS (--max-old-space-size=4096) on such a network: the retry adds the trust option after it, and every later call carries both.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert'; NODE_OPTIONS = '--max-old-space-size=4096' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); TrustStays = $true
+    NodeOptionsKept = '--max-old-space-size=4096'; SawInWindow = @($CertRetried); Check = 'fresh' }) -BarePs
+Add-RouteScenario $Cert 'cert-already-trusted' 'A computer whose NODE_OPTIONS already trusts its certificates (--use-system-ca), on a network whose certificate it doesn''t trust (cert-always): no retry and no retry line, one install of the setup tool, and the certificate stop with npm''s line (read from npm''s debug log).' @(
+  (@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert-always'; NODE_OPTIONS = '--use-system-ca' }; NpmLogs = 'sandbox'; ExpectStop = $CertToolStop; NotSaw = @($CertRetryLine)
+    NpmInstalls = @('trust'); NoMsCalls = $EveryMsVerb } + $CertToolStopWhole)) -BarePs
+# Only its purpose (the #340 cross-spec check), as the Mac twin: the stop's wording and the npm calls are other tickets' (#331, #378).
+Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry line, no certificate words, and no call with the trust option.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\."; NotSaw = @($CertRetryLine, $CertNpmWords, 'NODE_EXTRA_CA_CERTS')
+    NoTrust = $true }) -BarePs
+# Microsoft's setup tool on such a network (#342), with the pinned tool's own sentences (FAKE_MS_FAIL cert-login, cert-init-always,
+# cert-init-presented, offline-init): sign-in recovers with the trust option; registering that still fails names certificates or the
+# network, never Copilot Managed Runtime, and keeps "Microsoft said:". Exact counts of the tool's calls (MsCallCounts) and which ran with
+# the trust option (MsTrust).
+$ToolCertLead = Get-WordsPattern "Microsoft's setup tool doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it."
+$ToolOfflineLead = Get-WordsPattern "This computer couldn't reach Microsoft's setup service. Check your internet connection. If it stops here again, this is for your IT admin: a firewall or proxy on your company network may be in the way. Show them the line below."
+$SignInAgain = Get-WordsPattern 'A browser opens again: sign in the same way.'
+$RegisterNot = "Setup stopped[.:]\s+Microsoft didn't register the app\. "
+$SaidTlsTrust = 'Microsoft said: TLS certificate trust failed\. Configure your operating system'
+$SaidTlsPresented = 'Microsoft said: The service presented a TLS certificate that could not be validated\. Try again later\.'
+$SaidOffline = 'Microsoft said: Network request failed for POST https://api\.fake-ms\.invalid/apps\. DNS lookup failed - unable to resolve hostname\.'
+# Never the session ID line, which the black window shows; the tool's "presented" sentence names a session ID in words of its own.
+$NoCmr = @('Copilot Managed Runtime', 'Session ID: ', 'Operation ID')
+# One phase that stops at registration with the setup tool's certificate stop: one retry with the trust option, the whole stop (the
+# lead, an empty line, what Microsoft said), two app init calls and nothing after them.
+function New-ToolCertStopPhase([string]$Fail, [string]$Said, [hashtable]$More = @{}) {
+  $phase = @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = $Fail }; ExpectStop = "Microsoft didn't register the app\. $ToolCertLead"; LastSaw = @("$RegisterNot$ToolCertLead\r?\n\r?\n$Said")
+    LastNotSaw = $NoCmr; SawInWindow = @($CertRetryLine); MsCallCounts = @{ '^app init' = 2; '^app add data-source' = 0 }; MsTrust = @{ '^app init' = @('plain', 'trust') }
+    NoMsCalls = $NothingAfterRegister; GlobalUnchanged = $true }
+  foreach ($k in $More.Keys) { $phase[$k] = $More[$k] }
+  return $phase
+}
+Add-RouteScenario $Cert 'cert-signin' 'Microsoft''s setup tool can''t trust the network''s certificate at sign-in (FAKE_MS_FAIL=cert-login, the tool''s "TLS certificate trust failed."): setup says it tries once more with the certificates this computer trusts and that a browser opens again, signs in once more with the trust option, keeps it for every later call, and publishes.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'cert-login' }; SawInWindow = @("$CertRetryLine[\s\S]*$SignInAgain[\s\S]*\(fake ms: window check"); NotSaw = @("Sign-in didn't finish")
+    MsTrust = @{ '^auth login$' = @('plain', 'trust') }; MsCallCounts = @{ '^auth login$' = 2 }; TrustStays = $true; GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+Add-RouteScenario $Cert 'cert-register-always' 'Registering fails on the certificate even with the computer''s certificates (FAKE_MS_FAIL=cert-init-always): one retry, then the stop names certificates and IT, not Copilot Managed Runtime, and keeps what Microsoft said; nothing is connected. The same with an environment ID typed in.' @(
+  (New-ToolCertStopPhase 'cert-init-always' $SaidTlsTrust),
+  (New-ToolCertStopPhase 'cert-init-always' $SaidTlsTrust @{ Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); MsCallCounts = @{ $EnvIdCall = 2; '^app add data-source' = 0 } })) -BarePs
+Add-RouteScenario $Cert 'cert-register-presented' 'Registering fails with the tool''s "The service presented a TLS certificate that could not be validated." on both tries (FAKE_MS_FAIL=cert-init-presented): one retry, then the same certificate stop with what Microsoft said.' @(
+  (New-ToolCertStopPhase 'cert-init-presented' $SaidTlsPresented)) -BarePs
+Add-RouteScenario $Cert 'offline-register' 'Microsoft''s setup tool can''t reach the service when registering (FAKE_MS_FAIL=offline-init, "Network request failed for ... DNS lookup failed"): no retry, and the stop says to check the connection, then IT, never Copilot Managed Runtime, and keeps what Microsoft said.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'offline-init' }; ExpectStop = "Microsoft didn't register the app\. $ToolOfflineLead"; LastSaw = @("$RegisterNot$ToolOfflineLead\r?\n\r?\n$SaidOffline")
+    LastNotSaw = $NoCmr; NotSaw = @($CertRetryLine); MsCallCounts = @{ '^app init' = 1; '^app add data-source' = 0 }; NoTrust = $true; NoMsCalls = $NothingAfterRegister }) -BarePs
+foreach ($k in $Cert.Keys) { $Scenarios[$k] = $Cert[$k] }
+
+# ---- A network that needs a proxy: npm (#377, #378) ----
+# Every phase reads the computer's proxy from a settings fixture (ProxySettings: none by default, manual, manual-source or script),
+# whose proxy is a closed port on 127.0.0.1 the harness holds for the phase. The stand-in npm fails every install the way npm does
+# when it can't connect (FAKE_NPM_FAIL=offline) until the call goes through that proxy with loopback left out of it, or always
+# (offline-always), or until the company source is left out (offline-source), or with a proxy's 407 (proxy-407). Setup tries once
+# more through the computer's proxy, keeps it for the rest of the run, and changes nothing outside the run (GlobalUnchanged also
+# compares this computer's internet settings and proxy variables). NpmProxied, ProxyStays and NoProxyHas read the stand-ins' logs.
+$ProxyRetryLine = Get-WordsPattern "Setup couldn't connect directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run."
+$TrustAddOn = Get-WordsPattern "For the rest of this run it also trusts the certificates this computer already trusts, as your browser does."
+$LeaveOutLine = Get-WordsPattern "Setup tries once more and leaves out of the proxy the addresses this computer leaves out, as your browser does."
+$ProxyAddOn = Get-WordsPattern "It also goes through the proxy this computer is set to use, as your browser does."
+$NpmProxyWords = Get-WordsPattern "This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block npm's package source. Show them the lines starting with ""npm error"" in"
+$NpmScriptWords = Get-WordsPattern "This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them the lines starting with ""npm error"" in"
+$ToolCouldnt = "Couldn't download Microsoft's setup tool \(@microsoft/cmr-cli@1\.1\.0\)\."
+# The route's own window word after the sentence (ROUTE_WORDS).
+$NpmWindowWords = @{ 'LastSaw-ps' = @('in\s+the\s+black\s+window\.'); 'LastSaw-node' = @('in\s+this\s+window\.') }
+$ProxyRetried = "$ProxyRetryLine\s*$TrustAddOn"
+$ProxyRecovers = @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'offline' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); NpmProxied = @('direct', 'proxy', 'proxy')
+  ProxyStays = $true; TrustStays = $true; GlobalUnchanged = $true; SawInWindow = @($ProxyRetried); MsCallCounts = @{ '^app init' = 1; '^app deploy$' = 1 }; Check = 'fresh' }
+$ProxyNet = @{}
+Add-RouteScenario $ProxyNet 'proxy-npm' 'A network that only works through the proxy this computer is set to use (FAKE_NPM_FAIL=offline, a manual proxy in its settings): the setup tool''s npm ci fails once, setup says it tries once more through that proxy and trusts the computer''s certificates, and every later npm and ms call goes through it with loopback left out; the upload to the loopback Git host works; one registration, one publish; nothing outside the run changed.' @(
+  $ProxyRecovers) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-again' 'Nothing is remembered: a first install on such a network retries the setup tool''s install through the proxy; the update after it starts direct again, retries the app''s install through the proxy, and publishes.' @(
+  $ProxyRecovers,
+  @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'offline' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust'); NpmProxied = @('direct', 'proxy'); ProxyStays = $true; GlobalUnchanged = $true
+    SawInWindow = @($ProxyRetried); Check = 'update' }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-fails' 'The proxy this computer is set to use doesn''t get through either (offline-always): one retry through it, then "Couldn''t download Microsoft''s setup tool (...)." and the proxy sentence with npm''s package source and the route''s window; exactly two npm calls and nothing after.' @(
+  (@{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'offline-always' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmProxyWords"; SawInWindow = @($ProxyRetried)
+    NpmInstalls = @('plain', 'trust'); NpmProxied = @('direct', 'proxy'); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmWindowWords)) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-407' 'The run already goes through the computer''s proxy (its HTTPS_PROXY is the settings'' proxy), which asks for a sign-in (proxy-407): no retry, and the proxy sentence.' @(
+  (@{ Entry = 'package'; ProxySettings = 'manual'; RunProxy = 'fixture'; Env = @{ FAKE_NPM_FAIL = 'proxy-407' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmProxyWords"
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine); NpmInstalls = @('plain'); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmWindowWords)) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-script' 'The computer finds its proxy through a proxy script (ProxySettings script), and npm can''t connect directly: no retry line, and the script sentence; one npm call.' @(
+  (@{ Entry = 'package'; ProxySettings = 'script'; Env = @{ FAKE_NPM_FAIL = 'offline-always' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmScriptWords"
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine); NpmInstalls = @('plain'); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmWindowWords)) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-none' 'No proxy setting at all (the default fixture), and npm can''t connect (offline-always): no retry, today''s words byte for byte, one npm call. It holds today''s path.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'offline-always' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmNetworkWords"
+    NotSaw = @($ProxyRetryLine, $NpmProxyWords, $NpmScriptWords); NpmInstalls = @('plain'); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-handoff' 'The run starts with what the getter hands on after its retry through the proxy (HTTPS_PROXY, HTTP_PROXY, NO_PROXY with loopback, NODE_USE_ENV_PROXY=1) on a network that only works through it (offline): no retry line, every call passes the first time through the proxy, and it publishes. It holds the hand-on.' @(
+  @{ Entry = 'package'; ProxySettings = 'manual'; HandOn = $true; Env = @{ FAKE_NPM_FAIL = 'offline' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'plain'); NpmProxied = @('proxy', 'proxy'); ProxyStays = $true
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine); GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-handoff-source' 'As proxy-handoff, where the computer leaves a made-up company package source out of the proxy and npm reaches it only direct (offline-source): one failed npm call, the leave-out retry line, and the second call''s NO_PROXY holds the source; it publishes.' @(
+  @{ Entry = 'package'; ProxySettings = 'manual-source'; HandOn = $true; Env = @{ FAKE_NPM_FAIL = 'offline-source' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); NpmProxied = @('proxy', 'proxy', 'proxy')
+    NoProxyHas = 'packages.contoso.invalid'; SawInWindow = @("$LeaveOutLine\s*$TrustAddOn"); NotSaw = @($ProxyRetryLine); GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-cert' 'A network that checks secure connections (FAKE_NPM_FAIL=cert) on a computer set to use a proxy (manual): the certificate retry line plus the proxy add-on, and the one retry carries both the trust option and the proxy; it publishes.' @(
+  @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); NpmProxied = @('direct', 'proxy', 'proxy'); ProxyStays = $true; TrustStays = $true
+    SawInWindow = @("$CertRetryLine\s*$ProxyAddOn"); GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+foreach ($k in $ProxyNet.Keys) { $Scenarios[$k] = $ProxyNet[$k] }
+
+# ---- A data policy that leaves one action out of a connector (spec #317) ----
+# The stand-in setup tool (FAKE_MS_SKIP, tests/installer/fake-ms/bin/ms.mjs) does what a data policy does: an add for office365 leaves the
+# listed method out of the connector's client file, prints "Skipped <n> of <m> actions ...", and exits 0. Setup's connector-code check
+# (setup-check.mjs actions, #336) names the action in the window and the closing message. The first two are first installs; the four #334
+# scenarios add an update phase (Pristine lets the stand-in put a trimmed file back). The Mac twins are mac-scenarios.mjs CONNECTOR_ACTION_SCENARIOS, under the same names.
+$SkippedLine = Get-WordsPattern 'Skipped 1 of'
+$BlocksOutlookSend = Get-WordsPattern "Your organization's data policy blocks Send an email (V2) on Office 365 Outlook, so sending email won't work."
+$AskItAllow = Get-WordsPattern 'Ask your IT admin to allow it, then update Mordecai.'
+function Add-ConnectorActionScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '') {
+  Add-RouteScenario $To $Name $Description $Phases $Expect $ExpectSymptom
+  foreach ($route in 'ps', 'node') { $To["$Name-$route"].Pristine = $true }
+}
+
+$ConnectorAction = @{}
+# The window shows the tool's Skipped line, then the warning before the "Building the app" step line (#336); the closing message holds the
+# warning too: before the link line on the PowerShell route, after the link line (and the Gestalt block) and before "The first time you open it"
+# on the Node.js route.
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-skipped' 'A first install where the data policy leaves Send an email (V2) out of the Office 365 Outlook code (FAKE_MS_SKIP=office365:SendEmailV2): setup finishes and publishes, the window shows the tool''s Skipped line and then the warning before the Building step line, and the window and the last message name the blocked action, the connector, the feature and whose move it is, in the closing message''s place (before the link line on the PowerShell route; after it, before the first-time paragraph, on the Node.js route).' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_SKIP = 'office365:SendEmailV2' }; NotSaw = @('Setup stopped'); MsCallCounts = @{ '^app deploy$' = 1 }
+    SawInWindow = @("$SkippedLine[\s\S]*$BlocksOutlookSend[\s\S]*$AskItAllow[\s\S]*==== Building the app"); LastSaw = @($BlocksOutlookSend, $AskItAllow)
+    'LastSaw-ps' = @("$BlocksOutlookSend[\s\S]*$AskItAllow[\s\S]*Its link is copied"); 'LastSaw-node' = @("Its link is copied[\s\S]*$BlocksOutlookSend[\s\S]*$AskItAllow[\s\S]*The first time you open it"); Check = 'fresh' })
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-unused-skipped' 'A first install where the data policy leaves out an action Mordecai does not call (FAKE_MS_SKIP=office365:SharedMailboxSendEmailV2): the window shows the tool''s Skipped line and nothing about a data policy; setup finishes as it always did.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_SKIP = 'office365:SharedMailboxSendEmailV2' }; NotSaw = @('Setup stopped', 'data policy blocks')
+    SawInWindow = @($SkippedLine); LastNotSaw = @('data policy blocks'); Check = 'fresh' })
+
+# An update connects a connector once more when a data policy left an action out of it (#334): "ask your IT admin, then update Mordecai" is true.
+# Phase one is a first install with the action dropped (it finishes and publishes: one add for office365, no second connection); phase two is
+# the update (resume-connect: Test-Install -Update -AddsAllowed). The calls are counted per connector (MsCallCounts), and the files are read
+# back (AppFileCounts: the method, one registration reference) or held byte for byte (AppFilesKept).
+$AddOffice365 = '^app add data-source --connector shared_office365 '
+$OutlookFile = 'generated/services/Office365OutlookService.ts'
+$SendEmailMethod = 'public static async SendEmailV2\('
+$Office365Reference = 'apis/shared_office365"'
+$ConnectingAgain = Get-WordsPattern 'Connecting office365 again'
+$ConnectAgainSentence = Get-WordsPattern 'Setup connects office365 again, in case your IT admin has allowed the blocked action since. If it asks which connection to use, choose the one you chose before.'
+$ConnectAgainFailed = Get-WordsPattern "Setup couldn't connect office365 again, so that part stays as it was."
+$FirstSkipped = @{ Entry = 'package'; Env = @{ FAKE_MS_SKIP = 'office365:SendEmailV2' }; NotSaw = @('Setup stopped', 'Connecting office365 again'); MsCallCounts = @{ $AddOffice365 = 1 }
+  AppFileCounts = @{ $OutlookFile = @{ $SendEmailMethod = 0 } }; Check = 'fresh' }
+$UpdateAgain = @{ Entry = 'package'; 'Saw-ps' = $UpdateWordsPs; 'Saw-node' = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + @('Setup stopped'); Check = 'resume-connect' }
+# The warning (#336): in the window and in the closing message while the action is still blocked, in neither once IT has allowed it.
+$StillBlockedWords = @{ SawInWindow = @($BlocksOutlookSend, $AskItAllow); LastSaw = @($BlocksOutlookSend, $AskItAllow) }
+$UpdateAllowed = $UpdateAgain.Clone()
+$UpdateAllowed.NotSaw = $UpdateAgain.NotSaw + $NoDataPolicyWords
+$UpdateAllowed.LastNotSaw = $NoDataPolicyWords
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-allowed-again' 'A first install where the data policy leaves Send an email (V2) out (FAKE_MS_SKIP), then IT allows it and the update runs (no skip): office365 is connected exactly once more, the step line and the sentence show in the window, setup does not stop, the client file holds SendEmailV2 again, and the registration holds one office365 reference.' @(
+  $FirstSkipped,
+  ($UpdateAllowed + @{ SawInWindow = @($ConnectingAgain, $ConnectAgainSentence); MsCallCounts = @{ $AddOffice365 = 1 }
+    AppFileCounts = @{ $OutlookFile = @{ $SendEmailMethod = 1 }; 'ms.config.json' = @{ $Office365Reference = 1 } } }))
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-still-blocked' 'The same first install, then an update where the action is still blocked (FAKE_MS_SKIP still on): one second connection of office365, no loop, no stop, and the client file is still without the method.' @(
+  $FirstSkipped,
+  ($UpdateAgain + @{ Env = @{ FAKE_MS_SKIP = 'office365:SendEmailV2' }; SawInWindow = @($ConnectingAgain, $ConnectAgainSentence) + $StillBlockedWords.SawInWindow; LastSaw = $StillBlockedWords.LastSaw; MsCallCounts = @{ $AddOffice365 = 1 }
+    AppFileCounts = @{ $OutlookFile = @{ $SendEmailMethod = 0 }; 'ms.config.json' = @{ $Office365Reference = 1 } } }))
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-resume' 'A first install with the action dropped that stops at the build (FAKE_NPM_FAIL=build), then runs again as a first install: no second connection (no add of office365 at all) and none of the connect-again words, as the policy has not changed since the run before.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_SKIP = 'office365:SendEmailV2'; FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; MsCallCounts = @{ $AddOffice365 = 1 } },
+  @{ Entry = 'package'; 'Saw-ps' = $FirstInstallWordsPs; 'Saw-node' = $FirstInstallWordsNode; NotSaw = $NoUpdateWords + @('Setup stopped', 'Connecting office365 again', 'connects office365 again', 'connect office365 again')
+    MsCallCounts = @{ $AddOffice365 = 0 }; SawInWindow = $StillBlockedWords.SawInWindow; LastSaw = $StillBlockedWords.LastSaw; Check = 'resume' })
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-reconnect-failed' 'An update where the second connection fails late (FAKE_MS_FAIL=data-source-late:office365: a half-written client file and registration, then the failure): the update finishes, says the tool could not connect office365 again, and the client file and ms.config.json equal their state before the update, byte for byte.' @(
+  $FirstSkipped,
+  ($UpdateAgain + @{ Env = @{ FAKE_MS_FAIL = 'data-source-late:office365' }; SawInWindow = @($ConnectingAgain, $ConnectAgainSentence, $ConnectAgainFailed); MsCallCounts = @{ $AddOffice365 = 1 }
+    AppFilesKept = @($OutlookFile, 'ms.config.json') }))
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-reconnect-keeps-added' 'The same first install, then an update that turns Ask Gestalt on (MORDECAI_GESTALT=1) and whose second connection of office365 fails late (FAKE_MS_FAIL=data-source-late:office365): the rollback puts back what the second connection changed, not the connector the update had just added, so ms.config.json still holds one Copilot Studio reference and the connector code of office365 equals its state before that call.' @(
+  $FirstSkipped,
+  ($UpdateAgain + @{ Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source-late:office365' }; SawInWindow = @($ConnectingAgain, $ConnectAgainSentence, $ConnectAgainFailed); Gestalt = 'added'
+    MsCallCounts = @{ $AddOffice365 = 1; '^app add data-source --connector shared_microsoftcopilotstudio ' = 1 }
+    AppFileCounts = @{ 'ms.config.json' = @{ 'apis/shared_microsoftcopilotstudio"' = 1 } } }))
+foreach ($k in $ConnectorAction.Keys) { $Scenarios[$k] = $ConnectorAction[$k] }
+
+# Git installed for one user (#322), route without PowerShell only: Git for Windows installs into the per-user Git folder for a
+# standard user. Before #323 install-windows.cmd looked only in Program Files and stopped with the restart words right after the
+# Git step; it now also looks in the per-user Git folder. Each scenario holds the run to that path: on to the Node.js check,
+# whose answer is the default (exit 0, nothing installed), and Node.js's restart words. No PowerShell twin: that route rebuilds PATH from this computer's saved PATH, which
+# the PATH rebuild guard refuses, and the real per-user installer writes that saved PATH.
+$RestartStop = "Setup stopped: the new program was installed, but this window can't find it yet\."
+$UserGitPhase = @{
+  Entry = 'package'; PowerShell = 'blocked'; Bare = @('Git.Git', 'OpenJS.NodeJS.LTS')
+  Console = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+  ExpectStop = "==== Checking for Node\.js[\s\S]*$RestartStop"
+  Saw = @("==== Installing Git[\s\S]*==== Checking for Node\.js[\s\S]*==== Installing Node\.js[\s\S]*this window can't find it yet")
+  NotSaw = @("Windows couldn't install Git")
+  LastSaw = @('Close this window and double-click Install-Mordecai again')
+  NoMsCalls = $EveryMsVerb
+}
+# Setup's own Node.js (#326), route without PowerShell: when winget can't install Node.js (or isn't there), setup asks to download
+# the pinned Node.js into the setup folder. A zip of the harness's own Node.js stands in for nodejs.org (NodeDownload).
+$NodeLeverLine = 'Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own\.'
+$NodeStepLines = '==== Downloading Node\.js \d+\.\d+\.\d+ from nodejs\.org[\s\S]*==== Checking the download against the checksum nodejs\.org published[\s\S]*==== Unpacking Node\.js into the setup folder[\s\S]*Node\.js \d+\.\d+\.\d+ is ready in the setup folder\. Setup uses it for Mordecai only\.'
+$NodeQuestion = 'Setup can download Node\.js \d+\.\d+\.\d+ from nodejs\.org into the setup folder and use it for Mordecai only\.\s+That\s+needs no administrator and changes nothing else on this computer\.'
+$NodeWingetCause = "Windows couldn't install Node\.js \(winget ended with code 0x8A15010C\)\."
+$NodeLeftovers = @('node-download.zip', 'node-unpack')
+$NodeStops = @{
+  missing = "Couldn't download Node\.js from nodejs\.org\. Check your internet connection and double-click Install-Mordecai again\. If it stops here again, ask your IT admin whether nodejs\.org is blocked, or ask them to install Node\.js $NodeFloor or newer \(an LTS version\) on this computer\."
+  mismatch = "The Node\.js download didn't match the checksum nodejs\.org published, so setup deleted it without running it\. Double-click Install-Mordecai again to download it once more\. If it stops here again, something on your network changes downloads: ask your IT admin to install Node\.js $NodeFloor or newer \(an LTS version\) on this computer\."
+  unchecked = "Setup couldn't check the Node\.js download against the checksum nodejs\.org published, so it kept nothing and ran nothing\. Ask your IT admin to install Node\.js $NodeFloor or newer \(an LTS version\) on this computer, then double-click Install-Mordecai again\."
+  wontRun = "Node\.js was downloaded, but Windows wouldn't run it from your user folder\. Installing Node\.js for everyone on this computer needs an administrator: ask your IT admin to install Node\.js $NodeFloor or newer \(an LTS version\), then double-click Install-Mordecai again\."
+}
+$NodeYes = @{ Prompt = 'Mordecai needs Node\.js[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' }
+$DownloadYes = @{ Prompt = 'Download it now\? Press Y to download or N to cancel: '; Send = 'Y' }
+# A copy of a phase with some keys set again.
+function Join-Phase($Base, $More) { $h = @{} + $Base; foreach ($k in $More.Keys) { $h[$k] = $More[$k] }; return $h }
+# Git kept, Node.js missing, the administrator box refused (0x8A15010C), a yes to the download: the fallback, from the stand-in.
+$NodeFallbackPhase = @{
+  Entry = 'package'; PowerShell = 'blocked'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Winget = @{ 'OpenJS.NodeJS.LTS' = $WingetCancelled }
+  NodeDownload = 'ok'; Console = @($NodeYes, $DownloadYes); NoLocalPath = $true; GlobalUnchanged = $true
+  Saw = @("If Windows asks for an administrator's name and password and you don't have them, click No: setup then offers\s+another way\.[\s\S]*$NodeLeverLine[\s\S]*$NodeWingetCause[\s\S]*$NodeQuestion[\s\S]*$NodeStepLines")
+  NotSaw = @("can't find it yet", 'download page opens now')
+  SetupHas = @('node\node.exe', 'node-version'); SetupLacks = $NodeLeftovers; Check = 'fresh'
+}
+# A download stop: the run's words, nothing left of the download, and no Node.js folder made.
+function New-NodeStopPhase([string]$Variant, [string]$Stop, [string[]]$NotSaw = @()) {
+  return Join-Phase $NodeFallbackPhase @{ NodeDownload = $Variant; ExpectStop = ("Setup stopped: $Stop" -replace ' ', '\s+'); Saw = @(); NotSaw = $NotSaw
+    SetupHas = @(); SetupLacks = $NodeLeftovers + @('node'); NoMsCalls = $EveryMsVerb; Check = $null }
+}
+# The uninstaller where PowerShell is blocked, after a fallback install: the setup folder goes, Node.js with it.
+$UninstallNodePhase = @{ Entry = 'uninstall'; PowerShell = 'blocked'; Console = @(@{ Prompt = 'Press Y to uninstall or N to cancel: '; Send = 'Y' }, @{ Prompt = 'Press any key to continue \. \. \. '; Close = $true; Done = $true }); Saw = @('Mordecai is uninstalled'); Check = 'uninstalled' }
+# A setup tool that isn't the lock's in the setup folder, so the next update replaces it (and only it) once: the installed tool
+# says it is an earlier version (setup-check.mjs toolState reads the tool's own package.json in node_modules, not the setup folder's).
+$SeedOtherTool = {
+  param($Sandbox, $AppDir)
+  $installed = Join-Path $Sandbox.Setup 'node_modules\@microsoft\cmr-cli\package.json'
+  if (-not (Test-Path -LiteralPath $installed)) { throw "No setup tool to make earlier: $installed" }
+  $text = [IO.File]::ReadAllText($installed)
+  $earlier = ([regex]'("version"\s*:\s*)"[^"]*"').Replace($text, '${1}"0.0.1"', 1)
+  if ($earlier -eq $text) { throw "The setup tool's package.json has no version to change: $installed" }
+  [IO.File]::WriteAllText($installed, $earlier)
+}
+$Scenarios['node-fallback-node'] = @{
+  Description = 'A computer with Git but no Node.js, PowerShell blocked: the Manager clicks No in the administrator box (0x8A15010C), then says yes to the download. The downloads-list line, the cause line, the three step lines and the ready line, in order; a fresh install finishes on setup''s own Node.js. The setup folder holds node and node-version, the zip and node-unpack are gone, Program Files is unchanged, winget was asked once, the saved PATH is untouched, and no line shows the local app-data path.'
+  Expect = 'green'
+  Phases = @($NodeFallbackPhase)
+}
+$Scenarios['node-fallback-no-winget-node'] = @{
+  Description = 'node-fallback-node on a computer with no winget at all: the no-winget cause line (not the download page), then the download, and the install finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhase @{ Bare = @(); Winget = $null; NoWinget = $true; Console = @($DownloadYes)
+      Saw = @("$NodeLeverLine[\s\S]*Windows can't install Node\.js here: winget, the program Windows installs it with, isn't on this computer\.[\s\S]*$NodeQuestion[\s\S]*$NodeStepLines")
+      NotSaw = @('Mordecai needs Node', 'download page opens now', "can't find it yet") })
+}
+$Scenarios['node-fallback-older-node'] = @{
+  Description = 'node-fallback-node where Node.js 22 is on PATH: the cause lines say "This computer has Node.js 22, and Mordecai needs 24 or newer." and that winget couldn''t install it; setup''s own Node.js is used for Mordecai and the install finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhase @{ OldNode = $true
+      Saw = @("This computer has Node\.js 22, and Mordecai needs $NodeFloor or newer\.[\s\S]*$NodeWingetCause[\s\S]*$NodeStepLines") })
+}
+$Scenarios['node-fallback-wow64-node'] = @{
+  Description = 'node-fallback-node in a 32-bit window on 64-bit Windows (Window = wow64: x86, with PROCESSOR_ARCHITEW6432 = AMD64): no 32-bit stop, the win-x64 file is fetched (the list''s win-arm64 line has no file) and the install finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhase @{ Window = 'wow64'; NotSaw = @('32-bit', "can't find it yet") })
+}
+$Scenarios['node-fallback-update-node'] = @{
+  Description = 'node-fallback-node, then the Update Mordecai icon: no winget request, no download, the "Using Node.js" line and an update; then an update that replaces the setup tool keeps setup''s own Node.js; then the uninstaller leaves no setup folder.'
+  Expect = 'green'
+  Phases = @($NodeFallbackPhase,
+    @{ Entry = 'update-icon'; PowerShell = 'blocked'; Bare = @(); KeepGit = $true; NodeDownload = 'ok'; NoLocalPath = $true; GlobalUnchanged = $true
+      Saw = @('Using Node\.js \d+\.\d+\.\d+ from the setup folder, where setup put it earlier\.') + $UpdateWordsNode
+      NotSaw = @('==== Downloading', 'Download it now', 'Mordecai needs Node') + $NoFirstInstallWords + $UpdateIconNotShown
+      SetupHas = @('node\node.exe', 'node-version'); MsCallCounts = $OneDeploy; Check = 'update' },
+    @{ Entry = 'update-icon'; PowerShell = 'blocked'; Bare = @(); KeepGit = $true; Before = $SeedOtherTool; ToolReplaced = $true; NoLocalPath = $true
+      Saw = @('Using Node\.js \d+\.\d+\.\d+ from the setup folder') + $UpdateWordsNode; NotSaw = @('==== Downloading') + $NoFirstInstallWords + $UpdateIconNotShown
+      SetupHas = @('node\node.exe', 'node-version'); MsCallCounts = $OneDeploy; Check = 'update' },
+    $UninstallNodePhase)
+}
+$Scenarios['node-fallback-stopped-node'] = @{
+  Description = 'node-fallback-node where npm fails before the setup tool installs (FAKE_NPM_FAIL=cert-always): setup stops after its own Node.js is ready, then the uninstaller leaves no setup folder.'
+  Expect = 'green'
+  Phases = @((Join-Phase $NodeFallbackPhase @{ Env = @{ FAKE_NPM_FAIL = 'cert-always' }; ExpectStop = "Setup stopped: Couldn't download"; NoMsCalls = @('app deploy'); Check = $null }),
+    $UninstallNodePhase)
+}
+$Scenarios['node-fallback-stale-node'] = @{
+  Description = 'node-fallback-node where the setup folder already holds a node folder whose node.exe reports v22 (a stale copy): it isn''t used, and the fallback replaces it and finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhase @{ Before = { param($Sandbox, $AppDir) Add-StaleSetupNode $Sandbox }; NotSaw = @('Using Node\.js', "can't find it yet") })
+}
+$Scenarios['node-fallback-cancel-node'] = @{
+  Description = 'node-fallback-node where the Manager answers N to the download: "Setup cancelled. Nothing more was changed." and nothing is downloaded or marked.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhase @{ Console = @($NodeYes, @{ Prompt = 'Download it now\? Press Y to download or N to cancel: '; Send = 'N' })
+      ExpectStop = 'Setup cancelled\. Nothing more was changed\.'; Saw = @("$NodeWingetCause[\s\S]*$NodeQuestion"); NotSaw = @('==== Downloading')
+      SetupHas = @(); SetupLacks = $NodeLeftovers + @('node', 'node-version'); NoMsCalls = $EveryMsVerb; Check = $null })
+}
+$Scenarios['node-download-missing-node'] = @{
+  Description = 'node-fallback-node where the download fails (the stand-in folder has no zip): the download stop, and nothing of the download is left.'
+  Expect = 'green'
+  Phases = @(New-NodeStopPhase 'missing' $NodeStops.missing @('==== Checking the download'))
+}
+$Scenarios['node-download-mismatch-node'] = @{
+  Description = 'node-fallback-node where the zip doesn''t match the pinned checksum: the mismatch stop, nothing unpacked or left.'
+  Expect = 'green'
+  Phases = @(New-NodeStopPhase 'mismatch' $NodeStops.mismatch @('==== Unpacking'))
+}
+$Scenarios['node-download-unchecked-node'] = @{
+  Description = 'node-fallback-node where the downloads list has no line for this chip, then where its hash has 63 characters: the couldn''t-check stop before the question, nothing copied, unpacked or left.'
+  Expect = 'green'
+  Phases = @((New-NodeStopPhase 'no-chip' $NodeStops.unchecked @('Download it now', '==== Downloading', '==== Unpacking')),
+    (New-NodeStopPhase 'short-hash' $NodeStops.unchecked @('Download it now', '==== Downloading', '==== Unpacking')))
+}
+$Scenarios['node-download-wont-run-node'] = @{
+  Description = 'node-fallback-node where the zip''s node.exe isn''t a program: the wouldn''t-run stop, and nothing of the download is left.'
+  Expect = 'green'
+  Phases = @(New-NodeStopPhase 'wont-run' $NodeStops.wontRun)
+}
+
+# Setup's own Node.js on the PowerShell route (#327): the same fallback, the same words, in dialogs. Every package id answers a code
+# that didn't go in (or the computer has no winget), so the run never reaches the PATH rebuild (Get-PathRebuildRisk). The node-*
+# twins above are the route without PowerShell's.
+$NodeInstallClick = @{ Match = '^Mordecai needs Node\.js[^\n]*Install it now\?'; Click = 'Install' }
+$NodeDownloadClick = @{ Match = 'Setup can download Node\.js'; Click = 'Download' }
+$NoWingetAnswers = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetBlocked }
+$NodeFallbackPhasePs = @{
+  Entry = 'package'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Winget = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetCancelled }
+  NodeDownload = 'ok'; Dialogs = @($NodeInstallClick, $NodeDownloadClick); NoLocalPath = $true; GlobalUnchanged = $true
+  Saw = @("If Windows asks for an administrator's name and password and you don't have them, click No: setup then offers\s+another way\.[\s\S]*$NodeLeverLine[\s\S]*$NodeWingetCause[\s\S]*$NodeQuestion[\s\S]*$NodeStepLines")
+  NotSaw = @('cannot find it yet', 'was not found', 'Open download page')
+  SetupHas = @('node\node.exe', 'node-version'); SetupLacks = $NodeLeftovers; Check = 'fresh'
+}
+function New-NodeStopPhasePs([string]$Variant, [string]$Stop, [string[]]$NotSaw = @()) {
+  return Join-Phase $NodeFallbackPhasePs @{ NodeDownload = $Variant; ExpectStop = ("Setup stopped: $Stop" -replace ' ', '\s+'); LastSaw = @($Stop); Saw = @(); NotSaw = $NotSaw
+    SetupHas = @(); SetupLacks = $NodeLeftovers + @('node'); NoMsCalls = $EveryMsVerb; Check = $null }
+}
+$Scenarios['node-fallback'] = @{
+  Description = 'node-fallback-node on the PowerShell route: the Manager clicks No in the administrator box (0x8A15010C), then Download in the download dialog. The downloads-list line, the cause line and the question in that dialog, the three step lines and the ready line in the black window; a fresh install finishes on setup''s own Node.js. The setup folder holds node and node-version, the zip and node-unpack are gone, Program Files is unchanged, the saved PATH is untouched, and nothing shown holds the local app-data path.'
+  Expect = 'green'
+  Phases = @($NodeFallbackPhasePs)
+}
+$Scenarios['node-fallback-no-winget'] = @{
+  Description = 'node-fallback on a computer with no winget at all: the no-winget cause line (not the download page), then Download, and the install finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhasePs @{ Bare = @(); Winget = $null; NoWinget = $true; Dialogs = @($NodeDownloadClick)
+      Saw = @("$NodeLeverLine[\s\S]*Windows can't install Node\.js here: winget, the program Windows installs it with, isn't on this computer\.[\s\S]*$NodeQuestion[\s\S]*$NodeStepLines")
+      NotSaw = @('Mordecai needs Node', 'Open download page', 'cannot find it yet', 'was not found') })
+}
+$Scenarios['node-fallback-older'] = @{
+  Description = 'node-fallback where Node.js 22 is on PATH: the cause lines say "This computer has Node.js 22, and Mordecai needs 24 or newer." and that winget couldn''t install it; setup''s own Node.js is used for Mordecai and the install finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhasePs @{ OldNode = $true
+      Saw = @("This computer has Node\.js 22, and Mordecai needs $NodeFloor or newer\.[\s\S]*$NodeWingetCause[\s\S]*$NodeStepLines") })
+}
+$Scenarios['node-fallback-update'] = @{
+  Description = 'node-fallback, then the Update Mordecai icon: no winget request, no download, the "Using Node.js" line and an update; then an update that replaces the setup tool keeps setup''s own Node.js; then the uninstaller leaves no setup folder.'
+  Expect = 'green'
+  Phases = @($NodeFallbackPhasePs,
+    @{ Entry = 'update-icon'; Bare = @(); KeepGit = $true; Winget = $NoWingetAnswers; NodeDownload = 'ok'; NoLocalPath = $true; GlobalUnchanged = $true
+      Saw = @('Using Node\.js \d+\.\d+\.\d+ from the setup folder, where setup put it earlier\.') + $UpdateWordsPs
+      NotSaw = @('==== Downloading', 'Setup can download', 'Mordecai needs Node') + $NoFirstInstallWords + $UpdateIconNotShown
+      SetupHas = @('node\node.exe', 'node-version'); MsCallCounts = $OneDeploy; Check = 'update' },
+    @{ Entry = 'update-icon'; Bare = @(); KeepGit = $true; Winget = $NoWingetAnswers; Before = $SeedOtherTool; ToolReplaced = $true; NoLocalPath = $true
+      Saw = @('Using Node\.js \d+\.\d+\.\d+ from the setup folder') + $UpdateWordsPs; NotSaw = @('==== Downloading') + $NoFirstInstallWords + $UpdateIconNotShown
+      SetupHas = @('node\node.exe', 'node-version'); MsCallCounts = $OneDeploy; Check = 'update' },
+    @{ Entry = 'uninstall'; Check = 'uninstalled' })
+}
+$Scenarios['node-fallback-stale'] = @{
+  Description = 'node-fallback where the setup folder already holds a node folder whose node.exe reports v22 (a stale copy): it isn''t used, and the fallback replaces it and finishes.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhasePs @{ Before = { param($Sandbox, $AppDir) Add-StaleSetupNode $Sandbox }; NotSaw = @('Using Node\.js', 'cannot find it yet', 'was not found') })
+}
+$Scenarios['node-download-mismatch'] = @{
+  Description = 'node-fallback where the zip doesn''t match the pinned checksum: the mismatch stop in the stop dialog, nothing unpacked or left.'
+  Expect = 'green'
+  Phases = @(New-NodeStopPhasePs 'mismatch' $NodeStops.mismatch @('==== Unpacking'))
+}
+$Scenarios['node-download-unchecked'] = @{
+  Description = 'node-fallback where the downloads list has no line for this chip, then where its hash has 63 characters: the couldn''t-check stop before the download dialog, nothing copied, unpacked or left.'
+  Expect = 'green'
+  Phases = @((New-NodeStopPhasePs 'no-chip' $NodeStops.unchecked @('Setup can download', '==== Downloading', '==== Unpacking')),
+    (New-NodeStopPhasePs 'short-hash' $NodeStops.unchecked @('Setup can download', '==== Downloading', '==== Unpacking')))
+}
+$Scenarios['node-download-wont-run'] = @{
+  Description = 'node-fallback where the zip''s node.exe isn''t a program: the wouldn''t-run stop in the stop dialog, and nothing of the download is left.'
+  Expect = 'green'
+  Phases = @(New-NodeStopPhasePs 'wont-run' $NodeStops.wontRun)
+}
+
+$Scenarios['git-per-user-node'] = @{
+  Description = 'bare-computer where winget installs Git for one user (the user-Git answer: a stub git.exe in the per-user Git folder, exit 0), PowerShell blocked: setup finds that Git and goes on to the Node.js check, whose install leaves nothing, so it stops with the restart words after Node.js.'
+  Expect = 'green'
+  Phases = @($UserGitPhase + @{ Winget = @{ 'Git.Git' = @{ UserGit = $true } } })
+}
+$Scenarios['git-per-user-already-node'] = @{
+  Description = 'git-per-user-node where Git is already in the per-user Git folder (not on this window''s PATH), so winget answers 0x8A15002B (no applicable update): setup finds that Git and goes on to the Node.js check, whose install leaves nothing, so it stops with the restart words after Node.js.'
+  Expect = 'green'
+  Phases = @($UserGitPhase + @{
+      Before = { param($Sandbox, $AppDir) Add-UserGitStub $Sandbox }
+      Winget = @{ 'Git.Git' = @{ Code = '0x8A15002B'; Says = $WingetWentInAnswers['0x8A15002B'] } }
+    })
+}
+
+
+# Behind a network that checks secure connections (#343): the stand-in host's inspecting proxy (fake-git.mjs, Proxy) answers every
+# curl call. In cert it shows a certificate Windows doesn't accept (curl exits 60); in reset it closes the connection during the
+# handshake (curl exits 35, and its line names no certificate). The getter and the Node.js download each try once more with curl's
+# best-effort revocation option; a certificate failure on both tries ends in the certificate stop, anything else in today's stop.
+$GetterRetryLine = "Windows didn't accept the certificate for this download\. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused\."
+$GetterTodayStop = "Setup stopped: couldn't download Mordecai\.\r?\nCheck your internet connection and try again\.\r?\n"
+$GetterCertStop = "Setup stopped: couldn't download Mordecai\.\r?\n" +
+  "Windows didn't accept the certificate this network showed for the download\. On a company network, this is for your IT admin: show them the curl line above\. On any other network, don't download Mordecai over it\.\r?\n" +
+  "Until then, you can download https://github\.com/parthalon025/mordecai/releases/latest/download/Mordecai\.zip in your browser and do what INSTALL\.md says for this message \(under If something goes wrong\)\. If your browser warns that the connection isn't private, stop there and don't go past the warning\.\r?\n"
+# The getter with no archive behind the proxy: it stops before either route starts, with no setup tool or npm call.
+$GetterProxyPhase = @{ Entry = 'get-mordecai'; Route = 'none'; Connects = 4; NoMsCalls = $EveryMsVerb; NoNpmCalls = $true; GlobalUnchanged = $true; Check = $null }
+$Scenarios['get-mordecai-cert'] = @{
+  Description = 'Get-Mordecai.cmd with no archive behind the stand-in inspecting proxy in cert mode (a certificate Windows does not accept): the lookup and the download fail with curl exit 60, the getter says in one line that it tries once more the way the browser does, the lookup and the download fail again, and it stops with the certificate stop (IT''s move, the curl line, the Mordecai.zip way and never past a browser warning). Four CONNECT requests; no route starts.'
+  Expect = 'green'
+  Phases = @(Join-Phase $GetterProxyPhase @{ Proxy = 'cert'; ExpectStop = "Setup stopped: couldn't download Mordecai\.\r?\nWindows didn't accept the certificate"
+      SawInWindow = @("$GetterRetryLine\r?\ncurl: \(60\) [^\r\n]*[\s\S]*\r?\n$GetterCertStop") })
+}
+$Scenarios['get-mordecai-cert-node'] = @{
+  Description = 'get-mordecai-cert where PowerShell is blocked.'
+  Expect = 'green'
+  Phases = @(Join-Phase $GetterProxyPhase @{ Proxy = 'cert'; PowerShell = 'blocked'; ExpectStop = "Setup stopped: couldn't download Mordecai\.\r?\nWindows didn't accept the certificate"
+      SawInWindow = @("$GetterRetryLine\r?\ncurl: \(60\) [^\r\n]*[\s\S]*\r?\n$GetterCertStop") })
+}
+$Scenarios['get-mordecai-reset'] = @{
+  Description = 'Get-Mordecai.cmd with no archive behind the stand-in proxy in reset mode (it closes the connection during the handshake, curl exit 35, a line that names no certificate): one more try, then today''s stop, byte for byte. Four CONNECT requests; no route starts.'
+  Expect = 'green'
+  Phases = @(Join-Phase $GetterProxyPhase @{ Proxy = 'reset'; ExpectStop = $GetterTodayStop
+      SawInWindow = @("$GetterRetryLine\r?\ncurl: \(35\) [^\r\n]*\r?\n\r?\n$GetterTodayStop"); NotSaw = @("Windows didn't accept the certificate this network showed") })
+}
+$Scenarios['get-mordecai-reset-node'] = @{
+  Description = 'get-mordecai-reset where PowerShell is blocked.'
+  Expect = 'green'
+  Phases = @(Join-Phase $GetterProxyPhase @{ Proxy = 'reset'; PowerShell = 'blocked'; ExpectStop = $GetterTodayStop
+      SawInWindow = @("$GetterRetryLine\r?\ncurl: \(35\) [^\r\n]*\r?\n\r?\n$GetterTodayStop"); NotSaw = @("Windows didn't accept the certificate this network showed") })
+}
+$Scenarios['get-mordecai-broken-archive'] = @{
+  Description = 'Get-Mordecai.cmd whose archive is not a zip, so tar fails: no retry line, today''s stop, and no CONNECT request.'
+  Expect = 'green'
+  Phases = @(Join-Phase $GetterProxyPhase @{ Archive = 'broken'; Connects = 0; ExpectStop = $GetterTodayStop; SawInWindow = @("\r?\n$GetterTodayStop"); NotSaw = @($GetterRetryLine) })
+}
+# On a network that needs a proxy (#377, #380): the getter with no archive, its first try at a closed port the phase holds (FirstTry =
+# held: through the sandbox's curl settings, so the run has no HTTPS_PROXY, or the canary's own HTTPS_PROXY), so it fails at once
+# with curl exit 7 and reaches nothing. The computer's proxy comes from a settings fixture: stand-in (a plain address), stand-in-scheme
+# (a per-scheme list) or stand-in-http-only (only http=, which Windows doesn't use for secure connections) name the stand-in Git host,
+# which answers each CONNECT with refuse (403) or sign-in (407, Negotiate and NTLM) and counts it; script and none as for npm. When
+# the computer's proxy differs from the run's, the getter says so in one line and tries the lookup and the download once more
+# through it, then stops: the proxy stop after a retry, the script stop, or the connection stop with curl's code. Each scenario has a
+# twin where PowerShell is blocked (-node). Nothing is copied or installed, and nothing outside the run changes.
+$GetterStopHead = "Setup stopped: couldn't download Mordecai\."
+$GetterProxyRetry = [regex]::Escape("Windows couldn't connect to GitHub directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it.")
+$GetterProxyStop = [regex]::Escape("This computer is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.")
+$GetterScriptStop = [regex]::Escape("This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your Windows account.")
+$GetterConnectionStop = [regex]::Escape("Check your internet connection and try again.") + '\r?\n' +
+  [regex]::Escape("If websites open in your browser but this still stops, a company proxy or filter may be in the way. This is for your IT admin: tell them curl ended with code ")
+# The retry line, the retry's own curl line (-S, from the download), a blank line and the proxy stop that sends IT to it.
+$GetterProxyStopped = "$GetterProxyRetry\r?\ncurl: \(\d+\) [^\r\n]*\r?\n\r?\n$GetterStopHead\r?\n$GetterProxyStop\r?\nShow them the curl line above\.\r?\n"
+$GetterHeldPhase = @{ Entry = 'get-mordecai'; Route = 'none'; FirstTry = 'held'; NoMsCalls = $EveryMsVerb; NoNpmCalls = $true; GlobalUnchanged = $true; Check = $null }
+$GetterThroughProxy = @{ ProxySettings = 'stand-in'; ProxyAnswer = 'refuse'; Connects = 2; ConnectTo = 'github.com:443'; ExpectStop = "$GetterStopHead\r?\n$GetterProxyStop"
+  SawInWindow = @($GetterProxyStopped); NotSaw = @("Windows didn't accept the certificate") }
+$GetterNoRetry = @{ Connects = 0; NotSaw = @($GetterProxyRetry, "Windows didn't accept the certificate") }
+$GetterProxyNet = [ordered]@{
+  'get-proxy' = @('Get-Mordecai.cmd on a computer set to use a proxy in Windows'' internet settings (a plain address naming the stand-in, which refuses with 403): the first try fails, the getter says in one line that it tries once more through that proxy, the lookup and the download each send one CONNECT for github.com:443, and the proxy stop ends "Show them the curl line above." under curl''s own line. Nothing copied or installed.',
+    (Join-Phase $GetterHeldPhase $GetterThroughProxy))
+  'get-proxy-scheme' = @('get-proxy where the setting is a per-scheme list (http=, https= and socks= each naming the stand-in): the same retry through its https= address and the same stop.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterThroughProxy @{ ProxySettings = 'stand-in-scheme' })))
+  'get-proxy-http-only' = @('get-proxy where the setting names only an http= proxy, which Windows doesn''t use for secure connections: no retry, no CONNECT, and the connection stop with curl''s code 7.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterNoRetry @{ ProxySettings = 'stand-in-http-only'; ProxyAnswer = 'refuse'; ExpectStop = "$GetterStopHead\r?\n$GetterConnectionStop"
+        SawInWindow = @("\r?\n$GetterStopHead\r?\n${GetterConnectionStop}7\.\r?\n") })))
+  'get-proxy-sign-in' = @('get-proxy where the proxy asks for a sign-in (407, Negotiate and NTLM): the retry through it, then the proxy stop; curl''s line names 407.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterThroughProxy @{ ProxyAnswer = 'sign-in'; SawInWindow = @($GetterProxyStopped, 'curl: \(\d+\) [^\r\n]*407') })))
+  'get-proxy-script' = @('Get-Mordecai.cmd on a computer that finds its proxy through a proxy script: no retry line, no CONNECT, and the script stop, "Tell them curl ended with code 7."',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterNoRetry @{ ProxySettings = 'script'; ExpectStop = "$GetterStopHead\r?\n$GetterScriptStop"
+        SawInWindow = @("\r?\n$GetterStopHead\r?\n$GetterScriptStop\r?\nTell them curl ended with code 7\.\r?\n") })))
+  'get-proxy-none' = @('Get-Mordecai.cmd on a computer with no proxy setting: today''s two lines, then the line for IT with curl''s code 7. No retry, no CONNECT.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterNoRetry @{ ExpectStop = "$GetterStopHead\r?\n$GetterConnectionStop"
+        SawInWindow = @("\r?\n$GetterStopHead\r?\n${GetterConnectionStop}7\.\r?\n") })))
+  'get-proxy-canary' = @('get-proxy where the run''s own HTTPS_PROXY is the held closed port behind a user name and a password that would run as a command if cmd expanded it (http://user:secret&echo&CANARY@127.0.0.1:<port>): the retry goes through the computer''s proxy, and neither CANARY nor the password appears in the window.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterThroughProxy @{ RunProxy = 'canary'; NotSaw = @('CANARY', 'secret', "Windows didn't accept the certificate") })))
+  'update-icon-proxy' = @('get-proxy through the Update icon after a first install: the same retry and the same proxy stop, and nothing is published.',
+    @{ Entry = 'package'; Check = 'fresh' }, (Join-Phase $GetterHeldPhase (Join-Phase $GetterThroughProxy @{ Entry = 'update-icon' })))
+}
+foreach ($name in $GetterProxyNet.Keys) {
+  $description = $GetterProxyNet[$name][0]
+  $phases = @($GetterProxyNet[$name] | Select-Object -Skip 1)
+  $Scenarios[$name] = @{ Description = $description; Expect = 'green'; Phases = $phases }
+  $Scenarios["$name-node"] = @{ Description = "$name where PowerShell is blocked."; Expect = 'green'
+    Phases = @(@($phases | Select-Object -SkipLast 1) + @(Join-Phase $phases[-1] @{ PowerShell = 'blocked' })) }
+}
+
+# The Node.js download behind the proxy in cert mode, with no download folder (the answer guard allows the yes only under the proxy guard):
+# the download fails with exit 60, the retry line, the retry fails, and the Node.js certificate stop; nothing is kept.
+$NodeCertStop = "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate this network showed for the download. On a company network, this is for your IT admin: show them the curl line above. On any other network, don't download Node.js over it. They can also install Node.js 24 or newer (an LTS version) on this computer."
+$NodeCertStopRe = [regex]::Escape($NodeCertStop) -replace '\\ ', '\s+'
+$NodeCertMore = @{ NodeDownload = $null; Proxy = 'cert'; Connects = 2; Saw = @(); NotSaw = @('==== Checking the download', 'Check your internet connection and double-click')
+  SawInWindow = @("==== Downloading Node\.js[^\r\n]*\r?\n[\s\S]*$GetterRetryLine\r?\ncurl: \(60\) [^\r\n]*")
+  SetupHas = @(); SetupLacks = $NodeLeftovers + @('node', 'node-download-error.txt'); NoMsCalls = $EveryMsVerb; NoNpmCalls = $true; Check = $null }
+$Scenarios['node-download-cert-node'] = @{
+  Description = 'node-fallback-node behind the stand-in inspecting proxy in cert mode, with no download folder: the download fails (curl exit 60), the retry line, the retry fails, and the Node.js certificate stop. Two CONNECT requests; nothing unpacked or left.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhase ($NodeCertMore + @{ ExpectStop = "Setup stopped: $NodeCertStopRe" }))
+}
+$Scenarios['node-download-cert'] = @{
+  Description = 'node-download-cert-node on the PowerShell route: the Node.js certificate stop in the stop dialog.'
+  Expect = 'green'
+  Phases = @(Join-Phase $NodeFallbackPhasePs ($NodeCertMore + @{ ExpectStop = "Setup stopped: $NodeCertStopRe"; LastSaw = @($NodeCertStopRe) }))
+}
 
 $Scenarios

@@ -7,14 +7,60 @@
 // in the sandbox, so the call is refused and the run is red.
 // The rules are npmAnswer below, which the routing exec Adapter (routing-exec.mjs) answers npm calls with too: one set of
 // rules for the harness and the setup Module's tests.
-//   FAKE_NPM_LOG   JSON lines, one per call: { at, argv, cwd, faked, exit, refused? }
-//   FAKE_NPM_FAIL  comma list: install, build
+// A network that checks secure connections: FAKE_NPM_FAIL=cert fails every npm install and npm ci (the setup tool's ci from its
+// lock and the app's install) with npm 11's certificate failure (SELF_SIGNED_CERT_IN_CHAIN) unless NODE_OPTIONS holds the trust
+// option, as Node.js does once it trusts the computer's certificates; cert-always fails them even then (a certificate the
+// computer doesn't trust either). Like npm, it writes a debug log for every call it answers itself: <time>-debug-0.log in
+// npm_config_logs_dir, else in _logs under npm_config_cache, with the failure's "<n> error" lines (tests/installer/npm-samples.mjs).
+// A network that only works through a proxy (#377): offline fails every install and ci (the setup tool's from its lock and the
+// app's) the way npm does when it can't connect (ENOTFOUND) until the call runs with HTTPS_PROXY equal to the settings fixture's
+// proxy (FAKE_NPM_PROXY, which the harness sets from the phase's MORDECAI_PROXY_SETTINGS) and NO_PROXY holding the loopback entries;
+// offline-always fails them either way; offline-source fails them until NO_PROXY holds the made-up company source the fixture leaves
+// out of the proxy (proxy-samples.mjs HARNESS_SOURCE_HOST); proxy-407 fails them with npm's E407 (a proxy that asks for a sign-in).
+// A call passed to the real npm loses the proxy variables first, so nothing reaches the network.
+//   FAKE_NPM_LOG   JSON lines, one per call: { at, argv, cwd, faked, exit, trust, nodeOptions, proxy: { https, http, noProxy,
+//                  useEnvProxy, exact }, refused? } (proxy: HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY as the call had them;
+//                  exact: { upper, lower }, each { https, http, noProxy }: the first three in each letter case as it was, which a Mac
+//                  keeps apart. No object holds two keys that differ only in letter case, since the Windows harness reads these
+//                  lines with ConvertFrom-Json, which refuses them.)
+//   FAKE_NPM_FAIL  comma list: install (a dropped connection, ECONNRESET), tool (the same, on the setup tool's install from its lock
+//                  only: npm ci or install with --prefix), build, cert, cert-always, offline, offline-always,
+//                  offline-source, proxy-407
+//   FAKE_NPM_PROXY the settings fixture's proxy (http://127.0.0.1:<port>), for offline
+//   FAKE_NPM_BUILD  shim: the app's install lays a stub vite package and the launcher npm itself writes for it (npm's own cmd-shim
+//                   module, found next to the real npm; nothing is downloaded), and `run build` goes to the real npm, which runs
+//                   `vite build` through cmd.exe against that launcher, as it does on a Manager's computer. A plain fake can't see
+//                   a failure that lives in the launcher (an & in the app folder's path cuts it); this mode can.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { trustsComputerCertificates } from "../../scripts/install/setup-check.mjs";
 import { npmCliPath } from "./mac-harness.mjs";
+import { NPM_SAMPLES, npmDebugLogName, npmDebugLogText, npmErrorText } from "./npm-samples.mjs";
+import { HARNESS_SOURCE_HOST } from "./proxy-samples.mjs";
+
+// The proxy variables a call had, in any letter case (Windows keeps one per name).
+const PROXY_NAMES = ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "ALL_PROXY"];
+const envOf = (env, name) => {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === name);
+  return key ? String(env[key] ?? "") : "";
+};
+// Each spelling a Mac keeps apart (a retry there sets both, #379); on Windows each reads the one variable of that name. Kept as two
+// objects with the same keys, never as HTTPS_PROXY beside https_proxy: PowerShell's ConvertFrom-Json refuses keys that differ only in case.
+const exactOf = (env, spell) => ({ https: String(env[spell("HTTPS_PROXY")] ?? ""), http: String(env[spell("HTTP_PROXY")] ?? ""), noProxy: String(env[spell("NO_PROXY")] ?? "") });
+/** The proxy variables of a call, as FAKE_NPM_LOG and FAKE_MS_LOG record them (`exact`: each letter case as it is, in `upper` and `lower`). */
+export const proxyOf = (env) => ({
+  https: envOf(env, "HTTPS_PROXY"),
+  http: envOf(env, "HTTP_PROXY"),
+  noProxy: envOf(env, "NO_PROXY"),
+  useEnvProxy: envOf(env, "NODE_USE_ENV_PROXY"),
+  exact: { upper: exactOf(env, (n) => n), lower: exactOf(env, (n) => n.toLowerCase()) },
+});
+const noProxyHas = (proxy, names) => names.every((name) => proxy.noProxy.split(",").map((e) => e.trim().toLowerCase()).includes(name));
+const sameProxy = (a, b) => Boolean(a && b) && a.trim().replace(/\/+$/, "").toLowerCase() === b.trim().replace(/\/+$/, "").toLowerCase();
 
 // What the real build does with code in generated/ that imports a package package.json doesn't depend on (a setup
 // tool for another SDK wrote it, or an earlier one that the installers' conversion didn't cover): Rollup can't
@@ -31,28 +77,89 @@ function unresolvedImport(cwd) {
   return null;
 }
 
+// The stub vite package FAKE_NPM_BUILD=shim lays: `vite build` writes dist as the fake build does.
+const STUB_VITE = `#!/usr/bin/env node
+const fs = require("node:fs");
+const path = require("node:path");
+if (process.argv[2] !== "build") process.exit(0);
+fs.mkdirSync(path.join(process.cwd(), "dist"), { recursive: true });
+fs.writeFileSync(path.join(process.cwd(), "dist", "index.html"), "<!doctype html><title>fake build (stub vite)</title>\\n");
+console.log("vite: built in 0.01s (stub vite, FAKE_NPM_BUILD=shim)");
+`;
+
+/**
+ * Lays node_modules/vite (a stub package) and node_modules/.bin/vite, vite.cmd and vite.ps1 in `cwd`, the launchers written by the
+ * real npm's own cmd-shim module (the one npm links a package's commands with), so they are the ones a real install would leave.
+ * Returns null, or what went wrong.
+ */
+function layStubVite(cwd) {
+  const stub = path.join(cwd, "node_modules", "vite");
+  fs.mkdirSync(path.join(stub, "bin"), { recursive: true });
+  fs.writeFileSync(path.join(stub, "package.json"), JSON.stringify({ name: "vite", version: "0.0.0-stub", bin: { vite: "bin/vite.js" } }));
+  fs.writeFileSync(path.join(stub, "bin", "vite.js"), STUB_VITE);
+  let cmdShim;
+  try {
+    cmdShim = createRequire(npmCliPath()).resolve("cmd-shim");
+  } catch (error) {
+    return `harness: no cmd-shim next to the real npm (${error.message})`;
+  }
+  const bins = path.join(cwd, "node_modules", ".bin");
+  fs.mkdirSync(bins, { recursive: true });
+  // cmd-shim is asynchronous and npmAnswer is not: a child process runs it and ends when the files are written.
+  const script = "require(process.argv[1])(process.argv[2], process.argv[3]).then(() => {}, (e) => { console.error(e.message); process.exit(1); })";
+  const done = spawnSync(process.execPath, ["-e", script, cmdShim, path.join(stub, "bin", "vite.js"), path.join(bins, "vite")], { encoding: "utf8" });
+  return done.status === 0 ? null : `harness: cmd-shim failed: ${done.stderr}`;
+}
+
 /**
  * The stand-in npm's answer to one call, made in `cwd`: { exit, stdout, stderr, faked: true, refused? } for a call it fakes or
- * refuses (the app's install or build is done in `cwd`), or null for one the real npm would get. `fails` holds "install" and
- * "build" for the calls that fail the way the network or the build does; `realBuild` fakes nothing but the refusal.
+ * refuses (the app's install or build is done in `cwd`), or null for one the real npm would get. `fails` holds "install",
+ * "tool", "build", "cert" and "cert-always" for the calls that fail the way the network or the build does; `trusting`: whether Node.js
+ * trusts the computer's certificates (the trust option in NODE_OPTIONS); `realBuild` fakes nothing but the refusal and the
+ * certificate and network failures. A failure from npm-samples.mjs carries its `sample`, for the debug log. `build` is FAKE_NPM_BUILD:
+ * "shim" lays a stub build tool with a real launcher on install and leaves `run build` to the real npm. `proxy` is the call's proxy
+ * variables (proxyOf) and `wantProxy` the settings fixture's proxy, for offline, offline-always, offline-source and proxy-407.
  */
-export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBuild = false } = {}) {
+export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBuild = false, trusting = false, build = "", proxy = proxyOf({}), wantProxy = "" } = {}) {
   const positional = argv.filter((a) => !a.startsWith("-"));
-  const answer = (exit, { stdout = "", stderr = "", refused } = {}) => ({ exit, stdout, stderr, faked: true, ...(refused ? { refused } : {}) });
+  const answer = (exit, { stdout = "", stderr = "", refused, sample } = {}) => ({ exit, stdout, stderr, faked: true, ...(refused ? { refused } : {}), ...(sample ? { sample } : {}) });
+  const failWith = (sample) => answer(1, { stderr: npmErrorText(sample), sample });
 
   // npm install --prefix <folder> @microsoft/cmr-cli[@version]: the setup tool, by name, from the registry.
   const toolByName = ["install", "i"].includes(positional[0]) && argv.includes("--prefix") && positional.slice(1).some((spec) => /^@microsoft\/cmr-cli(@|$)/.test(spec));
   if (toolByName) return answer(1, { stderr: "harness: the installer tried to install the setup tool without its lock\n", refused: "setup tool without its lock" });
 
+  // A network that checks secure connections: every install, the setup tool's from its lock too, meets a certificate Node.js
+  // doesn't trust.
+  const installs = ["install", "i", "ci"].includes(positional[0]);
+  if (installs && (fails.has("cert-always") || (fails.has("cert") && !trusting))) return failWith(NPM_SAMPLES.SELF_SIGNED_CERT_IN_CHAIN);
+  // A network that only works through a proxy (#377): no connection until the call goes through the fixture's proxy with loopback
+  // left out of it (offline), never (offline-always), until the company source is left out (offline-source); or a proxy that asks for
+  // a sign-in (proxy-407).
+  if (installs && fails.has("proxy-407")) return failWith(NPM_SAMPLES.E407);
+  if (installs && fails.has("offline-always")) return failWith(NPM_SAMPLES.ENOTFOUND);
+  if (installs && fails.has("offline") && !(sameProxy(proxy.https, wantProxy) && noProxyHas(proxy, ["localhost", "127.0.0.1", "::1"]))) return failWith(NPM_SAMPLES.ENOTFOUND);
+  if (installs && fails.has("offline-source") && !noProxyHas(proxy, [HARNESS_SOURCE_HOST])) return failWith(NPM_SAMPLES.ENOTFOUND);
+
+  // FAKE_NPM_FAIL=tool: the setup tool's install from its lock (npm ci --prefix <setup folder>) meets a dropped connection; the
+  // app's own install is untouched.
+  if (installs && argv.includes("--prefix") && fails.has("tool")) return failWith(NPM_SAMPLES.ECONNRESET);
+
   const appInstall = !realBuild && ["install", "i", "ci"].includes(positional[0]) && positional.length === 1 && !argv.includes("--prefix");
   if (appInstall) {
-    if (fails.has("install")) return answer(1, { stderr: "npm error code ECONNRESET\nnpm error network request to https://registry.npmjs.org/ failed (fake, FAKE_NPM_FAIL=install)\n" });
+    if (fails.has("install")) return failWith(NPM_SAMPLES.ECONNRESET);
     fs.mkdirSync(path.join(cwd, "node_modules"), { recursive: true });
     fs.writeFileSync(path.join(cwd, "node_modules", ".fake-npm-install"), "Installed by tests/installer/fake-npm.mjs\n");
+    if (build === "shim") {
+      const problem = layStubVite(cwd);
+      if (problem) return answer(1, { stderr: `${problem}\n` });
+      return answer(0, { stdout: "added 1 package (fake npm install, FAKE_NPM_BUILD=shim: a stub vite and its launcher)\n" });
+    }
     return answer(0, { stdout: "added 0 packages (fake npm install)\n" });
   }
 
-  if (!realBuild && positional[0] === "run" && positional[1] === "build") {
+  // The shim mode's build is the real npm's: it runs `vite build` through cmd.exe against the launcher laid above.
+  if (!realBuild && build !== "shim" && positional[0] === "run" && positional[1] === "build") {
     if (fails.has("build")) return answer(1, { stderr: "error during build:\n[vite]: Rollup failed to resolve import (fake, FAKE_NPM_FAIL=build)\n" });
     const unresolved = unresolvedImport(cwd);
     if (unresolved) return answer(1, { stderr: `error during build:\n${unresolved} (fake)\n` });
@@ -67,16 +174,21 @@ function main() {
   const realBuild = process.argv[2] === "--real-build";
   const argv = process.argv.slice(realBuild ? 3 : 2);
   const fails = new Set((process.env.FAKE_NPM_FAIL || "").split(",").map((s) => s.trim()).filter(Boolean));
+  const nodeOptions = process.env.NODE_OPTIONS ?? "";
+  const trust = trustsComputerCertificates(nodeOptions);
+  const proxy = proxyOf(process.env);
+  const started = new Date();
 
   function finish(code, faked, refused = false) {
     if (process.env.FAKE_NPM_LOG) {
-      fs.appendFileSync(process.env.FAKE_NPM_LOG, `${JSON.stringify({ at: new Date().toISOString(), argv, cwd: process.cwd(), faked, exit: code, ...(refused ? { refused } : {}) })}\n`);
+      fs.appendFileSync(process.env.FAKE_NPM_LOG, `${JSON.stringify({ at: new Date().toISOString(), argv, cwd: process.cwd(), faked, exit: code, trust, nodeOptions, proxy, ...(refused ? { refused } : {}) })}\n`);
     }
     process.exit(code);
   }
 
-  const answered = npmAnswer(argv, { cwd: process.cwd(), fails, realBuild });
+  const answered = npmAnswer(argv, { cwd: process.cwd(), fails, realBuild, trusting: trust, build: process.env.FAKE_NPM_BUILD || "", proxy, wantProxy: process.env.FAKE_NPM_PROXY || "" });
   if (answered) {
+    writeDebugLog(argv, started, answered.sample ?? null);
     process.stdout.write(answered.stdout);
     process.stderr.write(answered.stderr);
     finish(answered.exit, true, answered.refused);
@@ -91,8 +203,19 @@ function main() {
     console.error(`harness: ${error.message}`);
     finish(1, false);
   }
-  const result = spawnSync(process.execPath, [realNpm, ...argv], { stdio: "inherit" });
+  // The real npm never sees a proxy: a run's proxy is a closed port or the stand-in, and nothing may reach the network.
+  const realEnv = { ...process.env };
+  for (const name of Object.keys(realEnv)) if (PROXY_NAMES.includes(name.toUpperCase())) delete realEnv[name];
+  const result = spawnSync(process.execPath, [realNpm, ...argv], { stdio: "inherit", env: realEnv });
   finish(result.status ?? 1, false);
+}
+
+/** npm's debug log of a call the stand-in answered, where npm writes it: npm_config_logs_dir, else _logs in npm_config_cache. */
+function writeDebugLog(argv, started, sample) {
+  const folder = process.env.npm_config_logs_dir || (process.env.npm_config_cache && path.join(process.env.npm_config_cache, "_logs"));
+  if (!folder) return;
+  fs.mkdirSync(folder, { recursive: true });
+  fs.writeFileSync(path.join(folder, npmDebugLogName(started)), npmDebugLogText(argv, sample));
 }
 
 /**

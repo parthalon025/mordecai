@@ -9,7 +9,11 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { FAKE_GIT, otherHelpers } from "./fake-git.mjs";
+import zlib from "node:zlib";
+import { FAKE_GIT, PATH_GIT_MODES, otherHelpers } from "./fake-git.mjs";
+import { CHIPS, XCODE_SELECT_MODES } from "./mac-standin.mjs";
+import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
+import { trustsComputerCertificates } from "../../scripts/install/setup-check.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "..", "..");
@@ -67,7 +71,10 @@ export function removeOldHarnessFiles(root = harnessRoot(), days = 14) {
   for (const name of fs.readdirSync(root)) {
     if (name === "npm-cache") continue;
     const full = path.join(root, name);
-    if (fs.statSync(full).mtimeMs < cutoff) fs.rmSync(full, { recursive: true, force: true });
+    if (fs.statSync(full).mtimeMs < cutoff) {
+      giveBackWrite(path.join(full, "home", "Desktop"));
+      fs.rmSync(full, { recursive: true, force: true });
+    }
   }
 }
 
@@ -121,6 +128,9 @@ export function newSandbox(scenario, root = harnessRoot()) {
     gitHostLog: path.join(harness, "fake-git-host.jsonl"),
     gitTrace: path.join(harness, "git-trace.txt"),
     gitHost: null,
+    // The download stand-in (prepareDownloads): the folder MORDECAI_DOWNLOAD_DIR names, and the list MORDECAI_DOWNLOADS names.
+    downloads: path.join(dir, "downloads"),
+    downloadsList: path.join(harness, "downloads.txt"),
   };
   for (const d of [sb.desktop, path.join(home, "Documents"), path.join(home, "Downloads"), sb.tmp, sb.harness, sb.bin, sb.npmCache]) fs.mkdirSync(d, { recursive: true });
   // What an uninstall must leave alone: a file on the Desktop and one in the home folder that are not Mordecai's.
@@ -130,11 +140,25 @@ export function newSandbox(scenario, root = harnessRoot()) {
 }
 
 export function removeSandbox(sandbox) {
+  // The desktop-unwritable set-up step took the Desktop's write permission away: give it back (its recorded mode) before deleting.
+  if (sandbox.desktopMode !== undefined) giveBackWrite(sandbox.desktop, sandbox.desktopMode);
   for (let i = 0; i < 5; i++) {
     fs.rmSync(sandbox.dir, { recursive: true, force: true });
     if (!fs.existsSync(sandbox.dir)) return true;
   }
   return false;
+}
+
+/**
+ * Gives a folder its owner's write permission back (`mode` is the mode it had, else 0o755), so it can be deleted. Does nothing for a
+ * folder that isn't there. A run that was killed before its removal leaves a read-only Desktop; the next run's clean-up calls this too.
+ */
+export function giveBackWrite(dir, mode = 0o755) {
+  try {
+    if (fs.statSync(dir).isDirectory()) fs.chmodSync(dir, mode | 0o200);
+  } catch {
+    /* not there */
+  }
 }
 
 /** What a red run keeps for a person without a Mac: the stand-ins' records, beside the log (the sandbox itself is large). */
@@ -270,6 +294,14 @@ export function toolTreeDrift(setup, lockFile) {
 
 const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
+/** The first folder on the runner's PATH that holds git, or null. */
+function findGitDir(base = process.env) {
+  for (const d of (base.PATH ?? "").split(path.delimiter)) {
+    if (d && (fs.existsSync(path.join(d, "git")) || fs.existsSync(path.join(d, "git.exe")))) return d;
+  }
+  return null;
+}
+
 /**
  * What a Manager's Terminal gives an installer, built, not inherited: HOME and TMPDIR in the sandbox, PATH = the stand-ins, then
  * Node's folder, then the system folders (so `bash` is the system's 3.2), then Git's, the npm cache, the stand-in setup tool's
@@ -278,16 +310,13 @@ const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
  * settings (Apple's Git keeps its keychain helper there; the user's are the sandbox's, through HOME), Git Credential Manager's prompts
  * off as a backstop, and every program Git starts traced, so a run that reached any credential helper but the stand-in is red
  * (credentialHelperProblems). The stand-in setup tool links the copy to the stand-in Git host and writes the stand-in helper into the
- * copy's own settings (fake-git.mjs). A null value in `extra` removes the variable.
+ * copy's own settings (fake-git.mjs). A null value in `extra` removes the variable. `noNode` (a Mac with no Node.js, spec #361): neither
+ * the runner's Node.js folder nor the folder of the runner's Git (which may sit beside a Node.js) is on PATH; the phase's Git comes
+ * from the stand-in Git wrapper in `pathFirst`, which runs the runner's own by its full path.
  */
-export function buildEnvironment({ sandbox, extra = {}, pathFirst, toolContract, base = process.env, nodeExecPath = process.execPath }) {
-  const gitDir = (() => {
-    for (const d of (base.PATH ?? "").split(":")) {
-      if (d && fs.existsSync(path.join(d, "git"))) return d;
-    }
-    return null;
-  })();
-  const dirs = [...pathFirst, path.dirname(nodeExecPath), ...SYSTEM_PATH, ...(gitDir ? [gitDir] : [])];
+export function buildEnvironment({ sandbox, extra = {}, pathFirst, toolContract, base = process.env, nodeExecPath = process.execPath, noNode = false }) {
+  const gitDir = noNode ? null : findGitDir(base);
+  const dirs = [...pathFirst, ...(noNode ? [] : [path.dirname(nodeExecPath)]), ...SYSTEM_PATH, ...(gitDir ? [gitDir] : [])];
   const env = {
     HOME: sandbox.home,
     TMPDIR: `${sandbox.tmp}/`,
@@ -349,18 +378,331 @@ export function setFakeGitHostRun(sandbox, run, fail = "") {
 
 /**
  * The credential helpers Git ran that aren't the stand-in, from Git's trace: a run that reached one would have opened a real sign-in
- * window or used the Mac's own keychain. Returns the failures.
+ * window or used the Mac's own keychain. A launcher the harness wrote in the sandbox (writeGcmLauncher) is the stand-in. Returns the
+ * failures.
  */
 export function credentialHelperProblems(sandbox) {
   const trace = read(sandbox.gitTrace);
-  return trace === null ? [] : otherHelpers(trace).map((h) => `Git ran a credential helper other than the stand-in: ${h}`);
+  return trace === null ? [] : otherHelpers(trace, [sandbox.dir]).map((h) => `Git ran a credential helper other than the stand-in: ${h}`);
 }
 
-/** What a stop must never show: the stand-in host's address, an id shaped like a GUID (the repository's, the app's) or the sandbox's home folder. */
+// ---- Git Credential Manager on the sandbox's Mac (the phase key gcm) ----
+
+/** What the stand-in launcher answers to --version: the real program's form, three numbers, "+", a build id. */
+export const GCM_STANDIN_VERSION = "2.6.1+3fe4d8c5b2e1a0f9c8d7e6b5a4f3e2d1c0b9a8f7";
+/**
+ * The phase key gcm: set-up (default) the launcher on PATH and Git set to use it; not-set-up the launcher on PATH, in a folder whose
+ * name has a space, and no helper setting; wont-run a launcher on PATH without execute permission, Git set to use it; none no launcher
+ * and no setting, a Mac with Apple's Git only (the runner refuses the phase where a Git Credential Manager is reachable).
+ */
+export const GCM_MODES = ["set-up", "not-set-up", "wont-run", "none"];
+
+/** The helper value that runs a program through the shell: "!", then its full path in single quotes, each ' written as '\''. */
+export const shellHelper = (file) => `!'${file.replaceAll("'", "'\\''")}'`;
+
+/**
+ * The stand-in Git Credential Manager's launcher, named as the real program, in `dir`: a bash script that answers --version in the real
+ * form and hands get, store and erase to the stand-in helper (fake-git.mjs credential). `executable` false leaves it without execute
+ * permission (gcm wont-run). Returns its path.
+ */
+export function writeGcmLauncher(dir, { executable = true, version = GCM_STANDIN_VERSION, nodeExecPath = process.execPath } = {}) {
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "git-credential-manager");
+  fs.writeFileSync(file, gcmLauncherText({ version, nodeExecPath }));
+  fs.chmodSync(file, executable ? 0o755 : 0o644);
+  return file;
+}
+
+/** The launcher's text (writeGcmLauncher, and the download stand-in's archive, gcmArchive). */
+export function gcmLauncherText({ version = GCM_STANDIN_VERSION, nodeExecPath = process.execPath } = {}) {
+  const q = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+  return [
+    "#!/bin/bash",
+    "# The stand-in Git Credential Manager's launcher (tests/installer, mac-harness.mjs writeGcmLauncher). It never signs in anywhere.",
+    'case "$1" in',
+    `  --version) echo ${q(version)} ;;`,
+    `  get|store|erase) exec ${q(nodeExecPath)} ${q(FAKE_GIT)} credential "$1" ;;`,
+    '  *) echo "The stand-in Git Credential Manager (tests/installer) answers --version, get, store and erase only." >&2; exit 2 ;;',
+    "esac",
+    "",
+  ].join("\n");
+}
+
+/**
+ * Puts the sandbox's Mac in the phase's Git Credential Manager state (GCM_MODES): writes the launcher and the sandbox's own Git settings
+ * file (its home's .gitconfig, which only the harness writes: an empty credential.helper entry, then the launcher's shell helper), or
+ * removes that file. Returns the folders the phase puts first on PATH.
+ */
+export function prepareGcm(sandbox, mode = "set-up") {
+  if (!GCM_MODES.includes(mode)) throw new Error(`Unknown gcm mode '${mode}' (${GCM_MODES.join(", ")}).`);
+  const settings = path.join(sandbox.home, ".gitconfig");
+  fs.rmSync(settings, { force: true });
+  if (mode === "none") return [];
+  const dir = path.join(sandbox.harness, { "set-up": "gcm", "not-set-up": "gcm launcher", "wont-run": "gcm-wont-run" }[mode]);
+  const launcher = writeGcmLauncher(dir, { executable: mode !== "wont-run" });
+  if (mode !== "not-set-up") {
+    const value = shellHelper(launcher).replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+    fs.writeFileSync(settings, `[credential]\n\thelper =\n\thelper = "${value}"\n`);
+  }
+  return [dir];
+}
+
+/**
+ * The phase keys gcmLauncher and gcmOwn: Git's trace in the sandbox (none counts as no sign-in) must show Git ran the launcher in
+ * `launcherDir` (the stand-in's folder in the harness folder, or setup's own copy in the setup folder) for a sign-in (get), the way a
+ * helper value in the "!" form runs it: a run_command line that holds the launcher's full path and ends with get (Git's trace quotes the
+ * command again, so the path's own quotes come back as '\''). Reads the trace here, as credentialHelperProblems does, so the runner names
+ * only the sandbox and the folder. Returns the failure, or none.
+ */
+export function launcherRanProblems(sandbox, launcherDir) {
+  const launcher = `${launcherDir}/git-credential-manager`; // the Mac's path, also where the self-test runs on Windows
+  // A path with a ' comes back quoted twice: the helper value's '\'' and the trace's own quoting of that.
+  const requoted = `'${launcher.replaceAll("'", "'\\''")}'`.replaceAll("'", "'\\''");
+  const ran = (read(sandbox.gitTrace) ?? "").split(/\r?\n/).some((line) => /\brun_command:/.test(line) && (line.includes(launcher) || line.includes(requoted)) && /\sget'?\s*$/.test(line));
+  return ran ? [] : [`Git's trace shows no sign-in through the launcher in the folder "${path.basename(launcherDir)}"`];
+}
+
+/**
+ * Before a gcm none phase: any git-credential-manager (or -core) the setup tool could reach, looked for its way, on the phase's PATH or
+ * in its Git's exec-path (`execPath`, from `git --exec-path` in the phase's environment). The refusal names each, or null when none.
+ */
+export function gcmNoneRefusal(env, execPath, exists = fs.existsSync) {
+  const found = [];
+  for (const name of ["git-credential-manager", "git-credential-manager-core"]) {
+    for (const dir of (env.PATH ?? "").split(path.delimiter).filter(Boolean)) if (exists(path.join(dir, name))) found.push(path.join(dir, name));
+    if (execPath && exists(path.join(execPath, name))) found.push(path.join(execPath, name));
+  }
+  return found.length
+    ? `this gcm none phase could reach a Git Credential Manager (${[...new Set(found)].join(", ")}), so the setup tool would run a real one: run it on a Mac without one`
+    : null;
+}
+
+/** Git's exec-path in an environment, or null when `git --exec-path` fails or prints nothing. */
+export function gitExecPath(env) {
+  const r = spawnSync("git", ["--exec-path"], { encoding: "utf8", env });
+  return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
+}
+
+// ---- The download stand-in (spec #369 seam 2): a local folder feeds setup's download, through the two levers (docs/adr/0021) ----
+
+/** The repository's downloads list: what setup may download, one line per program and chip (docs/adr/0021). */
+export const DOWNLOADS_LIST = "scripts/install/downloads.txt";
+/**
+ * The phase key gcmDownload: good (default) the pinned file name in the sandbox's download folder, a .tar.gz holding the stand-in
+ * launcher reporting the listed version, listed with its real hash. Each other variant changes only what it names, for this chip's line:
+ * file-missing the archive isn't in the folder; wrong-hash the list's hash is another one; no-chip-line the list has no line for this
+ * chip; short-hash the list's hash is 63 characters; bad-archive the file isn't a .tar.gz (listed with its real hash); not-a-program
+ * the archive's program isn't a program; other-version its program reports another version.
+ */
+export const DOWNLOAD_VARIANTS = ["good", "file-missing", "wrong-hash", "no-chip-line", "short-hash", "bad-archive", "not-a-program", "other-version"];
+
+export const sha256 = (data) => crypto.createHash("sha256").update(data).digest("hex");
+
+/** The lines the repository's downloads list pins for one program: { program, version, chip, hash, file }. */
+export function pinnedDownloads(program, repo = REPO_ROOT) {
+  return fs
+    .readFileSync(path.join(repo, DOWNLOADS_LIST), "utf8")
+    .split(/\r?\n/)
+    .filter((l) => l.trim() && !l.startsWith("#"))
+    .map((l) => {
+      const [p, version, chip, hash, file] = l.trim().split(" ");
+      return { program: p, version, chip, hash, file };
+    })
+    .filter((l) => l.program === program);
+}
+
+/**
+ * This Mac's chip, read the installer's way: `sysctl -n hw.optional.arm64` first (1 on Apple silicon, under Rosetta too), then
+ * `uname -m`. `answers` holds the two programs' output; without it they are asked (another system answers from Node's own arch).
+ */
+export function runnerChip(answers = null) {
+  const a = answers ?? (process.platform === "darwin"
+    ? { sysctl: spawnSync("sysctl", ["-n", "hw.optional.arm64"], { encoding: "utf8" }).stdout ?? "", uname: spawnSync("uname", ["-m"], { encoding: "utf8" }).stdout ?? "" }
+    : { sysctl: "", uname: process.arch === "arm64" ? "arm64" : "x86_64" });
+  if (a.sysctl.trim() === "1") return "darwin-arm64";
+  return a.uname.trim() === "arm64" ? "darwin-arm64" : "darwin-x64";
+}
+
+/** A .tar.gz of `entries` ({ name, body, mode }), flat, every file at the top as the publisher packs it; the same entries make the same bytes. */
+export function tarGz(entries) {
+  const blocks = [];
+  for (const { name, body, mode } of entries) {
+    const data = Buffer.from(body);
+    const h = Buffer.alloc(512);
+    const put = (text, at, size) => h.write(text, at, size, "utf8");
+    const octal = (n, size) => `${n.toString(8).padStart(size - 1, "0")}\0`;
+    put(name, 0, 100);
+    put(octal(mode, 8), 100, 8);
+    put(octal(0, 8), 108, 8);
+    put(octal(0, 8), 116, 8);
+    put(octal(data.length, 12), 124, 12);
+    put(octal(0, 12), 136, 12);
+    put("        ", 148, 8);
+    put("0", 156, 1);
+    put("ustar\0", 257, 6);
+    put("00", 263, 2);
+    let sum = 0;
+    for (const b of h) sum += b;
+    put(`${sum.toString(8).padStart(6, "0")}\0 `, 148, 8);
+    blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return zlib.gzipSync(Buffer.concat(blocks));
+}
+
+/** What a .tar.gz holds: [{ name, mode, body }]. Throws on a file that isn't one. */
+export function readTarGz(archive) {
+  const tar = zlib.gunzipSync(archive);
+  const entries = [];
+  for (let at = 0; at + 512 <= tar.length; ) {
+    const h = tar.subarray(at, at + 512);
+    if (h.every((b) => b === 0)) break;
+    const field = (from, size) => h.subarray(from, from + size).toString("utf8").replace(/\0.*$/s, "").trim();
+    const size = parseInt(field(124, 12), 8);
+    entries.push({ name: field(0, 100), mode: parseInt(field(100, 8), 8), body: tar.subarray(at + 512, at + 512 + size) });
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  return entries;
+}
+
+/**
+ * The download stand-in's archive for Git Credential Manager, flat like the publisher's: the stand-in launcher named as the real
+ * program, reporting `version` in the real form (three numbers, "+", a build id). `runs` false: a file of that name that isn't a program.
+ */
+export function gcmArchive({ runs = true, version }) {
+  const name = "git-credential-manager";
+  if (!runs) return tarGz([{ name, mode: 0o644, body: "This is not a program (the Mac installer harness's not-a-program variant).\n" }]);
+  return tarGz([{ name, mode: 0o755, body: gcmLauncherText({ version: `${version}+${GCM_STANDIN_VERSION.split("+")[1]}` }) }]);
+}
+
+/** The files an unpacked Node.js stand-in holds, as nodejs.org lays them out: a top folder named for the file, with bin/node and bin/npm. */
+export const NODE_TOP = (file) => file.replace(/\.tar\.gz$/, "");
+
+/**
+ * The download stand-in's archive for Node.js, in Node.js's own layout (a top folder holding bin/node and bin/npm). Its node prints
+ * `v<version>` for the version switch and otherwise runs `realNode` (this runner's Node.js), noting each such call in the harness
+ * folder's own-node.jsonl (so a run shows setup used its own Node.js); its npm runs `npm`, the stand-in npm (so no run reaches the
+ * registry through setup's own Node.js). `runs` false: a node with no execute right. `file` is the publisher's file name.
+ */
+export function nodeArchive({ runs = true, version, file, npm, realNode = process.execPath }) {
+  const top = NODE_TOP(file);
+  const q = (t) => `'${t.replaceAll("'", "'\\''")}'`;
+  const node = [
+    "#!/bin/bash",
+    "# The stand-in Node.js (tests/installer, mac-harness.mjs nodeArchive).",
+    `case "\${1:-}" in --version | -v) echo v${version}; exit 0 ;; esac`,
+    "[ -z \"${MAC_HARNESS_DIR:-}\" ] || printf '{\"argv0\":\"%s\"}\\n' \"$(printf '%s' \"${1:-}\" | tr -d '\"\\\\' | cut -c1-80)\" >> \"$MAC_HARNESS_DIR/own-node.jsonl\"",
+    `exec ${q(realNode)} "$@"`,
+    "",
+  ].join("\n");
+  const npmText = ["#!/bin/bash", "# The stand-in npm of the stand-in Node.js (tests/installer, mac-harness.mjs nodeArchive).", `exec ${q(npm)} "$@"`, ""].join("\n");
+  return tarGz([
+    { name: `${top}/bin/node`, mode: runs ? 0o755 : 0o644, body: runs ? node : "This is not a program (the Mac installer harness's not-a-program variant).\n" },
+    { name: `${top}/bin/npm`, mode: 0o755, body: npmText },
+  ]);
+}
+
+/**
+ * The items of one program's download stand-in, one per pinned chip, with the variant (DOWNLOAD_VARIANTS) applied to `chip`'s item only.
+ * `build({ runs, version, file, chip })` makes the program's archive. `only` (a chip): the folder holds that chip's file alone, the list
+ * still names both. An item: { program, version, chip, file, hash, archive (null: not in the folder), listed (false: no line in the
+ * list), present (false: the archive is not put in the folder) }.
+ */
+export function downloadItems({ pins, chip, variant = "good", build, only = null }) {
+  if (!DOWNLOAD_VARIANTS.includes(variant)) throw new Error(`Unknown download variant '${variant}' (${DOWNLOAD_VARIANTS.join(", ")}).`);
+  if (!pins.some((p) => p.chip === chip)) throw new Error(`The downloads list pins no ${pins[0]?.program ?? "program"} for ${chip}.`);
+  const withArchive = (item, archive) => ({ ...item, archive, hash: sha256(archive) });
+  const another = (version) => version.replace(/\d+$/, (n) => String(Number(n) + 1));
+  return pins.map(({ program, version, chip: c, file }) => {
+    const make = (options) => build({ ...options, file, chip: c });
+    const good = withArchive({ program, version, chip: c, file, listed: true, present: only === null || only === c }, make({ runs: true, version }));
+    if (c !== chip) return good;
+    switch (variant) {
+      case "file-missing":
+        return { ...good, archive: null };
+      case "wrong-hash":
+        return { ...good, hash: sha256(Buffer.concat([good.archive, Buffer.from("wrong-hash")])) };
+      case "no-chip-line":
+        return { ...good, listed: false };
+      case "short-hash":
+        return { ...good, hash: good.hash.slice(0, 63) };
+      case "bad-archive":
+        return withArchive(good, Buffer.from("This is not a .tar.gz (the Mac installer harness's bad-archive variant).\n"));
+      case "not-a-program":
+        return withArchive(good, make({ runs: false, version }));
+      case "other-version":
+        return withArchive(good, make({ runs: true, version: another(version) }));
+      default:
+        return good;
+    }
+  });
+}
+
+/**
+ * The one downloads-list writer: each item's archive into `dir` under its file name, and `list` in the downloads list's format
+ * (program version platform-chip sha256 file-name), one line per listed item. Returns { list, dir, lines, files } (files: every
+ * item's file name, listed or not).
+ */
+export function writeDownloads({ list, dir }, items) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.dirname(list), { recursive: true });
+  const lines = [];
+  for (const item of items) {
+    if (item.archive && item.present !== false) fs.writeFileSync(path.join(dir, item.file), item.archive);
+    if (item.listed === false) continue;
+    lines.push({ program: item.program, version: item.version, chip: item.chip, hash: item.hash ?? sha256(item.archive), file: item.file });
+  }
+  const text = lines.map((l) => `${l.program} ${l.version} ${l.chip} ${l.hash} ${l.file}`);
+  fs.writeFileSync(list, ["# The Mac installer harness's downloads list (tests/installer/mac-harness.mjs writeDownloads), named by MORDECAI_DOWNLOADS.", ...text, ""].join("\n"));
+  return { list, dir, lines, files: items.map((i) => i.file) };
+}
+
+/**
+ * Lays the phase's download stand-in in the sandbox (its download folder emptied first): Git Credential Manager in `variant` and Node.js
+ * in `node`'s variant (the stand-in npm at `npm` is what the Node.js archive's npm runs), for this Mac's chip; the folder holds the
+ * Node.js file of that chip alone, the list names both chips.
+ */
+export function prepareDownloads(sandbox, variant = "good", { chip = runnerChip(), node = "good", npm = path.join(sandbox.bin, "npm") } = {}) {
+  fs.rmSync(sandbox.downloads, { recursive: true, force: true });
+  return writeDownloads({ list: sandbox.downloadsList, dir: sandbox.downloads }, [
+    ...downloadItems({ pins: pinnedDownloads("git-credential-manager"), chip, variant, build: gcmArchive }),
+    ...downloadItems({ pins: pinnedDownloads("node").filter((p) => p.chip.startsWith("darwin-")), chip, variant: node, build: (o) => nodeArchive({ ...o, npm }), only: chip }),
+  ]);
+}
+
+/** The chip a phase's `chip` names, as the downloads list names it; a phase with none (or an unknown chip) has the runner's own. */
+export const phaseChip = (chip) => ({ arm64: "darwin-arm64", x64: "darwin-x64" })[chip] ?? runnerChip();
+
+/**
+ * A phase's own environment: the two levers on every phase (MORDECAI_DOWNLOADS the sandbox's list, MORDECAI_DOWNLOAD_DIR its download
+ * folder), MORDECAI_ARCHIVE (the release zip) for the entries that fetch the getter, the runner's `more`, then the phase's env, where
+ * null unsets a variable: a phase may unset both levers.
+ */
+export function phaseExtra({ sandbox, phase, zip = null, more = {} }) {
+  const extra = { MORDECAI_DOWNLOADS: sandbox.downloadsList, MORDECAI_DOWNLOAD_DIR: sandbox.downloads };
+  if (["get-mordecai", "update-icon"].includes(phase.entry)) extra.MORDECAI_ARCHIVE = zip;
+  return Object.assign(extra, more, phase.env ?? {});
+}
+
+/** The curl stand-in's calls for one of `files` (writeDownloads): a download that left the runner, where MORDECAI_DOWNLOAD_DIR must feed it. */
+export function downloadLeftProblems(curlCalls, fileNames) {
+  const files = new Set(fileNames);
+  return curlCalls
+    .filter((c) => files.has(decodeURIComponent((c.url ?? "").split(/[?#]/)[0].split("/").pop() ?? "")))
+    .map((c) => `curl was asked to download ${c.url.split("/").pop()} (${c.url}): a download left the runner, where MORDECAI_DOWNLOAD_DIR must feed it`);
+}
+
+/**
+ * What the last message must never show: the stand-in host's address, an id shaped like a GUID (the repository's, the app's) or the
+ * sandbox's home folder. A run that finishes ends on the closing message, whose link to the published app (".../play/<id>", copied for
+ * the Manager to share) carries the app's id by design: that one id is not private; any other is.
+ */
 export function privateTextProblems(last, sandbox) {
   const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  return ["127\\.0\\.0\\.1", "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", escape(sandbox.home)]
-    .map((p) => new RegExp(p).exec(last ?? "")?.[0])
+  const guid = "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}";
+  const shown = (last ?? "").replace(new RegExp(`(https://\\S+/play/)${guid}`, "g"), "$1<app id>");
+  return ["127\\.0\\.0\\.1", guid, escape(sandbox.home)]
+    .map((p) => new RegExp(p).exec(shown)?.[0])
     .filter(Boolean)
     .map((m) => `the last message shows private text: ${m}`);
 }
@@ -389,13 +731,76 @@ export function trackedRemote(appDir) {
   return { branch, remote: branch ? git("config", "--get", `branch.${branch}.remote`) : "" };
 }
 
+// ---- Apple's download mark on the Uninstall Mordecai icon (spec #280): macOS only, the Docker bash 3.2 job has no extended attributes ----
+// The Mac uninstaller in the unzipped release, and the icon setup copies from it to the setup folder and the Desktop.
+export const MAC_UNINSTALLER_SOURCE = "scripts/install/uninstall-mac.sh";
+export const MAC_UNINSTALL_ICON = "Uninstall Mordecai.command";
+export const DOWNLOAD_MARK_ATTRIBUTE = "com.apple.quarantine";
+// A well-formed mark, in Apple's semicolon form: flags, a hex time, the agent that downloaded it, a made-up UUID.
+export const DOWNLOAD_MARK = "0083;5f3e1a2b;Safari;1B2C3D4E-5F60-4718-9A2B-3C4D5E6F7A8B";
+export const DOWNLOAD_MARK_FORM = /^[0-9a-f]{4};[0-9a-f]{1,8};[^;]+;[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
+// The two copies a phase's `noDownloadMark` may name: the Desktop's and the setup folder's.
+export const DOWNLOAD_MARK_COPIES = ["Desktop", "setup folder"];
+const macXattr = (args) => spawnSync("/usr/bin/xattr", args, { encoding: "utf8" });
+
+/** A file's download mark: its text, or null when it has none. Any other failure of xattr (no such file, no xattr) is thrown, not read as "no mark". */
+export function readDownloadMark(file, xattr = macXattr) {
+  const r = xattr(["-p", DOWNLOAD_MARK_ATTRIBUTE, file]);
+  if (r.status === 0) return String(r.stdout).replace(/\r?\n$/, "");
+  if (/No such xattr/.test(String(r.stderr))) return null;
+  throw new Error(`xattr -p ${DOWNLOAD_MARK_ATTRIBUTE} ${file} failed: ${String(r.stderr || r.error?.message || `exit ${r.status}`).trim()}`);
+}
+
+/**
+ * Writes the download mark on a file, then reads it back: a file that does not give back exactly the mark written (a mark macOS
+ * refused or rewrote) is an error, so a badly formed mark cannot make a false green.
+ */
+export function markDownload(file, xattr = macXattr) {
+  if (!DOWNLOAD_MARK_FORM.test(DOWNLOAD_MARK)) throw new Error(`quarantined: the download mark ${DOWNLOAD_MARK} isn't in Apple's form (flags;hex time;agent;UUID)`);
+  const w = xattr(["-w", DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK, file]);
+  if (w.status !== 0) throw new Error(`quarantined: xattr couldn't write the download mark on ${file}: ${String(w.stderr || w.error?.message || `exit ${w.status}`).trim()}`);
+  const back = readDownloadMark(file, xattr);
+  if (back !== DOWNLOAD_MARK) throw new Error(`quarantined: ${file} doesn't read the download mark back (wrote ${DOWNLOAD_MARK}, read ${back ?? "none"}), so a run could not tell a clean copy from a marked one`);
+}
+
+/**
+ * What a phase with `noDownloadMark` must show: each named copy of Uninstall Mordecai.command ("Desktop", "setup folder") is there and
+ * carries no download mark. The first words are the symptom a Manager meets: Gatekeeper refuses a marked icon. Returns the failures.
+ */
+export function downloadMarkProblems({ sandbox, copies }, xattr = macXattr) {
+  const folders = { Desktop: sandbox.desktop, "setup folder": sandbox.setup };
+  const failures = [];
+  for (const name of copies) {
+    if (!(name in folders)) {
+      failures.push(`noDownloadMark names '${name}', not one of ${DOWNLOAD_MARK_COPIES.join(", ")}`);
+      continue;
+    }
+    const file = path.join(folders[name], MAC_UNINSTALL_ICON);
+    if (!fs.existsSync(file)) {
+      failures.push(`the Uninstall Mordecai icon isn't in the ${name} (${file}), so its download mark can't be read`);
+      continue;
+    }
+    const mark = readDownloadMark(file, xattr);
+    if (mark !== null) failures.push(`the Uninstall Mordecai icon carries Apple's download mark (${name}: ${DOWNLOAD_MARK_ATTRIBUTE} ${mark})`);
+  }
+  return failures;
+}
+
 /**
  * The set-up steps a phase may name (`before`), done just before its entry runs. The stand-in Git Credential Manager's state
  * (fake-gcm.json) holds a stored sign-in that expired since the last run, which it can renew silently as Credential Manager keeps a
  * way to, or none at all, so the next sign-in opens its window. A changed file gives an update something to upload. A second remote
- * the Manager added, whose name sorts before origin, sits on the same host.
+ * the Manager added, whose name sorts before origin, sits on the same host. An older Update icon: the setup folder's Update
+ * Mordecai.command without its second line (the remark), so the text an older release wrote is shorter than the one setup writes over
+ * it while it runs, and bash, which reads on in a running script at its old byte count, lands mid-line unless setup moves a new file
+ * into place. desktop-unwritable: the sandbox Desktop is made read-only (its mode is recorded in `sandbox.desktopMode`, and the sandbox's
+ * removal gives the write permission back before it deletes), so both Desktop copies fail as they do when a Manager answers Don't Allow
+ * to macOS's "would like to access files in your Desktop folder". quarantined: Apple's download mark (the quarantine attribute, as Safari
+ * writes it) goes on the sandbox copy of the Mac uninstaller inside the unzipped release (entry package), and on an Uninstall Mordecai
+ * icon already on the Desktop; each is read back first, and a mark the file will not give back is an error, so a badly formed one cannot
+ * make a green. `tools.xattr` stands in for macOS's xattr in the runner's self-test.
  */
-export function prepareBefore(before, sandbox, appDir) {
+export function prepareBefore(before, sandbox, appDir, tools = {}) {
   const expired = () => fs.writeFileSync(path.join(sandbox.harness, "fake-gcm.json"), '{"token":"expired-1","renewable":true,"next":1}');
   const changed = () => fs.appendFileSync(path.join(appDir, "README.md"), "\nChanged since the last upload (tests/installer).\n");
   const git = (args) => {
@@ -414,6 +819,39 @@ export function prepareBefore(before, sandbox, appDir) {
     case "expired-and-changed":
       expired();
       return changed();
+    case "older-update-icon": {
+      const icon = path.join(sandbox.setup, "Update Mordecai.command");
+      const lines = fs.readFileSync(icon, "utf8").split("\n");
+      if (!/^#(?!!)/.test(lines[1] ?? "")) throw new Error(`older-update-icon: the second line of ${icon} isn't a remark: ${JSON.stringify(lines[1])}`);
+      lines.splice(1, 1);
+      return fs.writeFileSync(icon, lines.join("\n"));
+    }
+    case "desktop-unwritable":
+      sandbox.desktopMode = fs.statSync(sandbox.desktop).mode & 0o777;
+      return fs.chmodSync(sandbox.desktop, 0o555);
+    case "quarantined": {
+      const source = path.join(appDir, MAC_UNINSTALLER_SOURCE);
+      if (!fs.existsSync(source)) throw new Error(`quarantined: the Mac uninstaller isn't in the unzipped release (${source}): this set-up step needs entry package`);
+      markDownload(source, tools.xattr);
+      const onDesktop = path.join(sandbox.desktop, MAC_UNINSTALL_ICON);
+      if (fs.existsSync(onDesktop)) markDownload(onDesktop, tools.xattr);
+      return;
+    }
+    case "stale-own-node": {
+      // An earlier setup left a Node.js in the setup folder that reports v22: older than the floor, so setup must not use it.
+      const bin = path.join(sandbox.setup, "node", "bin");
+      fs.mkdirSync(bin, { recursive: true });
+      fs.writeFileSync(path.join(bin, "node"), "#!/bin/bash\necho v22.9.0\n", { mode: 0o755 });
+      return;
+    }
+    case "own-gcm-broken":
+    case "own-gcm-outdated": {
+      // An earlier setup left its own Git Credential Manager in the setup folder (gcm), and the mark: one that won't start (no execute
+      // permission), or one that reports another version than the downloads list pins. Either way setup asks to replace it.
+      writeGcmLauncher(path.join(sandbox.setup, "gcm"), before === "own-gcm-broken" ? { executable: false } : {});
+      fs.writeFileSync(path.join(sandbox.setup, "gcm-version"), `${GCM_STANDIN_VERSION.split("+")[0]}\n`);
+      return;
+    }
     case "second-remote":
       expired();
       changed();
@@ -424,21 +862,39 @@ export function prepareBefore(before, sandbox, appDir) {
   }
 }
 
+/** The stand-in node's modes (a phase's `node`): the version it reports. */
+export const NODE_MODES = { v22: "v22.14.0" };
+
+/** A `node` wrapper's text after its first line: `--version` answers `version`, every other call runs `realNode`. */
+export const nodeStandinLines = (version, realNode) => `case "\${1:-}" in --version | -v) echo '${version}'; exit 0 ;; esac\nexec '${realNode}' "$@"`;
+
 /**
- * The programs first on the installer's PATH: osascript, pbcopy, open, launchctl and curl (mac-standin.mjs), and npm
+ * The programs first on the installer's PATH: osascript, pbcopy, open, launchctl, curl and xcode-select (mac-standin.mjs), and npm
  * (fake-npm.mjs, which fakes the app's install and build unless `realBuild`, and always refuses the setup tool by its registry name).
- * Wrappers are bash 3.2 scripts that run the stand-in with this Node.js. Returns the folder.
+ * With `git` (a mode of fake-git.mjs path-git, the phase's git), also git: it answers as that mode's Git and runs the runner's Git for
+ * every other call. Also sudo (records and fails, in every folder), and by option: `node` (a mode of NODE_MODES: a node that reports
+ * that version and runs this Node.js for everything else) and `chip` (uname and sysctl answering that chip). Wrappers are bash 3.2
+ * scripts that run the stand-in with this Node.js. Returns the folder (one per build, Git mode, node and chip).
  */
-export function writeStandins(sandbox, { realBuild }) {
-  const dir = path.join(sandbox.bin, realBuild ? "real-build" : "fake-build");
+export function writeStandins(sandbox, { realBuild, git = undefined, node = undefined, chip = undefined }) {
+  const dir = path.join(sandbox.bin, `${realBuild ? "real-build" : "fake-build"}${git ? `-git-${git}` : ""}${node ? `-node-${node}` : ""}${chip ? `-chip-${chip}` : ""}`);
   fs.mkdirSync(dir, { recursive: true });
   const wrap = (name, line) => {
     const file = path.join(dir, name);
     fs.writeFileSync(file, `#!/bin/bash\n${line}\n`, { mode: 0o755 });
     fs.chmodSync(file, 0o755);
   };
-  for (const tool of ["osascript", "pbcopy", "open", "launchctl", "curl"]) wrap(tool, `exec '${process.execPath}' '${STANDIN}' ${tool} "$@"`);
+  for (const tool of ["osascript", "pbcopy", "open", "launchctl", "curl", "xcode-select", "sudo", ...(chip ? ["uname", "sysctl"] : [])]) wrap(tool, `exec '${process.execPath}' '${STANDIN}' ${tool} "$@"`);
+  if (node) {
+    if (!(node in NODE_MODES)) throw new Error(`Unknown stand-in node '${node}' (${Object.keys(NODE_MODES).join(", ")}).`);
+    wrap("node", nodeStandinLines(NODE_MODES[node], process.execPath));
+  }
   wrap("npm", `exec '${process.execPath}' '${FAKE_NPM}' ${realBuild ? "--real-build " : ""}"$@"`);
+  if (git) {
+    const gitDir = findGitDir();
+    if (!gitDir) throw new Error("No git on this Mac's PATH for the stand-in Git to hand its other calls to.");
+    wrap("git", `exec '${process.execPath}' '${FAKE_GIT}' path-git ${git} '${path.join(gitDir, "git")}' "$@"`);
+  }
   return dir;
 }
 
@@ -634,9 +1090,9 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
 
 // ---- What a phase recorded ----
 
-// What each stand-in records, by the file it writes in the harness folder: dialogs, problems, clipboard, opens, launchctl and curl
-// (mac-standin.mjs), and Git Credential Manager's calls and the Git host's requests (fake-git.mjs).
-const RECORDS = { dialogs: "dialogs", problems: "problems", clipboard: "clipboard", opens: "opens", launchctl: "launchctl", curl: "curl", gcm: "fake-gcm", gitHost: "fake-git-host" };
+// What each stand-in records, by the file it writes in the harness folder: dialogs, problems, clipboard, opens, launchctl, curl
+// and xcode-select (mac-standin.mjs), and Git Credential Manager's calls and the Git host's requests (fake-git.mjs).
+const RECORDS = { dialogs: "dialogs", problems: "problems", clipboard: "clipboard", opens: "opens", launchctl: "launchctl", curl: "curl", xcodeSelect: "xcode-select", sudo: "sudo", ownNode: "own-node", gcm: "fake-gcm", gitHost: "fake-git-host" };
 
 /** What the stand-ins recorded since offsets (RECORDS). */
 export function readRecords(sandbox, from = {}) {
@@ -657,7 +1113,8 @@ export function stopSymptom(result, records) {
       candidates.push({ at: d.at, text: d.rule === null ? `unexpected dialog: ${flatText}` : paras[0] === "Setup stopped." && paras.length > 1 ? `Setup stopped: ${paras[1]}` : flatText });
     }
   }
-  for (const p of records.problems) if (p.kind !== "dialog") candidates.push({ at: p.at, text: p.text });
+  // A dialog no rule answers is already above (rule null); the other dialog problems (no such choice, no such button) say why here.
+  for (const p of records.problems) if (p.kind !== "dialog" || !p.text.startsWith("unexpected dialog")) candidates.push({ at: p.at, text: p.text });
   candidates.sort((a, b) => a.at.localeCompare(b.at));
   if (result.symptom) return result.symptom;
   if (candidates.length) return candidates[0].text;
@@ -667,7 +1124,345 @@ export function stopSymptom(result, records) {
   return `the installer ended without finishing; its last line: ${last}`;
 }
 
+// ---- Setup's Node.js step on a Mac with no Node.js (spec #361): the guards, each a pure function the self-test proves ----
+
+/** The first folder of a PATH that holds a program called `name`, or null. `exists` stands in for the file system. */
+export function pathResolves(pathText, name, exists = fs.existsSync) {
+  for (const dir of (pathText ?? "").split(":").filter(Boolean)) if (exists(`${dir}/${name}`)) return `${dir}/${name}`;
+  return null;
+}
+
+/** A phase with no Node.js on PATH (noNode) whose PATH still resolves `node` is refused: the problem as a sentence, or null. */
+export function noNodeProblem(env, exists = fs.existsSync) {
+  const found = pathResolves(env.PATH, "node", exists);
+  return found ? `this noNode phase's PATH still resolves node (${found}), so it is not a Mac with no Node.js` : null;
+}
+
+/** Setup never uses an administrator: each call the sudo stand-in recorded is a failure. */
+export function sudoProblems(calls) {
+  return (calls ?? []).map((c) => `sudo was called (sudo ${(c.argv ?? []).join(" ")}): setup never uses an administrator`);
+}
+
+/**
+ * Decision 7 of spec #361: no sentence of the Node.js step shows the home folder. The Terminal text from "==== Checking for Node.js" to the
+ * step that follows it ("==== Getting Microsoft's setup tool", else the end), and every dialog that names Node.js, hold no `home`.
+ */
+export function nodeStepHomeProblems({ transcript, dialogs, home }) {
+  const at = transcript.indexOf("==== Checking for Node.js");
+  const end = at < 0 ? -1 : transcript.indexOf("==== Getting Microsoft's setup tool", at);
+  const step = at < 0 ? "" : transcript.slice(at, end < 0 ? undefined : end);
+  return [
+    ...(step.includes(home) ? [`the Terminal's Node.js step shows the home folder (${home})`] : []),
+    ...dialogs.filter((d) => /Node\.js/.test(d.text) && d.text.includes(home)).map((d) => `a Node.js dialog shows the home folder (${home}): ${d.text.split("\n")[0]}`),
+  ];
+}
+
+/**
+ * The phase key gcmStep: the Terminal's Git Credential Manager part ("==== Checking for Node.js", where the check follows, up to "==== Getting
+ * Microsoft's setup tool") and every dialog that names Git Credential Manager show neither the home folder nor a helper value (a "!'" form).
+ */
+export function gcmStepProblems({ transcript, dialogs, home }) {
+  const at = transcript.indexOf("==== Checking for Node.js");
+  const end = at < 0 ? -1 : transcript.indexOf("==== Getting Microsoft's setup tool", at);
+  const step = at < 0 ? "" : transcript.slice(at, end < 0 ? undefined : end);
+  const shows = (text) => [home && text.includes(home) ? `the home folder (${home})` : null, /!'/.test(text) ? "a helper value (!'...)" : null].filter(Boolean);
+  return [
+    ...shows(step).map((what) => `the Terminal's Git Credential Manager part shows ${what}`),
+    ...dialogs.filter((d) => /Git Credential Manager/.test(d.text)).flatMap((d) => shows(d.text).map((what) => `a Git Credential Manager dialog shows ${what}: ${d.text.split("\n")[0]}`)),
+  ];
+}
+
+/** A phase's `setupGcm` listed: the setup folder's gcm/git-credential-manager reports the version the downloads list pins (up to any "+"). */
+export function setupGcmProblems(want, setup, version = pinnedDownloads("git-credential-manager")[0]?.version) {
+  if (want !== "listed") return [];
+  const r = spawnSync(path.join(setup, "gcm", "git-credential-manager"), ["--version"], { encoding: "utf8" });
+  const said = (r.stdout ?? "").split(/\r?\n/)[0].split("+")[0].trim();
+  return said === version ? [] : [`the setup folder's Git Credential Manager reports '${said || r.error?.message || `exit ${r.status}`}', not ${version}`];
+}
+
+/** Names that must (`has`) and must not (`lacks`) be in the setup folder afterwards, as the Windows harness's SetupHas and SetupLacks. */
+export function setupFolderProblems({ setup, has = [], lacks = [] }) {
+  return [
+    ...has.filter((n) => !fs.existsSync(path.join(setup, n))).map((n) => `the setup folder lacks '${n}'`),
+    ...lacks.filter((n) => fs.existsSync(path.join(setup, n))).map((n) => `the setup folder holds '${n}'`),
+  ];
+}
+
+/** A phase's `opened`: exactly the addresses the open stand-in was asked for, in order (a page choice records one, nothing else any). */
+export function openedProblems(want, calls) {
+  if (want === undefined) return [];
+  const got = calls.map((c) => c.argv.join(" "));
+  return got.join("\n") === want.join("\n") ? [] : [`open was asked for [${got.join(", ")}], not [${want.join(", ")}]`];
+}
+
+/** A phase's `ownNode`: setup ran a program of its own Node.js (the stand-in node in the setup folder records each call but its version switch). */
+export function ownNodeProblems(want, calls) {
+  return want === true && calls.length === 0 ? ["setup never ran its own Node.js (the setup folder's node was never called)"] : [];
+}
+
+/** A phase's `setupNode` listed: the setup folder's node reports the version the downloads list names (not the stale one that was there). */
+export function setupNodeProblems(want, setup, version = pinnedDownloads("node")[0]?.version) {
+  if (want !== "listed") return [];
+  const r = spawnSync(path.join(setup, "node", "bin", "node"), ["--version"], { encoding: "utf8" });
+  const said = (r.stdout ?? "").trim();
+  return said === `v${version}` ? [] : [`the setup folder's node reports '${said || r.error?.message || `exit ${r.status}`}', not v${version}`];
+}
+
+/** The one address the Mac's no-icon uninstall line fetches, and the file of the working tree the curl stand-in serves for it. */
+export const UNINSTALL_LINE_ADDRESS = "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh";
+export const UNINSTALL_LINE_FILE = "scripts/install/uninstall-mac.sh";
+
+/** The addresses in a text. */
+export const addressesIn = (text) => [...text.matchAll(/https?:\/\/[^\s"')]+/g)].map((m) => m[0]);
+
+/** INSTALL.md's Mac uninstall line (the /bin/bash -c line that fetches uninstall-mac.sh), or null. */
+export function macUninstallLine(guide = fs.readFileSync(path.join(REPO_ROOT, "INSTALL.md"), "utf8")) {
+  const lines = guide.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("/bin/bash -c") && l.includes("uninstall-mac.sh"));
+  return lines.length === 1 ? lines[0] : null;
+}
+
+/** Every address in the guide's Mac uninstall line must be one the curl stand-in routes (`routes`' keys): the problems. */
+export function uninstallLineProblems(line, routes = { [UNINSTALL_LINE_ADDRESS]: UNINSTALL_LINE_FILE }) {
+  if (!line) return ["INSTALL.md has no single Mac uninstall line (a /bin/bash -c line that fetches uninstall-mac.sh)"];
+  const urls = addressesIn(line);
+  return [...(urls.length ? [] : ["the Mac uninstall line holds no address"]), ...urls.filter((u) => !(u in routes)).map((u) => `the Mac uninstall line fetches ${u}, which the curl stand-in neither routes nor knows`)];
+}
+
 // ---- The checks ----
+
+/**
+ * msCallCounts: a map from a call pattern (a regex, matched against each call's arguments joined by spaces, as the Windows harness's
+ * MsCalls) to the exact number of calls this run must have made that match it, beside the presence-only noMsCalls. A different count
+ * fails, naming it: one `^app deploy$` catches an update that ran twice.
+ */
+export function msCallCountProblems(counts, calls) {
+  return Object.entries(counts ?? {}).flatMap(([re, want]) => {
+    const got = calls.filter((c) => new RegExp(re).test(c.argv.join(" "))).length;
+    return got === want ? [] : [`ms was asked ${got} time(s) for /${re}/, not ${want}`];
+  });
+}
+
+/**
+ * What is wrong with a phase's stand-in modes: the problem as a sentence, or null. A phase's `git` must be a mode of fake-git.mjs path-git,
+ * its `xcodeSelect` one of mac-standin.mjs XCODE_SELECT_MODES, its `gcmDownload` one of DOWNLOAD_VARIANTS; any other word is a typo the
+ * runner refuses instead of ignoring.
+ */
+export function phaseModeProblem(phase) {
+  if (phase.git !== undefined && !(phase.git in PATH_GIT_MODES)) return `Unknown stand-in Git '${phase.git}' (${Object.keys(PATH_GIT_MODES).join(", ")}).`;
+  if (phase.xcodeSelect !== undefined && !XCODE_SELECT_MODES.includes(phase.xcodeSelect)) return `Unknown stand-in xcode-select '${phase.xcodeSelect}' (${XCODE_SELECT_MODES.join(", ")}).`;
+  if (phase.gcmDownload !== undefined && !DOWNLOAD_VARIANTS.includes(phase.gcmDownload)) return `Unknown gcmDownload variant '${phase.gcmDownload}' (${DOWNLOAD_VARIANTS.join(", ")}).`;
+  if (phase.nodeDownload !== undefined && !DOWNLOAD_VARIANTS.includes(phase.nodeDownload)) return `Unknown nodeDownload variant '${phase.nodeDownload}' (${DOWNLOAD_VARIANTS.join(", ")}).`;
+  if (phase.node !== undefined && !(phase.node in NODE_MODES)) return `Unknown stand-in node '${phase.node}' (${Object.keys(NODE_MODES).join(", ")}).`;
+  if (phase.chip !== undefined && !CHIPS.includes(phase.chip)) return `Unknown chip '${phase.chip}' (${CHIPS.join(", ")}).`;
+  if (phase.noNode && phase.node !== undefined) return "A phase with no Node.js on PATH (noNode) can't also name a stand-in node.";
+  return null;
+}
+
+/**
+ * A phase's xcodeInstallCalls: the exact number of `xcode-select --install` calls this run must have made (the xcode-select stand-in's
+ * records), as the licence stops must make none and the working path exactly one. Empty when the phase names none.
+ */
+export function xcodeInstallCallProblems(want, calls) {
+  if (want === undefined) return [];
+  const got = calls.filter((c) => c.argv.includes("--install")).length;
+  return got === want ? [] : [`xcode-select was asked to --install ${got} time(s), not ${want}`];
+}
+
+// ---- The certificate retry (#339) ----
+
+/** Whether one logged npm or ms call ran with Node.js trusting the computer's certificates (the trust option in its NODE_OPTIONS). */
+const callTrusts = (call) => trustsComputerCertificates(call.nodeOptions);
+
+/**
+ * The certificate retry as the stand-in npm's and ms's logs show it, against a phase's keys (the Windows harness's Test-TrustRetry).
+ *   npmInstalls      "plain"/"trust" for each npm install and npm ci of the run, in order (the setup tool's and the app's)
+ *   trustStays       every npm and ms call from the first trusting one on trusts too (the rest of the run)
+ *   nodeOptionsKept  text every trusting call's NODE_OPTIONS still holds (the Manager's own options)
+ *   noTrust          no call trusts (a failure that isn't a certificate one never retries)
+ *   msTrust          { <regex>: "plain"/"trust" for each ms call of that kind, in order }: { "^auth login$": ["plain", "trust"] } is a
+ *                    sign-in that failed on a certificate and was tried once more with the trust option
+ * Returns the problems.
+ */
+export function trustRetryProblems({ npmCalls = [], msCalls = [], phase = {} }) {
+  const problems = [];
+  const installs = npmCalls.filter((c) => ["install", "i", "ci"].includes(c.argv?.[0]));
+  if (phase.npmInstalls !== undefined) {
+    const got = installs.map((c) => (callTrusts(c) ? "trust" : "plain")).join(",");
+    const want = phase.npmInstalls.join(",");
+    if (got !== want) problems.push(`npm installs ran as [${got}], not [${want}] ('trust': with the computer's certificates; npm ${installs.map((c) => c.argv.join(" ")).join(" | ")})`);
+  }
+  const all = [
+    ...npmCalls.map((c) => ({ at: Date.parse(c.at), what: `npm ${c.argv.join(" ")}`, call: c })),
+    ...msCalls.map((c) => ({ at: Date.parse(c.at), what: `ms ${c.argv.join(" ")}`, call: c })),
+  ].sort((a, b) => a.at - b.at);
+  if (phase.trustStays) {
+    const first = all.findIndex((c) => callTrusts(c.call));
+    if (first < 0) problems.push("no npm or ms call ever ran with the computer's certificates");
+    else {
+      const lost = all.slice(first).filter((c) => !callTrusts(c.call));
+      if (lost.length) problems.push(`after the retry these calls ran without the computer's certificates: ${lost.map((c) => c.what).join(" | ")}`);
+    }
+  }
+  if (phase.nodeOptionsKept) {
+    const dropped = all.filter((c) => callTrusts(c.call) && !String(c.call.nodeOptions).includes(phase.nodeOptionsKept));
+    if (dropped.length) problems.push(`the retry dropped NODE_OPTIONS' '${phase.nodeOptionsKept}' from: ${dropped.map((c) => `${c.what} (NODE_OPTIONS=${c.call.nodeOptions})`).join(" | ")}`);
+  }
+  for (const [re, want] of Object.entries(phase.msTrust ?? {})) {
+    const got = msCalls.filter((c) => new RegExp(re).test(c.argv.join(" "))).map((c) => (callTrusts(c) ? "trust" : "plain")).join(",");
+    if (got !== want.join(",")) problems.push(`ms calls matching ${re} ran as [${got}], not [${want.join(",")}] ('trust': with the computer's certificates)`);
+  }
+  if (phase.noTrust) {
+    const trusted = all.filter((c) => callTrusts(c.call));
+    if (trusted.length) problems.push(`a call ran with the computer's certificates, though nothing failed on a certificate: ${trusted.map((c) => c.what).join(" | ")}`);
+  }
+  return problems;
+}
+
+// ---- A network that needs a proxy (#377, #379): every phase reads the computer's proxy from a settings fixture ----
+
+/** The settings fixtures a phase may name (proxySettings): none (every phase's default), manual, script (proxy-samples.mjs). */
+export const PROXY_SETTINGS = Object.keys(HARNESS_MAC_PROXY_SETTINGS);
+/** The run proxies a phase may name (runProxy): fixture, the settings fixture's own proxy as the run's HTTPS_PROXY and HTTP_PROXY. */
+export const RUN_PROXIES = ["fixture"];
+/** The variables no phase sets through env, in any letter case: a phase proxy is a named option, and the lever is the harness's. */
+export const PROXY_ENV_NAMES = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "MORDECAI_PROXY_SETTINGS"];
+// The variables that name a proxy, in any letter case.
+const PROXY_ADDRESS_NAMES = ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"];
+// A proxy variable's host ("" when it names none).
+const hostOf = (value) => /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:[^@/]*@)?(\[[^\]]*\]|[^:/@]+)/i.exec(String(value ?? "").trim())?.[1] ?? "";
+
+/** The hosts a settings fixture names: every "<...>Proxy : <host>" value, and the host of every address in it. */
+export function settingsHosts(text) {
+  const hosts = [];
+  for (const m of String(text).matchAll(/^\s*\w*Proxy : (.*?)\s*$/gm)) hosts.push(m[1]);
+  for (const m of String(text).matchAll(/\b[a-z][a-z0-9+.-]*:\/\/(?:[^@/\s]*@)?(\[[^\]]*\]|[^:/\s]+)/gi)) hosts.push(m[1]);
+  return hosts;
+}
+
+/** What is wrong with a phase's proxy options, or null: a proxy variable, NODE_USE_ENV_PROXY or the lever in its env, or an unknown option. */
+export function proxyPhaseProblem(phase) {
+  const named = Object.keys(phase.env ?? {}).filter((k) => PROXY_ENV_NAMES.includes(k.toUpperCase()));
+  if (named.length) return `A phase sets ${named.join(", ")} in env: a phase proxy is a named option (proxySettings, runProxy), never env.`;
+  if (phase.proxySettings !== undefined && !PROXY_SETTINGS.includes(phase.proxySettings)) return `Unknown proxySettings '${phase.proxySettings}' (${PROXY_SETTINGS.join(", ")}).`;
+  if (phase.runProxy !== undefined && !RUN_PROXIES.includes(phase.runProxy)) return `Unknown runProxy '${phase.runProxy}' (${RUN_PROXIES.join(", ")}).`;
+  if (phase.runProxy !== undefined && phase.proxySettings !== "manual") return "runProxy fixture names the settings fixture's proxy: it needs proxySettings manual.";
+  return null;
+}
+
+/**
+ * A phase's proxy environment (#379 owns the Mac harness's): { extra, proxy } or { problem }. Every phase gets MORDECAI_PROXY_SETTINGS,
+ * the settings fixture it names (proxySettings, none by default) written to the harness folder with `port` (the stand-in Git host's, so
+ * nothing that goes through the proxy reaches the network), and FAKE_NPM_PROXY, the fixture's proxy ("" for none and script), which the
+ * stand-in npm's offline modes wait for. runProxy fixture sets the run's HTTPS_PROXY, HTTP_PROXY and their lower-case spellings to it.
+ * Refused: proxyPhaseProblem's, and a fixture that names any host but 127.0.0.1 (`settings` is the fixtures, for the self-test).
+ */
+export function proxyPhase({ dir, phase, index = 0, port, settings = HARNESS_MAC_PROXY_SETTINGS }) {
+  const problem = proxyPhaseProblem(phase);
+  if (problem) return { problem };
+  const kind = phase.proxySettings ?? "none";
+  const text = settings[kind].replaceAll("{port}", String(port));
+  const off = settingsHosts(text).filter((host) => host !== "127.0.0.1");
+  if (off.length) return { problem: `The settings fixture '${kind}' names ${off.join(", ")}: a settings fixture names 127.0.0.1 only.` };
+  const file = path.join(dir, `proxy-settings-${index + 1}.txt`);
+  fs.writeFileSync(file, text);
+  const proxy = kind === "manual" ? `http://127.0.0.1:${port}` : "";
+  const extra = { MORDECAI_PROXY_SETTINGS: file, FAKE_NPM_PROXY: proxy };
+  if (phase.runProxy === "fixture") for (const name of ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"]) extra[name] = proxy;
+  return { extra, proxy };
+}
+
+/** The installer environment's proxy variables that name a host other than 127.0.0.1, in any letter case: the harness refuses the phase. */
+export function envProxyProblems(env) {
+  return Object.entries(env)
+    .filter(([name, value]) => PROXY_ADDRESS_NAMES.includes(name.toUpperCase()) && value && hostOf(value) !== "127.0.0.1")
+    .map(([name, value]) => `the phase's ${name} names ${hostOf(value) || value}: a phase proxy names 127.0.0.1 only`);
+}
+
+const LOOPBACK_ENTRIES = ["localhost", "127.0.0.1", "::1"];
+const holdsLoopback = (list) => LOOPBACK_ENTRIES.every((entry) => String(list ?? "").split(",").map((e) => e.trim().toLowerCase()).includes(entry));
+/**
+ * How one logged npm or ms call reached the network: "proxy" through `proxy` as a Mac retry sets it (HTTPS_PROXY, https_proxy,
+ * HTTP_PROXY and http_proxy all `proxy`, NO_PROXY and no_proxy holding loopback, NODE_USE_ENV_PROXY=1); "direct" with no proxy
+ * variable at all; "other" for anything between.
+ */
+export function callRoute(call, proxy) {
+  const p = call.proxy ?? {};
+  const upper = p.exact?.upper ?? {};
+  const lower = p.exact?.lower ?? {};
+  const named = [upper.https, lower.https, upper.http, lower.http];
+  if (!p.https && !p.http && named.every((v) => !v)) return "direct";
+  if (proxy && named.every((v) => v === proxy) && holdsLoopback(upper.noProxy) && holdsLoopback(lower.noProxy) && p.useEnvProxy === "1") return "proxy";
+  return "other";
+}
+
+/**
+ * The proxy retry as the stand-in npm's and ms's logs show it, against a phase's keys (the Windows harness's NpmProxied, ProxyStays):
+ *   npmProxied  "direct"/"proxy" for each npm install and npm ci of the run, in order (callRoute, through the fixture's `proxy`)
+ *   proxyStays  every npm and ms call from the first one through the proxy on goes through it too (the rest of the run)
+ * Returns the problems.
+ */
+export function npmProxyProblems({ npmCalls = [], msCalls = [], phase = {}, proxy = "" }) {
+  const problems = [];
+  if (phase.npmProxied !== undefined) {
+    const installs = npmCalls.filter((c) => ["install", "i", "ci"].includes(c.argv?.[0]));
+    const got = installs.map((c) => callRoute(c, proxy)).join(",");
+    if (got !== phase.npmProxied.join(",")) problems.push(`npm installs went [${got}], not [${phase.npmProxied.join(",")}] ('proxy': through ${proxy || "the fixture's proxy"} with every spelling, loopback left out and NODE_USE_ENV_PROXY=1)`);
+  }
+  if (phase.proxyStays) {
+    const all = [
+      ...npmCalls.map((c) => ({ at: Date.parse(c.at), what: `npm ${c.argv.join(" ")}`, call: c })),
+      ...msCalls.map((c) => ({ at: Date.parse(c.at), what: `ms ${c.argv.join(" ")}`, call: c })),
+    ].sort((a, b) => a.at - b.at);
+    const first = all.findIndex((c) => callRoute(c.call, proxy) === "proxy");
+    if (first < 0) problems.push("no npm or ms call ever went through the computer's proxy");
+    else {
+      const lost = all.slice(first).filter((c) => callRoute(c.call, proxy) !== "proxy");
+      if (lost.length) problems.push(`after the retry these calls didn't go through the computer's proxy: ${lost.map((c) => c.what).join(" | ")}`);
+    }
+  }
+  return problems;
+}
+
+/** noCanary: the files named CANARY anywhere under `dir` (a value the retry handed on that a shell ran as a command would leave one). */
+export function canaryProblems(dir) {
+  const found = [];
+  const walk = (folder) => {
+    for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+      const full = path.join(folder, entry.name);
+      if (entry.name === "CANARY") found.push(full);
+      if (entry.isDirectory() && !entry.isSymbolicLink()) walk(full);
+    }
+  };
+  if (fs.existsSync(dir)) walk(dir);
+  return found.map((file) => `a CANARY file exists (${file}): a value setup handed on ran as a command`);
+}
+
+/**
+ * stopDialog: regexes the last "Setup stopped." dialog's own text must match, line breaks and all (lastSaw reads the last message with
+ * every run of white space made one space, so it can't see a blank line). Returns the problems.
+ */
+export function stopDialogProblems(patterns, records) {
+  if (!patterns?.length) return [];
+  const stop = records.dialogs.filter((d) => /^Setup stopped\./.test(d.text)).at(-1);
+  if (!stop) return [`there was no "Setup stopped." dialog to hold to: ${patterns.join(", ")}`];
+  return patterns.filter((re) => !new RegExp(re).test(stop.text)).map((re) => `the stop dialog never showed: ${re} (it said: ${JSON.stringify(stop.text)})`);
+}
+
+/** The sandbox home's files a run must never change (globalUnchanged): npm's and Git's own settings, and the shell profiles. */
+export const GLOBAL_SETTING_FILES = [".npmrc", ".gitconfig", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", ".zlogin"];
+
+/** What each of GLOBAL_SETTING_FILES in the sandbox home holds now (null: no such file). */
+export function globalSettings(sandbox) {
+  return Object.fromEntries(GLOBAL_SETTING_FILES.map((name) => {
+    const file = path.join(sandbox.home, name);
+    return [name, fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null];
+  }));
+}
+
+/** The settings files the run changed, between two globalSettings readings. */
+export function globalSettingProblems(before, after) {
+  return Object.keys(before).filter((name) => before[name] !== after[name]).map((name) => `the run changed the home's ${name} (a setting outside the run)`);
+}
 
 /** The setup tool's verb for a logged call: "app add data-source", "auth login", "app share link create", "--version". */
 export function msVerb(call) {
@@ -708,11 +1503,26 @@ export function testManifest(appDir) {
 }
 
 /**
+ * What a phase with `desktopRefused` must show (the Desktop could not be written): no Desktop icons, and the open stand-in asked
+ * exactly once, to open the setup folder, which holds the icons. Returns the failures.
+ */
+export function desktopRefusedProblems({ sandbox, records }) {
+  const failures = [];
+  for (const n of ["Update Mordecai.command", "Uninstall Mordecai.command"]) {
+    if (fs.existsSync(path.join(sandbox.desktop, n))) failures.push(`'${n}' is on the Desktop, though its write was refused`);
+  }
+  const opened = records.opens.map((o) => o.argv.filter((a) => !a.startsWith("-")));
+  if (!opened.length) failures.push(`setup opened nothing, not the setup folder ${sandbox.setup}`);
+  else if (opened.length !== 1 || opened[0].length !== 1 || real(opened[0][0]) !== real(sandbox.setup)) failures.push(`setup was asked to open ${records.opens.map((o) => o.argv.join(" ")).join("; ")}, not just the setup folder ${sandbox.setup}`);
+  return failures;
+}
+
+/**
  * The checks every finished install must pass, the Windows harness's (harness.psm1 Test-Install) where the step exists on a Mac, and
  * the Mac-only ones. `calls` are the setup tool's calls of this run only, `npmCalls` its npm calls, `records` what the stand-ins
  * recorded. Returns the failures.
  */
-export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, version, update = false, addsAllowed = false, expectName = "Mordecai", gestalt = "none", lock = null }) {
+export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, version, update = false, addsAllowed = false, expectName = "Mordecai", gestalt = "none", lock = null, desktopRefused = false }) {
   const failures = [];
   const pin = pinnedCli();
   const verbs = calls.map(msVerb);
@@ -768,8 +1578,9 @@ export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, ve
   }
   for (const n of ["Update Mordecai.command", "Uninstall Mordecai.command"]) {
     if (!executable(path.join(sandbox.setup, n))) failures.push(`setup folder has no runnable '${n}'`);
-    if (!executable(path.join(sandbox.desktop, n))) failures.push(`no runnable '${n}' icon on the Desktop`);
+    if (!desktopRefused && !executable(path.join(sandbox.desktop, n))) failures.push(`no runnable '${n}' icon on the Desktop`);
   }
+  if (desktopRefused) failures.push(...desktopRefusedProblems({ sandbox, records }));
   // The setup folder holds the tool the installer pins, and only it (the stand-in is packed under that name).
   let deps = [];
   try {
@@ -792,7 +1603,7 @@ export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, ve
   const copied = records.clipboard.at(-1)?.text ?? null;
   if (copied === null) failures.push("nothing reached the clipboard (the app's link is copied when setup ends)");
   else if (!FAKE_LINK.test(copied)) failures.push(`the clipboard got '${copied}', not the app's link`);
-  if (records.opens.length) failures.push(`something was asked to open: ${records.opens.map((o) => o.argv.join(" ")).join("; ")} (a run must open nothing)`);
+  if (records.opens.length && !desktopRefused) failures.push(`something was asked to open: ${records.opens.map((o) => o.argv.join(" ")).join("; ")} (a run must open nothing)`);
   const scheduled = records.launchctl.filter((c) => !["print", "bootout"].includes(c.argv[0]));
   if (scheduled.length) failures.push(`launchctl was asked to register a job: ${scheduled.map((c) => c.argv.join(" ")).join("; ")}`);
   if (fs.existsSync(sandbox.launchAgent)) failures.push("the weekly check's launch agent file was written, though the run declined the weekly check");

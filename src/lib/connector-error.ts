@@ -8,8 +8,12 @@
 // error carrying one of the route's codes reads as one of eight kinds, each with its own sentence, and a Graph error no
 // handler maps, or an argument the route turned down, reads by its status class. Under CMR (Microsoft 365) no failure
 // carries those codes, so every failure there reads as before.
+//
+// A TypeError that names a method of src/lib/connector-actions.json (a method the setup tool left out of the connector code for a
+// data policy) reads as a block of that action, with its connector and feature (spec #317).
 import { CONNECTOR_POLICY_STATUS } from "./connector-policy-monitor";
 import { productName } from "@/lib/skin";
+import ACTIONS from "./connector-actions.json";
 
 const CONNECTOR_POLICY_MARKER =
   "data loss prevention (dlp) or advanced connector policies";
@@ -18,8 +22,51 @@ function field(error: object, key: "status" | "code" | "message" | "cause"): unk
   return key in error ? (error as Record<string, unknown>)[key] : undefined;
 }
 
+/** One action Mordecai calls, from the list setup checks (src/lib/connector-actions.json), with the connector it belongs to. */
+export type ListedAction = { method: string; action: string; feature: string; connector: string };
+
+const LISTED: ListedAction[] = ACTIONS.flatMap((c) => c.actions.map((a) => ({ method: a.method, action: a.action, feature: a.feature, connector: c.name })));
+
+/** The words of a connector's name, lower case: "OneDrive for Business" is onedrive, for, business. */
+const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+
+/**
+ * The listed actions a thrown TypeError names, or none. A method the setup tool left out of the connector code is no function
+ * when called: "e.Method is not a function" (V8, Firefox), or "... ('e.Method' is undefined)" (Safari). The owner's name is
+ * minified; the method's is not. The error may be the cause of another (three causes down at most).
+ */
+function namedActions(error: unknown, depth = 0): ListedAction[] {
+  if (!error || typeof error !== "object" || depth > 3) return [];
+  if (error instanceof TypeError) {
+    const message = error.message;
+    const method = /\.([\w$]+) is not a function/.exec(message)?.[1] ?? /'[\w$.]*\.([\w$]+)' is undefined/.exec(message)?.[1];
+    const found = method ? LISTED.filter((a) => a.method === method) : [];
+    if (found.length) return found;
+  }
+  return namedActions(field(error, "cause"), depth + 1);
+}
+
+/** Whether a failure is a TypeError naming a method of the list: a data policy left it out, so a retry cannot help. */
+export function isBlockedActionError(error: unknown): boolean {
+  return namedActions(error).length > 0;
+}
+
+/**
+ * The listed entry (action, connector, feature) a thrown TypeError names, or null. A method two connectors share is settled by
+ * `connector`: an entry matches when every word of the caller's name is a word of the entry's connector name (ignoring case:
+ * "OneDrive" is OneDrive for Business, "Outlook" is Office 365 Outlook); with none or several matching, null.
+ */
+export function blockedActionOf(error: unknown, connector = ""): ListedAction | null {
+  const named = namedActions(error);
+  if (named.length <= 1) return named[0] ?? null;
+  const asked = wordsOf(connector);
+  const matching = asked.length ? named.filter((a) => asked.every((w) => wordsOf(a.connector).includes(w))) : [];
+  return matching.length === 1 ? matching[0]! : null;
+}
+
 export function isConnectorPolicyBlock(error: unknown, depth = 0): boolean {
   if (!error || typeof error !== "object" || depth > 3) return false;
+  if (depth === 0 && isBlockedActionError(error)) return true;
   if (field(error, "status") === CONNECTOR_POLICY_STATUS) return true;
   const message = field(error, "message");
   if (
@@ -121,6 +168,13 @@ function graphStatusMessage(status: number): string | null {
 export function connectorErrorMessage(error: unknown, connector: string): string {
   const kind = routeFailure(error);
   if (kind) return routeFailureMessage(kind);
+  if (isBlockedActionError(error)) {
+    const listed = blockedActionOf(error, connector);
+    // wording-ok: the name of the icon the installer creates, the same in every Skin
+    if (listed) return `Your organization's data policy blocks ${listed.action} on ${listed.connector}, so ${listed.feature} won't work. Ask your IT admin to allow it, then use the Update Mordecai icon.`;
+    // wording-ok: the name of the icon the installer creates, the same in every Skin
+    return `Your organization's data policy blocks an action on ${connector}, so this won't work. Ask your IT admin to allow it, then use the Update Mordecai icon.`;
+  }
   if (isConnectorPolicyBlock(error)) {
     return `${connector} is blocked by your organization's data policy for this environment. Ask an administrator to allow the ${connector} connector, then reload the app.`;
   }

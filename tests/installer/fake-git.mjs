@@ -22,6 +22,20 @@
 //                                  connection an earlier request used, which a streamed upload can't be ("unable to rewind rpc
 //                                  post data"), and Apple's Git 2.39 then hangs instead of stopping
 //     An upload it accepts prints one "remote:" line, as the platform's host does.
+//     It is also an inspecting proxy (#343), as a company network's device is: it answers every CONNECT request itself, never
+//     connects anywhere else, and logs each one (method CONNECT, the host:port asked for, the mode). The mode is the third line of
+//     fake-git-host.txt (scenarios.ps1 Proxy; the harness sets HTTPS_PROXY to this host's address for that phase):
+//       cert   it shows the test certificate (testCertificate, below): one self-signed leaf made at start, CA:FALSE, the one
+//              .invalid name PROXY_CERTIFICATE_NAME, valid for two hours. Not a certificate authority, so it signs nothing else;
+//              no real name in it. Nothing trusts it, so curl refuses the connection, as it refuses an inspecting device's
+//              certificate that Windows doesn't accept
+//       reset  it closes the connection when the secure handshake starts (a firewall or proxy that resets it)
+//       refuse  it refuses the request (403), as a proxy that blocks the site does (#380)
+//       sign-in it asks for a sign-in (407, Proxy-Authenticate Negotiate and NTLM), as a company proxy does (#380)
+//       (none) it refuses the request (403)
+//     A proxy settings fixture names this host too (#380, scenarios.ps1 ProxyAnswer), so a getter's retry through the computer's
+//     proxy reaches it; the log's path is the host:port each CONNECT asked for.
+//     No installer file and no other scenario names the test certificate (the installer lint holds it).
 //
 //   node fake-git.mjs credential <get|store|erase>        (Git runs it: the copy's credential.helper)
 //     Git Credential Manager. get answers with the stored sign-in when there is one (it never checks its age, as the real one doesn't),
@@ -37,13 +51,31 @@
 //     store keeps the password Git hands it; erase forgets it (the way to renew stays). State: <FAKE_MS_STATE>/fake-gcm.json; every call
 //     is logged to <FAKE_MS_STATE>/fake-gcm.jsonl, with whether a window opened.
 //
-//   node fake-git.mjs other-helpers <GIT_TRACE file>
-//     Prints every credential helper Git ran that isn't this stand-in, one per line; exit 1 when there is one, 0 when none.
+//   node fake-git.mjs other-helpers <GIT_TRACE file> [<sandbox folder> ...]
+//     Prints every credential helper Git ran that isn't this stand-in, one per line; exit 1 when there is one, 0 when none. A launcher the
+//     harness wrote under a sandbox folder named here (git-credential-manager, tests/README.md) counts as the stand-in.
+//
+//   node fake-git.mjs path-git <mode> <real git> [<argument> ...]      (the harnesses' `git` first on PATH runs it)
+//     Git as the installer finds it on a computer where it differs from the runner's: a call the mode answers (pathGitAnswer, below)
+//     gets that answer, and every other call runs the real Git with the same arguments, input and output. A phase picks the mode
+//     (scenarios.ps1 Git, mac-scenarios.mjs git); each mode is one entry of PATH_GIT_MODES:
+//       old   Git 2.20.1 ("git version 2.20.1.windows.1" on Windows, "git version 2.20.1" on a Mac): `init` with a branch name
+//             (-b, --initial-branch) is refused with Git's usage text and exit 129, as every Git before 2.28 refuses it
+//     The Mac's Apple Git that won't run (spec #361), each answering `--version` only (the Mac installer's Git check), with Apple's words as the
+//     hunt records them (made up where they could pass for the real thing, tagged "(stand-in)"):
+//       no-tools        Apple's no-developer-tools note, exit 1
+//       licence         Apple's "You have not agreed to the Xcode license agreements" text, exit 69
+//       licence-admin   the second licence text ("Agreeing to the Xcode/iOS license requires admin privileges ..."), exit 69
+//       licence-home    a licence text whose first line holds the home folder (HOME in the environment: the sandbox's), exit 69
+//       runner          answers nothing: every call is the runner's own Git (a phase whose PATH holds no Node.js folder, where Git sits beside it)
+//     The names are shared with the harness's later Mac tickets (#314): a phase's `git` picks one.
 import { spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import process from "node:process";
+import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 
 export const FAKE_GIT = fileURLToPath(import.meta.url);
@@ -57,13 +89,20 @@ const appendJson = (file, record) => {
 /**
  * The credential helpers a GIT_TRACE file shows Git ran that aren't this stand-in: what each was started as. Git starts a helper with
  * its action last (get, store or erase): "git credential-manager get", a path ("C:/tools/creds.bat get"), or a shell command in quotes
- * ('"node" "fake-git.mjs" credential get'). "git config --add credential.helper ..." is not a helper.
+ * ('"node" "fake-git.mjs" credential get'). "git config --add credential.helper ..." is not a helper. A launcher the harness wrote
+ * inside the sandbox (a program named git-credential-manager, with -core or .exe or neither, under one of `sandboxDirs`, which hands
+ * get, store and erase to this stand-in) counts as the stand-in; a Git Credential Manager anywhere else is flagged.
  */
-export function otherHelpers(trace) {
+export function otherHelpers(trace, sandboxDirs = []) {
+  const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const launchers = sandboxDirs
+    .filter(Boolean)
+    .flatMap((d) => [...new Set([d, d.replaceAll("\\", "/")])])
+    .map((d) => new RegExp(`${escape(d.replace(/[\\/]+$/, ""))}[\\\\/](?:[^\\\\/'"]+[\\\\/])*git-credential-manager(?:-core)?(?:\\.exe)?(?=['"\\s]|$)`, "i"));
   const helpers = new Set();
   for (const line of String(trace ?? "").split(/\r?\n/)) {
     const command = /\btrace: (?:run_command|exec|built-in): (.*)$/.exec(line)?.[1]?.trim();
-    if (!command || /\bfake-git\.mjs\b/.test(command)) continue;
+    if (!command || /\bfake-git\.mjs\b/.test(command) || launchers.some((re) => re.test(command))) continue;
     if (/\s(?:get|store|erase)'?$/.test(command) || /\bgit[ -]credential-/.test(command)) helpers.add(command);
   }
   return [...helpers];
@@ -156,6 +195,98 @@ function credential(action) {
   process.exit(exit);
 }
 
+// ---- The inspecting proxy's test certificate ----
+
+/** The one name in the test certificate: a .invalid host, which never resolves. No other harness or installer file names it. */
+export const PROXY_CERTIFICATE_NAME = "inspecting-proxy.stand-in.invalid";
+
+// DER, by hand: Node.js makes keys and signs, but has no certificate builder, and the harness may not run another tool for it.
+const der = (tag, ...parts) => {
+  const body = Buffer.concat(parts.map((p) => (Buffer.isBuffer(p) ? p : Buffer.from(p))));
+  const n = body.length;
+  const size = n < 0x80 ? Buffer.from([n]) : n < 0x100 ? Buffer.from([0x81, n]) : Buffer.from([0x82, n >> 8, n & 0xff]);
+  return Buffer.concat([Buffer.from([tag]), size, body]);
+};
+const oid = (dotted) => {
+  const [a, b, ...rest] = dotted.split(".").map(Number);
+  const bytes = [40 * a + b];
+  for (const v of rest) {
+    const chunk = [v & 0x7f];
+    for (let x = v >> 7; x > 0; x >>= 7) chunk.unshift((x & 0x7f) | 0x80);
+    bytes.push(...chunk);
+  }
+  return der(0x06, Buffer.from(bytes));
+};
+const seq = (...parts) => der(0x30, ...parts);
+const utcTime = (d) => der(0x17, `${d.toISOString().slice(2, 19).replace(/[-T:]/g, "")}Z`);
+
+/**
+ * The test certificate the proxy shows in `cert` mode, made fresh each time: { key, cert } in PEM. One self-signed leaf for
+ * PROXY_CERTIFICATE_NAME alone (subject and subject alternative name), basic constraints CA:FALSE (marked critical), for servers
+ * only, valid from ten minutes ago for two hours, on a P-256 key that exists only in this process. `serial`: the 16 random bytes its
+ * serial number is made from (the self-test names them).
+ */
+export function testCertificate(now = new Date(), { serial: given = crypto.randomBytes(16) } = {}) {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const ecdsaSha256 = seq(oid("1.2.840.10045.4.3.2"));
+  const name = seq(der(0x31, seq(oid("2.5.4.3"), der(0x0c, PROXY_CERTIFICATE_NAME))));
+  const extension = (id, critical, value) => seq(oid(id), ...(critical ? [der(0x01, Buffer.from([0xff]))] : []), der(0x04, value));
+  const extensions = der(
+    0xa3,
+    seq(
+      extension("2.5.29.19", true, seq()), // basic constraints: an empty sequence is CA:FALSE
+      extension("2.5.29.15", true, der(0x03, Buffer.from([0x07, 0x80]))), // key usage: digital signature only
+      extension("2.5.29.37", false, seq(oid("1.3.6.1.5.5.7.3.1"))), // extended key usage: a server
+      extension("2.5.29.17", false, seq(der(0x82, PROXY_CERTIFICATE_NAME))), // subject alternative name: the .invalid name
+    ),
+  );
+  // DER's INTEGER is minimal and signed: a first byte from 40 to 7f is never a leading zero (which OpenSSL refuses as "illegal
+  // padding") and never negative.
+  const serial = Buffer.from(given);
+  serial[0] = (serial[0] & 0x3f) | 0x40;
+  const tbs = seq(
+    der(0xa0, der(0x02, Buffer.from([2]))),
+    der(0x02, serial),
+    ecdsaSha256,
+    name,
+    seq(utcTime(new Date(now.getTime() - 10 * 60 * 1000)), utcTime(new Date(now.getTime() + 2 * 60 * 60 * 1000))),
+    name,
+    publicKey.export({ type: "spki", format: "der" }),
+    extensions,
+  );
+  const signature = crypto.sign("sha256", tbs, { key: privateKey, dsaEncoding: "der" });
+  const cert = seq(tbs, ecdsaSha256, der(0x03, Buffer.concat([Buffer.from([0]), signature])));
+  const pem = (label, data) => `-----BEGIN ${label}-----\n${data.toString("base64").match(/.{1,64}/g).join("\n")}\n-----END ${label}-----\n`;
+  return { key: privateKey.export({ type: "pkcs8", format: "pem" }), cert: pem("CERTIFICATE", cert) };
+}
+
+/**
+ * Answers one CONNECT request as an inspecting proxy in `mode` (cert, reset, refuse, sign-in, or none), never connecting anywhere: `socket` is the
+ * client's connection, `head` what it already sent past the request, `context` the secure context holding the test certificate.
+ */
+export function answerConnect(mode, socket, head, context) {
+  socket.on("error", () => {});
+  if (mode === "sign-in") {
+    socket.end("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Negotiate\r\nProxy-Authenticate: NTLM\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    return;
+  }
+  if (mode !== "cert" && mode !== "reset") {
+    socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    return;
+  }
+  socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+  if (mode === "reset") {
+    const cut = () => (typeof socket.resetAndDestroy === "function" ? socket.resetAndDestroy() : socket.destroy());
+    if (head?.length) cut();
+    else socket.once("data", cut);
+    return;
+  }
+  if (head?.length) socket.unshift(head);
+  const secure = new tls.TLSSocket(socket, { isServer: true, secureContext: context });
+  secure.on("error", () => socket.destroy());
+  secure.on("data", () => secure.end("HTTP/1.1 502 Bad Gateway (stand-in proxy)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+}
+
 // ---- The Git host ----
 
 const pkt = (data) => {
@@ -195,8 +326,8 @@ function hostMain(harness) {
     return true;
   };
   const phase = () => {
-    const [run = "0", fail = ""] = fs.existsSync(wordsFile) ? fs.readFileSync(wordsFile, "utf8").split(/\r?\n/) : [];
-    return { run: run.trim(), fail: words(fail) };
+    const [run = "0", fail = "", proxy = ""] = fs.existsSync(wordsFile) ? fs.readFileSync(wordsFile, "utf8").split(/\r?\n/) : [];
+    return { run: run.trim(), fail: words(fail), proxy: proxy.trim() };
   };
   const gitEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot ?? "", HOME: harness, GIT_CONFIG_NOSYSTEM: "1" };
   const git = (args, cwd) => spawnSync("git", args, { cwd, encoding: "utf8", env: { ...gitEnv, GIT_AUTHOR_NAME: "Fake platform", GIT_AUTHOR_EMAIL: "platform@fake-ms.invalid", GIT_COMMITTER_NAME: "Fake platform", GIT_COMMITTER_EMAIL: "platform@fake-ms.invalid" } });
@@ -323,6 +454,13 @@ function hostMain(harness) {
       return send(answer.status, answer.headers, answer.body);
     });
   });
+  // The inspecting proxy: every CONNECT is answered here and logged; nothing connects onward.
+  const context = tls.createSecureContext(testCertificate());
+  server.on("connect", (req, socket, head) => {
+    const { run, proxy } = phase();
+    appendJson(logFile, { run, method: "CONNECT", path: req.url ?? "", service: "", auth: "none", status: proxy === "cert" || proxy === "reset" ? 200 : proxy === "sign-in" ? 407 : 403, outcome: proxy || "refused" });
+    answerConnect(proxy, socket, head, context);
+  });
   server.listen(0, "127.0.0.1", () => {
     const { port } = server.address();
     const urlFile = path.join(harness, "fake-git-host.url");
@@ -331,16 +469,87 @@ function hostMain(harness) {
   });
 }
 
+// What Git 2.20 prints for an option of `git init` it doesn't know, on its error stream (exit 129).
+const OLD_INIT_USAGE = [
+  "usage: git init [-q | --quiet] [--bare] [--template=<template-directory>] [--shared[=<permissions>]] [<directory>]",
+  "",
+  "    --template <template-directory>",
+  "                          directory from which templates will be used",
+  "    --bare                create a bare repository",
+  "    --shared[=<permissions>]",
+  "                          specify that the git repository is to be shared amongst several users",
+  "    -q, --quiet           be quiet",
+  "    --separate-git-dir <gitdir>",
+  "                          separate git dir from working tree",
+  "",
+].join("\n");
+
+// Apple's words for a Git that won't run, as the hunt records them (spec #361). Apple prints them on the standard error stream.
+export const APPLE_NO_TOOLS = "xcode-select: note: no developer tools were found, requesting install. Choose an option in the dialog to download the command line developer tools. (stand-in)";
+export const APPLE_LICENCE = "You have not agreed to the Xcode license agreements. Please run 'sudo xcodebuild -license' from within a Terminal window to review and agree to the Xcode license agreements. (stand-in)";
+export const APPLE_LICENCE_ADMIN = "Agreeing to the Xcode/iOS license requires admin privileges, please run sudo xcodebuild -license and then retry this command.";
+export const appleLicenceHome = (home) => `You have not agreed to the Xcode license agreements. They are in ${home}/Applications/Xcode.app/Contents/Resources/English.lproj/License.rtf (stand-in)`;
+/** A mode that answers `git --version` with Apple's words and an exit code; every other call goes to the real Git. */
+const versionRefusal = (exit, text) => (command, rest, platform, env) => (command === "--version" ? { exit, stdout: "", stderr: `${typeof text === "function" ? text(env.HOME ?? "/Users/stand-in") : text}\n` } : null);
+
+/** The stand-in Git's modes (path-git): each answers some calls and leaves the rest to the real Git. */
+export const PATH_GIT_MODES = {
+  // The runner's own Git for every call: a phase with no Node.js on PATH keeps its Git through this wrapper, never the folder it sits in.
+  runner: () => null,
+  "no-tools": versionRefusal(1, APPLE_NO_TOOLS),
+  licence: versionRefusal(69, APPLE_LICENCE),
+  "licence-admin": versionRefusal(69, APPLE_LICENCE_ADMIN),
+  "licence-home": versionRefusal(69, appleLicenceHome),
+  old: (command, rest, platform) => {
+    if (command === "--version") return { exit: 0, stdout: `git version 2.20.1${platform === "win32" ? ".windows.1" : ""}\n`, stderr: "" };
+    const branch = rest.find((a) => a === "-b" || a === "--initial-branch" || a.startsWith("--initial-branch=") || /^-[a-z]*b/.test(a));
+    if (command === "init" && branch) {
+      const name = branch.startsWith("--") ? branch.slice(2).split("=")[0] : "b";
+      return { exit: 129, stdout: "", stderr: `error: unknown ${name.length > 1 ? "option" : "switch"} \`${name}'\n${OLD_INIT_USAGE}` };
+    }
+    return null;
+  },
+};
+
+/**
+ * The stand-in Git's answer to one call in a mode: { exit, stdout, stderr }, or null for a call the real Git runs. The command is the
+ * first argument after Git's own options (-C <folder>, -c <name=value>, --git-dir=...); --version counts as one.
+ */
+export function pathGitAnswer(mode, args, platform = process.platform, env = process.env) {
+  const answer = PATH_GIT_MODES[mode];
+  if (!answer) throw new Error(`fake-git.mjs path-git: no mode '${mode}' (${Object.keys(PATH_GIT_MODES).join(", ")})`);
+  let i = 0;
+  while (i < args.length && args[i].startsWith("-") && args[i] !== "--version") i += ["-C", "-c"].includes(args[i]) ? 2 : 1;
+  return answer(args[i] ?? "", args.slice(i + 1), platform, env);
+}
+
+function pathGit([mode, realGit, ...args]) {
+  const answer = pathGitAnswer(mode, args);
+  if (answer) {
+    // Written synchronously: process.stdout on a pipe is asynchronous on a Mac, and process.exit right after it can lose the text.
+    if (answer.stdout) fs.writeSync(1, answer.stdout);
+    if (answer.stderr) fs.writeSync(2, answer.stderr);
+    process.exit(answer.exit);
+  }
+  const run = spawnSync(realGit, args, { stdio: "inherit" });
+  if (run.error) {
+    process.stderr.write(`fake-git.mjs path-git: the real Git (${realGit}) didn't start: ${run.error.message}\n`);
+    process.exit(2);
+  }
+  process.exit(run.status ?? 1);
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === FAKE_GIT) {
   const [command, arg] = process.argv.slice(2);
-  if (command === "credential") credential(arg);
+  if (command === "path-git" && process.argv.length >= 5) pathGit(process.argv.slice(3));
+  else if (command === "credential") credential(arg);
   else if (command === "host" && arg) hostMain(path.resolve(arg));
   else if (command === "other-helpers" && arg) {
-    const found = otherHelpers(fs.existsSync(arg) ? fs.readFileSync(arg, "utf8") : "");
+    const found = otherHelpers(fs.existsSync(arg) ? fs.readFileSync(arg, "utf8") : "", process.argv.slice(4));
     for (const h of found) console.log(h);
     process.exit(found.length ? 1 : 0);
   } else {
-    console.log("Usage: node fake-git.mjs host <harness folder> | credential <get|store|erase> | other-helpers <GIT_TRACE file>");
+    console.log("Usage: node fake-git.mjs host <harness folder> | credential <get|store|erase> | other-helpers <GIT_TRACE file> [<sandbox folder> ...] | path-git <mode> <real git> [<argument> ...]");
     process.exit(2);
   }
 }

@@ -17,7 +17,9 @@
 //   FAKE_MS_CONTRACT    the contract snapshot (required). The harness packs a copy into this package and names it; the
 //                       installer lint names the repository's.
 //   FAKE_MS_CHECK_ONLY  1: only check the call against the snapshot, then exit 0, or print the refusal and exit 1.
-//   FAKE_MS_LOG         JSON lines, one per call: { at, argv, cwd, exit, ...what it did }
+//   FAKE_MS_LOG         JSON lines, one per call: { at, argv, cwd, exit, nodeOptions, proxy, ...what it did } (nodeOptions: NODE_OPTIONS
+//                       as the call got it, so the harness sees a certificate retry's trust option reach every later call; proxy:
+//                       { https, http, noProxy, useEnvProxy }, the call's proxy variables, so it sees a proxy retry's do too)
 //   FAKE_MS_STATE       folder for the sign-in flag (default: the log's folder)
 //   FAKE_MS_REMOTES     folder for the bare git repositories "app init" links (default: <state>\remotes)
 //   FAKE_GIT_HOST       the stand-in platform Git host's address (tests/installer/fake-git.mjs host, which serves FAKE_MS_REMOTES).
@@ -33,9 +35,41 @@
 //                       exit-code: exits 1 when signed out, as an earlier tool did; the installers still sign in then.
 //   FAKE_MS_INTERACTIVE 1 (default) or 0: whether the real CLI would count this as interactive (stdin a console).
 //   FAKE_MS_FAIL        comma list of calls that fail: version, auth-status, login, init, data-source,
-//                       data-source:<connector>, deploy, play, share, link. A failure is printed the way the real tool prints
+//                       data-source:<connector>, data-source-late:<connector>, deploy, play, share, link, link-no-url, link-url-fail. version-blocked is Windows' own refusal to
+//                       start the tool (#278): "This program is blocked by group policy. ..." as plain text, no session line, exit 1. A failure is printed the way the real tool prints
 //                       one (fail() below): the message in red on the error stream, for deploy a "Details:" line after it, then
-//                       a "Session ID" line.
+//                       a "Session ID" line. A word names the call first, then the kind of failure: init-gcm-missing and
+//                       init-gcm-start fail "app init --repo native" with the tool's Git Credential Manager sentence for not
+//                       found and for could not be started, whatever the computer holds.
+//                       A network that checks secure connections (#339), in the pinned tool's own sentences: cert-login fails
+//                       "auth login", cert-init fails "app init", with "TLS certificate trust failed. ...", until the call runs with the
+//                       trust option (--use-system-ca as a word of NODE_OPTIONS, as Node.js then trusts the computer's certificates);
+//                       cert-init-presented fails "app init" with "The service presented a TLS certificate that could not be validated.
+//                       ...", with or without the option (an incomplete chain the computer's certificates don't mend either);
+//                       cert-init-always fails "app init" with the trust sentence even with the option; offline-init fails "app init" as the tool
+//                       does when it can't reach the service ("Network request failed for POST <made-up address>. DNS lookup failed
+//                       - unable to resolve hostname."), with or without the option.
+//                       The link call's two silent failures (#295): link-no-url makes "app share link create" exit 0 and print one line with no web
+//                       address ("Share link created for '<name>'."); link-url-fail makes it print its usual share address on standard output,
+//                       one red line on the error stream ("The fake ms CLI was told to fail (FAKE_MS_FAIL=link-url-fail)."), and exit 1. link fails
+//                       the call as the other words do (red, a session line, exit 1, no address).
+//                       data-source-late:<connector> fails the add for that connector as data-source does, but only after it changed
+//                       files: a half-written client file (its first half) and a second connection reference in the registration, so a
+//                       rollback is shown against real damage. The log entry records the file (halfWritten).
+//   Git Credential Manager: "app init --repo native" runs the pinned tool's own check before it writes anything
+//                       (gcm-check.mjs, a copy of the tool's rules that never imports the installers' code), and refuses as the
+//                       tool does: its sentence in red, a "Session ID" line, exit 1. The log records the refusal (gcm).
+//   FAKE_MS_SKIP        a comma list of <connector id>:<method> (office365:SendEmailV2): what a data policy does. An "app add data-source" for
+//                       a listed connector leaves each listed method (its comment and its body) out of that connector's client file in
+//                       generated/services, prints "Skipped <n> of <m> actions due to your organization's connector policy." (m is the
+//                       method count before) and exits 0, as the real tool does. It records each file it trimmed in its state folder
+//                       (fake-ms-trimmed.json). It refuses (a message on the error stream, exit 2, nothing changed) an entry that names a
+//                       connector with no client file or a method the file does not hold, so a typo cannot give a false green.
+//                       Unset, an add behaves as it always did.
+//   FAKE_MS_PRISTINE    a folder holding the unmodified generated folder (its services folder). A later add for a connector whose file this
+//                       tool itself trimmed restores that file from there first, so IT allowing the action shows as the method coming back. A
+//                       file this tool never trimmed is never touched, so a copy seeded from an older release stays byte for byte as it was.
+//                       The harness sets it from a scenario's Pristine (Windows) / pristine (Mac) field, to the working tree's generated folder.
 //   FAKE_MS_WINDOW      a folder the harness answers in (Invoke-Installer -WindowChecks). "auth login", "app init" and
 //                       "app add data-source" print a window check line on standard output and wait for the harness to
 //                       answer that it saw the line in the black window while the call was running. They record stdout:
@@ -55,8 +89,18 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { styleText } from "node:util";
+import { GCM_SENTENCES, gcmCheck } from "./gcm-check.mjs";
 
 const env = process.env;
+// HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY as this call had them, in any letter case (FAKE_MS_LOG's proxy, #377).
+const proxyVariables = () => {
+  const of = (name) => String(env[Object.keys(env).find((k) => k.toUpperCase() === name) ?? name] ?? "");
+  // exact: each letter case as it is, which a Mac keeps apart, in two objects with the same keys (fake-npm.mjs proxyOf's): never
+  // HTTPS_PROXY beside https_proxy in one object, which the Windows harness's ConvertFrom-Json refuses.
+  const spelled = (spell) => ({ https: String(env[spell("HTTPS_PROXY")] ?? ""), http: String(env[spell("HTTP_PROXY")] ?? ""), noProxy: String(env[spell("NO_PROXY")] ?? "") });
+  const exact = { upper: spelled((n) => n), lower: spelled((n) => n.toLowerCase()) };
+  return { https: of("HTTPS_PROXY"), http: of("HTTP_PROXY"), noProxy: of("NO_PROXY"), useEnvProxy: of("NODE_USE_ENV_PROXY"), exact };
+};
 const argv = process.argv.slice(2);
 const logFile = env.FAKE_MS_LOG || path.join(os.tmpdir(), "mordecai-fake-ms.log");
 const stateDir = env.FAKE_MS_STATE || path.dirname(logFile);
@@ -78,7 +122,7 @@ const extra = {};
 function finish(code, ...lines) {
   for (const line of lines) (code === 0 ? process.stdout : process.stderr).write(`${line}\n`);
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
-  fs.appendFileSync(logFile, `${JSON.stringify({ at: new Date().toISOString(), argv, cwd: process.cwd(), exit: code, ...extra })}\n`);
+  fs.appendFileSync(logFile, `${JSON.stringify({ at: new Date().toISOString(), argv, cwd: process.cwd(), exit: code, nodeOptions: env.NODE_OPTIONS ?? "", proxy: proxyVariables(), ...extra })}\n`);
   process.exit(code);
 }
 
@@ -98,6 +142,24 @@ function fail(message, details = "", exit = 1) {
 
 // CI=true makes the real 1.1.0 sign in as a service principal, and without its three credentials every call but --version
 // fails with this sentence, exit 4 (checked on 2026-12-10 with an empty profile). See CI in the environment list above.
+// The pinned tool's sentences (cmr-cli 1.1.0, Cli-*.js) for a certificate Node.js doesn't trust, one the service presented that couldn't
+// be validated, and a service it couldn't reach. The address is made up and reaches nothing.
+const TLS_TRUST_FAILED =
+  "TLS certificate trust failed. Configure your operating system and Node.js to trust your organization's certificate authority, then try again. Contact your network administrator if you do not manage the trust configuration.";
+const TLS_PRESENTED =
+  "The service presented a TLS certificate that could not be validated. Try again later. If the problem continues, contact Microsoft support and include the CLI session ID.";
+const OFFLINE = "Network request failed for POST https://api.fake-ms.invalid/apps. DNS lookup failed - unable to resolve hostname.";
+// Whether this call runs with Node.js trusting the computer's certificates: the trust option as a word of NODE_OPTIONS.
+const trustsComputer = () => String(env.NODE_OPTIONS ?? "").split(/\s+/).includes("--use-system-ca");
+// A call that fails on the network the way the FAKE_MS_FAIL words for it say (cert-<call> until the trust option, cert-<call>-presented,
+// cert-<call>-always and offline-<call> with or without it), or goes on.
+function networkFails(call) {
+  if (fails.has(`cert-${call}-always`)) fail(TLS_TRUST_FAILED);
+  if (fails.has(`cert-${call}-presented`)) fail(TLS_PRESENTED);
+  if (fails.has(`offline-${call}`)) fail(OFFLINE);
+  if (fails.has(`cert-${call}`) && !trustsComputer()) fail(TLS_TRUST_FAILED);
+}
+
 const serviceOnly =
   "Service principal environment variables MS_CLI_SP_CLIENT_ID, MS_CLI_SP_CLIENT_SECRET, and MS_CLI_SP_TENANT_ID must be set to non-blank values. Provide all three credentials for service-principal authentication, or disable SP/CI authentication to use user authentication. Selected service-principal authentication does not fall back to a cached identity.";
 if (env.CI === "true" && !checkOnly && !(argv.length === 1 && argv[0] === "--version")) {
@@ -275,9 +337,78 @@ function regenerate() {
   return changed;
 }
 
+// ---- The data policy (FAKE_MS_SKIP, FAKE_MS_PRISTINE): what an add leaves out of a connector's client file ----
+
+const TRIMMED_FILE = path.join(stateDir, "fake-ms-trimmed.json");
+const readTrimmed = () => (fs.existsSync(TRIMMED_FILE) ? JSON.parse(fs.readFileSync(TRIMMED_FILE, "utf8")) : []);
+// A method of a generated client class: a public static one, after its comment block (/** ... */) and up to the class's two-space closing brace.
+const METHOD = /^ {2}public static (?:async )?(\w+)\b/;
+const methodsOf = (lines) => lines.flatMap((line, i) => (METHOD.test(line) ? [{ name: METHOD.exec(line)[1], at: i }] : []));
+// The client file whose class holds this data source name, under generated/services (null: none).
+function serviceFileOf(connector) {
+  const dir = path.join("generated", "services");
+  if (!fs.existsSync(dir)) return null;
+  for (const name of fs.readdirSync(dir).filter((f) => f.endsWith(".ts")).sort()) {
+    if (fs.readFileSync(path.join(dir, name), "utf8").includes(`dataSourceName = '${connector}'`)) return path.join(dir, name).split(path.sep).join("/");
+  }
+  return null;
+}
+/** The entries of FAKE_MS_SKIP as { entry, connector, method }. */
+const skipEntries = () =>
+  (env.FAKE_MS_SKIP || "").split(",").map((e) => e.trim()).filter(Boolean).map((e) => ({ entry: e, connector: e.split(":")[0], method: e.split(":").slice(1).join(":") }));
+/** A sentence for an entry that names a connector with no client file or a method the connector being added does not hold; null when all fit. */
+function refuseSkip(entries, connector) {
+  for (const e of entries) {
+    const file = e.connector && serviceFileOf(e.connector);
+    if (!e.method || !file) return `FAKE_MS_SKIP entry '${e.entry}' names ${e.method ? `a connector with no client file (${e.connector})` : "no method"}.`;
+    if (e.connector === connector && !methodsOf(fs.readFileSync(file, "utf8").split("\n")).some((m) => m.name === e.method)) return `FAKE_MS_SKIP entry '${e.entry}' names a method that ${file} does not hold.`;
+  }
+  return null;
+}
+/** The text of a client file without these methods: each one's comment block, body and the blank line after it. */
+function withoutMethods(text, names) {
+  const lines = text.split("\n");
+  const drop = new Set();
+  for (const m of methodsOf(lines).filter((x) => names.includes(x.name))) {
+    let from = m.at;
+    while (from > 0 && lines[from - 1] !== "  /**" && /^ {3}\*|^ {2}\/\*\*/.test(lines[from - 1])) from--;
+    if (lines[from - 1] === "  /**") from--;
+    let to = m.at;
+    while (to < lines.length && lines[to] !== "  }") to++;
+    if (lines[to + 1] === "") to++;
+    for (let i = from; i <= to; i++) drop.add(i);
+  }
+  return lines.filter((_, i) => !drop.has(i)).join("\n");
+}
+/** What the policy does to one connector's add: puts back a file this tool trimmed (when the pristine folder is set), then trims the listed methods. Returns the Skipped line or null. */
+function applyPolicy(connector, entries) {
+  const trimmed = readTrimmed();
+  const file = serviceFileOf(connector);
+  if (file && trimmed.includes(file) && env.FAKE_MS_PRISTINE) {
+    const original = path.join(env.FAKE_MS_PRISTINE, "services", path.basename(file));
+    if (fs.existsSync(original)) {
+      fs.copyFileSync(original, file);
+      fs.writeFileSync(TRIMMED_FILE, `${JSON.stringify(trimmed.filter((f) => f !== file), null, 2)}\n`);
+      extra.restored = file;
+    }
+  }
+  const mine = entries.filter((e) => e.connector === connector).map((e) => e.method);
+  if (!mine.length) return null;
+  const text = fs.readFileSync(file, "utf8");
+  const before = methodsOf(text.split("\n")).length;
+  fs.writeFileSync(file, withoutMethods(text, mine));
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(TRIMMED_FILE, `${JSON.stringify([...new Set([...readTrimmed(), file])], null, 2)}\n`);
+  extra.skipped = mine;
+  return `Skipped ${mine.length} of ${before} actions due to your organization's connector policy.`;
+}
+
 const verb = words.join(" ");
 
 if (flags.version === true || verb === "version") {
+  // Windows' refusal when AppLocker blocks the tool's start (#278): cmd.exe's own words as plain text on the error stream, no colour and no
+  // session line, as the real refusal has none; the tool never ran, so exit 1.
+  if (fails.has("version-blocked")) finish(1, "This program is blocked by group policy. For more information, contact your system administrator.");
   if (fails.has("version")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=version).");
   finish(0, `${self.version} (mordecai-fake-ms)`);
 }
@@ -299,6 +430,7 @@ if (verb === "auth status") {
 
 if (verb === "auth login") {
   extra.stdout = stdoutIs();
+  networkFails("login");
   if (fails.has("login")) fail("AADSTS50020: User account from identity provider does not exist in tenant (fake, FAKE_MS_FAIL=login).");
   signIn();
   finish(0, "Signed in as harness@contoso.example");
@@ -306,6 +438,15 @@ if (verb === "auth login") {
 
 if (verb === "app init") {
   extra.stdout = stdoutIs();
+  // A platform-managed repository needs Git Credential Manager: the tool checks for it before it writes anything.
+  if (flags.repo === "native") {
+    const refused = fails.has("init-gcm-missing") ? GCM_SENTENCES.missing : fails.has("init-gcm-start") ? GCM_SENTENCES.noStart : gcmCheck();
+    if (refused) {
+      extra.gcm = refused;
+      fail(refused);
+    }
+  }
+  networkFails("init");
   needToken();
   if (fails.has("init")) fail("The environment is not enabled for Copilot Managed Runtime (fake, FAKE_MS_FAIL=init).");
   if (readConfig()) fail(`${CONFIG} already exists in this directory. Use a new directory or delete the existing config.`);
@@ -352,17 +493,40 @@ if (verb === "app add data-source") {
   if (fails.has("data-source") || fails.has(`data-source:${name}`)) {
     fail(`The API '${api}' is blocked by your organization's data loss prevention (DLP) policy (fake, FAKE_MS_FAIL=data-source).`);
   }
-  // The shape the repository's own ms.config.json has, which the installers' "already connected" check reads.
+  // data-source-late:<connector>: the call fails after it has changed files, so a rollback is shown against real damage.
+  if (fails.has(`data-source-late:${name}`)) {
+    config.connectionReferences ??= {};
+    config.connectionReferences[crypto.randomUUID()] = { dataSets: {}, dataSources: [name], displayName: `${name} (half written)`, id: `/providers/Microsoft.PowerApps/apis/${api}` };
+    writeConfig(config);
+    const file = serviceFileOf(name);
+    if (file) {
+      const lines = fs.readFileSync(file, "utf8").split("\n");
+      fs.writeFileSync(file, `${lines.slice(0, Math.ceil(lines.length / 2)).join("\n")}\n`);
+      extra.halfWritten = file;
+    }
+    fail(`The API '${api}' is blocked by your organization's data loss prevention (DLP) policy (fake, FAKE_MS_FAIL=data-source-late).`);
+  }
+  const entries = skipEntries();
+  const refusal = refuseSkip(entries, name);
+  if (refusal) {
+    extra.refused = refusal;
+    finish(2, refusal);
+  }
+  // The shape the repository's own ms.config.json has, which the installers' "already connected" check reads. A connector the
+  // registration already holds gets no second reference.
   config.connectionReferences ??= {};
-  config.connectionReferences[crypto.randomUUID()] = {
-    dataSets: {},
-    dataSources: [name],
-    displayName: name,
-    id: `/providers/Microsoft.PowerApps/apis/${api}`,
-  };
+  if (!Object.values(config.connectionReferences).some((r) => r.dataSources?.includes(name))) {
+    config.connectionReferences[crypto.randomUUID()] = {
+      dataSets: {},
+      dataSources: [name],
+      displayName: name,
+      id: `/providers/Microsoft.PowerApps/apis/${api}`,
+    };
+  }
   writeConfig(config);
+  const skippedLine = applyPolicy(name, entries);
   extra.regenerated = regenerate();
-  finish(0, `Added data source '${name}' (${flags.as || "action"}).`);
+  finish(0, ...(skippedLine ? [skippedLine] : []), `Added data source '${name}' (${flags.as || "action"}).`);
 }
 
 if (verb === "app deploy") {
@@ -395,6 +559,13 @@ if (verb === "app share link create") {
   needToken();
   const config = needConfig();
   if (fails.has("link")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=link).");
+  // The two ways a link call can lie (#295): it exits 0 and prints no web address, and it prints its share address and still exits 1.
+  if (fails.has("link-no-url")) finish(0, `Share link created for '${config.appDisplayName}'.`);
+  if (fails.has("link-url-fail")) {
+    process.stdout.write(`Share link created for '${config.appDisplayName}'. Share URL:\n${URL_BASE}/share/${config.appId}\n`);
+    red("The fake ms CLI was told to fail (FAKE_MS_FAIL=link-url-fail).");
+    finish(1);
+  }
   finish(0, `Share link created for '${config.appDisplayName}'. Share URL:`, `${URL_BASE}/share/${config.appId}`);
 }
 

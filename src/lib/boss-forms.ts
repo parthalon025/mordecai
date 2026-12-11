@@ -5,7 +5,7 @@ import { themeFrom } from "@/lib/boss-engine";
 import type { ApproachId, RawResponse } from "@/lib/boss-types";
 import type { FormMap } from "@/lib/boss-store";
 import { safeUrl } from "@/lib/safe-url";
-import { routeFailure, routeFailureMessage } from "@/lib/connector-error";
+import { connectorErrorMessage, isBlockedActionError, routeFailure, routeFailureMessage } from "@/lib/connector-error";
 import { DOMAINS } from "@/lib/roster";
 
 // The Microsoft Forms vote source. Mordecai reads responses by response
@@ -30,6 +30,16 @@ function routeFormsError(error: unknown): FormsError | null {
   const kind = routeFailure(error);
   if (!kind) return null;
   return new FormsError(routeFailureMessage(kind), kind === "signIn" || kind === "notApproved" ? "access" : "other");
+}
+
+/** A connector call of this Module: a method the organization's data policy left out of the connector code is thrown as a FormsError that says so; every other failure passes through. */
+async function guarded<T>(call: () => Promise<T>): Promise<T> {
+  try {
+    return await call();
+  } catch (e) {
+    if (isBlockedActionError(e)) throw new FormsError(connectorErrorMessage(e, "Microsoft Forms"), "other");
+    throw e;
+  }
 }
 
 function classify(error: unknown): "not-found" | "access" | "other" {
@@ -66,7 +76,7 @@ export function isShortFormsLink(input: string): boolean {
 }
 
 export async function formDetails(formId: string): Promise<{ title: string; status: string }> {
-  const r = await MicrosoftFormsService.GetFormDetailsById(formId, "title,status,createdDate,modifiedDate");
+  const r = await guarded(() => MicrosoftFormsService.GetFormDetailsById(formId, "title,status,createdDate,modifiedDate"));
   if (!r.success) {
     const onTheRoute = routeFormsError(r.error);
     if (onTheRoute) throw onTheRoute;
@@ -86,7 +96,7 @@ export async function formDetails(formId: string): Promise<{ title: string; stat
 
 /** One response by number, or null when that number doesn't exist (yet). */
 export async function readResponse(formId: string, n: number): Promise<Record<string, unknown> | null> {
-  const r = await MicrosoftFormsService.GetFormResponseById(formId, n);
+  const r = await guarded(() => MicrosoftFormsService.GetFormResponseById(formId, n));
   if (!r.success) {
     const onTheRoute = routeFormsError(r.error);
     if (onTheRoute) throw onTheRoute;

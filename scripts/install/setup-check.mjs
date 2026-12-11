@@ -1,7 +1,7 @@
 // The installers' checks that read files, JSON or the setup tool's error output, which bash 3.2 on a Mac can't do: whether
 // the setup folder holds the right one of Microsoft's setup tools, whether the generated folder fits package.json, whether
 // `ms auth status --json` says someone is signed in (and as which account), whether gestalt.config.json names an agent, the
-// one line of what the setup tool said when a call failed, and why setup's upload (git push) failed.
+// one line of what the setup tool said when a call failed, why setup's upload (git push) failed, and whether Git is too old.
 // install-windows.ps1 and install-mac.sh run it with node; install-windows.mjs imports it. The installer lint
 // (tests/lint/installer.mjs) runs the same functions on the repository and proves them on fixtures.
 //
@@ -25,6 +25,20 @@
 //     0  every Microsoft package the generated folder imports is one package.json depends on
 //     1  it isn't: each such import is printed (only a fresh start gets past that)
 //     2  a file couldn't be written (in use, or read-only): the conversion is safe to run again
+//   node scripts/install/setup-check.mjs actions <app folder>
+//     Does the generated folder still hold every action Mordecai calls? A Power Platform data policy can make Microsoft's setup tool
+//     leave single actions out of the connector code it writes, and it still exits 0. The list is src/lib/connector-actions.json (the
+//     actions, per generated client; tests/lint/check.mjs holds it to the source and to the committed connector code). A method counts as
+//     present when its client file declares it as a static method; a client whose client file is absent is skipped.
+//     0  every listed action is there: nothing is printed
+//     1  some are missing: the words are printed, one line a missing action (BLOCKED_ACTIONS_SHOWN, then a count) and whose move it is
+//     2  it can't tell (the list or a client file can't be read, a client file declares no static method at all, anything else):
+//        one line is printed and setup goes on. Never node's own 1 for an error.
+//   node scripts/install/setup-check.mjs actions-connectors <app folder> [<connector id> ...]
+//     0  no connector (of the ids given, when any) has a missing action; 1  those that do are printed, one id a line;
+//     2  it can't tell (nothing is printed). An update connects those connectors once more (actions-again, actions-again-failed).
+//   node scripts/install/setup-check.mjs actions-again <connector id> | actions-again-failed <connector id>
+//     0  the sentence before connecting that connector once more, or the one when that failed, is printed
 //   <ms auth status --json> | node scripts/install/setup-check.mjs auth
 //     0  signed in, or the text doesn't say (the tool's own exit code decides then)
 //     1  the tool says nobody is signed in. Microsoft's cmr-cli 1.1.0 exits 0 either way and says it in this JSON;
@@ -49,6 +63,108 @@
 //   node scripts/install/setup-check.mjs upload-words <first|update> <window> [<account>]
 //     0  the words before the upload are printed, one paragraph a line (uploadWords): <window> as the advice names it ("the
 //        black window", "the Terminal window"), <account> the one setup signed in with
+//   <the app's own link on line 1, then what the link call printed on standard output> | node scripts/install/setup-check.mjs share-link <exit-code>
+//     0  a share link was made (shareLink: the call exited 0 and printed a web address that is not the app's own link): the first such
+//        address is printed
+//     1  none was: nothing is printed. The exit code is the link call's, read on the line right after it, digits only
+//   <the typed addresses on line 1, Microsoft's line on line 2> | node scripts/install/setup-check.mjs share-stop <link|people> <ps|node|mac>
+//     0  the stop for a refused share is printed (shareStop): paragraphs a blank line apart, "Microsoft said:" only when line 2 is not
+//        empty (the route passes it only when the call failed), the window phrase from ROUTE_WORDS (none for node: its stop is printed
+//        in the window itself). Line 1 is the cleaned list of addresses for people
+//     2  an unknown kind or route (the usage)
+//   node scripts/install/setup-check.mjs share-offer
+//     0  the offer after a refused link is printed: the question on line 1, the button's label on line 2
+//   <the typed addresses on line 1> | node scripts/install/setup-check.mjs share-closing <link|people|just-me|failed|update|update-people|update-failed> <1|0> <before|after>
+//     0  the sentence before the link (before) or the paragraph after it (after) is printed (shareClosing); nothing is printed when that
+//        part is empty. <1|0> says whether there is any link at all: with 0 the sentence before is empty. 2  an unknown state or word
+//   Everything a Manager or Microsoft can type travels on standard input, never on the command line, and never as JSON; the command
+//   lines hold fixed words and digits only.
+//   node scripts/install/setup-check.mjs updates-words <question|warning|closing> <windows|mac> <setup folder> <program>
+//     The last step's words (updatesWords below), from the state of each part on standard input, one line a part: "files=made",
+//     "desktop=denied", "weekly=declined"; a line "<part>.said=<what the platform said>" adds the one line it said. The parts are
+//     files, programs (Start menu, Windows only), desktop and weekly; the states made, denied, missing, failed, and for weekly also
+//     declined and not-offered. <program> is the one that writes (powershell.exe, node.exe), as the warning asks IT to allow it.
+//     0  the words are printed (closing: the update sentence, then the Uninstall sentence, one a line; a place named by its folder
+//        puts that path on its own line)
+//     1  there are none: no failure to warn about, or no weekly question to ask (the setup folder's files failed)
+//     2  the arguments or a part state are not ones this knows
+//   <git --version> | node scripts/install/setup-check.mjs git-floor
+//     Asked only after `git init -q -b main` failed.
+//     0  Git is older than GIT_FLOOR: the stop that names both versions is printed (gitFloorStop below)
+//     1  it isn't, or the text names no version: nothing is printed, and the stop keeps its own words
+//   node scripts/install/setup-check.mjs gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run>
+//     0  the Git Credential Manager stop for that platform and kind is printed (gcmStop below); it ends at whose move it is. The last
+//        five are the Mac's own download's (#376)
+//     1  a platform or kind it doesn't know: nothing is printed
+//   node scripts/install/setup-check.mjs gcm-macos <what sw_vers -productVersion printed>
+//     Asked on a Mac without Git Credential Manager, after setup's own copy is found missing or unusable and before the download
+//     question and any download (#376).
+//     0  the macOS is older than GCM_MACOS_FLOOR: the too-old stop, naming the version, is printed (gcmMacosStop below)
+//     1  it isn't, or the text names no version: nothing is printed, and setup goes on to the question
+//   node scripts/install/setup-check.mjs gcm-ask <mac> <missing|replace>
+//     0  the first paragraph of the Mac's Git Credential Manager download question for that cause is printed (gcmAsk below)
+//     1  a platform or cause it doesn't know: nothing is printed
+//   node scripts/install/setup-check.mjs gcm-state
+//     Run on every run, after the Node.js check and before "Getting Microsoft's setup tool": is Git Credential Manager ready, the
+//     setup tool's way (gcmState below), in this run's environment (per-process Git settings count)?
+//     0  one word: ready, missing, wont-start, or not-set-up, a space and the helper value for the program found (never one it read)
+//     1  anything went wrong: no word. Every route acts only on exit 0 with a known word (gcmReading); anything else, node's own 1
+//        on a crash and the usage's 2 too, means go on as today (the setup tool's own check still stands behind it)
+//   node scripts/install/setup-check.mjs gcm-helper <full path>
+//     0  the helper value Git is given for that program is printed: !'<full path>', each ' written as '\''
+//     1  no path, or one on more than one line: nothing is printed
+//   <what ms printed on its error stream> | node scripts/install/setup-check.mjs gcm-said <windows|mac>
+//     Asked only after `app init` failed.
+//     0  the tool refused with one of its five Git Credential Manager sentences: the stop that replaces the Copilot Managed Runtime
+//        sentence is printed (gcmSaid below)
+//     1  it didn't, or anything went wrong: nothing is printed, and the stop keeps its own words
+//   <what ms printed on its error stream> | node scripts/install/setup-check.mjs blocked-tool [<setup folder as shown>]
+//     Asked only after the tool's start check failed. The folder is as a person is shown it (setupFolderShown: MORDECAI_SETUP_DIR as set,
+//     else %LOCALAPPDATA%\MordecaiSetup; no argument gives that too).
+//     0  Windows refused to start the tool (no red print, a line starting "This program is blocked by group policy"): the stop's words are
+//        printed (blockedToolStop below), paragraphs a blank line apart. The shell puts "Setup stopped: " before and its closing after
+//     1  it didn't, or anything went wrong: nothing is printed, and the stop keeps its own words
+//   node scripts/install/setup-check.mjs npm-log <since> <command word> <setup folder>
+//     After an npm call failed: finds npm's debug log of the call that started at <since> (ms since 1970) with that command word
+//     ("ci", "install") in npm's log folder (logs-dir, else _logs in its cache; it asks npm), keeps the log's error lines in
+//     npm-error.txt in the setup folder (the error text npm-stop reads when the call ran once), and prints the cause (NPM_CAUSES):
+//     certificate (a certificate trust code), network (couldn't connect), proxy-refused (E407) or unknown (any other code, or no
+//     log). Exit 0.
+//   node scripts/install/setup-check.mjs npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>]
+//     Prints the whole stop of a failed npm install (npmStop), never empty, from the error text kept in npm-error.txt in the
+//     setup folder (the relay's from the call's last run, or npm-log's): a certificate stop; the proxy sentence when a proxy refused
+//     or the run used one and couldn't connect; the script sentence when it couldn't connect and the computer finds its proxy
+//     through a script (the stop choice, stopChoice); else today's words, also when no text was kept. tool names Microsoft's setup tool with <spec>; app the parts the app is built from. The route
+//     decides the words' window and paragraph break (ps: CRLF CRLF, for its dialog; mac: the Terminal window's). Exit 0; 2 for
+//     other arguments.
+//   node scripts/install/setup-check.mjs retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in]
+//     After a call failed with that cause (certificate when none is named). It reads this computer's proxy (readProxy) only when
+//     the rule needs it.
+//     0  setup's one retry applies to the program (retryEnv): NAME=value lines, only names of RETRY_NAMES (RETRY_NAMES_MAC on a Mac, the proxy variables in both letter cases; the environment to set
+//        for the rest of the run), then the lines the window shows. sign-in: the tool's call is auth login, and the sign-in line
+//        (SIGN_IN_AGAIN_LINE) comes last
+//     1  it doesn't: nothing is printed
+//   node scripts/install/setup-check.mjs proxy-settings
+//     For the harness's self-test: prints the proxy reader's answer for the settings file MORDECAI_PROXY_SETTINGS names (proxyLine;
+//     what reg.exe prints on Windows, what /usr/sbin/scutil --proxy prints on a Mac).
+//     Without MORDECAI_PROXY_SETTINGS it prints nothing and exits 1, so it never shows this computer's own proxy.
+//   <the line error-line printed> | node scripts/install/setup-check.mjs tool-cause
+//     After a setup tool call failed (each route's tool helper, which tries a certificate cause once more through retry-env tool).
+//     0  the cause is printed (toolCause): certificate (one of the pinned tool's three certificate sentences) or unreachable
+//        ("Network request failed for ...")
+//     1  any other line: nothing is printed
+//   <the line error-line printed> | node scripts/install/setup-check.mjs tool-lead
+//     0  the lead a stop says after its first sentence in place of its advice is printed (toolLead): the certificate lead or the
+//        unreachable lead. The stop's "Microsoft said:" paragraph stays
+//     1  any other line: nothing is printed, and the stop keeps its own advice
+//   node scripts/install/setup-check.mjs folder-stop <words file> <app folder> <setup folder> <user folder> <system drive>   (Windows)
+//     Run on both Windows routes after the Node.js check and before the Git Credential Manager check and "Getting Microsoft's setup tool"
+//     (so before every npm call of the run): can the app be built from the app folder's path (folderKind below)? The PowerShell route
+//     runs it with node and reads the words file with .NET; the route without PowerShell imports folderStopWords. The words
+//     go to the file as UTF-8 (so an accent and an & survive), and the file is empty when the path is fine.
+//     0  the path is fine: the words file is empty
+//     3  setup stops: the words file holds the stop (folderStop below). A route stops only on exit 3 with a words file that isn't empty;
+//        any other result (a crash, 1, 2, a missing file or argument) goes on in silence, so a broken check never blocks an install.
 //   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
 //     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
 //     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
@@ -56,7 +172,7 @@
 //     error must not wait for the call to end, and a stop still adds the line the tool said (error-line, above). Setup's
 //     upload (git push) runs through it too, so Git's and Git Credential Manager's lines show as they come and the stop
 //     reads why the upload failed from the file (git-retry, upload-stop, above). install-mac.sh has git_call for that.
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -432,6 +548,97 @@ export function gestaltNamed(appDir) {
   }
 }
 
+/** How many blocked actions the words list line by line; the rest are counted. */
+export const BLOCKED_ACTIONS_SHOWN = 5;
+// The list of actions Mordecai calls, in the app folder (tests/lint/check.mjs holds it to the source and to the committed connector code).
+const ACTIONS_LIST = ["src", "lib", "connector-actions.json"];
+const CANT_CHECK_ACTIONS = "Setup couldn't check which actions your organization's data policy allows, so it goes on.";
+
+// A static method of a generated client class, with the comment block the setup tool writes above it (its first line is Microsoft's name for the action).
+const SERVICE_METHOD = /(?:\/\*\*[ \t]*\r?\n[ \t]*\*[ \t]*([^\r\n]*)(?:\r?\n[ \t]*\*(?!\/)[^\r\n]*)*\r?\n[ \t]*\*\/[ \t]*\r?\n)?[ \t]*(?:public[ \t]+)?static[ \t]+(?:async[ \t]+)?(\w+)[ \t]*[(<]/g;
+
+/** The static methods a generated client file declares, each as { method, action }: action is the first line of its comment ("" when it has none). */
+export function serviceMethods(text) {
+  return [...String(text).matchAll(SERVICE_METHOD)].map((m) => ({ method: m[2], action: (m[1] ?? "").trim() }));
+}
+
+/** The list of actions Mordecai calls, one entry per generated client: { client, connector, name, actions: [{ method, action, feature }] }. Throws when it can't be read or doesn't have that shape. */
+export function actionList(appDir, read = fs.readFileSync) {
+  const list = JSON.parse(read(path.join(appDir, ...ACTIONS_LIST), "utf8"));
+  const text = (v) => typeof v === "string" && v.length > 0;
+  const fits =
+    Array.isArray(list) &&
+    list.length > 0 &&
+    list.every(
+      (c) =>
+        c && /^\w+$/.test(c.client) && text(c.connector) && text(c.name) && Array.isArray(c.actions) && c.actions.length > 0 && c.actions.every((a) => a && /^\w+$/.test(a.method) && text(a.action) && text(a.feature)),
+    );
+  if (!fits) throw new Error("the list of actions is not a list of clients with actions");
+  return list;
+}
+
+/**
+ * The actions of the list the app's connector code doesn't declare, in list order, each as { client, connector, name, method, action, feature }.
+ * A client whose client file is absent is skipped. Throws when a client file can't be read or declares no static method at all (a changed
+ * shape of the tool's output must read as "can't check", never as every action blocked).
+ */
+export function missingActions(appDir, read = fs.readFileSync) {
+  const missing = [];
+  for (const c of actionList(appDir, read)) {
+    const file = path.join(appDir, "generated", "services", `${c.client}.ts`);
+    let text;
+    try {
+      text = read(file, "utf8");
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw error;
+    }
+    const declared = new Set(serviceMethods(text).map((m) => m.method));
+    if (declared.size === 0) throw new Error(`${c.client} declares no static method`);
+    for (const a of c.actions) if (!declared.has(a.method)) missing.push({ client: c.client, connector: c.connector, name: c.name, ...a });
+  }
+  return missing;
+}
+
+/** What setup says about the missing actions: a line each (the first BLOCKED_ACTIONS_SHOWN), a count of the rest, and whose move it is. */
+export function actionsWords(missing) {
+  const lines = missing.slice(0, BLOCKED_ACTIONS_SHOWN).map((m) => `Your organization's data policy blocks ${m.action} on ${m.name}, so ${m.feature} won't work.`);
+  const more = missing.length - BLOCKED_ACTIONS_SHOWN;
+  if (more > 0) lines.push(`And ${more} more action${more === 1 ? " is" : "s are"} blocked.`);
+  lines.push(`Ask your IT admin to allow ${missing.length === 1 ? "it" : "them"}, then update Mordecai.`);
+  return lines;
+}
+
+/**
+ * Does the app's connector code hold every action Mordecai calls? 0: yes, nothing said. 1: no, the words are said. 2: it couldn't be
+ * checked (the list or a client file can't be read, a client file declares no static method, or anything else went wrong): one line, and
+ * setup goes on. An unexpected error is 2 here, never node's own 1.
+ */
+export function actionsCheck(appDir, say = console.log, read = fs.readFileSync) {
+  try {
+    const missing = missingActions(appDir, read);
+    for (const line of missing.length ? actionsWords(missing) : []) say(line);
+    return missing.length ? 1 : 0;
+  } catch {
+    say(CANT_CHECK_ACTIONS);
+    return 2;
+  }
+}
+
+/** The connector ids that have a missing action (only those in `only` when it names any), as { ids, status }: status 0 none, 1 some, 2 couldn't read (ids empty). */
+export function actionsConnectors(appDir, only = [], read = fs.readFileSync) {
+  try {
+    const ids = [...new Set(missingActions(appDir, read).map((m) => m.connector))].filter((id) => !only.length || only.includes(id));
+    return { ids, status: ids.length ? 1 : 0 };
+  } catch {
+    return { ids: [], status: 2 };
+  }
+}
+
+/** The sentence before setup connects a connector once more (an update, when an action is still missing), and the one when that fails. */
+export const actionsAgain = (id) => `Setup connects ${id} again, in case your IT admin has allowed the blocked action since. If it asks which connection to use, choose the one you chose before.`;
+export const actionsAgainFailed = (id) => `Setup couldn't connect ${id} again, so that part stays as it was.`;
+
 // The setup tool's own lines after a failure that are never what it said: the IDs to quote to Microsoft's support.
 const SESSION_LINE = /^(Session ID|Operation ID):/i;
 const RED = new Set([31, 91]);
@@ -502,6 +709,26 @@ function colouredPrints(text) {
   return prints;
 }
 
+// errorLine's first rule: the message of the last run of red prints ("" when that run holds only session lines), or null when the
+// text has no red print at all.
+function redMessage(all) {
+  const runs = [];
+  let run = null;
+  for (const p of colouredPrints(all)) {
+    if (p.red) {
+      if (!run) runs.push((run = []));
+      run.push(p.text);
+    } else if (p.text.trim()) run = null;
+  }
+  if (!runs.length) return null;
+  const prints = runs[runs.length - 1].map(linesOf).filter((lines) => lines.length);
+  const at = prints.findIndex((lines) => !SESSION_LINE.test(lines[0]));
+  if (at < 0) return "";
+  const details = prints[at + 1];
+  const said = details && /^Details:/i.test(details[0]) ? `${prints[at][0]} ${details.join(" ")}` : prints[at][0];
+  return plainLine(said);
+}
+
 /**
  * The one line a stop adds after "Microsoft said:", out of what Microsoft's setup tool printed on its error stream (the
  * installers run it with FORCE_COLOR=1, so its errors stay red when the stream is a file or a pipe). "" when it said
@@ -515,22 +742,8 @@ function colouredPrints(text) {
  */
 export function errorLine(text) {
   const all = String(text ?? "");
-  const runs = [];
-  let run = null;
-  for (const p of colouredPrints(all)) {
-    if (p.red) {
-      if (!run) runs.push((run = []));
-      run.push(p.text);
-    } else if (p.text.trim()) run = null;
-  }
-  if (runs.length) {
-    const prints = runs[runs.length - 1].map(linesOf).filter((lines) => lines.length);
-    const at = prints.findIndex((lines) => !SESSION_LINE.test(lines[0]));
-    if (at < 0) return "";
-    const details = prints[at + 1];
-    const said = details && /^Details:/i.test(details[0]) ? `${prints[at][0]} ${details.join(" ")}` : prints[at][0];
-    return plainLine(said);
-  }
+  const red = redMessage(all);
+  if (red !== null) return red;
   const lines = linesOf(all).filter((line) => !SESSION_LINE.test(line) && !CMD_REFUSAL.test(line));
   return lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
 }
@@ -729,13 +942,993 @@ export function uploadWords(kind, window, account = "") {
   ];
 }
 
-// What was piped in; nothing when there is no input to read.
-function readStdin() {
+/**
+ * The oldest Git setup works with: every installer prepares the app folder with `git init -b main`, and Git learned -b in 2.28
+ * (one above the 2.27 Microsoft's setup tool declares).
+ */
+export const GIT_FLOOR = "2.28";
+
+// "git version 2.20.1.windows.1", "git version 2.39.5 (Apple Git-154)", or the bare number: the first three numbers, the third optional.
+const GIT_VERSION = /(?:^|\bgit version\s+)(\d+)\.(\d+)(?:\.(\d+))?/im;
+
+/**
+ * The stop for a Git older than GIT_FLOOR, from what `git --version` said, or "" when Git meets the floor or the text names no
+ * version. Setup asks only after `git init -b main` failed, so a working Git never meets it; "" keeps that stop's own words.
+ */
+export function gitFloorStop(text) {
+  const found = GIT_VERSION.exec(withoutColour(text).trim());
+  if (!found) return "";
+  const [major, minor] = GIT_FLOOR.split(".").map(Number);
+  const [have, haveMinor] = [Number(found[1]), Number(found[2])];
+  if (have > major || (have === major && haveMinor >= minor)) return "";
+  const version = found.slice(1).filter((part) => part !== undefined).join(".");
+  return `Couldn't prepare this folder with Git. Mordecai needs Git ${GIT_FLOOR} or newer, and this computer has Git ${version}. Update Git (git-scm.com has the newest), or ask your IT admin to update it, then run setup again.`;
+}
+
+// ---- Git Credential Manager (spec #369): the stops that name it ----
+// Microsoft's setup tool won't register an app with its own Git storage (app init --repo native) unless Git Credential Manager is
+// installed and set up as Git's credential helper. Each stop ends at whose move it is; the shell's tail says how to run setup again.
+const GCM_NEEDS = "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and";
+const GCM_YOURSELF =
+  "install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.";
+// The first paragraph of the Mac's download question (#375), by its cause: missing (none is on this Mac) or replace (setup's own copy in
+// the setup folder won't start or reports another version than the pin). The missing line is also the Mac missing stop's first sentence.
+const GCM_ASKS = {
+  mac: {
+    missing: `${GCM_NEEDS} this Mac doesn't have it.`,
+    replace: `${GCM_NEEDS} the copy in the setup folder is out of date or won't start.`,
+  },
+};
+const GCM_WINDOWS_MISSING = `${GCM_NEEDS} the Git on this computer doesn't use it. Install Git for Windows from git-scm.com and keep its default choices, which include Git Credential Manager, or ask your IT admin to.`;
+const GCM_STOPS = {
+  windows: {
+    // Yours, or your IT admin's. Windows never sets a helper, so not set up reads as missing.
+    missing: GCM_WINDOWS_MISSING,
+    "not-set-up": GCM_WINDOWS_MISSING,
+    // Your IT admin's.
+    "wont-start": `${GCM_NEEDS} Windows wouldn't start the one on this computer. Ask your IT admin whether security software blocks it.`,
+  },
+  mac: {
+    // Yours, then your IT admin's.
+    missing: `${GCM_ASKS.mac.missing} To go on, ${GCM_YOURSELF}`,
+    "not-set-up": `${GCM_NEEDS} Git on this Mac isn't set to use it. To go on, open Terminal, type git-credential-manager configure and press Return, or ask your IT admin to set it up.`,
+    // Your IT admin's.
+    "wont-start": `${GCM_NEEDS} this Mac wouldn't start the one it has. Ask your IT admin whether security software blocks it or whether it was built for another kind of Mac.`,
+    // Setup's own download (#376), one kind for each way install-mac.sh's fetch_pinned stops (FETCH_STOP), and unchecked also for a
+    // pin the downloads list can't give. Each says what failed first. Yours, then your IT admin's.
+    download: `Couldn't download Git Credential Manager from GitHub. Check your internet connection. If it stops here again, ask your IT admin whether downloads from GitHub are blocked, or ${GCM_YOURSELF}`,
+    mismatch: "The Git Credential Manager download didn't match the checksum GitHub lists for it, so setup deleted it without running it. If it stops here again, something on your network changes downloads: ask your IT admin to install Git Credential Manager on this Mac.",
+    unchecked: `Setup couldn't check the Git Credential Manager download against the checksum GitHub lists for it, so it kept nothing and ran nothing. To go on, ${GCM_YOURSELF}`,
+    unpack: `Couldn't unpack Git Credential Manager into the setup folder. Close any other window that uses Mordecai setup. If it stops here again, ${GCM_YOURSELF}`,
+    "wont-run": `Git Credential Manager was downloaded, but this Mac wouldn't run it from the setup folder. To go on, ${GCM_YOURSELF}`,
+  },
+};
+
+// The oldest macOS the Git Credential Manager setup can download runs on (its release notes; a pin bump re-reads them, spec #369
+// decision 7). Below it, the Mac is told before the download question and any download (#376).
+export const GCM_MACOS_FLOOR = 14;
+
+/**
+ * The too-old stop for the Mac's macOS version as `sw_vers -productVersion` printed it (one to three dot-separated numbers): the stop
+ * when its major version is below GCM_MACOS_FLOOR, else "" (at or above the floor, or text that names no version). Yours, or your IT admin's.
+ */
+export function gcmMacosStop(text) {
+  const version = String(text ?? "").trim();
+  if (!/^\d+(?:\.\d+){0,2}$/.test(version) || Number(version.split(".")[0]) >= GCM_MACOS_FLOOR) return "";
+  return `${GCM_NEEDS} the one setup can download needs macOS ${GCM_MACOS_FLOOR} or newer. This Mac has macOS ${version}. Update macOS, or ask your IT admin to install Git Credential Manager.`;
+}
+
+/**
+ * The Git Credential Manager stop for a platform (windows, mac) and a kind (missing, not-set-up, wont-start; on the Mac also download,
+ * mismatch, unchecked, unpack, wont-run); "" for any other.
+ */
+export function gcmStop(platform, kind) {
+  const stops = Object.hasOwn(GCM_STOPS, platform) ? GCM_STOPS[platform] : {};
+  return Object.hasOwn(stops, kind) ? stops[kind] : "";
+}
+
+/** The first paragraph of the download question for a platform (mac) and a cause (missing, replace); "" for any other. */
+export function gcmAsk(platform, cause) {
+  const asks = Object.hasOwn(GCM_ASKS, platform) ? GCM_ASKS[platform] : {};
+  return Object.hasOwn(asks, cause) ? asks[cause] : "";
+}
+
+// The pinned tool's five Git Credential Manager sentences (cmr-cli 1.1.0), each by its first sentence, and the kind of stop it gives.
+const GCM_SAID = [
+  [/^Git Credential Manager is required for the native app flow but was not found\./, "missing"],
+  [/^Git Credential Manager is installed but not configured as a Git credential helper\./, "not-set-up"],
+  [/^Git Credential Manager is installed but is not permitted to run\./, "wont-start"],
+  [/^Git Credential Manager is installed but is incompatible with this Mac\./, "wont-start"],
+  [/^Git Credential Manager was found but could not be started\./, "wont-start"],
+];
+
+/**
+ * The registration stop's first sentence when a failed `app init` was the tool refusing for Git Credential Manager: `text` is what
+ * the tool printed on its error stream (red, as errorLine reads it), `platform` windows or mac. "" when its red message is not one
+ * of the five sentences (another refusal, no red at all), so the installer keeps its own sentence. The "Microsoft said:" line
+ * (errorLine) still follows the stop.
+ */
+export function gcmSaid(text, platform) {
+  const message = redMessage(String(text ?? ""));
+  const hit = message ? GCM_SAID.find(([sentence]) => sentence.test(message)) : undefined;
+  return hit ? gcmStop(platform, hit[1]) : "";
+}
+
+// ---- Windows blocks Microsoft's setup tool (spec #275, ticket #278) ----
+// AppLocker (a group policy) refuses to start the setup tool from the setup folder: cmd.exe prints "This program is blocked by group
+// policy. For more information, contact your system administrator." as plain text and the call fails. Both Windows routes read that
+// refusal here and stop with the same words: Windows blocked it, whose move it is, and which paragraph of the guide to give the IT admin.
+
+/** The heading of the guide's paragraph that lists the places AppLocker must allow: the stop names it, and the installer lint holds INSTALL.md to it. */
+export const IT_ADMIN_HEAD = "For your IT admin: where AppLocker blocks scripts and programs";
+const DEFAULT_SETUP_FOLDER_SHOWN = "%LOCALAPPDATA%\\MordecaiSetup";
+const WINDOWS_BLOCKED = /^This program is blocked by group policy/;
+
+/** The setup folder as a person is shown it: the one MORDECAI_SETUP_DIR sets, as set; else the default by its variable (the user-folder name stays out). */
+export function setupFolderShown(env = process.env) {
+  return String(env.MORDECAI_SETUP_DIR ?? "").trim() ? env.MORDECAI_SETUP_DIR : DEFAULT_SETUP_FOLDER_SHOWN;
+}
+
+/**
+ * The stop for a setup tool Windows refused to start, out of what its start printed on its error stream (`text`, raw: with colour
+ * codes) and the setup folder as shown (setupFolderShown). "" unless the text has no red print (the tool ran, so what it said is
+ * its own: errorLine's) and one of its lines starts with Windows' refusal; then the stop, its paragraphs apart by a blank line, ending
+ * in "Windows said:" and that line as printed. The shells put their own "Setup stopped: " before it and their own closing sentence after.
+ */
+export function blockedToolStop(text, folderShown) {
+  const all = String(text ?? "");
+  if (redMessage(all) !== null) return "";
+  const line = linesOf(all).find((one) => WINDOWS_BLOCKED.test(one));
+  if (!line) return "";
+  return `Microsoft's setup tool didn't start: Windows blocked it. Your organization's rules don't let programs run from the setup folder (${folderShown}). This is for your IT admin: ask them to allow the places listed in INSTALL.md under "${IT_ADMIN_HEAD}".\n\nWindows said: ${line}`;
+}
+
+// ---- Git Credential Manager (spec #369 decision 1, #374): the check before the sign-in ----
+// The pinned setup tool's own check (cmr-cli 1.1.0, the one its `app init --repo native` runs before it writes anything), rule for rule,
+// so setup never stops a computer the tool would accept. The stand-in tool (tests/installer/fake-ms/bin/gcm-check.mjs) mirrors the
+// tool's code on its own and never imports this one.
+const GCM_NAMES = ["git-credential-manager", "git-credential-manager-core"];
+// A helper entry that names the program by file name (after the start or a slash; with or without .exe; then a quote, a space or the
+// end), or is exactly manager or manager-core.
+const GCM_HELPER_ENTRY = /(?:^|[\\/])git-credential-manager(?:-core)?(?:\.exe)?(?:["']|\s|$)/i;
+const GCM_BARE_HELPER = /^(?:manager|manager-core)$/i;
+const GCM_STATE_WORDS = ["ready", "missing", "wont-start"];
+
+/** One start of a program with --version, its output ignored: { success } or { success: false, error }. */
+function startVersion(file) {
+  const r = spawnSync(file, ["--version"], { stdio: "ignore" });
+  if (r.error) return { success: false, error: r.error };
+  if (r.status !== 0) return { success: false, error: Object.assign(new Error(`${file} --version exited ${r.status}`), { status: r.status }) };
+  return { success: true };
+}
+
+/** One Git run, its standard output read: { success, stdout }. */
+function runGitRead(args) {
+  const r = spawnSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  return { success: !r.error && r.status === 0, stdout: r.stdout ?? "" };
+}
+
+/** Whether a file is there as an executable file. */
+function isExecutableFile(file) {
   try {
-    return fs.readFileSync(0, "utf8");
+    if (!fs.statSync(file).isFile()) return false;
+    if (process.platform !== "win32") fs.accessSync(file, fs.constants.X_OK);
+    return true;
   } catch {
-    return "";
+    return false;
   }
+}
+
+/** The helper value Git is given for a program: "!", then its full path in single quotes, each ' written as '\''. */
+export function gcmHelper(file) {
+  const text = String(file ?? "");
+  if (!text || /[\r\n\0]/.test(text)) throw new Error("gcm-helper needs one full path on one line");
+  return `!'${text.replaceAll("'", "'\\''")}'`;
+}
+
+/**
+ * Whether Git Credential Manager is ready, the tool's way: "ready", "missing", "wont-start", or "not-set-up " and the helper value
+ * for the program it found (gcmHelper of its full path: the exec-path file it found, or the first PATH folder holding an executable
+ * of that name). It never returns a helper value it read. Injected for the gate: `platform` (the Windows bin-folder lookup), `start`
+ * (one program start with --version), `git` (one Git run, read), `env` (PATH) and `isExecutable`. Throws when the found program's
+ * full path can't be told.
+ */
+export function gcmState({ platform = process.platform, start = startVersion, git = runGitRead, env = process.env, isExecutable = isExecutableFile } = {}) {
+  const paths = platform === "win32" ? path.win32 : path.posix;
+  const notFound = (error) => error?.code === "ENOENT";
+  const execRun = git(["--exec-path"]);
+  const execPath = execRun.success && execRun.stdout.trim() ? execRun.stdout.trim() : "";
+  // One name: by name first; when that is "not found", in the exec-path and (Windows) the bin folder two folders above it.
+  const lookup = (name) => {
+    const byName = start(name);
+    if (byName.success || !notFound(byName.error) || !execPath) return { ...byName, name, file: "" };
+    const up = paths.dirname(paths.dirname(execPath));
+    const files =
+      platform === "win32"
+        ? [paths.join(execPath, `${name}.exe`), paths.join(execPath, name), paths.join(up, "bin", `${name}.exe`), paths.join(up, "bin", name)]
+        : [paths.join(execPath, name)];
+    for (const file of files) {
+      const r = start(file);
+      if (r.success || !notFound(r.error)) return { ...r, name, file };
+    }
+    return { ...byName, name, file: "" };
+  };
+  const first = lookup(GCM_NAMES[0]);
+  const found = first.success ? first : lookup(GCM_NAMES[1]);
+  if (!found.success) {
+    // Every failure "not found" is missing; else the first that isn't (a first name that won't start counts when -core is missing too).
+    return [first, found].every((r) => notFound(r.error)) ? "missing" : "wont-start";
+  }
+  const helpers = git(["config", "--get-all", "credential.helper"]);
+  const setUp = helpers.success && helpers.stdout.split(/\r?\n/).some((line) => GCM_HELPER_ENTRY.test(line.trim()) || GCM_BARE_HELPER.test(line.trim()));
+  if (setUp) return "ready";
+  return `not-set-up ${gcmHelper(found.file || programOnPath(found.name, platform, env, isExecutable))}`;
+}
+
+/** The first PATH folder holding an executable of that name, as a full path (Windows: name.exe, then the bare name). Throws when none does. */
+function programOnPath(name, platform, env, isExecutable) {
+  const paths = platform === "win32" ? path.win32 : path.posix;
+  const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const folders = String(env[key] ?? "").split(platform === "win32" ? ";" : ":").filter(Boolean);
+  for (const folder of folders) {
+    for (const file of platform === "win32" ? [`${name}.exe`, name] : [name]) {
+      const full = paths.join(folder, file);
+      if (paths.isAbsolute(full) && isExecutable(full)) return full;
+    }
+  }
+  throw new Error(`no PATH folder holds ${name}`);
+}
+
+/** gcm-state's answer: { status: 0, text: the word } or, on any error, { status: 1, text: "" }: no word means "go on as today". */
+export function gcmStateAnswer(options) {
+  try {
+    return { status: 0, text: gcmState(options) };
+  } catch {
+    return { status: 1, text: "" };
+  }
+}
+
+/**
+ * How every route reads gcm-state: null ("go on as today") unless the exit is 0 with a known word; else { kind, helper }, the helper
+ * value only for not-set-up (its "!" form; anything else is no known word).
+ */
+export function gcmReading(status, text) {
+  if (status !== 0) return null;
+  const answer = String(text ?? "").replace(/\r?\n$/, "");
+  if (GCM_STATE_WORDS.includes(answer)) return { kind: answer, helper: "" };
+  const unset = /^not-set-up (!'.+)$/.exec(answer);
+  return unset ? { kind: "not-set-up", helper: unset[1] } : null;
+}
+
+/** The five states a part comes back in, and the parts. A part not given is not attempted (files, when absent, was made). */
+const PART_STATES = {
+  files: ["made", "denied", "missing", "failed"],
+  programs: ["made", "denied", "missing", "failed"],
+  desktop: ["made", "denied", "missing", "failed"],
+  weekly: ["made", "declined", "denied", "failed", "not-offered"],
+};
+const UNINSTALL_SENTENCE = "Uninstall Mordecai, next to it, removes Mordecai from this computer.";
+
+/**
+ * Where Update Mordecai is, from the Desktop and Start menu states (the made ones count; the Mac gives the Desktop alone): "on your
+ * desktop or in the Start menu", "in the Start menu", "on your desktop", or with neither "in this folder:" and the setup folder's
+ * path on its own line (just "in this folder:" when no folder is given). The one rule every caller of the last step's words shares.
+ */
+export function iconWhere(states, folder = "") {
+  const places = [states?.desktop === "made" && "on your desktop", states?.programs === "made" && "in the Start menu"].filter(Boolean);
+  return places.length ? places.join(" or ") : `in this folder:${folder ? `\n${folder}` : ""}`;
+}
+
+/**
+ * What "Update Mordecai" is when a sentence names it as the thing to use: "the Update Mordecai icon on your desktop or in the Start
+ * menu" when an icon place was made, else "Update Mordecai in this folder:" and the setup folder's path on its own line. The one rule
+ * for the question, the warning's update line and every later caller (iconWhere keeps the closing words' "double-click Update Mordecai
+ * {where}"). With no icon place the phrase ends in the path; otherwise a sentence adds its own full stop.
+ */
+export function updateWhere(states, folder = "") {
+  const where = iconWhere(states, folder);
+  return where.startsWith("in this folder:") ? `Update Mordecai ${where}` : `the Update Mordecai icon ${where}`;
+}
+
+/**
+ * The sentences as one paragraph: a space between them, a line break where the sentence before ends in a path on its own line
+ * (the PowerShell route's dialog and the Mac's join the closing words so; the no-PowerShell route prints each on its own line).
+ */
+export const joinSentences = (sentences) => sentences.reduce((all, one, i) => (i ? `${all}${sentences[i - 1].includes("\n") ? "\n" : " "}${one}` : one), "");
+
+const failedPart = (state) => state !== undefined && state !== "made";
+
+// Why an icon place failed, in the words a Manager reads and whose move it is. `os` is the platform's name, `program` the one that writes.
+const ICON_REASON = {
+  windows: {
+    desktop: {
+      denied: (program) => `Windows refused to change your desktop folder. If your company turned on Controlled folder access, ask your IT admin to allow ${program} to change it, then run setup again.`,
+      missing: () => "Your desktop folder isn't available right now (it may be kept on a network drive that isn't connected). Connect it and run setup again.",
+    },
+    programs: {
+      denied: (program) => `Windows refused to change your Start menu folder. Ask your IT admin to allow ${program} to change it, then run setup again.`,
+      missing: () => "Your Start menu folder isn't available. Run setup again once it is.",
+    },
+  },
+  mac: {
+    desktop: {
+      denied: () =>
+        "macOS refused to let Terminal change your desktop folder. In System Settings, Privacy & Security, Files & Folders, allow Terminal to use the Desktop Folder, then run setup again. If a company profile blocks it, ask your IT admin to allow it.",
+      missing: () => "There is no Desktop folder in your home folder, so the icons are only in the folder below.",
+    },
+  },
+};
+const OS_NAME = { windows: "Windows", mac: "macOS" };
+
+/**
+ * The last step's words, from what each part made, as setup-check.mjs updates-words gives them. `kind`: "question" (the weekly
+ * question's last sentence, "" when the question is not asked), "warning" (what failed, whose move it is, and where to update; ""
+ * when nothing failed) or "closing" (the update sentence, then the Uninstall sentence; just "To update later, update the way you
+ * installed." when the setup folder's files failed). `parts` holds a state for files, programs, desktop and weekly, and `said`,
+ * the one line the platform said for a part. With every icon made the question and closing words are the same bytes as before.
+ */
+export function updatesWords(kind, platform, folder, program, parts = {}) {
+  const os = OS_NAME[platform];
+  const { files = "made", programs, desktop, weekly = "not-offered", said = {} } = parts;
+  const states = { desktop, programs: platform === "mac" ? undefined : programs };
+  const where = iconWhere(states, folder);
+  const here = where.startsWith("in this folder:");
+  if (kind === "question") return files === "made" ? `You can also update any time with ${updateWhere(states, folder)}${here ? "" : "."}` : "";
+  if (kind === "closing") {
+    if (files !== "made") return ["To update later, update the way you installed."];
+    return [`To update later, double-click Update Mordecai ${where}${here ? "" : "."}`, UNINSTALL_SENTENCE];
+  }
+  // What the platform said, as a sentence of its own: its words come through byte for byte, with a full stop added when it ends without one.
+  const saidBy = (part) => (said[part] ? `${os} said: ${said[part]}${/[.!?]$/.test(said[part]) ? "" : "."}` : "");
+  if (files !== "made") {
+    return joinSentences([`Mordecai is published, but setup couldn't write its update files in ${folder}.`, saidBy("files"), "You can update any time the way you installed."].filter(Boolean));
+  }
+  const icons = [["desktop", "on your desktop"], ["programs", "in the Start menu"]].filter(([part]) => part === "desktop" || platform !== "mac").filter(([part]) => failedPart(states[part]));
+  const weeklyFailed = weekly === "denied" || weekly === "failed";
+  if (!icons.length && !weeklyFailed) return "";
+  const sentences = [];
+  const weeklyReason = weekly === "denied" && platform === "windows" ? "Windows didn't let your account add it to Task Scheduler. Ask your IT admin to allow it, or update by hand when you want a new version." : saidBy("weekly");
+  if (icons.length) {
+    sentences.push(`Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons ${icons.map(([, place]) => place).join(" or ")}.`);
+    for (const [part] of icons) sentences.push(ICON_REASON[platform][part]?.[states[part]]?.(program) ?? saidBy(part));
+    if (weeklyFailed) sentences.push("The weekly check for new versions couldn't be set up either.", weeklyReason);
+  } else {
+    sentences.push("Mordecai is published, but the weekly check for new versions couldn't be set up.", weeklyReason);
+  }
+  sentences.push(`You can update any time with ${updateWhere(states, folder)}${here ? "" : "."}`);
+  if (platform === "mac" && icons.length) sentences.push("Setup opened that folder for you.");
+  return joinSentences(sentences.filter(Boolean));
+}
+
+/** The part states a shell hands updates-words: lines of "part=state" and "part.said=text", or null when a part or state is unknown. */
+function readParts(text) {
+  const parts = { said: {} };
+  for (const raw of String(text).split(/\r?\n/)) {
+    if (!raw.trim()) continue;
+    const at = raw.indexOf("=");
+    const [key, value] = at < 0 ? [raw.trim(), ""] : [raw.slice(0, at).trim(), raw.slice(at + 1).replace(/^\uFEFF/, "").trim()];
+    const said = /^(\w+)\.said$/.exec(key);
+    if (said && PART_STATES[said[1]]) parts.said[said[1]] = value;
+    else if (PART_STATES[key]?.includes(value)) parts[key] = value;
+    else return null;
+  }
+  return parts;
+}
+
+// ---- npm on a network that checks secure connections (#339) ----
+
+/**
+ * The certificate trust codes: the failures the certificates this computer already trusts can fix (a company network that checks
+ * secure connections signs each one again with its own certificate). An expired, revoked or wrong-name certificate is not here.
+ */
+export const CERTIFICATE_CODES = Object.freeze([
+  "SELF_SIGNED_CERT_IN_CHAIN",
+  "DEPTH_ZERO_SELF_SIGNED_CERT",
+  "UNABLE_TO_GET_ISSUER_CERT_LOCALLY",
+  "UNABLE_TO_GET_ISSUER_CERT",
+  "UNABLE_TO_VERIFY_LEAF_SIGNATURE",
+  "CERT_UNTRUSTED",
+]);
+
+/**
+ * Why an npm call failed, by npm's error code: each cause and its codes. Every other code, and a call with no log, is "unknown".
+ * Every reader of npm's words maps codes only through this table (npmCause). "network" (#377): npm couldn't connect, including EPERM
+ * or EACCES whose syscall is connect or getaddrinfo (written "<code> <syscall>"). "proxy-refused": only a proxy sends 407; E403 stays
+ * unknown here, because a package source sends it too.
+ */
+export const NPM_CAUSES = Object.freeze({
+  certificate: CERTIFICATE_CODES,
+  network: Object.freeze([
+    "ECONNRESET",
+    "ECONNREFUSED",
+    "ENOTFOUND",
+    "ETIMEDOUT",
+    "ERR_SOCKET_TIMEOUT",
+    "EAI_FAIL",
+    "EAI_AGAIN",
+    "ENETUNREACH",
+    "EHOSTUNREACH",
+    "ECONNABORTED",
+    "FETCH_ERROR",
+    "EPERM connect",
+    "EPERM getaddrinfo",
+    "EACCES connect",
+    "EACCES getaddrinfo",
+  ]),
+  "proxy-refused": Object.freeze(["E407"]),
+});
+
+/** The cause (NPM_CAUSES) of an npm error code and its syscall: "unknown" for any code the table doesn't list, and for none. */
+export function npmCause(code, syscall = "") {
+  for (const [cause, codes] of Object.entries(NPM_CAUSES)) if (code && (codes.includes(code) || codes.includes(`${code} ${syscall}`))) return cause;
+  return "unknown";
+}
+
+/** Node.js's option to trust the certificates this computer trusts, as the browser does: setup's one retry adds it to NODE_OPTIONS. */
+export const TRUST_OPTION = "--use-system-ca";
+
+/** Whether NODE_OPTIONS already holds the trust option, as a whole word (NODE_USE_SYSTEM_CA is not read). */
+export const trustsComputerCertificates = (nodeOptions) => String(nodeOptions ?? "").split(/\s+/).includes(TRUST_OPTION);
+
+/** NODE_OPTIONS with the trust option added after the Manager's own options, which stay. */
+export function withTrustOption(nodeOptions) {
+  const now = String(nodeOptions ?? "").trim();
+  return trustsComputerCertificates(now) ? now : [now, TRUST_OPTION].filter(Boolean).join(" ");
+}
+
+/** The line the window shows before setup's one more try with the computer's certificates. */
+export const RETRY_LINE =
+  "The network showed a certificate that Node.js doesn't trust. Company networks that check secure connections do this. Setup tries once more, and for the rest of this run it trusts the certificates this computer already trusts, as your browser does.";
+
+/** What an npm stop says after "Couldn't download <what>." when npm's cause is a certificate. */
+export const NPM_CERTIFICATE_WORDS =
+  "Node.js doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it.";
+
+// The retry's lines (#377): the installer's for a connection that failed directly, for the computer's list to leave out alone, for
+// the setup tool and the run's own HTTPS_PROXY; and the add-ons after a retry line when the trust option or the proxy goes in too.
+export const INSTALLER_RETRY_LINE =
+  "Setup couldn't connect directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run.";
+export const LEAVE_OUT_LINE = "Setup tries once more and leaves out of the proxy the addresses this computer leaves out, as your browser does.";
+export const TOOL_PROXY_LINE =
+  "Microsoft's setup tool doesn't use the proxy in the HTTPS_PROXY setting by itself, so setup tries once more and tells it to, for the rest of this run.";
+export const TRUST_ADD_ON = "For the rest of this run it also trusts the certificates this computer already trusts, as your browser does.";
+export const PROXY_ADD_ON = "It also goes through the proxy this computer is set to use, as your browser does.";
+
+/** The only variables a retry sets, in the order retry-env prints them; each shell applies only these names. */
+export const RETRY_NAMES = Object.freeze(["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_OPTIONS"]);
+/**
+ * On a Mac (#379) a retry sets the lower-case spellings of the proxy variables too: npm, curl and Git read either, and a Mac keeps
+ * them apart (curl reads only http_proxy for an http address). The Mac's npm helper applies only these names (install-mac.sh).
+ */
+export const RETRY_NAMES_MAC = Object.freeze(["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY", "NODE_OPTIONS"]);
+/** The loopback addresses that always stay direct once a run uses a proxy (sign-in and the upload talk to this computer). */
+export const LOOPBACK = Object.freeze(["localhost", "127.0.0.1", "::1"]);
+// An entry of NO_PROXY setup keeps or writes.
+const SAFE_NO_PROXY = /^[A-Za-z0-9.:*-]+$/;
+
+// A variable of the run in any letter case (Windows keeps one per name; a Mac can hold both spellings): the upper case first.
+function envValue(env, name) {
+  if (env[name] != null && env[name] !== "") return String(env[name]);
+  const lower = name.toLowerCase();
+  if (env[lower] != null && env[lower] !== "") return String(env[lower]);
+  const key = Object.keys(env).find((k) => k.toUpperCase() === name && env[k] != null && env[k] !== "");
+  return key ? String(env[key]) : "";
+}
+
+/**
+ * A proxy variable's value read for its host and port only: { address: "http://<host>:<port>" ("" when it doesn't parse or the
+ * safety rule refuses it), credentials: whether it carried a user name or password }. The user name and password are dropped here:
+ * never compared, put in an answer, shown or written.
+ */
+export function runProxy(value) {
+  const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:([^@/]*)@)?([^:/@]+):([^:/@]+)\/?$/i.exec(String(value ?? "").trim());
+  return { address: m ? safeAddress(m[2], m[3]) : "", credentials: Boolean(m?.[1]) };
+}
+
+/**
+ * The proxy a program used, from the run's variables (runProxy): npm uses HTTPS_PROXY; Git and curl HTTPS_PROXY, else ALL_PROXY;
+ * Microsoft's setup tool HTTPS_PROXY only with NODE_USE_ENV_PROXY=1.
+ */
+export function usedProxy(program, env) {
+  if (program === "tool" && envValue(env, "NODE_USE_ENV_PROXY") !== "1") return runProxy("");
+  const https = envValue(env, "HTTPS_PROXY");
+  if (https || program === "npm" || program === "tool") return runProxy(https);
+  return runProxy(envValue(env, "ALL_PROXY"));
+}
+
+// The proxy reading `reading` gives: an answer, or a function that reads it (called once, only when a rule needs it).
+const readingOf = (reading) => {
+  let answer = null;
+  return () => (answer ??= (typeof reading === "function" ? reading() : reading) ?? NO_PROXY_SETTING);
+};
+
+/**
+ * setup's one retry for a program after a failure (#339, widened by #377): { vars: { NAME: value }, says: [lines the window shows] }
+ * for the rest of the run, or null when no retry applies. `program`: "npm", "tool" (Microsoft's setup tool), "git" or "curl".
+ * `cause`: "certificate" (npm and the tool, while the run doesn't trust the computer's certificates yet), or "network" and
+ * "proxy-refused" (any program, when the retry would go a different way: the computer's proxy, `reading` (readProxy's answer, or a
+ * function that reads it), differs from the one the program used; or the run already uses the computer's proxy and its NO_PROXY lacks
+ * addresses the computer leaves out; or, for the tool only, the run has an HTTPS_PROXY the tool isn't using yet and it carries no user
+ * name or password). Whatever triggers it, the retry turns on everything the run doesn't have yet: the computer's proxy (HTTPS_PROXY,
+ * HTTP_PROXY), NO_PROXY with loopback, the computer's list and the run's own entries, NODE_USE_ENV_PROXY=1 whenever the run then has a
+ * proxy without a user name, and NODE_OPTIONS with the trust option. Each only where it changes something; every value is checked.
+ * `signIn`: the tool's call is `auth login`, so a browser opens again, and the window says so last (SIGN_IN_AGAIN_LINE).
+ * `platform`: on a Mac ("darwin") the proxy variables are set in both letter cases (RETRY_NAMES_MAC), each spelling compared as it is.
+ */
+export function retryEnv(program, env = process.env, { signIn = false, cause = "certificate", reading = () => readProxy({ env }), platform = process.platform } = {}) {
+  if (!["npm", "tool", "git", "curl"].includes(program)) return null;
+  const read = readingOf(reading);
+  const nodeOptions = env.NODE_OPTIONS ?? "";
+  const trusting = trustsComputerCertificates(nodeOptions);
+  const used = usedProxy(program, env);
+  const says = [];
+  let computerOn = false;
+  if (cause === "certificate") {
+    if ((program !== "npm" && program !== "tool") || trusting) return null;
+    const computer = read();
+    computerOn = computer.kind === "proxy" && computer.address !== used.address;
+    says.push(RETRY_LINE, ...(computerOn ? [PROXY_ADD_ON] : []));
+  } else if (cause === "network" || cause === "proxy-refused") {
+    const computer = read();
+    const own = runProxy(envValue(env, "HTTPS_PROXY"));
+    const noProxy = envValue(env, "NO_PROXY").split(",").map((e) => e.trim().toLowerCase());
+    if (computer.kind === "proxy" && computer.address !== used.address) {
+      computerOn = true;
+      says.push(INSTALLER_RETRY_LINE);
+    } else if (computer.kind === "proxy" && computer.leaveOut.some((e) => !noProxy.includes(e))) says.push(LEAVE_OUT_LINE);
+    else if (program === "tool" && own.address && !own.credentials && envValue(env, "NODE_USE_ENV_PROXY") !== "1") says.push(TOOL_PROXY_LINE);
+    else return null;
+    if (!trusting) says.push(TRUST_ADD_ON);
+  } else return null;
+
+  const computer = read();
+  const mac = platform === "darwin";
+  const vars = {};
+  // A Mac's lower-case spelling is its own variable, compared as it is; Windows keeps one variable per name in any letter case.
+  const set = (name, value) => {
+    if (mac ? String(env[name] ?? "") !== value : envValue(env, name) !== value) vars[name] = value;
+    if (mac && name.endsWith("_PROXY") && String(env[name.toLowerCase()] ?? "") !== value) vars[name.toLowerCase()] = value;
+  };
+  if (computerOn) {
+    set("HTTPS_PROXY", computer.address);
+    set("HTTP_PROXY", computer.address);
+  }
+  const proxy = computerOn ? { address: computer.address, credentials: false } : runProxy(envValue(env, "HTTPS_PROXY"));
+  if (proxy.address) {
+    const leaveOut = computer.kind === "proxy" && computer.address === proxy.address ? computer.leaveOut : [];
+    const own = [...envValue(env, "NO_PROXY").split(","), ...(mac ? String(env.no_proxy ?? "").split(",") : [])];
+    const entries = [];
+    for (const entry of [...LOOPBACK, ...leaveOut, ...own].map((e) => e.trim())) {
+      if (entry && SAFE_NO_PROXY.test(entry) && !entries.some((e) => e.toLowerCase() === entry.toLowerCase())) entries.push(entry);
+    }
+    set("NO_PROXY", entries.join(","));
+    if (!proxy.credentials) set("NODE_USE_ENV_PROXY", "1");
+  }
+  if (!trusting) set("NODE_OPTIONS", withTrustOption(nodeOptions));
+  if (Object.values(vars).some((value) => /[\r\n]/.test(value))) return null;
+  if (program === "tool" && signIn) says.push(SIGN_IN_AGAIN_LINE);
+  // In RETRY_NAMES' order (RETRY_NAMES_MAC's on a Mac), so every shell prints and applies them the same way.
+  return { vars: Object.fromEntries((mac ? RETRY_NAMES_MAC : RETRY_NAMES).filter((name) => name in vars).map((name) => [name, vars[name]])), says };
+}
+
+// ---- Microsoft's setup tool on such a network (#339) ----
+
+/**
+ * Why a setup tool call failed, by the start of its line (errorLine's): the pinned tool (cmr-cli 1.1.0) never prints the error code,
+ * so its sentence is the only sign. "certificate": its three certificate sentences (a certificate Node.js doesn't trust, one the
+ * service presented that couldn't be validated, which an inspecting device's incomplete chain gives, and one that couldn't be
+ * validated); "unreachable": it couldn't reach the service at all.
+ */
+export const TOOL_CAUSES = Object.freeze({
+  certificate: Object.freeze([
+    "TLS certificate trust failed.",
+    "The service presented a TLS certificate that could not be validated.",
+    "A TLS certificate could not be validated.",
+  ]),
+  unreachable: Object.freeze(["Network request failed for "]),
+});
+
+/** The cause (TOOL_CAUSES) of the setup tool's line: "certificate", "unreachable", or "" for any other line. */
+export function toolCause(line) {
+  const text = String(line ?? "").trim();
+  for (const [cause, starts] of Object.entries(TOOL_CAUSES)) if (starts.some((start) => text.startsWith(start))) return cause;
+  return "";
+}
+
+/** The line the window shows after the retry line, before a repeated `auth login`: a second browser window comes. */
+export const SIGN_IN_AGAIN_LINE = "A browser opens again: sign in the same way.";
+
+/** A setup tool stop's advice when the tool's line is a certificate one, after the stop's first sentence. */
+export const TOOL_CERTIFICATE_LEAD =
+  "Microsoft's setup tool doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it.";
+
+/** A setup tool stop's advice when the tool couldn't reach the service: the Manager's connection first, then IT. */
+export const TOOL_UNREACHABLE_LEAD =
+  "This computer couldn't reach Microsoft's setup service. Check your internet connection. If it stops here again, this is for your IT admin: a firewall or proxy on your company network may be in the way. Show them the line below.";
+
+/** The lead that replaces a stop's advice for the setup tool's line (a certificate or an unreachable one), or "" for any other. */
+export function toolLead(line) {
+  return { certificate: TOOL_CERTIFICATE_LEAD, unreachable: TOOL_UNREACHABLE_LEAD }[toolCause(line)] ?? "";
+}
+
+/**
+ * A stop after a failed setup tool call, without its "Microsoft said:" paragraph: its first sentence (what didn't happen), then the lead
+ * for the tool's line (toolLead) in place of its advice; with no lead, the advice as it always was ("" for a stop that has none).
+ */
+export function toolStop(first, advice, line) {
+  return [first, toolLead(line) || advice].filter(Boolean).join(" ");
+}
+
+// ---- Networks that need a proxy (#377) ----
+
+/**
+ * A host setup accepts from the computer's settings or the run's own: letters, digits, dots and hyphens only (no user name, "@",
+ * space, quote, %, !, &, |, ^, underscore or IPv6 address); a port only as digits. Anything else is never used, so a strange value
+ * can't run as a command in cmd or bash.
+ */
+const SAFE_HOST = /^[A-Za-z0-9.-]+$/;
+const SAFE_PORT = /^\d{1,5}$/;
+const safeAddress = (host, port) => (SAFE_HOST.test(host) && SAFE_PORT.test(port) ? `http://${host.toLowerCase()}:${Number(port)}` : "");
+
+/** The reader's answer when there is no proxy to use (also anything it can't read). */
+const NO_PROXY_SETTING = Object.freeze({ kind: "none", address: "", leaveOut: Object.freeze([]) });
+
+/** Windows' internet settings keys the reader asks reg.exe about: the current user's, and the policy that can make them the computer's. */
+export const PROXY_KEYS = Object.freeze({
+  user: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+  policy: "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+});
+
+/**
+ * The computer's proxy from what reg.exe prints for the two queries (PROXY_KEYS, one text): { kind, address, leaveOut }.
+ * kind "proxy": ProxyEnable 1 with a ProxyServer (a plain host:port for every scheme, or a per-scheme list's https= entry), the
+ * address as http://<host>:<port>, and ProxyOverride's addresses to leave out (plain hosts, IP addresses and .domain, with *.domain
+ * written .domain; <local> and other wildcards dropped). kind "script": an AutoConfigURL and no enabled proxy for secure
+ * connections (setup can't read a proxy script). kind "none": anything else, ProxySettingsPerUser 0 (policy sets one proxy for the
+ * whole computer, which this reader doesn't read), and any host or port the safety rule refuses. "Automatically detect settings"
+ * is not read: it is on by default.
+ */
+export function parseWindowsProxy(text) {
+  const values = {};
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const m = /^ {4}(\S(?:.*?\S)?) {4}(REG_[A-Z_]+)(?: {4}(.*))?$/.exec(line);
+    if (m && !(m[1] in values)) values[m[1]] = (m[3] ?? "").trim();
+  }
+  const dword = (name) => (/^0x[0-9a-f]+$/i.test(values[name] ?? "") ? Number.parseInt(values[name], 16) : null);
+  if (dword("ProxySettingsPerUser") === 0) return NO_PROXY_SETTING;
+  if (dword("ProxyEnable") === 1 && values.ProxyServer) {
+    const server = values.ProxyServer;
+    let target = server;
+    if (server.includes("=")) target = server.split(";").map((part) => /^https=(.*)$/i.exec(part.trim())?.[1] ?? "").find(Boolean) ?? "";
+    if (target) {
+      const m = /^(?:http:\/\/)?([^:/]*):([^:/]*)\/?$/i.exec(target);
+      const address = m ? safeAddress(m[1], m[2]) : "";
+      return address ? { kind: "proxy", address, leaveOut: proxyOverride(values.ProxyOverride) } : NO_PROXY_SETTING;
+    }
+  }
+  return values.AutoConfigURL ? { kind: "script", address: "", leaveOut: [] } : NO_PROXY_SETTING;
+}
+
+// ProxyOverride's addresses to leave out of the proxy: plain hosts, IP addresses and .domain (*.domain written .domain); <local>,
+// any other wildcard and anything the safety rule refuses are dropped. The Mac's ExceptionsList is read the same way (an array).
+function proxyOverride(value) {
+  const kept = [];
+  for (const entry of (Array.isArray(value) ? value : String(value ?? "").split(";")).map((e) => String(e).trim())) {
+    const name = entry.startsWith("*.") ? entry.slice(1) : entry;
+    if (name && !name.includes("*") && SAFE_HOST.test(name) && !kept.includes(name.toLowerCase())) kept.push(name.toLowerCase());
+  }
+  return kept;
+}
+
+/** The one program and argument the Mac's reader starts, by its full path (tests/lint/installer-network.mjs allows no other scutil). */
+export const SCUTIL_PROXY = "/usr/sbin/scutil --proxy";
+
+/**
+ * The Mac's proxy from what /usr/sbin/scutil --proxy prints (a dictionary of "<key> : <value>" lines, ExceptionsList an <array>), as
+ * parseWindowsProxy answers. kind "proxy": HTTPSEnable 1 with HTTPSProxy and HTTPSPort, else the same for HTTP (HTTPEnable,
+ * HTTPProxy, HTTPPort), the address as http://<host>:<port>, and ExceptionsList's addresses to leave out (as ProxyOverride's: *.domain
+ * written .domain, other wildcards and ranges dropped). kind "script": ProxyAutoConfigEnable 1 or ProxyAutoDiscoveryEnable 1 and no
+ * enabled HTTPS or HTTP proxy (setup can't read a proxy script or automatic discovery). kind "none": anything else, and any host or port
+ * the safety rule refuses (an underscore, an IPv6 address, a user name).
+ */
+export function parseMacProxy(text) {
+  const values = {};
+  let list = null;
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const array = /^\s*(\w+) : <array> \{\s*$/.exec(line);
+    if (array) {
+      list = values[array[1]] = [];
+      continue;
+    }
+    if (list && /^\s*\}\s*$/.test(line)) {
+      list = null;
+      continue;
+    }
+    const m = /^\s*(\w+) : (.*?)\s*$/.exec(line);
+    if (!m) continue;
+    if (list) list.push(m[2]);
+    else if (!(m[1] in values)) values[m[1]] = m[2];
+  }
+  const on = (name) => values[name] === "1";
+  for (const scheme of ["HTTPS", "HTTP"]) {
+    if (on(`${scheme}Enable`) && values[`${scheme}Proxy`] && values[`${scheme}Port`]) {
+      const address = safeAddress(values[`${scheme}Proxy`], values[`${scheme}Port`]);
+      return address ? { kind: "proxy", address, leaveOut: proxyOverride(values.ExceptionsList ?? []) } : NO_PROXY_SETTING;
+    }
+  }
+  return on("ProxyAutoConfigEnable") || on("ProxyAutoDiscoveryEnable") ? { kind: "script", address: "", leaveOut: [] } : NO_PROXY_SETTING;
+}
+
+// Runs a program by its full path and returns what it printed; "" when it couldn't run or failed.
+function execText(file, args) {
+  const result = spawnSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  return result.status === 0 ? result.stdout : "";
+}
+
+/**
+ * The proxy this computer is set to use, as { kind, address, leaveOut } (parseWindowsProxy, parseMacProxy). It never throws: anything
+ * it can't read is "none". With MORDECAI_PROXY_SETTINGS set (the harness's lever, never a Manager's), it reads that file, which holds
+ * what reg.exe (Windows) or scutil (a Mac) prints, and asks the computer nothing. Without it, it starts reg.exe by its full path in the
+ * system folder on Windows, or /usr/sbin/scutil --proxy on a Mac (`exec(file, args)` returns what the program printed). Any other
+ * system reads none.
+ */
+export function readProxy({ env = process.env, exec = execText, platform = process.platform } = {}) {
+  try {
+    const lever = env.MORDECAI_PROXY_SETTINGS;
+    if (platform === "darwin") {
+      const [program, ...args] = SCUTIL_PROXY.split(" ");
+      return parseMacProxy(lever ? fs.readFileSync(lever, "utf8") : exec(program, args));
+    }
+    if (platform !== "win32") return NO_PROXY_SETTING;
+    if (lever) return parseWindowsProxy(fs.readFileSync(lever, "utf8"));
+    const reg = path.win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "reg.exe");
+    return parseWindowsProxy(`${exec(reg, ["query", PROXY_KEYS.user])}\n${exec(reg, ["query", PROXY_KEYS.policy, "/v", "ProxySettingsPerUser"])}`);
+  } catch {
+    return NO_PROXY_SETTING;
+  }
+}
+
+/**
+ * curl's connection exit codes (#377): 5 (the proxy's name didn't resolve), 6 (the host's didn't), 7 (no connection), 28 (timed out)
+ * and 56 (the connection broke). The one rule for a curl call that couldn't connect: the Windows getter (Get-Mordecai.cmd), which
+ * runs before Node.js exists, holds a copy of it, and the installer lint holds the copy equal to this.
+ */
+export const CURL_NETWORK_CODES = Object.freeze(["5", "6", "7", "28", "56"]);
+
+/**
+ * The Windows getter's words on a network that needs a proxy (#377, #380): its retry line and its three stops, each "Setup stopped:
+ * couldn't download Mordecai." then the lines below. Get-Mordecai.cmd runs before Node.js exists, so it echoes its own copy, which
+ * the installer lint holds to these (<N>: curl's exit code, %STOP_CODE% in the getter). The proxy add-on after the certificate retry
+ * line is PROXY_ADD_ON. Plain ASCII.
+ */
+export const GETTER_PROXY_WORDS = Object.freeze({
+  retry: "Windows couldn't connect to GitHub directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it.",
+  stopped: "Setup stopped: couldn't download Mordecai.",
+  proxy: "This computer is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.",
+  afterRetry: "Show them the curl line above.",
+  code: "Tell them curl ended with code <N>.",
+  script: "This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your Windows account.",
+  connection: "Check your internet connection and try again.",
+  connectionIt: "If websites open in your browser but this still stops, a company proxy or filter may be in the way. This is for your IT admin: tell them curl ended with code <N>.",
+});
+
+/** The reader's answer on one line, as the print command shows it: "none", "script", or "proxy <address>[ <list,to,leave,out>]". */
+export const proxyLine = (reading) => [reading.kind, reading.address, reading.leaveOut.join(",")].filter(Boolean).join(" ");
+
+/** The file in the setup folder that keeps the error text of an npm call's last run, for its stop (npm-log, tee-errors, npm-stop). */
+export const NPM_ERRORS = "npm-error.txt";
+
+/** The time in an npm debug log's name (<time>-debug-<n>.log: when npm started, ":" and "." written "_"), in ms; NaN for another name. */
+export function npmLogTime(name) {
+  const m = /^(\d{4}-\d{2}-\d{2})T(\d{2})_(\d{2})_(\d{2})_(\d{3})Z-debug-\d+\.log$/.exec(String(name));
+  return m ? Date.parse(`${m[1]}T${m[2]}:${m[3]}:${m[4]}.${m[5]}Z`) : NaN;
+}
+
+/**
+ * npm's log folder, found the way npm finds it: its logs-dir setting, else _logs in its cache. `ask(key)` is what
+ * `npm config get <key>` prints ("null" for a setting that isn't set). null when npm names neither.
+ */
+export function npmLogsFolder(ask) {
+  const setting = (key) => {
+    const value = String(ask(key) ?? "").trim();
+    return value && value !== "null" && value !== "undefined" ? value : "";
+  };
+  const dir = setting("logs-dir");
+  if (dir) return dir;
+  const cache = setting("cache");
+  return cache ? path.join(cache, "_logs") : null;
+}
+
+/**
+ * The debug log of the npm call that started at `since` (ms): among the logs in `folder` whose name time is at or after it, the
+ * oldest whose "verbose argv" line starts with the call's command word (`command`: "ci", "install"). The whole argv line is not
+ * compared: npm masks parts of paths in it. Its text, or null (no folder, or npm wrote no such log: logs-max 0).
+ */
+export function npmDebugLog(folder, since, command) {
+  let names;
+  try {
+    names = fs.readdirSync(folder);
+  } catch {
+    return null;
+  }
+  const logs = names
+    .map((name) => ({ name, at: npmLogTime(name) }))
+    .filter(({ at }) => at >= since)
+    .sort((a, b) => a.at - b.at || a.name.localeCompare(b.name));
+  for (const { name } of logs) {
+    let text;
+    try {
+      text = fs.readFileSync(path.join(folder, name), "utf8");
+    } catch {
+      continue;
+    }
+    if (/^\d+ verbose argv (.*)$/m.exec(text)?.[1].startsWith(`"${command}"`)) return text;
+  }
+  return null;
+}
+
+// One of npm's error lines, as its debug log writes it ("<n> error <text>") or its error stream ("npm error <text>").
+const NPM_ERROR_LINE = /^(?:\d+ error|npm error)(?: (.*))?$/;
+const npmErrorLines = (text) =>
+  withoutColour(text)
+    .split(/\r\n|\r|\n/)
+    .map((line) => NPM_ERROR_LINE.exec(line.trim()))
+    .filter(Boolean)
+    .map((m) => (m[1] ?? "").trim());
+
+/**
+ * What npm said when a call failed, from its debug log or its error text: { cause, code, line }. The cause is the "error code"
+ * line's code through NPM_CAUSES ("unknown" with no code). The line, for the stop's "npm said:", is the first error line's text
+ * after "failed, reason: " up to the first ";" (which drops Node.js's own hint), then " (<CODE>)"; the code alone when there is
+ * no such text or it holds an address, a user name or the trust option. "" with no code.
+ */
+export function npmLogSaid(text) {
+  const lines = npmErrorLines(text);
+  const code = lines.map((line) => /^code (\S+)$/.exec(line)?.[1]).find(Boolean) ?? "";
+  if (!code) return { cause: "unknown", code: "", line: "" };
+  const syscall = lines.map((line) => /^syscall (\S+)$/.exec(line)?.[1]).find(Boolean) ?? "";
+  const failed = lines.find((line) => line.includes("failed, reason: "));
+  let reason = failed ? failed.slice(failed.indexOf("failed, reason: ") + "failed, reason: ".length).split(";")[0].trim() : "";
+  if (reason.includes("://") || reason.includes("@") || reason.includes(TRUST_OPTION)) reason = "";
+  return { cause: npmCause(code, syscall), code, line: plainLine(reason ? `${reason} (${code})` : code) };
+}
+
+/**
+ * After an npm call failed: finds its debug log (npmLogsFolder from `ask`, npmDebugLog), keeps the log's error lines as the call's
+ * error text in `errorsFile` (what npm-stop reads when the call runs only once), and returns the cause ("unknown" with no log).
+ */
+export function keepNpmLog(ask, since, command, errorsFile) {
+  fs.rmSync(errorsFile, { force: true });
+  const folder = npmLogsFolder(ask);
+  const log = folder ? npmDebugLog(folder, since, command) : null;
+  if (!log) return "unknown";
+  fs.mkdirSync(path.dirname(errorsFile), { recursive: true });
+  fs.writeFileSync(errorsFile, `${log.split(/\r?\n/).filter((line) => /^\d+ error\b/.test(line)).join("\n")}\n`);
+  return npmLogSaid(log).cause;
+}
+
+// ---- The stop choice on a network that needs a proxy (#377) ----
+
+/** The window each route's stops point to: the PowerShell route's black window, the route without PowerShell's own, the Mac's Terminal. */
+export const ROUTE_WORDS = Object.freeze({ ps: "the black window", node: "this window", mac: "the Terminal window" });
+
+/** The proxy sentence: the run used a proxy and the connection through it failed, or a proxy refused. IT's move. */
+export const proxySentence = (site, detail) =>
+  `This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block ${site}. Show them ${detail}.`;
+/** The script sentence: the computer finds its proxy through a proxy script, which setup can't read. IT's move. */
+export const scriptSentence = (detail) =>
+  `This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them ${detail}.`;
+
+/**
+ * The stop choice, one table for every installer stop: "certificate" (#339's certificate stop) for a certificate cause; "proxy" (the
+ * proxy sentence) for a proxy that refused, or a connection that failed while the program used a proxy (`used`: usedProxy's
+ * answer, its own variables or the retry's); "script" (the script sentence) for a connection that failed with no proxy where the
+ * computer finds its proxy through a script (`reading`: readProxy's answer, or a function that reads it, called only then); and ""
+ * for anything else: the stop's own words.
+ */
+export function stopChoice(cause, { used = runProxy(""), reading = NO_PROXY_SETTING } = {}) {
+  if (cause === "certificate") return "certificate";
+  if (cause === "proxy-refused") return "proxy";
+  if (cause !== "network") return "";
+  if (used.address) return "proxy";
+  return readingOf(reading)().kind === "script" ? "script" : "";
+}
+
+// What each kind of npm install downloads, as its stop names it.
+const NPM_WHAT = { tool: (spec) => `Microsoft's setup tool (${spec})`, app: () => "the parts the app is built from" };
+// Each route's own text: the break between paragraphs of a certificate stop, and today's words for every other cause (byte for
+// byte as the routes said them: the PowerShell route's dialog, the Node.js route's window, the Mac's Terminal window).
+const NPM_ROUTES = {
+  ps: {
+    paragraph: "\r\n\r\n",
+    source: (url) => url.hostname,
+    feed: (what, source) =>
+      `Couldn't download ${what}. Your organization's package source (${source}) didn't have a part this version needs. Such sources often hold new versions back for about a week.\r\n\r\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in the black window.`,
+    other: (what) =>
+      `Couldn't download ${what}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the black window say what went wrong.`,
+  },
+  node: {
+    paragraph: "\n\n",
+    source: (url) => url.host,
+    feed: (what, source) =>
+      `Couldn't download ${what}. Your organization's package source (${source}) didn't have a part this version needs. Such sources often hold new versions back for about a week.\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in this window.`,
+    other: (what) =>
+      `Couldn't download ${what}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in this window say what went wrong.`,
+  },
+  mac: {
+    paragraph: "\n\n",
+    source: (url) => url.hostname,
+    feed: (what, source) =>
+      `Couldn't download ${what}. Your organization's package source (${source}) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nRun the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.`,
+    other: (what) =>
+      `Couldn't download ${what}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.`,
+  },
+};
+export const NPM_STOP_ROUTES = Object.keys(NPM_ROUTES);
+
+/**
+ * The whole stop of a failed npm install, never empty. `route`: ps, node or mac; `kind`: tool (with `spec`, the tool's package spec) or
+ * app; `errors`: the error text kept from the call's last run ("" when none was kept); `env`: the run's variables after any retry;
+ * `reading`: the computer's proxy (readProxy's answer, or a function that reads it). The stop choice (stopChoice) first: a certificate
+ * cause gives "Couldn't download <what>. ", the npm certificate words, the route's paragraph break and "npm said: <line>"; the proxy or
+ * script sentence comes after "Couldn't download <what>. ", with npm's package source and the route's window (ROUTE_WORDS), whatever
+ * npm's registry. Anything else keeps today's words: the company package source's when `ask("registry")` names a registry other
+ * than npm's own.
+ */
+export function npmStop(route, kind, { spec = "", errors = "", ask = () => "", env = {}, reading = NO_PROXY_SETTING } = {}) {
+  const words = NPM_ROUTES[route];
+  const what = NPM_WHAT[kind](spec);
+  const said = npmLogSaid(errors);
+  const choice = stopChoice(said.cause, { used: usedProxy("npm", env), reading });
+  if (choice === "certificate") return `Couldn't download ${what}. ${NPM_CERTIFICATE_WORDS}${words.paragraph}npm said: ${said.line}`;
+  const detail = `the lines starting with "npm error" in ${ROUTE_WORDS[route]}`;
+  if (choice === "proxy") return `Couldn't download ${what}. ${proxySentence("npm's package source", detail)}`;
+  if (choice === "script") return `Couldn't download ${what}. ${scriptSentence(detail)}`;
+  let source = "";
+  try {
+    source = words.source(new URL(String(ask("registry") ?? "").trim()));
+  } catch {
+    // no registry named: npm's own
+  }
+  return source && source !== "registry.npmjs.org" ? words.feed(what, source) : words.other(what);
+}
+
+// `npm config get <key>`, asked of the npm on PATH in this folder.
+function askNpm(key) {
+  const result = spawnSync("npm", ["config", "get", key], { shell: true, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  return result.status === 0 ? result.stdout.trim() : "";
+}
+
+// The longest readStdin waits for a writer that hasn't written yet, in milliseconds.
+const STDIN_WAIT = 60_000;
+
+/**
+ * What was piped in, to its end; nothing when there is no input to read. On a Mac the reading end of a pipe can come non-blocking, and
+ * then a read before the program on the other end has written (a `git --version` that is itself a Node.js program still starting)
+ * says EAGAIN: that waits a moment and reads again, up to STDIN_WAIT, instead of reading as nothing (which dropped the Git-floor stop).
+ */
+function readStdin() {
+  const chunks = [];
+  const chunk = Buffer.alloc(65536);
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  let waited = 0;
+  for (;;) {
+    let n = 0;
+    try {
+      n = fs.readSync(0, chunk, 0, chunk.length, null);
+    } catch (error) {
+      if (error.code === "EAGAIN" && waited < STDIN_WAIT) {
+        Atomics.wait(pause, 0, 0, 20);
+        waited += 20;
+        continue;
+      }
+      // EOF: Windows' word for a pipe whose writer has closed it. Anything else (no input at all) keeps what was read.
+      break;
+    }
+    if (n === 0) break;
+    chunks.push(Buffer.from(chunk.subarray(0, n)));
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /**
@@ -775,6 +1968,186 @@ function teeErrors([file, ...words]) {
   child.on("close", (code) => finish(code ?? 1));
 }
 
+// ---- The app folder's path (spec #304, ticket #308): where the build can't work, setup stops before it installs anything for the app ----
+
+/**
+ * The characters in a path that stop setup. npm's launcher for the build tool (node_modules\.bin\vite.cmd) is run by cmd.exe: cmd cuts
+ * it at an & and mangles it at a ^, and npm puts <folder>\node_modules\.bin on the search path, which a ; splits. A real npm build with
+ * each of %, !, (, ), comma, =, ', [, ], $ in the path built fine, so none of them is here.
+ */
+export const FOLDER_REFUSED = "&^;";
+/** The refused characters as the stop says them: "an &, a ^ or a ;". */
+const FOLDER_REFUSED_WORDS = (() => {
+  const each = [...FOLDER_REFUSED].map((c) => `${c === "&" ? "an" : "a"} ${c}`);
+  return `${each.slice(0, -1).join(", ")} or ${each.at(-1)}`;
+})();
+/** The first words of each stop, as INSTALL.md's "If something goes wrong" table opens a row with them (the installer lint holds the guide to this list). */
+export const FOLDER_STOP_OPENERS = [
+  "Mordecai can't be set up in this folder: its path has",
+  "Mordecai can't be set up in this folder: it is on a network share",
+  "Mordecai can't be set up on this computer yet: the setup folder",
+];
+const FOLDER_PROVIDER_PREFIX = /^Microsoft\.PowerShell\.Core\\FileSystem::/i;
+
+/**
+ * A folder's path as a person reads it: PowerShell's provider prefix (Microsoft.PowerShell.Core\FileSystem::) removed, a long-path
+ * share (\\?\UNC\server\share) as \\server\share, and any other \\?\ prefix removed.
+ */
+export function folderPathAsRead(folder) {
+  let text = String(folder ?? "").replace(FOLDER_PROVIDER_PREFIX, "");
+  if (/^\\\\\?\\UNC\\/i.test(text)) return `\\\\${text.slice(8)}`;
+  if (text.startsWith("\\\\?\\")) text = text.slice(4);
+  return text;
+}
+const holdsRefused = (text) => [...text].some((c) => FOLDER_REFUSED.includes(c));
+/** Is the path on a network share? A path that begins with two backslashes is; a drive letter is not (a mapped drive is not detected). */
+const onShare = (text) => text.startsWith("\\\\");
+
+/**
+ * What the app folder's path says about setting up, for the app folder and the setup folder (where Microsoft's setup tool is
+ * installed; the user folder and the system drive only decide where the stop's words send the Manager): "fine", "setup folder" (the tool can't start from a setup folder whose path holds a refused
+ * character; for IT), "network share" or "characters". When more than one applies the first of those wins, in that order.
+ */
+export function folderKind(appFolder, setupFolder) {
+  const app = folderPathAsRead(appFolder);
+  if (holdsRefused(folderPathAsRead(setupFolder))) return "setup folder";
+  if (onShare(app)) return "network share";
+  if (holdsRefused(app)) return "characters";
+  return "fine";
+}
+
+/** "your user folder (C:\Users\Ana)" when that folder passes the check the app folder does; else "the Mordecai folder on your system drive (C:\Mordecai)". */
+function folderDestination(userFolder, systemDrive) {
+  const user = folderPathAsRead(userFolder);
+  if (user && !holdsRefused(user) && !onShare(user)) return `your user folder (${user})`;
+  const letter = /^\s*([A-Za-z]):?/.exec(String(systemDrive ?? ""))?.[1] ?? "C";
+  return `the Mordecai folder on your system drive (${letter.toUpperCase()}:\\Mordecai)`;
+}
+
+/** The stop's words for a kind folderKind gave ("" for "fine" or any other word), with the Manager's real paths in them. */
+export function folderStop(kind, appFolder, setupFolder, userFolder, systemDrive) {
+  const where = folderDestination(userFolder, systemDrive);
+  const move = (what) => `It is your move: move the Mordecai folder to ${what}, such as ${where}, then double-click Install-Mordecai in the moved folder.`;
+  if (kind === "setup folder") {
+    return `Mordecai can't be set up on this computer yet: the setup folder (${folderPathAsRead(setupFolder)}) has ${FOLDER_REFUSED_WORDS} in its path, and the tool can't start from a path like that. This is for your IT admin: ask them to set up Mordecai from a Windows account whose user folder name has none of them.`;
+  }
+  if (kind === "characters") {
+    return `Mordecai can't be set up in this folder: its path has ${FOLDER_REFUSED_WORDS} in it (${folderPathAsRead(appFolder)}), and the app can't be built from a path like that. ${move("a folder whose path has none of them")} If the folder's own name has one of them, rename it first.`;
+  }
+  if (kind === "network share") {
+    return `Mordecai can't be set up in this folder: it is on a network share (${folderPathAsRead(appFolder)}), and Windows can't run setup's programs from there. ${move("your own computer")}`;
+  }
+  return "";
+}
+
+/** The one call a route makes: "" when the app folder's path is fine, else the stop's words. `app`, `setup`, `user` and `drive` are the paths folderKind and folderStop read. */
+export function folderStopWords({ app, setup, user, drive }) {
+  const kind = folderKind(app, setup);
+  return kind === "fine" ? "" : folderStop(kind, app, setup, user, drive);
+}
+
+// ---- Sharing: when a link counts as made, and what a Manager reads about who can open it (spec #295) ----
+
+/** The setup-folder setting that says sharing is still open: setup asks the sharing question at the next update when it reads `yes`. */
+export const SHARE_LATER = "share-later";
+/** The offer made after the link for the whole organization was refused, and its button. */
+export const SHARE_OFFER_QUESTION = "Share it with specific people instead?";
+export const SHARE_OFFER_BUTTON = "Share with people";
+
+/**
+ * The share link the setup tool's link call made, or "" when none was. A link counts as made only when the call exited 0 and printed
+ * a web address that is not the app's own link (the first such address wins): neither the exit code alone nor a bare address is
+ * trusted. Web addresses are found as the shells always found them (`https://` up to a space, a quote or an angle bracket); the
+ * app's own link is matched as the exact string, ignoring one trailing slash, and when it was not read (empty) any address counts.
+ */
+export function shareLink(output, exitCode, appLink = "") {
+  if (String(exitCode).trim() !== "0") return "";
+  const own = String(appLink ?? "").trim().replace(/\/$/, "");
+  const found = withoutColour(output).match(/https:\/\/[^\s"'<>]+/g) ?? [];
+  return found.find((address) => !own || address.replace(/\/$/, "") !== own) ?? "";
+}
+
+const SHARE_STOP_ROUTES = ["ps", "node", "mac"];
+const SHARE_STOPS = {
+  link: () =>
+    "Microsoft didn't make a link for your whole organization. Mordecai is published and works for you. Your IT admin may have turned off sharing with the whole organization: that is theirs to change.",
+  people: (emails) =>
+    `Sharing with ${emails} didn't work, so these people were not added. Check that each address is a work email address, typed right, and separated by commas. A guest account or an address outside your organization may be refused: that is for your IT admin to allow.`,
+};
+
+/**
+ * The stop for a share that was refused: kind `link` (the link for the whole organization) or `people` (the named people, `emails` the
+ * cleaned list setup sent). `said` is Microsoft's line (errorLine), passed only when the call failed and unchanged; empty adds no
+ * "Microsoft said:" paragraph. `route` is the route key (ps, node, mac): the window phrase is ROUTE_WORDS's, and the route node, whose
+ * stop is printed in the window itself, says no "shows the details" sentence. Paragraphs are a blank line apart (LF).
+ */
+export function shareStop(kind, said, emails, route) {
+  if (!Object.hasOwn(SHARE_STOPS, kind) || !SHARE_STOP_ROUTES.includes(route)) throw new Error(`No sharing stop for ${kind} on ${route}`);
+  const window = ROUTE_WORDS[route].replace(/^the /, "");
+  return [SHARE_STOPS[kind](emails), said ? `Microsoft said: ${said}` : "", route === "node" ? "" : `The ${window} shows the details.`].filter(Boolean).join("\n\n");
+}
+
+const SHARE_AGAIN = "Setup asks about sharing again the next time you update Mordecai.";
+const SHARE_UPDATE = "Its link is copied. It opens for you and for anyone who already has access:";
+const SHARE_CLOSINGS = {
+  link: () => ["Its link is copied, so you can paste it into an email or chat:", ""],
+  people: (emails) => [`Its link is copied. Only you and the people you shared it with (${emails}) can open it:`, ""],
+  "just-me": () => ["Its link is copied. Only you can open it for now:", 'To let others open it later, see "Share it later" in INSTALL.md.'],
+  failed: () => ["Its link is copied. Only you can open it for now, because sharing didn't work:", SHARE_AGAIN],
+  update: () => [SHARE_UPDATE, ""],
+  "update-people": (emails) => [`Its link is copied. It opens for you, for ${emails} and for anyone who already has access:`, ""],
+  "update-failed": () => [SHARE_UPDATE, `Sharing didn't work this time. ${SHARE_AGAIN}`],
+};
+export const SHARE_STATES = Object.keys(SHARE_CLOSINGS);
+
+/**
+ * What the closing words say about who can open the link, by the state of the run (SHARE_STATES): { before, after }, the sentence that
+ * goes before the link and the paragraph after it (either may be empty). With no link at all (`hasLink` false: the app's own link
+ * was not read and no share link was made) there is no sentence before; the paragraph after still appears. "Only you" is said for
+ * first installs only: on an update setup cannot know who already has access.
+ */
+export function shareClosing(state, emails, hasLink) {
+  if (!Object.hasOwn(SHARE_CLOSINGS, state)) throw new Error(`No sharing state ${state}`);
+  const [before, after] = SHARE_CLOSINGS[state](emails);
+  return { before: hasLink ? before : "", after };
+}
+
+/** The lines on standard input as the sharing commands read them: CR, LF or CRLF ends a line. */
+const inputLines = (text) => String(text ?? "").split(/\r\n|\r|\n/);
+
+/**
+ * The four sharing commands, for the shells (everything a Manager or Microsoft can type travels on standard input, never on the command
+ * line). Returns { status, text }: the words to print ("" prints nothing) and the exit code; 2 is the usage.
+ *   share-link <exit-code>                 standard input: the app's own link, then the call's output. 0 and the address, or 1 and nothing
+ *   share-stop <link|people> <ps|node|mac> standard input: the typed addresses, then Microsoft's line
+ *   share-offer                            the question, then the button's label, a line each
+ *   share-closing <state> <1|0> <before|after>   standard input: the typed addresses. <1|0> says whether there is any link
+ */
+export function shareCommand(command, args, input = "") {
+  const usage = { status: 2, text: "" };
+  const [first, second, third] = args;
+  const [line1 = "", line2 = ""] = inputLines(input);
+  if (command === "share-link" && /^\d+$/.test(first ?? "") && args.length === 1) {
+    const link = shareLink(inputLines(input).slice(1).join("\n"), first, line1);
+    return { status: link ? 0 : 1, text: link };
+  }
+  if (command === "share-stop" && args.length === 2 && Object.hasOwn(SHARE_STOPS, first) && SHARE_STOP_ROUTES.includes(second)) {
+    return { status: 0, text: shareStop(first, line2, line1, second) };
+  }
+  if (command === "share-offer" && !args.length) return { status: 0, text: `${SHARE_OFFER_QUESTION}\n${SHARE_OFFER_BUTTON}` };
+  if (command === "share-closing" && args.length === 3 && Object.hasOwn(SHARE_CLOSINGS, first) && ["1", "0"].includes(second) && ["before", "after"].includes(third)) {
+    return { status: 0, text: shareClosing(first, line1, second === "1")[third] };
+  }
+  return usage;
+}
+
+/** folder-stop's work: the words go to the file as UTF-8, and the exit code is 3 when setup stops, else 0 with an empty file. */
+export function folderStopCommand(wordsFile, appFolder, setupFolder, userFolder, systemDrive) {
+  const words = folderStopWords({ app: appFolder, setup: setupFolder, user: userFolder, drive: systemDrive });
+  fs.writeFileSync(wordsFile, words, "utf8");
+  return words ? 3 : 0;
+}
+
 function main([command, ...args]) {
   const [folder, spec, lockDir] = args;
   if (command === "tool" && folder && spec) {
@@ -788,6 +2161,23 @@ function main([command, ...args]) {
     }
   }
   if (command === "sdk" && folder) return { fits: 0, foreign: 1, stuck: 2 }[prepareSdk(folder)];
+  if (command === "actions" && folder) return actionsCheck(folder);
+  if (command === "actions-connectors" && folder) {
+    // An error nothing above expected is 2, never node's own 1.
+    const { ids, status } = actionsConnectors(folder, args.slice(1));
+    for (const id of ids) console.log(id);
+    return status;
+  }
+  // These two take a connector id, not a folder.
+  const connectorId = args[0];
+  if (command === "actions-again" && connectorId) {
+    console.log(actionsAgain(connectorId));
+    return 0;
+  }
+  if (command === "actions-again-failed" && connectorId) {
+    console.log(actionsAgainFailed(connectorId));
+    return 0;
+  }
   if (command === "auth") return signedOut(readStdin()) ? 1 : 0;
   if (command === "gestalt" && folder) return gestaltNamed(folder) ? 0 : 1;
   if (command === "error-line") {
@@ -807,6 +2197,68 @@ function main([command, ...args]) {
     if (retry) console.log(`${retry.kind} ${retry.wait} ${retry.says}`);
     return retry ? 0 : 1;
   }
+  if (command === "git-floor") {
+    const stop = gitFloorStop(readStdin());
+    if (stop) console.log(stop);
+    return stop ? 0 : 1;
+  }
+  if (command === "folder-stop" && args.length >= 5) {
+    // Anything that goes wrong is exit 1 with no stop: only exit 3 and words in the file stop setup.
+    try {
+      return folderStopCommand(args[0], args[1], args[2], args[3], args[4]);
+    } catch {
+      return 1;
+    }
+  }
+  if (command === "gcm-stop") {
+    const stop = gcmStop(args[0], args[1]);
+    if (stop) console.log(stop);
+    return stop ? 0 : 1;
+  }
+  if (command === "gcm-macos") {
+    const stop = gcmMacosStop(args[0]);
+    if (stop) console.log(stop);
+    return stop ? 0 : 1;
+  }
+  if (command === "gcm-ask") {
+    const ask = gcmAsk(args[0], args[1]);
+    if (ask) console.log(ask);
+    return ask ? 0 : 1;
+  }
+  if (command === "gcm-state") {
+    // The body is wrapped: any error is a non-zero exit with no word, and the installer goes on as today.
+    const { status, text } = gcmStateAnswer();
+    if (text) console.log(text);
+    return status;
+  }
+  if (command === "gcm-helper" && args.length === 1) {
+    try {
+      console.log(gcmHelper(args[0]));
+      return 0;
+    } catch {
+      return 1;
+    }
+  }
+  if (command === "gcm-said") {
+    // Any error is 1 with nothing printed, never a sentence: the installer keeps its own.
+    try {
+      const stop = gcmSaid(readStdin(), args[0]);
+      if (stop) console.log(stop);
+      return stop ? 0 : 1;
+    } catch {
+      return 1;
+    }
+  }
+  if (command === "blocked-tool") {
+    // Any error is 1 with nothing printed, never a sentence: the stop keeps its own words.
+    try {
+      const stop = blockedToolStop(readStdin(), args[0] || setupFolderShown());
+      if (stop) console.log(stop);
+      return stop ? 0 : 1;
+    } catch {
+      return 1;
+    }
+  }
   if (command === "upload-stop") {
     const [account = ""] = args;
     console.log(uploadStop(readStdin(), account));
@@ -817,13 +2269,75 @@ function main([command, ...args]) {
     for (const paragraph of uploadWords(kind, window, account)) console.log(paragraph);
     return 0;
   }
+  if (["share-link", "share-stop", "share-offer", "share-closing"].includes(command)) {
+    const { status, text } = shareCommand(command, args, command === "share-offer" ? "" : readStdin());
+    if (text) console.log(text);
+    if (status === 2) console.log("Usage: node setup-check.mjs share-link <exit-code> | share-stop <link|people> <ps|node|mac> | share-offer | share-closing <state> <1|0> <before|after> (read their text on standard input)");
+    return status;
+  }
+  if (command === "updates-words") {
+    const [kind, platform, setupFolder, program = ""] = args;
+    const parts = readParts(readStdin());
+    if (!["question", "warning", "closing"].includes(kind) || !OS_NAME[platform] || !setupFolder || !parts) {
+      console.log("Usage: node setup-check.mjs updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states, one part=state a line)");
+      return 2;
+    }
+    const words = updatesWords(kind, platform, setupFolder, program, parts);
+    // The closing words come as one paragraph (a line break stays after a sentence that ends in a path), so no shell writes that rule again.
+    const text = Array.isArray(words) ? joinSentences(words) : words;
+    if (text) console.log(text);
+    return text ? 0 : 1;
+  }
+  if (command === "npm-log" && args.length === 3 && /^\d+$/.test(args[0])) {
+    const [since, word, setupFolder] = args;
+    console.log(keepNpmLog(askNpm, Number(since), word, path.join(setupFolder, NPM_ERRORS)));
+    return 0;
+  }
+  if (command === "npm-stop" && NPM_STOP_ROUTES.includes(args[0]) && ["tool", "app"].includes(args[1]) && args[2]) {
+    const [route, kind, setupFolder, spec = ""] = args;
+    const kept = path.join(setupFolder, NPM_ERRORS);
+    const errors = fs.existsSync(kept) ? fs.readFileSync(kept, "utf8") : "";
+    // Written as bytes, so the PowerShell route's paragraph break (CRLF CRLF) reaches its dialog as it is.
+    process.stdout.write(`${npmStop(route, kind, { spec, errors, ask: askNpm, env: process.env, reading: () => readProxy() })}\n`);
+    return 0;
+  }
+  if (command === "tool-cause" || command === "tool-lead") {
+    const line = readStdin().trim();
+    const said = command === "tool-cause" ? toolCause(line) : toolLead(line);
+    if (said) console.log(said);
+    return said ? 0 : 1;
+  }
+  if (command === "proxy-settings") {
+    // For the harness's self-test only: without the lever it prints nothing and fails, so it never shows the real computer's proxy.
+    if (!process.env.MORDECAI_PROXY_SETTINGS) return 1;
+    console.log(proxyLine(readProxy()));
+    return 0;
+  }
+  if (command === "retry-env" && args[0]) {
+    // The cause and the sign-in flag in either order after the program; a call with no cause asks about a certificate (#339's).
+    const cause = args.slice(1).find((word) => ["certificate", "network", "proxy-refused"].includes(word)) ?? "certificate";
+    const retry = retryEnv(args[0], process.env, { signIn: args.slice(1).includes("sign-in"), cause });
+    if (!retry) return 1;
+    for (const [name, value] of Object.entries(retry.vars)) console.log(`${name}=${value}`);
+    for (const line of retry.says) console.log(line);
+    return 0;
+  }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>]",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in] | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+/**
+ * Are these two paths the same file? Windows paths are not case-sensitive, and node's URL for a file on a network share (the
+ * app folder reached as \\computer\share) writes the computer's name in lower case, so a run from a share would otherwise
+ * read as an import and do nothing (every command of this file, exit 0, nothing printed).
+ */
+export function samePath(a, b, platform = process.platform) {
+  return platform === "win32" ? a.toLowerCase() === b.toLowerCase() : a === b;
+}
+
+if (process.argv[1] && samePath(path.resolve(process.argv[1]), fileURLToPath(import.meta.url))) {
   const [command, ...rest] = process.argv.slice(2);
   if (command === "tee-errors" && rest.length >= 2) teeErrors(rest);
   else process.exit(main(process.argv.slice(2)));

@@ -17,12 +17,16 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
-  GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gitHistory, invokeEntry, keepEvidence,
-  lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msVerb, newSandbox, pinnedCli, platformProblem, prepareBefore, privateTextProblems, readFootprint,
+  DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
+  gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
+  downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
+  canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
-  testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins,
+  testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
+  UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, macUninstallLine, uninstallLineProblems, noNodeProblem, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
 } from "./mac-harness.mjs";
-import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { XCODE_SELECT_DEFAULT } from "./mac-standin.mjs";
 
 /** The verdict line, whether it is what the scenario expects, and the exit code. Pure, so the self-test can show it on fixtures. */
 export function verdictLines({ def, verdict, symptom }) {
@@ -46,6 +50,16 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
     // A phase that must stop (expectStop) names no check: it is held to what it showed and called.
     if (ph.check === undefined ? !ph.expectStop : !CHECKS.includes(ph.check)) throw new Error(`Unknown check '${ph.check}' (${CHECKS.join(", ")}), or no check and no expectStop.`);
     if (ph.before !== undefined && !BEFORES.includes(ph.before)) throw new Error(`Unknown set-up step '${ph.before}' (${BEFORES.join(", ")}).`);
+    if (ph.gcm !== undefined && !GCM_MODES.includes(ph.gcm)) throw new Error(`Unknown gcm mode '${ph.gcm}' (${GCM_MODES.join(", ")}).`);
+    const unknownKeys = unknownPhaseKeys(ph);
+    if (unknownKeys.length) throw new Error(`Unknown phase key '${unknownKeys[0]}' (see the header of tests/installer/mac-scenarios.mjs).`);
+    const unknownCopy = (ph.noDownloadMark ?? []).find((c) => !DOWNLOAD_MARK_COPIES.includes(c));
+    if (unknownCopy !== undefined) throw new Error(`Unknown copy '${unknownCopy}' in noDownloadMark (${DOWNLOAD_MARK_COPIES.join(", ")}).`);
+    const modeProblem = phaseModeProblem(ph);
+    if (modeProblem) throw new Error(modeProblem);
+    if (ph.npmLogs !== undefined && ph.npmLogs !== "sandbox") throw new Error(`Unknown npmLogs '${ph.npmLogs}' (sandbox).`);
+    const proxyProblem = proxyPhaseProblem(ph);
+    if (proxyProblem) throw new Error(proxyProblem);
   }
   const started = Date.now();
   let sandbox = null;
@@ -81,7 +95,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
 
     for (let i = 0; i < def.phases.length; i++) {
       const ph = def.phases[i];
-      const bin = writeStandins(sandbox, { realBuild: real });
+      // A phase with no Node.js on PATH keeps its Git through the stand-in git wrapper, which runs the runner's own by its full path.
+      const bin = writeStandins(sandbox, { realBuild: real, git: ph.git ?? (ph.noNode ? "runner" : undefined), node: ph.node, chip: ph.chip });
       const recorded = setting(sandbox, "app-dir");
       let appDir;
       let file;
@@ -117,11 +132,27 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           argv = [file];
           dialogs = UNINSTALL_DIALOGS;
           break;
+        case "uninstall-line": {
+          // INSTALL.md's Mac no-icon line, run as text; the curl stand-in serves the working tree's uninstaller for its one address, and the
+          // app folder is the default. The line's own addresses are held to that one address (the self-test, and here).
+          const line = macUninstallLine();
+          const lineProblems = uninstallLineProblems(line);
+          if (lineProblems.length) throw new Error(lineProblems[0]);
+          appDir = path.join(sandbox.home, "Mordecai");
+          file = null;
+          argv = ["/bin/bash", "-c", line];
+          routes[UNINSTALL_LINE_ADDRESS] = path.join(REPO_ROOT, UNINSTALL_LINE_FILE);
+          dialogs = UNINSTALL_DIALOGS;
+          break;
+        }
       }
       if (!appDir) throw new Error(`No app folder for entry '${ph.entry}': the setup folder records none.`);
-      if (ph.entry !== "get-mordecai" && !fs.existsSync(file)) throw new Error(`The installer file isn't there: ${file}`);
+      if (file && ph.entry !== "get-mordecai" && !fs.existsSync(file)) throw new Error(`The installer file isn't there: ${file}`);
       if (ph.before !== undefined) prepareBefore(ph.before, sandbox, appDir);
-      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes }));
+      // The download stand-in: the folder MORDECAI_DOWNLOAD_DIR names and the list MORDECAI_DOWNLOADS names, laid for every phase. The
+      // osascript stand-in answers Download only while the installer's MORDECAI_DOWNLOAD_DIR names that folder (downloadDir).
+      const downloads = prepareDownloads(sandbox, ph.gcmDownload ?? "good", { node: ph.nodeDownload ?? "good", chip: phaseChip(ph.chip), npm: path.join(bin, "npm") });
+      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes, xcodeSelect: ph.xcodeSelect ?? XCODE_SELECT_DEFAULT, downloadDir: sandbox.downloads, chip: ph.chip }));
 
       // What the phase must leave as it was, read now.
       const kept = {};
@@ -130,17 +161,45 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         kept[k] = k === ".git" ? gitHistory(appDir) : k === "generated" ? treeHash(p) : fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
       }
 
-      const extra = {};
-      if (["get-mordecai", "update-icon"].includes(ph.entry)) extra.MORDECAI_ARCHIVE = zip;
-      Object.assign(extra, ph.env ?? {});
+      // The two levers on every phase, MORDECAI_ARCHIVE for the entries that fetch the getter, the runner's own variables below, then the
+      // phase's env (null unsets).
+      const more = {};
+      // pristine (the scenario's field): the working tree's generated folder, which the stand-in setup tool puts back into a connector file it
+      // trimmed for a data policy (FAKE_MS_SKIP) when a later add comes without the policy.
+      if (def.pristine === true) more.FAKE_MS_PRISTINE = path.join(REPO_ROOT, "generated");
+      // npmLogs sandbox: npm's debug logs (and the stand-in npm's) in a folder of the run's own, where the installer finds them.
+      if (ph.npmLogs === "sandbox") {
+        more.npm_config_logs_dir = path.join(sandbox.dir, "npm-logs");
+        fs.mkdirSync(more.npm_config_logs_dir, { recursive: true });
+      }
+      // The computer's proxy as every installer of this phase reads it (#377, #379): a settings fixture (proxySettings, none by default)
+      // whose proxy is the stand-in Git host's port, and that proxy for the stand-in npm; runProxy the run's own (mac-harness.mjs proxyPhase).
+      const proxied = proxyPhase({ dir: sandbox.harness, phase: ph, index: i, port: new URL(sandbox.gitHost).port });
+      if (proxied.problem) throw new Error(proxied.problem);
+      Object.assign(more, proxied.extra);
+      const extra = phaseExtra({ sandbox, phase: ph, zip, more });
       setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "");
-      const env = buildEnvironment({ sandbox, extra, pathFirst: [bin], toolContract });
-      const label = `run ${i + 1} of ${def.phases.length}: ${ph.entry}`;
+      // gcm: the phase's Git Credential Manager (the launcher's folder on PATH and the sandbox's own Git settings, or neither).
+      const gcm = ph.gcm ?? "set-up";
+      const env = buildEnvironment({ sandbox, extra, pathFirst: [bin, ...prepareGcm(sandbox, gcm)], toolContract, noNode: ph.noNode === true });
+      // No proxy variable of the phase names anything but 127.0.0.1, in any letter case.
+      const offLoopback = envProxyProblems(env);
+      if (offLoopback.length) throw new Error(offLoopback[0]);
+      if (ph.noNode) {
+        const refusal = noNodeProblem(env);
+        if (refusal) throw new Error(refusal);
+      }
+      if (gcm === "none") {
+        const refusal = gcmNoneRefusal(env, gitExecPath(env));
+        if (refusal) throw new Error(refusal);
+      }
+      const label = `run ${i + 1} of ${def.phases.length}: ${ph.entry}${gcm === "set-up" ? "" : `, Git Credential Manager ${gcm}`}`;
       say(`\n== ${label}`);
       log(`\n## ${label}\nFile: ${file}\nApp folder: ${appDir}\nExtra environment: ${Object.keys(extra).sort().map((k) => `${k}=${extra[k]}`).join("; ")}`);
       const msBefore = countLines(sandbox.msLog);
       const npmBefore = countLines(sandbox.npmLog);
       const offsets = recordOffsets(sandbox);
+      const settingsBefore = globalSettings(sandbox);
 
       const r = await invokeEntry({
         argv, cwd: sandbox.home, env, console: [...(ph.console ?? []), ...CONSOLE_ANSWERS], pty: macPty, harnessDir: sandbox.harness,
@@ -154,6 +213,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       log(`\n### Terminal\n${r.transcript}`);
       log("\n### ms calls");
       calls.forEach((c) => log(JSON.stringify(c)));
+      log("\n### npm calls");
+      npmCalls.forEach((c) => log(JSON.stringify(c)));
       log("\n### Stand-in records");
       for (const [k, v] of Object.entries(records)) v.forEach((x) => log(`${k}: ${JSON.stringify(x)}`));
 
@@ -173,12 +234,23 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           say(`   stopped as expected: ${ph.expectStop}`);
         }
       } else if (hasSymptom || !done) symptom = stopSymptom(r, records);
+      // Git's trace, read on every phase, a stopped one too: a credential helper but the stand-in would have signed in for real, so it is
+      // the verdict whatever else the run did.
+      const helpers = credentialHelperProblems(sandbox);
+      log(`\n### Credential helpers Git ran (Git's trace)\n${helpers.length ? helpers.join("\n") : "none but the stand-in"}`);
+      // On the console too, so a CI log shows the trace's answer without the log files (they are uploaded only on a failure).
+      say(`   credential helpers Git ran (Git's trace): ${helpers.length ? helpers.join("; ") : "none but the stand-in"}`);
+      if (symptom && helpers.length) symptom = `check failed: ${helpers[0]}`;
       if (!symptom) {
         const shown = `${r.events.join("\n")}\n${r.transcript}`;
         const windows = records.gcm.filter((c) => c.window).length;
         const tracks = ph.upstream ? trackedRemote(appDir) : null;
         failures = [
           ...failures,
+          // noDownloadMark: the Uninstall Mordecai icon's copies that must carry no download mark (first, so it is the symptom a Manager meets).
+          ...(ph.noDownloadMark ? downloadMarkProblems({ sandbox, copies: ph.noDownloadMark }) : []),
+          // No download left the runner: the curl stand-in was asked for none of the stand-in's files.
+          ...downloadLeftProblems(records.curl, downloads.files),
           ...(ph.saw ?? []).filter((re) => !new RegExp(re).test(shown)).map((re) => `the Manager was never shown: ${re}`),
           ...(ph.notSaw ?? []).filter((re) => new RegExp(re).test(shown)).map((re) => `the Manager was shown: ${new RegExp(re).exec(shown)[0].trim()}`),
           // sawInWindow: what the Terminal itself must show (not a dialog), in the order a regex with [\s\S]* names.
@@ -186,8 +258,16 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           // lastSaw / lastNotSaw: what the installer's last message (the stop, or the closing message) must (not) show.
           ...(ph.lastSaw ?? []).filter((re) => !new RegExp(re).test(last)).map((re) => `the last message never showed: ${re}`),
           ...(ph.lastNotSaw ?? []).filter((re) => new RegExp(re).test(last)).map((re) => `the last message showed: ${new RegExp(re).exec(last)[0].trim()}`),
+          // stopDialog: the stop dialog's own text, line breaks and all.
+          ...stopDialogProblems(ph.stopDialog, records),
           // Git reached no credential helper but the stand-in (Git's trace), in any run: a real one would sign in for real.
           ...credentialHelperProblems(sandbox),
+          // gcmLauncher: Git signed in through the stand-in launcher in that folder of the harness folder (Git's trace).
+          ...(ph.gcmLauncher ? launcherRanProblems(sandbox, `${sandbox.harness}/${ph.gcmLauncher}`) : []),
+          // gcmOwn: Git signed in through setup's own copy in the setup folder's gcm folder (Git's trace).
+          ...(ph.gcmOwn ? launcherRanProblems(sandbox, `${sandbox.setup}/gcm`) : []),
+          // gcmStep: the Git Credential Manager part of the Terminal and its dialogs show no home folder and no helper value.
+          ...(ph.gcmStep ? gcmStepProblems({ transcript: r.transcript, dialogs: records.dialogs, home: sandbox.home }) : []),
           // gcmWindows: how many times the stand-in Git Credential Manager opened its sign-in window in this run.
           ...(ph.gcmWindows !== undefined && windows !== ph.gcmWindows ? [`Git Credential Manager opened its sign-in window ${windows} time(s) in this run, not ${ph.gcmWindows}`] : []),
           // noPrivateText: the last message holds no address of the Git host, no id and no home folder.
@@ -195,7 +275,26 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           // upstream: the remote the copy's branch tracks afterwards.
           ...(ph.upstream && !tracks.branch ? [`the copy is on no branch, so it tracks no remote (not '${ph.upstream}')`] : []),
           ...(ph.upstream && tracks.branch && tracks.remote !== ph.upstream ? [`the copy's branch ${tracks.branch} tracks '${tracks.remote}', not '${ph.upstream}'`] : []),
+          // Setup never uses an administrator: the sudo stand-in was never called (a dialog that asks for one is refused where it is shown).
+          ...sudoProblems(records.sudo),
+          ...(ph.noHomePathInNodeStep ? nodeStepHomeProblems({ transcript: r.transcript, dialogs: records.dialogs, home: sandbox.home }) : []),
+          ...setupFolderProblems({ setup: sandbox.setup, has: ph.setupHas, lacks: ph.setupLacks }),
+          ...setupNodeProblems(ph.setupNode, sandbox.setup),
+          ...setupGcmProblems(ph.setupGcm, sandbox.setup),
+          ...ownNodeProblems(ph.ownNode, records.ownNode),
+          ...openedProblems(ph.opened, records.opens),
           ...(ph.noMsCalls ?? []).filter((verb) => calls.some((c) => msVerb(c) === verb)).map((verb) => `ms was asked to '${verb}', which this run must never reach`),
+          // msCallCounts: exactly this many calls of each kind (one app deploy: an update that ran twice publishes twice).
+          ...msCallCountProblems(ph.msCallCounts, calls),
+          // xcodeInstallCalls: exactly this many `xcode-select --install` requests (the licence stops make none; the working path one).
+          ...xcodeInstallCallProblems(ph.xcodeInstallCalls, records.xcodeSelect),
+          // npmInstalls, trustStays, nodeOptionsKept, noTrust: the certificate retry, from the stand-in npm's and ms's logs.
+          ...trustRetryProblems({ npmCalls, msCalls: calls, phase: ph }),
+          // npmProxied, proxyStays: the proxy retry, from the same logs (#379); noCanary: no value setup handed on ran as a command.
+          ...npmProxyProblems({ npmCalls, msCalls: calls, phase: ph, proxy: proxied.proxy }),
+          ...(ph.noCanary ? canaryProblems(sandbox.dir) : []),
+          // globalUnchanged: the run changed no setting outside itself (the sandbox home's .npmrc, .gitconfig and shell profiles).
+          ...(ph.globalUnchanged ? globalSettingProblems(settingsBefore, globalSettings(sandbox)) : []),
           // The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock.
           ...npmCalls.filter((c) => c.refused).map((c) => `the installer tried to install the setup tool without its lock (npm ${c.argv.join(" ")})`),
           // A call reached the setup tool with CI=true, which the stand-in refuses as the real one does.
@@ -205,12 +304,14 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         const gestalt = ph.gestalt ?? "none";
         if (ph.expectStop) {
           /* a phase that stops is held to what it showed and called, not to a finished install */
-        } else if (ph.check === "fresh") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, gestalt, lock: toolLock }));
-        else if (ph.check === "update") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock }));
+        } else if (ph.check === "fresh") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
+        else if (ph.check === "update") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
+        // An update that connects a connector once more (a data policy left an action out, and IT has allowed it since): data sources may be added.
+        else if (ph.check === "update-connect") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, addsAllowed: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
         // A first install run again after it stopped: registering and connecting were done, so it does neither again.
-        else if (ph.check === "resume") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock }));
+        else if (ph.check === "resume") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
         else failures.push(...testUninstalled({ sandbox, appDir, records, weeklyCheck: ph.before === "weekly-check" }));
-        if (ph.entry === "update-icon") {
+        if (ph.entry === "update-icon" || ph.entry === "uninstall-line") {
           const urls = records.curl.map((c) => c.url);
           const want = Object.keys(routes);
           if (urls.length !== want.length || urls.some((u, n) => u !== want[n])) failures.push(`the Update Mordecai icon asked for ${urls.length ? urls.join(", ") : "nothing"}, not just ${want.join(", ")}`);
@@ -224,6 +325,19 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
             const now = k === "generated" ? treeHash(p) : fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
             if (now === null) failures.push(`the app folder lost '${k}'`);
             else if (now !== was) failures.push(`the app folder's '${k}' was overwritten by the update`);
+          }
+        }
+        // fileCounts: how many times each regex matches the text of a file in the app folder after the phase.
+        for (const [file, counts] of Object.entries(ph.fileCounts ?? {})) {
+          const p = path.join(appDir, file);
+          if (!fs.existsSync(p)) {
+            failures.push(`the app folder has no '${file}' to count in`);
+            continue;
+          }
+          const text = fs.readFileSync(p, "utf8");
+          for (const [re, want] of Object.entries(counts)) {
+            const n = (text.match(new RegExp(re, "g")) ?? []).length;
+            if (n !== want) failures.push(`the app folder's '${file}' matches ${re} ${n} time(s), not ${want}`);
           }
         }
         log(`\n### Checks (${ph.check ?? "stopped"})`);

@@ -11,7 +11,7 @@
   expects ("EXPECTED: ..." or "UNEXPECTED: ...", scenarios.ps1's Expect) and the log's path.
   Exit code: 0 green, 1 red, 2 the harness itself failed (a missing or unknown scenario too), 3 the verdict is not
   what the scenario expects (green where it expects red, or red where it expects green). At most two runs execute at
-  once on this computer, and their installer phases take turns at the clipboard.
+  once on this computer (MORDECAI_HARNESS_SLOTS sets 1 to 8), and their installer phases take turns at the clipboard.
 
 .EXAMPLE
   pwsh -File tests/installer/run.ps1 -Scenario fresh-ps
@@ -40,10 +40,21 @@ $def = $Scenarios[$Scenario]
 # A scenario about the real npm install (company-feed) always builds for real.
 if ($def.RealBuild) { $RealBuild = [switch]$true }
 
-# At most two runs at once on this computer: each one builds, runs git and node, and shows dialogs.
+# At most two runs at once on this computer (each one builds, runs git and node, and shows dialogs), or the whole number from 1 to 8
+# in MORDECAI_HARNESS_SLOTS. The runs share one named semaphore whose count the first run sets, so a sweep that wants more starts
+# when no other run is going (tests/README.md). Read once, before any slot is taken: a typo stops the run, it never means no limit.
+$slots = 2
+$slotsAsked = $env:MORDECAI_HARNESS_SLOTS
+if ($slotsAsked) {
+  if ($slotsAsked -notmatch '^\d{1,3}$' -or [int]$slotsAsked -lt 1 -or [int]$slotsAsked -gt 8) {
+    Write-Host "VERDICT: error: MORDECAI_HARNESS_SLOTS must be a whole number from 1 to 8 (it is '$slotsAsked'); unset it for two runs at a time"
+    exit 2
+  }
+  $slots = [int]$slotsAsked
+}
 $slot = $null
 foreach ($name in 'Global\mordecai-installer-harness', 'Local\mordecai-installer-harness') {
-  try { $slot = [Threading.Semaphore]::new(2, 2, $name); break } catch { }
+  try { $slot = [Threading.Semaphore]::new($slots, $slots, $name); break } catch { }
 }
 $haveSlot = $false
 $sandbox = $null
@@ -57,11 +68,14 @@ $started = Get-Date
 function Log([string]$text) { if ($logWriter) { $logWriter.WriteLine($text) } }
 
 try {
-  if (-not $slot.WaitOne(0)) {
-    Write-Host 'Waiting for a free slot (two installer runs at a time)...'
+  # A run on a fixture computer (MORDECAI_HARNESS_FIXTURE, the self-test's) ends before any installer starts: it takes no slot. That holds
+  # only for a scenario with a Network or WindowsFolder phase, whose check refuses the fixture; any other would run the installer outside the slots.
+  if ($env:MORDECAI_HARNESS_FIXTURE -and -not @($def.Phases | Where-Object { $_.Network -or $_.WindowsFolder }).Count) { throw "MORDECAI_HARNESS_FIXTURE is only for a scenario with a Network or WindowsFolder phase; '$Scenario' has none." }
+  if ($env:MORDECAI_HARNESS_FIXTURE) { } elseif (-not $slot.WaitOne(0)) {
+    Write-Host "Waiting for a free slot ($slots installer runs at a time)..."
     if (-not $slot.WaitOne([TimeSpan]::FromMinutes(60))) { throw 'No free slot after 60 minutes.' }
   }
-  $haveSlot = $true
+  $haveSlot = -not $env:MORDECAI_HARNESS_FIXTURE
   $started = Get-Date   # TIME is the run itself, not the wait for a slot
   Remove-OldHarnessFiles
 
@@ -77,6 +91,11 @@ try {
   Log "# $Scenario ($build)`n$($def.Description)`nExpect: $($def.Expect)`nSandbox: $($sandbox.Dir)`nStarted: $($started.ToString('s'))`nRepository: $RepoRoot"
 
   $before = Get-RealFootprint
+  # A scenario with a Network or WindowsFolder phase can end up working in a Windows folder (from a network folder cmd falls back to the
+  # Windows folder; PowerShell stays in its own folder when its Set-Location fails): nothing of the stand-ins may appear in either
+  # (Test-WindowsFolderClean, read after the run beside the real footprint).
+  $windowsBefore = @{}
+  if (@($def.Phases | Where-Object { $_.Network -or $_.WindowsFolder }).Count) { foreach ($f in Get-FallbackFolders) { $windowsBefore[$f] = @(Get-WindowsFolderFootprint $f) } }
   # The platform's Git host for this run (fake-git.mjs): every phase's copy uploads to it, signed in through the stand-in helper.
   $gitHost = Start-FakeGitHost $sandbox
   Log "Stand-in Git host: $($sandbox.GitHost) (process $($gitHost.Id))"
@@ -91,10 +110,17 @@ try {
   $oldReleases = @{}
   # A phase with LeaveOut installs from this working tree's release without those files (a release cut before they existed).
   $releasesWithout = @{}
+  # The app folder the last phase ran in, for an uninstall after a stop that came before the icons (below).
+  $lastAppDir = $null
 
   $phases = @($def.Phases)
+  # The closed port the phase holds for its settings fixture (New-HeldPort), let go when the next phase starts or the run ends.
+  $heldPort = $null
   for ($i = 0; $i -lt $phases.Count; $i++) {
     $ph = $phases[$i]
+    if ($heldPort) { $heldPort.Socket.Dispose(); $heldPort = $null }
+    # The sandbox's curl settings (FirstTry = held, below) last one phase.
+    Remove-Item -LiteralPath (Join-Path $sandbox.Home '.curlrc') -Force -ErrorAction SilentlyContinue
     # 'blocked': a powershell.exe that records every start and answers nothing; 'blocked-file': one Windows can't start.
     $blocked = $ph.PowerShell -in 'blocked', 'blocked-file'
     $shell = if ($ph.PowerShell -eq 'blocked') { 'recording' } elseif ($blocked) { 'file' } else { '' }
@@ -103,10 +129,22 @@ try {
     # own setup checks, and a run that takes the other one is red.
     $route = if ($ph.Route) { "$($ph.Route)" } elseif ($blocked) { 'node' } else { 'ps' }
     if ($route -notin 'ps', 'node', 'none') { throw "Unknown route '$route' (ps, node or none)." }
-    # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else.
-    $bare = if ($ph.Bare) { New-BareComputer $sandbox } else { $null }
-    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare)
-    if ($bare) { $pathFirst = @($bare.Winget.Dir) + @($pathFirst) }
+    # NoIcons = <icon folders>: the folders this phase's install check expects to hold no icons ('Desktop', 'Programs'); an unknown name is refused now.
+    $noIcons = @(Assert-IconFolders @($ph.NoIcons | Where-Object { $_ }))
+    if ($ph.Window -and $ph.Window -ne 'wow64') { throw "Unknown window '$($ph.Window)' (wow64)." }
+    # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else. Bare = @() is a
+    # bare computer whose run must ask winget for nothing (a stop before any winget request).
+    $bare = if ($null -ne $ph.Bare) { New-BareComputer $sandbox } else { $null }
+    if (($ph.Winget -or $ph.KeepGit -or $ph.NoWinget -or $ph.OldNode) -and -not $bare) { throw 'Winget, KeepGit, NoWinget and OldNode are for a bare computer (Bare = <package ids>).' }
+    if ($ph.NoWinget -and (@($ph.Bare).Count -or $ph.Winget)) { throw 'A phase with NoWinget has no winget to ask: Bare = @() and no Winget answers.' }
+    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare) -Git "$($ph.Git)"
+    # Gcm: this phase's Git Credential Manager (harness.psm1 Set-GcmPhase), its folder ahead of the computer's own Git.
+    $gcm = if ($ph.Gcm) { "$($ph.Gcm)" } else { 'set-up' }
+    $pathFirst = @($pathFirst) + @(Set-GcmPhase $sandbox $gcm)
+    # NoWinget: a bare computer with no winget at all, so the stand-in isn't on PATH either (the run must find none, below).
+    if ($bare -and -not $ph.NoWinget) { $pathFirst = @($bare.Winget.Dir) + @($pathFirst) }
+    # OldNode: a Node.js 22 first on PATH (old-node-standin.cs), older than the floor.
+    if ($ph.OldNode) { $pathFirst = @(Split-Path -Parent (New-OldNodeStandIn (Join-Path $sandbox.Harness 'shim-old-node'))) + @($pathFirst) }
     $recorded = Read-Setting $sandbox 'app-dir'
     $phaseZip = $zip
     $phaseVersion = $version
@@ -131,14 +169,7 @@ try {
     $titles = @('Mordecai setup')
     $dialogs = $SetupDialogs
     switch ($ph.Entry) {
-      'package' {
-        $appDir = Join-Path $sandbox.Home "Documents\Mordecai-$phaseVersion"
-        if (-not (Test-Path -LiteralPath $appDir)) {
-          [IO.Compression.ZipFile]::ExtractToDirectory($phaseZip, (Join-Path $sandbox.Home 'Documents'))
-          if ($ph.Motw) { Set-InternetZone $appDir }
-        }
-        $file = Join-Path $appDir 'Install-Mordecai.cmd'
-      }
+      'package' { $entry = Get-PackageEntry $sandbox $ph $phaseZip $phaseVersion; $appDir = $entry.AppDir; $file = $entry.File }
       'zip-view' {
         # Install-Mordecai.cmd double-clicked inside Mordecai.zip without extracting it: Windows copies that one file out to a
         # temporary folder of its own and runs it there, with nothing of Mordecai beside it.
@@ -148,25 +179,31 @@ try {
         $archive = [IO.Compression.ZipFile]::OpenRead($phaseZip)
         try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("Mordecai-$phaseVersion/Install-Mordecai.cmd"), $file, $true) } finally { $archive.Dispose() }
       }
-      'get-mordecai' {
-        $appDir = Join-Path $sandbox.Home 'Mordecai'
-        $file = Join-Path $sandbox.Home 'Downloads\Get-Mordecai.cmd'
-        if ($ph.Release) {
-          # That release's own Get-Mordecai.cmd, as its zip carries it.
-          $archive = [IO.Compression.ZipFile]::OpenRead($phaseZip)
-          try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("Mordecai-$phaseVersion/Get-Mordecai.cmd"), $file, $true) } finally { $archive.Dispose() }
-        } else { Copy-Item -LiteralPath (Join-Path $RepoRoot 'Get-Mordecai.cmd') -Destination $file -Force }
-      }
+      'get-mordecai' { $entry = Get-GetterEntry $sandbox $ph $phaseZip $phaseVersion; $appDir = $entry.AppDir; $file = $entry.File }
       'update-icon' { $appDir = $recorded; $file = Join-Path $sandbox.Setup 'Update Mordecai.cmd' }
       # The Get-Mordecai.cmd an install left in the app folder, double-clicked there: the copy step rewrites the file it runs.
       'app-getter' { $appDir = $recorded; $file = if ($recorded) { Join-Path $recorded 'Get-Mordecai.cmd' } else { '' } }
       'uninstall' {
         $appDir = $recorded; $file = Join-Path $sandbox.Setup 'Uninstall Mordecai.cmd'
+        # Setup stopped before it left the icon and recorded the app folder (node-fallback-stopped-node): the Manager double-clicks
+        # Uninstall-Mordecai.cmd in the folder they unzipped, the one the last phase ran in.
+        if (-not $recorded -and -not (Test-Path -LiteralPath $file) -and $lastAppDir) { $appDir = $lastAppDir; $file = Join-Path $lastAppDir 'Uninstall-Mordecai.cmd' }
         $titles = @('Uninstall Mordecai'); $dialogs = $UninstallDialogs
       }
       default { throw "Unknown entry '$($ph.Entry)'." }
     }
     if (-not $appDir) { throw "No app folder for entry '$($ph.Entry)': the setup folder records none." }
+    $lastAppDir = $appDir
+    # Network: the installer starts from the folder's network form, \\<this computer>\<drive>$\..., and MORDECAI_DIR is it too. A computer
+    # that can't open that share, or an elevated run, is a harness failure (exit code 2), never a verdict.
+    if ($ph.WindowsFolder) { $problem = Get-ElevatedRunProblem -Why 'the installer is expected to lose its working folder and stay in a Windows folder'; if ($problem) { throw "WindowsFolder: $problem" } }
+    if ($ph.Network) {
+      if ($ph.Entry -notin 'package', 'get-mordecai') { throw "Network is for the package and get-mordecai entries, not '$($ph.Entry)'." }
+      $problem = Get-NetworkRunProblem $file
+      if ($problem) { throw "Network: $problem" }
+      $file = Get-NetworkForm $file
+      $appDir = Get-NetworkForm $appDir
+    }
     # Dialogs / Console: this phase's own answers, tried before the scenario file's (an environment ID, a sharing choice).
     if ($ph.Dialogs) { $dialogs = @($ph.Dialogs) + @($dialogs) }
     $console = if ($ph.Console) { @($ph.Console) + @($ConsoleAnswers) } else { $ConsoleAnswers }
@@ -196,26 +233,123 @@ try {
     }
     $extra = @{ MORDECAI_DIR = $appDir }
     if ($ph.Entry -in 'get-mordecai', 'update-icon', 'app-getter') { $extra['MORDECAI_ARCHIVE'] = $phaseZip }
+    # Proxy = cert | reset: the stand-in host's inspecting proxy answers every curl call of this run (#343), and a getter runs with no
+    # archive, so it downloads through it. The run is refused below unless its environment reaches nothing else (Get-ProxyGuardRisk).
+    if ($ph.Proxy) {
+      if ($ph.Proxy -notin 'cert', 'reset') { throw "Unknown proxy mode '$($ph.Proxy)' (cert or reset)." }
+      $extra['MORDECAI_ARCHIVE'] = $null
+      $extra['HTTPS_PROXY'] = $sandbox.GitHost
+      $extra['https_proxy'] = $sandbox.GitHost
+    }
+    # Archive = broken: the getter's MORDECAI_ARCHIVE is a file that isn't a zip, so tar fails.
+    if ($ph.Archive) {
+      if ($ph.Archive -ne 'broken') { throw "Unknown archive '$($ph.Archive)' (broken)." }
+      $broken = Join-Path $sandbox.Harness 'broken.zip'
+      [IO.File]::WriteAllText($broken, "Not a zip (the installer harness, Archive = broken).`n")
+      $extra['MORDECAI_ARCHIVE'] = $broken
+    }
     if ($ph.Release) { $extra['MORDECAI_CLI_PACKAGE'] = $cliPackage }
     if ($bare) {
       # The Program Files folder install-windows.cmd looks in for Git and Node.js after an install is the run's own.
       foreach ($k in 'ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)') { $extra[$k] = $bare.ProgramFiles }
       $extra['HARNESS_WINGET_LOG'] = $bare.Winget.Log
+      # Where a user-Git answer writes its stub git.exe: the sandbox's per-user Git folder, never the real one.
+      $extra['HARNESS_WINGET_USER_GIT'] = Get-UserGitDir $sandbox
+      # Winget: the stand-in's answer per package id (an id without one exits 0 and installs nothing).
+      if ($ph.Winget) { $extra['HARNESS_WINGET_ANSWERS'] = Write-WingetAnswers (Join-Path $sandbox.Harness "winget-answers-$($i + 1)") $ph.Winget }
+      # On the PowerShell route a code that went in rebuilds PATH from this computer's saved PATH: refused before the run.
+      if ($route -eq 'ps') {
+        $rebuild = Get-PathRebuildRisk $ph.Winget ([IO.File]::ReadAllText((Join-Path $RepoRoot 'scripts\install\install-windows.ps1'))) -NoWinget:([bool]$ph.NoWinget)
+        if ($rebuild) { throw "Refusing to run $($ph.Entry) on the PowerShell route: $rebuild." }
+      }
     }
     if ($policy) { $extra['HARNESS_PS_POLICY'] = $policy }
+    # NodeDownload: the stand-in for nodejs.org (New-NodeDownload), through the two levers; a yes to "Download it now?" is typed,
+    # and Download clicked, only while MORDECAI_DOWNLOAD_DIR is the sandbox's folder.
+    $downloadDir = ''
+    if ($ph.NodeDownload) {
+      $dl = New-NodeDownload $sandbox "$($ph.NodeDownload)"
+      $extra['MORDECAI_DOWNLOADS'] = $dl.List
+      $extra['MORDECAI_DOWNLOAD_DIR'] = $dl.Dir
+      $downloadDir = Get-DownloadDir $sandbox
+      Log "Node.js download stand-in ($($ph.NodeDownload)): $($dl.File) in $($dl.Dir), list $($dl.List)"
+    }
+    # NpmLogs = 'sandbox': npm's debug logs (and the stand-in npm's) in a folder of the run's own, where the installers find them.
+    if ($ph.NpmLogs -eq 'sandbox') {
+      $extra['npm_config_logs_dir'] = Join-Path $sandbox.Dir 'npm-logs'
+      New-Item -ItemType Directory -Force -Path $extra['npm_config_logs_dir'] | Out-Null
+    }
+    # Pristine (the scenario's field): the working tree's generated folder, which the stand-in setup tool puts back into a connector file it
+    # trimmed for a data policy (FAKE_MS_SKIP) when a later add comes without the policy.
+    if ($def.Pristine) { $extra['FAKE_MS_PRISTINE'] = Join-Path $RepoRoot 'generated' }
+    # ProxySettings = none (default) | manual | manual-source | script (#377): the computer's proxy as every installer of this phase
+    # reads it, a settings fixture (tests/installer/proxy-samples.mjs) naming a closed port on 127.0.0.1 the harness holds for the
+    # phase, through MORDECAI_PROXY_SETTINGS; no run reads this computer's own proxy. RunProxy = fixture: the run's own HTTPS_PROXY and
+    # HTTP_PROXY are that proxy too. HandOn: the run starts with what the getter hands on after its retry through the proxy
+    # (HTTPS_PROXY, HTTP_PROXY, NO_PROXY with loopback, NODE_USE_ENV_PROXY=1). The stand-in npm learns the proxy from FAKE_NPM_PROXY.
+    # The getter's (#380): stand-in, stand-in-scheme or stand-in-http-only name the stand-in Git host's port instead, so a retry through
+    # the computer's proxy reaches it (ProxyAnswer: refuse or sign-in, how it answers each CONNECT).
+    $proxySettings = if ($ph.ProxySettings) { "$($ph.ProxySettings)" } else { 'none' }
+    if ($proxySettings -notin 'none', 'manual', 'manual-source', 'script', 'stand-in', 'stand-in-scheme', 'stand-in-http-only') { throw "Unknown proxy settings '$proxySettings' (none, manual, manual-source, script, stand-in, stand-in-scheme or stand-in-http-only)." }
+    if ($ph.ProxyAnswer -and $ph.ProxyAnswer -notin 'refuse', 'sign-in') { throw "Unknown proxy answer '$($ph.ProxyAnswer)' (refuse or sign-in)." }
+    if ($ph.ProxyAnswer -and $ph.Proxy) { throw 'Proxy and ProxyAnswer both name the stand-in proxy''s mode: use one.' }
+    $heldPort = New-HeldPort
+    $fixtureProxy = "http://127.0.0.1:$($heldPort.Port)"
+    $settingsDir = Join-Path $sandbox.Harness "proxy-settings-$($i + 1)"
+    & node (Join-Path $PSScriptRoot 'proxy-samples.mjs') write $settingsDir "$($heldPort.Port)" "$(([uri]$sandbox.GitHost).Port)"
+    if ($LASTEXITCODE -ne 0) { throw "proxy-samples.mjs couldn't write the settings fixtures to $settingsDir." }
+    $extra['MORDECAI_PROXY_SETTINGS'] = Join-Path $settingsDir "harness-$proxySettings.txt"
+    $extra['FAKE_NPM_PROXY'] = $fixtureProxy
+    if ($ph.RunProxy -and $ph.RunProxy -notin 'fixture', 'canary') { throw "Unknown run proxy '$($ph.RunProxy)' (fixture or canary)." }
+    if ($ph.RunProxy -eq 'fixture' -or $ph.HandOn) { $extra['HTTPS_PROXY'] = $fixtureProxy; $extra['HTTP_PROXY'] = $fixtureProxy }
+    # FirstTry = held (#380): a getter runs with no MORDECAI_ARCHIVE, and its first try goes to the closed port the phase holds, so it
+    # fails at once (curl exit 7) without reaching the network: through the sandbox's curl settings (proxy = the held port, in its home,
+    # which curl reads), or, with RunProxy = canary, through the run's own HTTPS_PROXY, the held port behind a user name and a password
+    # that would run as a command if cmd ever expanded it (http://user:secret&echo&CANARY@127.0.0.1:<port>).
+    $curlSettings = ''
+    if ($ph.FirstTry) {
+      if ($ph.FirstTry -ne 'held') { throw "Unknown first try '$($ph.FirstTry)' (held)." }
+      if ($ph.Entry -notin 'get-mordecai', 'update-icon', 'app-getter') { throw "FirstTry is for a getter entry, not '$($ph.Entry)'." }
+      $extra['MORDECAI_ARCHIVE'] = $null
+      if ($ph.RunProxy -eq 'canary') { $extra['HTTPS_PROXY'] = "http://user:secret&echo&CANARY@127.0.0.1:$($heldPort.Port)" }
+      elseif ($ph.RunProxy) { throw 'FirstTry = held takes RunProxy canary or none.' }
+      else {
+        $curlSettings = "proxy = `"$fixtureProxy`""
+        [IO.File]::WriteAllText((Join-Path $sandbox.Home '.curlrc'), "$curlSettings`n", [Text.UTF8Encoding]::new($false))
+      }
+    } elseif ($ph.RunProxy -eq 'canary') { throw 'RunProxy = canary is for FirstTry = held.' }
+    if ($ph.HandOn) { $extra['NO_PROXY'] = 'localhost,127.0.0.1,::1'; $extra['NODE_USE_ENV_PROXY'] = '1' }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
-    Set-FakeGitHostRun $sandbox ($i + 1) "$($extra['FAKE_MS_FAIL'])"
-    $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache -Bare:([bool]$bare)
+    Set-FakeGitHostRun $sandbox ($i + 1) "$($extra['FAKE_MS_FAIL'])" "$(if ($ph.ProxyAnswer) { $ph.ProxyAnswer } else { $ph.Proxy })"
+    $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache -Bare:([bool]$bare) -BareKeep $(if ($ph.KeepGit) { @('git.exe') } else { @() })
     # A yes to "Install it now?" runs winget: refused here, before the installer starts, and again where Invoke-Installer types it,
     # unless the winget this run finds first is the stand-in.
     $unsafe = Get-UnsafeWingetAnswer $console $childEnv['Path'] $(if ($bare) { $bare.Winget.Dir } else { '' })
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
+    # A yes to "Download it now?" downloads from nodejs.org unless MORDECAI_DOWNLOAD_DIR is the sandbox's folder.
+    # A yes with no MORDECAI_DOWNLOAD_DIR is allowed only when the run's curl reaches nothing but the stand-in host's proxy (#343).
+    $proxyGuarded = -not (Get-ProxyGuardRisk $childEnv $sandbox.GitHost)
+    $unsafe = Get-UnsafeDownloadAnswer $console "$($childEnv['MORDECAI_DOWNLOAD_DIR'])" (Get-DownloadDir $sandbox) -ProxyGuarded:$proxyGuarded
+    if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
+    # A getter with no MORDECAI_ARCHIVE downloads with curl: only under the same guard.
+    $unsafe = Get-GetterArchiveRisk $ph.Entry $childEnv $sandbox.GitHost $(if ($ph.FirstTry) { $fixtureProxy } else { '' }) $curlSettings
+    if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
+    # A first try held by the sandbox's curl settings only once curl is seen to read them (a probe to the stand-in on 127.0.0.1).
+    if ($curlSettings) {
+      $unsafe = Test-CurlSettingsRead $childEnv $sandbox.GitHost
+      if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
+    }
+    # Every proxy a phase names is on 127.0.0.1: its settings fixture and its HTTPS_PROXY and HTTP_PROXY (#377).
+    $unsafe = Get-LoopbackProxyRisk $childEnv ([IO.File]::ReadAllText($childEnv['MORDECAI_PROXY_SETTINGS']))
+    if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
+    if ($ph.NoWinget -and ($found = Resolve-OnPath 'winget' $childEnv['Path'])) { throw "Refusing to run $($ph.Entry) with no winget: the run's PATH still finds $found." }
 
-    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($shell -eq 'recording') { ', PowerShell blocked' } elseif ($shell -eq 'file') { ', PowerShell blocked (a file Windows refuses to start)' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })$(if ($ph.Entry -ne 'uninstall') { ", $(@{ ps = 'PowerShell route'; node = 'Node.js route'; none = 'no route' }[$route])" })"
+    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($shell -eq 'recording') { ', PowerShell blocked' } elseif ($shell -eq 'file') { ', PowerShell blocked (a file Windows refuses to start)' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })$(if ($gcm -ne 'set-up') { ", Git Credential Manager $gcm" })$(if ($ph.Entry -ne 'uninstall') { ", $(@{ ps = 'PowerShell route'; node = 'Node.js route'; none = 'no route' }[$route])" })"
     Write-Host ''
     Write-Host "== $label"
     Write-Host "   $file"
     Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$($extra[$_])" }) -join '; ')"
+    $globalBefore = Get-GlobalSettings $sandbox
     $msBefore = (Read-JsonLines $sandbox.MsLog).Count
     $psStartsBefore = @(Get-PowerShellStarts (Get-PowerShellStartsDir $sandbox)).Count
     $npmBefore = (Read-JsonLines $sandbox.NpmLog).Count
@@ -229,9 +363,9 @@ try {
     }
     $turn = Enter-ClipboardTurn
     try {
-      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) `
+      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) -DownloadDir $downloadDir -ProxyAddress $sandbox.GitHost `
         -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
-        -Say { param($line) Write-Host "   $line" }
+        -Say { param($line) Write-Host "   $line" } -Wow64:($ph.Window -eq 'wow64')
     } finally { Exit-ClipboardTurn $turn }
     $calls = @(Read-JsonLines $sandbox.MsLog | Select-Object -Skip $msBefore)
     $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)
@@ -252,6 +386,8 @@ try {
     Log $r.Transcript
     Log "`n### ms calls"
     $calls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
+    Log "`n### npm calls"
+    $npmCalls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
     Log "`n### Git Credential Manager (the stand-in)"
     $gcmCalls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
     Log "`n### Git host (the stand-in)"
@@ -283,9 +419,13 @@ try {
     # NoMsCalls: ms verbs this run must never have reached (a run that stops before publishing makes no deploy call).
     $seen = @($seen) + @($ph.NoMsCalls | Where-Object { $_ } | Where-Object { $verb = $_; @($calls | Where-Object { (Get-MsVerb $_) -eq $verb }).Count } |
       ForEach-Object { "ms was asked to '$_', which this run must never reach" })
+    # NoNpmCalls: a run that stops before the app is installed never reaches npm.
+    if ($ph.NoNpmCalls) { $seen = @($seen) + @(Test-NoNpmCalls $npmCalls) }
     # MsCalls: regexes for calls this run must have made (the arguments, joined by spaces), such as an environment ID.
     $seen = @($seen) + @($ph.MsCalls | Where-Object { $_ } | Where-Object { $re = $_; -not @($calls | Where-Object { ($_.argv -join ' ') -match $re }).Count } |
       ForEach-Object { "ms was never asked: $_ (it was asked: $(($calls | ForEach-Object { $_.argv -join ' ' }) -join ' | '))" })
+    # MsCallCounts: the exact number of calls of each kind (a second update publishes twice: '^app deploy$' = 1).
+    $seen = @($seen) + @(Test-MsCallCounts $calls $ph.MsCallCounts)
     # LastSaw / LastNotSaw: what the installer's last message (the stop, or the closing message) must (not) show, apart from
     # what the setup tool itself printed in the black window above it.
     $seen = @($seen) + @(@($ph.LastSaw | Where-Object { $_ } | Where-Object { $last -notmatch $_ } | ForEach-Object { "the last message never showed: $_" }) +
@@ -302,6 +442,12 @@ try {
       Log "`n### winget calls (the stand-in; nothing was installed)"
       $wingetCalls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
       $seen = @($seen) + @(Test-BareComputer -WingetCalls $wingetCalls -WingetIds @($ph.Bare) -ProgramFilesBefore $bare.Before -ProgramFilesAfter (Get-FolderListing $bare.ProgramFiles))
+      # A user-Git answer that was asked for left its stub in the sandbox's per-user Git folder.
+      $userGitIds = @(if ($ph.Winget) { $ph.Winget.Keys | Where-Object { $ph.Winget[$_].UserGit } })
+      $askedUserGit = @($userGitIds | Where-Object { $id = $_; @($wingetCalls | Where-Object { $_.argv -contains $id }).Count })
+      if ($askedUserGit.Count -and -not (Test-Path -LiteralPath (Join-Path (Get-UserGitDir $sandbox) 'git.exe'))) {
+        $seen = @($seen) + @("the stand-in winget's user-Git answer left no git.exe in the sandbox's per-user Git folder $(Get-UserGitDir $sandbox)")
+      }
     }
     # Registering, adding a connector and signing in ran with standard output on the black window, where the prompts are.
     $notOnWindow = Test-MsConsole $calls
@@ -313,6 +459,11 @@ try {
       $windows = @($gcmCalls | Where-Object { $_.window }).Count
       if ($windows -ne $ph.GcmWindows) { $seen = @($seen) + @("Git Credential Manager opened its sign-in window $windows time(s) in this run, not $($ph.GcmWindows)") }
     }
+    # SetupHas / SetupLacks: what the setup folder holds afterwards; NoLocalPath: nothing shown names the local app-data path.
+    $seen = @($seen) + @(Test-SetupFolder $sandbox $ph.SetupHas $ph.SetupLacks)
+    if ($ph.NoLocalPath) { $seen = @($seen) + @(Test-NoLocalPath $shown $sandbox) }
+    # ShareLater: the 'share-later' setting after the phase, yes or absent.
+    if ($ph.ShareLater) { $seen = @($seen) + @(Test-ShareLater $sandbox $ph.ShareLater) }
     # NoPrivateText: the last message holds no address of the Git host, no id and no user folder.
     if ($ph.NoPrivateText) { $seen = @($seen) + @(Test-NoPrivateText $last $sandbox) }
     # Upstream: the remote the copy's branch tracks afterwards (the branch it is on, as the installers' own upload rule reads it).
@@ -322,11 +473,26 @@ try {
       if (-not $branch) { $seen = @($seen) + @("the copy is on no branch, so it tracks no remote (not '$($ph.Upstream)')") }
       elseif ($tracks -ne $ph.Upstream) { $seen = @($seen) + @("the copy's branch $branch tracks '$tracks', not '$($ph.Upstream)'") }
     }
+    # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust, MsTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-TrustRetry).
+    $seen = @($seen) + @(Test-TrustRetry -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
+    # NpmProxied, ProxyStays, NoProxyHas: the proxy retry, from the same logs (Test-NpmProxy), against the phase's fixture proxy.
+    $seen = @($seen) + @(Test-NpmProxy -NpmCalls $npmCalls -MsCalls $calls -Phase $ph -Proxy $fixtureProxy)
+    # Connects: how many CONNECT requests the stand-in host's inspecting proxy answered in this run (each curl call through it is one).
+    if ($null -ne $ph.Connects) {
+      $connects = @($hostCalls | Where-Object { $_.method -eq 'CONNECT' }).Count
+      if ($connects -ne $ph.Connects) { $seen = @($seen) + @("the stand-in proxy answered $connects CONNECT request(s) in this run, not $($ph.Connects)") }
+    }
+    # ConnectTo: the host:port every CONNECT request of this run asked for (#380: github.com:443).
+    if ($ph.ConnectTo) {
+      foreach ($c in @($hostCalls | Where-Object { $_.method -eq 'CONNECT' -and $_.path -ne $ph.ConnectTo })) { $seen = @($seen) + @("a CONNECT request asked for $($c.path), not $($ph.ConnectTo)") }
+    }
+    # GlobalUnchanged: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, the home's .npmrc or .gitconfig).
+    if ($ph.GlobalUnchanged) { $seen = @($seen) + @(Compare-GlobalSettings $globalBefore (Get-GlobalSettings $sandbox)) }
     if (-not $ph.ExpectStop -and -not $r.Symptom -and $r.Done) {
       $gestalt = if ($ph.Gestalt) { $ph.Gestalt } else { 'none' }
       $failures = switch ($ph.Check) {
-        'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Route $route -Gestalt $gestalt }
-        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Route $route -Update -ToolReplaced:([bool]$ph.ToolReplaced) -NpmCalls $npmCalls -Gestalt $gestalt }
+        'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Route $route -Gestalt $gestalt -NoIcons $noIcons }
+        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Route $route -Update -ToolReplaced:([bool]$ph.ToolReplaced) -NpmCalls $npmCalls -Gestalt $gestalt -NoIcons $noIcons }
         # An earlier release's own install (Release = '<tag>'): the setup that finished is the starting point, not a thing under test.
         'released' { @() }
         # A first install run again after it stopped: registering and connecting were done, so it does neither again.
@@ -352,6 +518,16 @@ try {
       foreach ($k in @($ph.AppFilesPresent | Where-Object { $_ })) {
         if (-not (Test-Path -LiteralPath (Join-Path $appDir $k))) { $failures += "the app folder has no '$k' after the update" }
       }
+      # AppFileCounts: how many times each regex matches the text of a file in the app folder after the phase.
+      foreach ($k in @($ph.AppFileCounts.Keys | Sort-Object)) {
+        $p = Join-Path $appDir $k
+        $text = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
+        if ($null -eq $text) { $failures += "the app folder has no '$k' to count in"; continue }
+        foreach ($re in @($ph.AppFileCounts[$k].Keys | Sort-Object)) {
+          $n = ([regex]::Matches($text, $re)).Count
+          if ($n -ne $ph.AppFileCounts[$k][$re]) { $failures += "the app folder's '$k' matches $re $n time(s), not $($ph.AppFileCounts[$k][$re])" }
+        }
+      }
       Log "`n### Checks ($($ph.Check))"
       if ($failures.Count) { $failures | ForEach-Object { Log "FAIL $_" } } else { Log 'all passed' }
       Write-Host "   checks ($($ph.Check)): $(if ($failures.Count) { "$($failures.Count) failed" } else { 'all passed' })"
@@ -365,6 +541,9 @@ try {
     elseif ($r.Symptom -or -not $r.Done) {
       $wrongRoute | ForEach-Object { Log "FAIL $_"; Write-Host "     FAIL $_" }
       $symptom = if ($routeSymptom) { $routeSymptom } else { Get-StopSymptom $r -Node:($route -eq 'node') }
+      # A stopped run too: Git reaching a credential helper but the stand-in would have signed in for real, so it is the verdict.
+      $helpers = @(Test-CredentialHelpers $sandbox)
+      if ($helpers.Count) { $helpers | ForEach-Object { Log "FAIL $_"; Write-Host "     FAIL $_" }; $symptom = "check failed: $($helpers[0])" }
     }
     elseif ($failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
     # PowerShell started for anything but the route check is the verdict, whatever else the run did: it is the cause.
@@ -376,6 +555,12 @@ try {
   }
 
   $touched = @(Compare-RealFootprint $before)
+  # A stand-in file in the Windows folder is the verdict whatever else the run did: the run wrote where it never may.
+  $windowsWrites = @($windowsBefore.Keys | ForEach-Object { Test-WindowsFolderClean $windowsBefore[$_] $_ })
+  if ($windowsWrites.Count) {
+    Log "`n### The Windows folder`n$($windowsWrites -join "`n")"
+    $symptom = "touched the Windows folder: $($windowsWrites -join '; ')"
+  }
   if ($touched.Count) {
     Log "`n### The real computer`n$($touched -join "`n")"
     if (-not $symptom) { $symptom = "touched the real computer: $($touched -join '; ')" }
@@ -386,6 +571,8 @@ try {
   $symptom = "harness: $($_.Exception.Message)"
   Log "`n### Harness error`n$($_ | Out-String)"
 } finally {
+  if ($heldPort) { $heldPort.Socket.Dispose() }
+  if ($sandbox) { Remove-Item -LiteralPath (Join-Path $sandbox.Home '.curlrc') -Force -ErrorAction SilentlyContinue }
   Stop-FakeGitHost $gitHost
   $kept = $true
   if ($sandbox -and -not $Keep) { $kept = -not (Remove-Sandbox $sandbox) }
@@ -393,9 +580,11 @@ try {
   $line = if ($verdict -eq 'green') { 'VERDICT: green' } else { "VERDICT: ${verdict}: $symptom" }
   # What the scenario says today (its Expect starts with green or red) against what happened.
   $expected = if ("$($def.Expect)" -match '^(green|red)') { $Matches[1] } else { $null }
+  # ExpectSymptom: a scenario recorded red says with what symptom (a regex); red with another one is not what it expects.
   $expectLine = if ($verdict -eq 'error' -or -not $expected) { $null }
-    elseif ($verdict -eq $expected) { "EXPECTED: $expected, as the scenario says" }
-    else { "UNEXPECTED: $verdict, but the scenario expects $expected" }
+    elseif ($verdict -ne $expected) { "UNEXPECTED: $verdict, but the scenario expects $expected" }
+    elseif ($verdict -eq 'red' -and $def.ExpectSymptom -and "$symptom" -notmatch $def.ExpectSymptom) { "UNEXPECTED: red, but not with the symptom the scenario expects ($($def.ExpectSymptom)): $symptom" }
+    else { "EXPECTED: $expected, as the scenario says" }
   Log "`n$line$(if ($expectLine) { "`n$expectLine" })$(if ($where) { "`nWHERE: $where" })`nTIME: $seconds s"
   if ($logWriter) { $logWriter.Dispose() }
   if ($haveSlot) { [void]$slot.Release() }

@@ -38,12 +38,24 @@
 //    (interfaces and type aliases) and imports nothing: the program takes it with a type-only import, and staging copies only the
 //    program's folder. A CMR Adapter Module (src/lib/*-cmr.ts) imports only the generated clients, the connector-error Module and the
 //    wire Module, never the area Module above it, so the route's Adapter swaps whole.
-// The checks in 2 to 8 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS, REACH_SELF_TESTS, REACH_ALL_TESTS, SHEETJS_PROBES, WIRE_SELF_TESTS); a rule that stops matching fails the gate.
+// 9. The list of the actions Mordecai calls (src/lib/connector-actions.json, spec #317), which setup reads to tell a Manager when a data policy left an action out
+//    of the connector code. The `<Client>.<method>` calls on generated clients in src equal the list's entries per client (the Copilot Studio client's
+//    methods are those of the CopilotStudioService interface in src/lib/agent.ts, its Module reaching it by glob); any other use of a client's name
+//    (an alias, an argument, a copy, a spread, a destructuring, a computed member) fails closed, as the SheetJS rule does; each entry's method is a static
+//    method of the committed client file, the action name is the first line of its comment, the connector id is the file's data source name and the display
+//    name is the one in ms.config.json; an entry no call uses fails, so the list shrinks as areas move. Each failure names the file, the line (for a call) and the method.
+// 10. No undefined names in the installers and their harnesses (scripts/install, tests/installer): ESLint's no-undef with Node.js's globals. Much of that
+//    code runs only on a CI machine (the macOS job, the Windows runners), so a name nothing declares or imports (a helper another Module keeps to itself)
+//    is otherwise found a CI run later, as the harness's own error. The project's ESLint config can't say it: eslint.config.js (template-owned) lists
+//    typescript-eslint's recommended set under `files` for every file it lints, so that set's TypeScript-only `no-undef: off` reaches the .mjs files too.
+// The checks in 2 to 10 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS, REACH_SELF_TESTS, REACH_ALL_TESTS, SHEETJS_PROBES, WIRE_SELF_TESTS, ACTION_SELF_TESTS, UNDEFINED_SELF_TESTS); a rule that stops matching fails the gate.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
+import globals from "globals";
+import { actionList, serviceMethods } from "../../scripts/install/setup-check.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const APP = path.join(HERE, "..", "..");
@@ -563,6 +575,153 @@ for (const [name, rel, source, want, words] of WIRE_SELF_TESTS) {
   if (found.length !== want || missing.length) { console.error(`lint self-test failed: "${name}" gave ${found.length} hit(s), wanted ${want}${missing.length ? `; a hit does not name ${missing.join(", ")}` : ""}`); process.exit(1); }
 }
 
+/* ---------- 9. The list of actions Mordecai calls (src/lib/connector-actions.json) is the source's calls, and the committed connector code's ---------- */
+const ACTIONS_LIST_FILE = "src/lib/connector-actions.json";
+// The Copilot Studio client is reached through a glob and described by this interface, so its methods are the interface's, not `Client.method(` calls.
+const COPILOT_CLIENT = { client: "MicrosoftCopilotStudioService", file: "src/lib/agent.ts", interface: "CopilotStudioService" };
+
+/** The generated clients one source file uses, as { calls: [{ client, method, line }], hits }: a hit for each use that is not a call of a method (the list cannot follow it). */
+function clientUses(rel, text, clients) {
+  const sf = ts.createSourceFile(rel, text, ts.ScriptTarget.Latest, true, rel.endsWith("x") ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
+  const at = (n) => sf.getLineAndCharacterOfPosition(n.getStart()).line + 1;
+  const calls = [];
+  const hits = [];
+  const hit = (n, client, why) => hits.push(`${rel}:${at(n)}: ${rel} uses the generated client ${client} ${why}: the list of actions (${ACTIONS_LIST_FILE}) cannot follow that, so call a method on it directly (\`${client}.Method(...)\`)`);
+  const visit = (n) => {
+    if (ts.isImportDeclaration(n) || (ts.isExportDeclaration(n) && n.moduleSpecifier)) {
+      // Rule 6 holds what these name; a rename here is an alias, and every call on the new name would go unseen.
+      const named = ts.isImportDeclaration(n) ? n.importClause?.namedBindings : n.exportClause;
+      if (named && (ts.isNamedImports(named) || ts.isNamedExports(named))) for (const e of named.elements) if (e.propertyName && clients.has(e.propertyName.text)) hit(e, e.propertyName.text, `under another name (${e.name.text})`);
+      return;
+    }
+    if (ts.isIdentifier(n) && clients.has(n.text)) {
+      const p = n.parent;
+      const own = rel === COPILOT_CLIENT.file && n.text === COPILOT_CLIENT.client; // the agent Module's glob names the Copilot Studio client as a key of what it loads
+      if (ts.isPropertyAccessExpression(p) && p.expression === n) {
+        if (ts.isCallExpression(p.parent) && p.parent.expression === p) calls.push({ client: n.text, method: p.name.text, line: at(p) });
+        else hit(p, n.text, `as \`${n.text}.${p.name.text}\` without calling it (an alias, an argument or a return)`);
+      } else if (ts.isElementAccessExpression(p) && p.expression === n) hit(p, n.text, "with a computed member");
+      else if (own && ((ts.isPropertyAccessExpression(p) && p.name === n) || (ts.isPropertySignature(p) && p.name === n) || (ts.isPropertyAssignment(p) && p.name === n))) { /* a key of the glob's result */ }
+      else hit(n, n.text, ts.isBindingElement(p) ? "in a destructuring" : ts.isShorthandPropertyAssignment(p) || ts.isSpreadAssignment(p) || ts.isSpreadElement(p) ? "in an object or a spread" : ts.isVariableDeclaration(p) ? "as a value copied to another name" : ts.isCallExpression(p) || ts.isNewExpression(p) ? "as an argument" : "other than by calling a method on it");
+    }
+    ts.forEachChild(n, visit);
+  };
+  visit(sf);
+  if (rel === COPILOT_CLIENT.file) {
+    sf.forEachChild(function find(n) {
+      if (ts.isInterfaceDeclaration(n) && n.name.text === COPILOT_CLIENT.interface) for (const m of n.members) if (m.name && ts.isIdentifier(m.name)) calls.push({ client: COPILOT_CLIENT.client, method: m.name.text, line: at(m) });
+    });
+  }
+  return { calls, hits };
+}
+
+/** The failures of the list of actions against the source ({ rel: text }), the committed client files ({ client: text }) and the registration file (ms.config.json, parsed). */
+function actionHits(files, list, services, registration) {
+  const clients = new Set([...list.map((c) => c.client), ...Object.keys(services)]);
+  const out = [];
+  const called = new Set();
+  const listed = new Set(list.flatMap((c) => c.actions.map((a) => `${c.client}.${a.method}`)));
+  for (const [rel, text] of Object.entries(files)) {
+    const { calls, hits } = clientUses(rel, text, clients);
+    out.push(...hits);
+    for (const { client, method, line } of calls) {
+      called.add(`${client}.${method}`);
+      if (!listed.has(`${client}.${method}`)) out.push(`${rel}:${line}: ${rel} calls ${client}.${method}, which the list of actions (${ACTIONS_LIST_FILE}) does not hold: add it, with Microsoft's name for the action and a feature phrase, so setup can tell a Manager when a data policy blocks it`);
+    }
+  }
+  const references = Object.values(registration?.connectionReferences ?? {});
+  for (const c of list) {
+    const file = `generated/services/${c.client}.ts`;
+    const service = services[c.client];
+    const where = `${ACTIONS_LIST_FILE}: ${c.client}`;
+    if (service === undefined) { out.push(`${where}: the committed connector code holds no ${file}: the list names a client that is not there`); continue; }
+    const source = /static\s+readonly\s+dataSourceName\s*=\s*['"]([^'"]+)['"]/.exec(service)?.[1];
+    if (source !== c.connector) out.push(`${where}: the list says the connector id is "${c.connector}", ${file} says "${source}"`);
+    const registered = references.find((r) => r?.dataSources?.includes(c.connector));
+    if (!registered) out.push(`${where}: ms.config.json registers no connector "${c.connector}"`);
+    else if (registered.displayName !== c.name) out.push(`${where}: the list says the connector is "${c.name}", ms.config.json says "${registered.displayName}"`);
+    const methods = serviceMethods(service);
+    for (const a of c.actions) {
+      const id = `${c.client}.${a.method}`;
+      const found = methods.find((m) => m.method === a.method);
+      if (!found) out.push(`${ACTIONS_LIST_FILE}: ${id} is not a static method of ${file}: the list names an action the committed connector code does not hold`);
+      else if (found.action !== a.action) out.push(`${ACTIONS_LIST_FILE}: ${id} is "${a.action}" in the list, but the first line of its comment in ${file} is "${found.action}"`);
+      if (!called.has(id)) out.push(`${ACTIONS_LIST_FILE}: lists ${id}, which no source calls: remove it, so the list shrinks as areas move to the Adapter Modules`);
+    }
+  }
+  return out;
+}
+
+// A client file as the setup tool writes it, with the methods { name: first line of its comment }.
+const sampleService = (client, source, methods) =>
+  `export class ${client} {\n  private static readonly dataSourceName = '${source}';\n${Object.entries(methods)
+    .map(([m, action]) => `\n  /**\n   * ${action}\n   * What it does.\n   */\n  public static async ${m}(a: string): Promise<void> {\n    return;\n  }\n`)
+    .join("")}}\n`;
+const sampleEntry = (client, connector, name, method, action) => ({ client, connector, name, actions: [{ method, action, feature: "sending email" }] });
+const SAMPLE_ACTIONS = [
+  sampleEntry("Office365OutlookService", "office365", "Office 365 Outlook", "SendEmailV2", "Send an email (V2)"),
+  sampleEntry("SharePointService", "sharepointonline", "SharePoint", "GetItems", "Get items"),
+  sampleEntry("MicrosoftCopilotStudioService", "microsoftcopilotstudio", "Microsoft Copilot Studio", "ExecuteCopilotAsyncV2", "Execute Agent and wait"),
+];
+const SAMPLE_SERVICES = {
+  Office365OutlookService: sampleService("Office365OutlookService", "office365", { SendEmailV2: "Send an email (V2)", GetEmailsV2: "Get emails (V2)" }),
+  SharePointService: sampleService("SharePointService", "sharepointonline", { GetItems: "Get items" }),
+  MicrosoftCopilotStudioService: sampleService("MicrosoftCopilotStudioService", "microsoftcopilotstudio", { ExecuteCopilotAsyncV2: "Execute Agent and wait" }),
+  Office365UsersService: sampleService("Office365UsersService", "office365users", { MyProfile_V2: "Get my profile (V2)" }), // a generated client the list holds nothing of
+};
+const SAMPLE_REGISTRATION = {
+  connectionReferences: {
+    a: { dataSources: ["office365"], displayName: "Office 365 Outlook" },
+    b: { dataSources: ["sharepointonline"], displayName: "SharePoint" },
+    c: { dataSources: ["microsoftcopilotstudio"], displayName: "Microsoft Copilot Studio" },
+  },
+};
+const SAMPLE_AGENT = 'export interface CopilotStudioService {\n  ExecuteCopilotAsyncV2(copilot: string): Promise<void>;\n}\nconst found = import.meta.glob<{ MicrosoftCopilotStudioService?: CopilotStudioService }>("../../generated/services/MicrosoftCopilotStudioService.ts");\nconst s = (await Object.values(found)[0]()).MicrosoftCopilotStudioService;';
+const SAMPLE_SOURCE = {
+  "src/lib/email.ts": 'import { Office365OutlookService } from "../../generated";\nexport const send = () => Office365OutlookService.SendEmailV2({});',
+  "src/lib/votes.ts": 'import { SharePointService } from "../../generated";\nexport const read = async () => (await SharePointService.GetItems("a")).data;',
+  "src/lib/agent.ts": SAMPLE_AGENT,
+};
+const withFile = (rel, text) => ({ ...SAMPLE_SOURCE, [rel]: text });
+const withService = (client, text) => ({ ...SAMPLE_SERVICES, [client]: text });
+const withEntry = (client, action) => SAMPLE_ACTIONS.map((c) => (c.client === client ? { ...c, actions: [...c.actions, action] } : c));
+const changed = (client, field, value) => SAMPLE_ACTIONS.map((c) => (c.client === client ? (field === "action" ? { ...c, actions: [{ ...c.actions[0], action: value }] } : { ...c, [field]: value }) : c));
+const ACTION_SELF_TESTS = [
+  // [name, source files, list, committed client files, registration, number of hits, words every hit must hold]
+  ["the sample passes: every call is listed, every entry is called and true to the committed code", SAMPLE_SOURCE, SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 0, []],
+  ["a call added with no entry fails, naming the file, the line and the method", withFile("src/lib/mail.ts", 'import { Office365OutlookService } from "../../generated";\n\nexport const a = () => Office365OutlookService.GetEmailsV2();'), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/mail.ts:3", "Office365OutlookService.GetEmailsV2"]],
+  ["a call on a client the list does not hold fails", withFile("src/lib/mail.ts", "export const a = () => Office365UsersService.MyProfile_V2();"), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/mail.ts:1", "Office365UsersService.MyProfile_V2"]],
+  ["the calls are read in a tsx file too", withFile("src/components/x.tsx", "export const X = () => <p>{String(SharePointService.PostItem())}</p>;"), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/components/x.tsx:1", "SharePointService.PostItem"]],
+  ["an entry no call uses fails, naming the list and the method", { ...SAMPLE_SOURCE, "src/lib/votes.ts": "export const none = 1;" }, SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/connector-actions.json", "SharePointService.GetItems", "no source calls"]],
+  ["an entry for the Copilot Studio client the agent Module's interface no longer holds fails", { ...SAMPLE_SOURCE, "src/lib/agent.ts": SAMPLE_AGENT.replace("ExecuteCopilotAsyncV2", "Other") }, SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 2, ["MicrosoftCopilotStudioService."]],
+  ["a method of the interface with no entry fails, naming the agent Module and its line", withFile("src/lib/agent.ts", SAMPLE_AGENT.replace("ExecuteCopilotAsyncV2(copilot: string): Promise<void>;", "ExecuteCopilotAsyncV2(copilot: string): Promise<void>;\n  ExecuteCopilot(copilot: string): Promise<void>;")), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/agent.ts:3", "MicrosoftCopilotStudioService.ExecuteCopilot"]],
+  ["a method that is not in the committed client file fails", SAMPLE_SOURCE, withEntry("SharePointService", { method: "Gone", action: "Gone", feature: "x" }), SAMPLE_SERVICES, SAMPLE_REGISTRATION, 2, ["SharePointService.Gone"]],
+  ["a wrong action name fails", SAMPLE_SOURCE, changed("Office365OutlookService", "action", "Send mail"), SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["Office365OutlookService.SendEmailV2", "Send mail", "Send an email (V2)"]],
+  ["a wrong connector id fails", SAMPLE_SOURCE, changed("Office365OutlookService", "connector", "outlook"), SAMPLE_SERVICES, SAMPLE_REGISTRATION, 2, ["Office365OutlookService", "outlook"]],
+  ["a wrong display name fails", SAMPLE_SOURCE, changed("SharePointService", "name", "SharePoint Online"), SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["SharePointService", "SharePoint Online", "SharePoint"]],
+  ["a client with no committed client file fails", SAMPLE_SOURCE, SAMPLE_ACTIONS, { ...SAMPLE_SERVICES, SharePointService: undefined }, SAMPLE_REGISTRATION, 1, ["SharePointService", "generated/services/SharePointService.ts"]],
+  ["a client file whose methods are not static methods fails", SAMPLE_SOURCE, SAMPLE_ACTIONS, withService("SharePointService", "export class SharePointService {\n  private static readonly dataSourceName = 'sharepointonline';\n  static methods = { async GetItems() {} };\n}"), SAMPLE_REGISTRATION, 1, ["SharePointService.GetItems"]],
+  ["a client the registration does not hold fails", SAMPLE_SOURCE, SAMPLE_ACTIONS, SAMPLE_SERVICES, { connectionReferences: { a: SAMPLE_REGISTRATION.connectionReferences.a, c: SAMPLE_REGISTRATION.connectionReferences.c } }, 1, ["SharePointService", "sharepointonline", "ms.config.json"]],
+  ["const f = Service.Method fails closed", withFile("src/lib/x.ts", "const f = SharePointService.GetItems;\nf();"), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/x.ts:1", "SharePointService.GetItems"]],
+  ['Service["Method"] fails closed', withFile("src/lib/x.ts", 'SharePointService["GetItems"]("a");'), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/x.ts:1", "SharePointService", "computed"]],
+  ["Service[name] fails closed", withFile("src/lib/x.ts", 'const k = "GetItems";\nSharePointService[k]("a");'), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/x.ts:2", "computed"]],
+  ["the client passed as an argument fails closed", withFile("src/lib/x.ts", "run(SharePointService);"), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/x.ts:1", "SharePointService", "argument"]],
+  ["the client copied to another name fails closed", withFile("src/lib/x.ts", "const S = SharePointService;\nS.GetItems('a');"), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/x.ts:1", "copied"]],
+  ["the client renamed on import fails closed", withFile("src/lib/x.ts", 'import { SharePointService as S } from "../../generated";\nS.GetItems("a");'), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/x.ts:1", "SharePointService", "another name"]],
+  ["a method taken out by destructuring fails closed", withFile("src/lib/x.ts", "const { GetItems } = SharePointService;\nGetItems('a');"), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/x.ts:1", "SharePointService"]],
+  ["the client spread into an object fails closed", withFile("src/lib/x.ts", "export const all = { ...SharePointService };"), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/x.ts:1", "SharePointService"]],
+  ["the client as a shorthand property fails closed", withFile("src/lib/x.ts", "export const all = { SharePointService };"), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/x.ts:1", "SharePointService"]],
+  ["the client exported fails closed", withFile("src/lib/x.ts", "export { SharePointService };"), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 1, ["src/lib/x.ts:1", "SharePointService"]],
+  ["the Copilot Studio client's name as a key outside the agent Module fails closed", withFile("src/lib/x.ts", "const f = (m: { MicrosoftCopilotStudioService?: unknown }) => m.MicrosoftCopilotStudioService;"), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 2, ["src/lib/x.ts:1", "MicrosoftCopilotStudioService"]],
+  ["a method name that merely matches, a string and a comment are not uses", withFile("src/lib/x.ts", '// SharePointService.Gone()\nconst a = "SharePointService.Gone()"; const other = { GetItems() {} }; other.GetItems();'), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 0, []],
+  ["another object's method of the same name is not a call on the client", withFile("src/lib/x.ts", "const svc = { SendEmailV2() {} }; svc.SendEmailV2();"), SAMPLE_ACTIONS, SAMPLE_SERVICES, SAMPLE_REGISTRATION, 0, []],
+];
+for (const [name, files, list, services, registration, want, words] of ACTION_SELF_TESTS) {
+  const found = actionHits(files, list, services, registration);
+  const missing = found.flatMap((h) => words.filter((w) => !h.includes(w)));
+  if (found.length !== want || missing.length) { console.error(`lint self-test failed: "${name}" gave ${found.length} hit(s), wanted ${want}${missing.length ? `; a hit does not name ${missing.join(", ")}` : ""}\n${found.join("\n")}`); process.exit(1); }
+}
+
 const bad = [];
 const srcFiles = walk(path.join(APP, "src")).filter((f) => /\.(ts|tsx)$/.test(f));
 const srcTexts = {};
@@ -573,6 +732,13 @@ for (const f of srcFiles) {
   srcTexts[rel] = text;
 }
 bad.push(...reachesAll(srcTexts));
+try {
+  const services = {};
+  for (const f of fs.readdirSync(path.join(APP, "generated", "services"))) if (f.endsWith(".ts")) services[f.slice(0, -3)] = fs.readFileSync(path.join(APP, "generated", "services", f), "utf8");
+  bad.push(...actionHits(srcTexts, actionList(APP), services, JSON.parse(fs.readFileSync(path.join(APP, "ms.config.json"), "utf8"))));
+} catch (e) {
+  bad.push(`${ACTIONS_LIST_FILE}: the list of actions could not be checked: ${e instanceof Error ? e.message : e}`);
+}
 const styleSheets = walk(path.join(APP, "src")).filter((f) => f.endsWith(".css"));
 for (const f of styleSheets) bad.push(...cuts(path.relative(APP, f).replaceAll("\\", "/"), fs.readFileSync(f, "utf8")));
 
@@ -634,6 +800,24 @@ for (const [name, rel, source, want] of SHEETJS_PROBES) {
   if (hits.length !== want || words.length) { console.error(`lint self-test failed: "${name}" gave ${hits.length} ${SHEETJS_RULE} report(s), wanted ${want}${words.length ? "; a report does not name issue #197 and say why reading is banned" : ""}${result.messages.length && !hits.length ? ` (ESLint said: ${result.messages.map((m) => m.message).join("; ")})` : ""}`); process.exit(1); }
 }
 
+/* ---------- 10. No undefined names in the installers and their harnesses ---------- */
+const UNDEFINED_DIRS = ["scripts/install", "tests/installer"];
+const undefinedEslint = new ESLint({ cwd: APP, overrideConfigFile: true, overrideConfig: { languageOptions: { globals: globals.node }, rules: { "no-undef": "error" } } });
+const undefinedNames = (results) =>
+  results.flatMap((r) => r.messages.map((m) => `${path.relative(APP, r.filePath).replaceAll("\\", "/")}:${m.line}: ${m.message} Nothing declares or imports it, so the line fails only when it runs (on the Mac or Windows CI machine).`));
+const UNDEFINED_SELF_TESTS = [
+  // [name, file the source is linted as, source, number of reports]
+  ["a helper another Module keeps to itself", "tests/installer/x.mjs", 'import fs from "node:fs"; export const t = (f) => read(f) ?? fs.existsSync(f);', 1],
+  ["a name imported, declared or global to Node.js", "scripts/install/x.mjs", 'import fs from "node:fs"; const read = (f) => fs.readFileSync(f, "utf8"); export const t = (f) => [read(f), process.platform, Buffer.alloc(0), console, URL, structuredClone];', 0],
+  ["a CommonJS script's require, module and __dirname", "tests/installer/x.cjs", 'const fs = require("node:fs"); module.exports = () => fs.existsSync(__dirname);', 0],
+];
+for (const [name, rel, source, want] of UNDEFINED_SELF_TESTS) {
+  const got = undefinedNames(await undefinedEslint.lintText(source, { filePath: path.join(APP, rel) }));
+  if (got.length !== want) { console.error(`lint self-test failed: "${name}" gave ${got.length} report(s), wanted ${want}${got.length ? `\n${got.join("\n")}` : ""}`); process.exit(1); }
+}
+const undefinedResults = await undefinedEslint.lintFiles(UNDEFINED_DIRS);
+bad.push(...undefinedNames(undefinedResults));
+
 /* ---------- The generated Copilot Studio client still fits the call agent.ts makes ---------- */
 // agent.ts finds the client with a glob, so tsc can't check the call. This compiles tests/lint/copilot-client.types.ts, which
 // assigns the generated class to agent.ts's own description of it. Skipped when the client isn't in generated/ (a copy without Gestalt).
@@ -658,4 +842,4 @@ for (const f of walk(E2E).filter((f) => f.endsWith(".mjs"))) {
   });
 }
 if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
-console.log(`test lint ok (${srcFiles.length} src files, ${styleSheets.length} style sheets, ${SELF_TESTS.length + TEXT_SELF_TESTS.length + REACH_SELF_TESTS.length + REACH_ALL_TESTS.length + SHEETJS_PROBES.length + WIRE_SELF_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);
+console.log(`test lint ok (${srcFiles.length} src files, ${styleSheets.length} style sheets, ${undefinedResults.length} installer and harness scripts, ${SELF_TESTS.length + TEXT_SELF_TESTS.length + REACH_SELF_TESTS.length + REACH_ALL_TESTS.length + SHEETJS_PROBES.length + WIRE_SELF_TESTS.length + ACTION_SELF_TESTS.length + UNDEFINED_SELF_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);

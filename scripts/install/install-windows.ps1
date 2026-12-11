@@ -5,8 +5,8 @@
 
 $ErrorActionPreference = 'Continue'   # native tools write to stderr; check $LASTEXITCODE instead
 
-$AppDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-Set-Location $AppDir
+$AppDir = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+Set-Location -LiteralPath $AppDir
 
 $Tools = if ($env:MORDECAI_SETUP_DIR) { $env:MORDECAI_SETUP_DIR } else { Join-Path $env:LOCALAPPDATA 'MordecaiSetup' }
 # Microsoft's setup tool, pinned: the one whose code generator writes for the SDK in package.json
@@ -29,7 +29,30 @@ $OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
 # it fails and would stop a default install at its last connector.
 $Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')
 $GestaltConnector = 'microsoftcopilotstudio'
+# winget's codes that mean the program is there: no applicable update, a version is already installed, restart to finish, another
+# version is already installed. Exit 0 and these run today's path; any other code means the install didn't happen.
+# install-windows.cmd lists the same codes (WINGET_WENT_IN); the installer lint holds the two lists equal.
+$WingetWentIn = @(0x8A15002B, 0x8A150061, 0x8A150109, 0x8A15010D)
+# The Node.js download when winget can't install it (docs/adr/0021): curl gives up when it can't connect within this many seconds,
+# or when the transfer stays below $DownloadLowSpeed bytes a second for $DownloadLowSpeedTime seconds. install-windows.cmd names
+# the same three (DOWNLOAD_CONNECT_WAIT, DOWNLOAD_LOW_SPEED, DOWNLOAD_LOW_SPEED_TIME); the installer lint holds them equal.
+$DownloadConnectWait = 30
+$DownloadLowSpeed = 1000
+$DownloadLowSpeedTime = 60
+# The pinned downloads (program, version, platform-chip, SHA-256, file name), or the list MORDECAI_DOWNLOADS names.
+# MORDECAI_DOWNLOAD_DIR (the installer harness, tests/installer) stands in for nodejs.org: the listed file is copied from that folder
+# instead of downloaded. The pin, checksum, unpack and run checks run either way. install-windows.cmd reads them the same way.
+$Downloads = if ($env:MORDECAI_DOWNLOADS) { $env:MORDECAI_DOWNLOADS } else { Join-Path $PSScriptRoot 'downloads.txt' }
 $Title = 'Mordecai setup'
+# The oldest Node.js major Mordecai runs on: every Node.js check and sentence here uses this name, and install-windows.cmd
+# names the same floor (the gate's installer lint holds them equal).
+$NodeFloor = 24
+# The computer's chip, read once: the 64-bit architecture Windows names for a 32-bit window (PROCESSOR_ARCHITEW6432) when it is
+# set, else the processor architecture. x86 here is 32-bit Windows; AMD64 is win-x64 and ARM64 is win-arm64. install-windows.cmd
+# reads it the same way (CHIP).
+$Chip = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+# The chip's name in the downloads list, or '' where nodejs.org has no Node.js for it.
+$NodeChip = switch ($Chip) { 'AMD64' { 'win-x64' } 'ARM64' { 'win-arm64' } default { '' } }
 $Repo = if ($env:MORDECAI_REPO) { $env:MORDECAI_REPO } else { 'parthalon025/mordecai' }   # where updates come from
 # Updates download the newest release; this branch is where the updater script comes from, and what
 # they download before the first release exists.
@@ -58,6 +81,16 @@ function Get-GestaltAsked {
 }
 $WantGestalt = Get-GestaltAsked
 
+# Is sharing still open? The setup folder's 'share-later' setting, read the way 'gestalt' is: first line, trimmed, any letter case;
+# 'yes' only (the 'yes' and line break that INSTALL.md's echo writes work). An update asks the sharing question only then; a first
+# install always asks. install-windows.mjs and install-mac.sh read it the same way.
+$ShareLaterFile = Join-Path $Tools 'share-later'
+function Get-ShareLaterAsked {
+  if (-not (Test-Path -LiteralPath $ShareLaterFile)) { return $false }
+  $first = @(([IO.File]::ReadAllText($ShareLaterFile)) -split '\r?\n')[0]
+  return ($first.Trim().ToLower() -eq 'yes')
+}
+
 # ---- Dialogs ----
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -85,6 +118,7 @@ function New-Dialog([string]$prompt) {
   $label = New-Object System.Windows.Forms.Label
   $label.Text = $prompt
   $label.AutoSize = $true
+  $label.UseMnemonic = $false   # an & in a stop (a folder named Smith & Jones) shows; the label would read it as a shortcut mark
   $label.MaximumSize = New-Object System.Drawing.Size(520, 0)
   $label.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 10)
   $panel.Controls.Add($label)
@@ -151,8 +185,8 @@ function Write-Setting([string]$name, [string]$value) {
   [IO.File]::WriteAllText((Join-Path $Tools $name), $value, (New-Object Text.UTF8Encoding $false))
 }
 
-# -FreshStart: running again would stop at the same place (the text says to start over), so the dialog doesn't say it
-# picks up where it stopped. -Said: what Microsoft's setup tool said when the call before the stop failed ($MsSaid), added
+# -FreshStart: the text itself says what to do next (start over, or a fix and then running again), so the dialog doesn't add
+# that running again picks up where it stopped. -Said: what Microsoft's setup tool said when the call before the stop failed ($MsSaid), added
 # after the plain words. Nothing is added when it said nothing a person can use.
 function Stop-Setup([string]$text, [switch]$FreshStart, [string]$Said = '') {
   if ($Said) { $text += "`r`n`r`nMicrosoft said: $Said" }
@@ -176,45 +210,143 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 # (-Read has cmd write it to the file, and shows it after the call). When the call failed, $MsSaid is the line a stop adds after
 # "Microsoft said:" (setup-check.mjs error-line), or '' when the tool said nothing a person can use. FORCE_COLOR=1 keeps
 # the tool's errors red in the file, which is how that line is found. -Read also returns what the tool printed, without
-# colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's.
+# colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's. $MsErrorText keeps what a failed call
+# printed on its error stream, colour codes and all, for the registration stop (Get-GcmSaid).
+# A call (not -Read) that failed on a certificate Node.js doesn't trust (setup-check.mjs tool-cause reads $MsSaid) gets one more
+# try, as Invoke-Npm's does: retry-env tool says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the
+# lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while this copy has no
+# ms.config.json. No retry applies to any other line, or when the run already trusts the computer's certificates.
+# A retry sets only the names in $RetryNames (setup-check.mjs RETRY_NAMES; tests/lint/installer-network.mjs holds the two lists equal),
+# in this process for the rest of the run: the npm and tool calls, Git and Node.js after it inherit them. Nothing is saved.
+$RetryNames = @('HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY', 'NODE_OPTIONS')
 $MsErrors = Join-Path $Tools 'ms-error.txt'
 $MsSaid = ''
+$MsErrorText = ''
+# What retry-env printed ($Retry), for the rest of this run: each NAME=value line sets that variable in this process, and every
+# other line is shown on the black window. The one reader of retry-env's output (Invoke-Ms and Invoke-Npm call it). Not named
+# for a retry: to the installer lint, a PowerShell function whose name holds retry is a curl retry.
+function Set-RunVariables([string]$Retry) {
+  foreach ($line in ($Retry -split "`r?`n")) {
+    if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { if ($RetryNames -ccontains $Matches[1]) { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] } }
+    elseif ($line) { Write-Host $line }
+  }
+}
 function Invoke-Ms {
   param([switch]$Read)
-  $words = @($Ms) + @($args) | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }
-  # Handed to cmd in a variable, so PowerShell's own quoting never touches the arguments; cmd expands % only once.
-  if ($Read) { $env:MORDECAI_MS_CALL = ($words -join ' ') + ' 2>"' + $MsErrors + '"' }
-  else { $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" tee-errors "' + $MsErrors + '" ' + ($words -join ' ') }
-  $color = $env:FORCE_COLOR
-  $env:FORCE_COLOR = '1'
-  # CI is left out because the tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a
-  # service principal", and then refuses every call but --version with a service-principal error. Windows reads CI in any
-  # letter case, and a parent such as Git Bash can pass two (CI and ci), where the Env: drive fails and finds neither. So
-  # .NET removes one at a time, up to the four spellings of CI. It comes back after the call, so Git, npm and Node.js see it.
-  $ci = [Environment]::GetEnvironmentVariable('CI')
-  foreach ($spelling in 1..4) { if ($null -ne [Environment]::GetEnvironmentVariable('CI')) { [Environment]::SetEnvironmentVariable('CI', $null) } }
-  try {
-    if ($Read) { $out = (& cmd.exe /d /c '%MORDECAI_MS_CALL%') | Out-String } else { & cmd.exe /d /c '%MORDECAI_MS_CALL%' }
-    $code = $LASTEXITCODE
-  } finally {
-    $env:FORCE_COLOR = $color
-    if ($null -ne $ci) { [Environment]::SetEnvironmentVariable('CI', $ci) }
+  $callArgs = @($args)
+  $words = @($Ms) + $callArgs | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }
+  for ($try = 1; ; $try++) {
+    # Handed to cmd in a variable, so PowerShell's own quoting never touches the arguments; cmd expands % only once.
+    if ($Read) { $env:MORDECAI_MS_CALL = ($words -join ' ') + ' 2>"' + $MsErrors + '"' }
+    else { $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" tee-errors "' + $MsErrors + '" ' + ($words -join ' ') }
+    $color = $env:FORCE_COLOR
+    $env:FORCE_COLOR = '1'
+    # CI is left out because the tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a
+    # service principal", and then refuses every call but --version with a service-principal error. Windows reads CI in any
+    # letter case, and a parent such as Git Bash can pass two (CI and ci), where the Env: drive fails and finds neither. So
+    # .NET removes one at a time, up to the four spellings of CI. It comes back after the call, so Git, npm and Node.js see it.
+    $ci = [Environment]::GetEnvironmentVariable('CI')
+    foreach ($spelling in 1..4) { if ($null -ne [Environment]::GetEnvironmentVariable('CI')) { [Environment]::SetEnvironmentVariable('CI', $null) } }
+    try {
+      if ($Read) { $out = (& cmd.exe /d /c '%MORDECAI_MS_CALL%') | Out-String } else { & cmd.exe /d /c '%MORDECAI_MS_CALL%' }
+      $code = $LASTEXITCODE
+    } finally {
+      $env:FORCE_COLOR = $color
+      if ($null -ne $ci) { [Environment]::SetEnvironmentVariable('CI', $ci) }
+    }
+    $script:MsSaid = ''
+    $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }
+    $script:MsErrorText = if ($code -ne 0) { $errors } else { '' }
+    if ($Read -and $errors.Trim()) { Write-Host (Remove-Ansi $errors).TrimEnd() }
+    if ($code -ne 0 -and $errors.Trim()) {
+      # Through files, so the line keeps every character (PowerShell 5.1 pipes text to a program in ASCII).
+      $saidFile = [IO.Path]::GetTempFileName()
+      $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" error-line <"' + $MsErrors + '" >"' + $saidFile + '"'
+      & cmd.exe /d /c '%MORDECAI_MS_CALL%'
+      if ($LASTEXITCODE -eq 0) { $script:MsSaid = ([IO.File]::ReadAllText($saidFile)).Trim() }
+      Remove-Item -LiteralPath $saidFile -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item Env:MORDECAI_MS_CALL -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $MsErrors -Force -ErrorAction SilentlyContinue
+    if ($code -eq 0 -or $Read -or $try -gt 1 -or -not $script:MsSaid) { break }
+    $verb = "$($callArgs[0]) $($callArgs[1])"
+    if ($verb -eq 'app init' -and (Test-Path 'ms.config.json')) { break }
+    if ((Read-ToolLine tool-cause $script:MsSaid) -ne 'certificate') { break }
+    $retry = if ($verb -eq 'auth login') { Read-SetupCheck retry-env tool sign-in } else { Read-SetupCheck retry-env tool }
+    if ($LASTEXITCODE -ne 0) { break }
+    Set-RunVariables $retry
   }
-  $script:MsSaid = ''
-  $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }
-  if ($Read -and $errors.Trim()) { Write-Host (Remove-Ansi $errors).TrimEnd() }
-  if ($code -ne 0 -and $errors.Trim()) {
-    # Through files, so the line keeps every character (PowerShell 5.1 pipes text to a program in ASCII).
-    $saidFile = [IO.Path]::GetTempFileName()
-    $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" error-line <"' + $MsErrors + '" >"' + $saidFile + '"'
-    & cmd.exe /d /c '%MORDECAI_MS_CALL%'
-    if ($LASTEXITCODE -eq 0) { $script:MsSaid = ([IO.File]::ReadAllText($saidFile)).Trim() }
-    Remove-Item -LiteralPath $saidFile -Force -ErrorAction SilentlyContinue
-  }
-  Remove-Item Env:MORDECAI_MS_CALL -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $MsErrors -Force -ErrorAction SilentlyContinue
   $global:LASTEXITCODE = $code
   if ($Read) { return (Remove-Ansi $out) }
+}
+
+# What setup-check.mjs prints for a command that reads the setup tool's line ($MsSaid) on standard input (tool-cause, tool-lead),
+# without the last line break, or '' when it prints nothing. Through files, so the line keeps every character, as for error-line.
+function Read-ToolLine([string]$Command, [string]$Line) {
+  if (-not $Line) { return '' }
+  $inFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllText($inFile, $Line, (New-Object Text.UTF8Encoding $false))
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ' + $Command + ' <"' + $inFile + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $said = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() } else { '' }
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+  return $said
+}
+
+# The words of a stop after a failed setup tool call, without "Microsoft said:" (Stop-Setup -Said adds it): -First, what didn't happen,
+# then the lead for the tool's line (setup-check.mjs tool-lead: a certificate the network showed, or a service it couldn't reach) in
+# place of -Advice; any other line keeps -Advice as it always was. A stop with no advice passes ''.
+function Get-MsStop([string]$First, [string]$Advice) {
+  $lead = Read-ToolLine tool-lead $MsSaid
+  if ($lead) { return "$First $lead" }
+  if ($Advice) { return "$First $Advice" }
+  return $First
+}
+
+# The registration stop after a failed app init: the Git Credential Manager stop (setup-check.mjs gcm-said) when the tool refused with
+# one of its Git Credential Manager sentences, else Get-MsStop's words from -First and -Advice (a failed or crashed check keeps those
+# too). Through files, so the text keeps every character, as for error-line.
+function Get-RegisterStop([string]$First, [string]$Advice) {
+  $today = Get-MsStop $First $Advice
+  if (-not $MsErrorText.Trim()) { return $today }
+  $inFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" gcm-said windows <"' + $inFile + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() } else { '' }
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+  if ($stop) { return $stop }
+  return $today
+}
+
+# The stop for a tool Windows refused to start (an AppLocker rule on the setup folder): setup-check.mjs blocked-tool on the failed call's
+# error text, or '' when the tool's error isn't that refusal. Through files, as Get-RegisterStop's. blocked-tool reads MORDECAI_SETUP_DIR
+# from this run's environment for the setup folder it shows (else the default, as $Tools is). Its line breaks are the Module's.
+function Get-BlockedStop {
+  if (-not $MsErrorText.Trim()) { return '' }
+  $inFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" blocked-tool <"' + $inFile + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() } else { '' }
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+  return $stop
+}
+
+# What setup-check.mjs gcm-state says, read the way every route reads it (gcmReading): ready, missing, wont-start or not-set-up, only on
+# exit 0 with a known word; '' for anything else (the check couldn't run), which means go on as today.
+function Read-GcmState {
+  $answer = Read-SetupCheck gcm-state
+  if ($LASTEXITCODE -ne 0) { return '' }
+  if ($answer -cmatch '\A(ready|missing|wont-start)\z') { return $answer }
+  if ($answer -cmatch "\Anot-set-up !'.+\z") { return 'not-set-up' }
+  return ''
 }
 
 function Get-FirstUrl([string]$text) {
@@ -229,15 +361,93 @@ function Update-Path {
 
 function Test-Command([string]$name) { return [bool](Get-Command $name -ErrorAction SilentlyContinue) }
 
-# Why an npm install of $what failed, in plain words. Work computers often get packages from the
-# organization's own package source, which holds new versions back for about a week.
-function Get-NpmTrouble([string]$what) {
-  $registry = ((& npm config get registry 2>$null) | Out-String).Trim()
-  $source = try { ([Uri]$registry).Host } catch { '' }
-  if ($source -and $source -ne 'registry.npmjs.org') {
-    return "Couldn't download $what. Your organization's package source ($source) didn't have a part this version needs. Such sources often hold new versions back for about a week.`r`n`r`nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with ""npm error"" in the black window."
+# What setup-check.mjs prints for a command (each word one argument), without the last line break; $LASTEXITCODE is its exit
+# code. Through a file, so the text keeps every character (PowerShell 5.1 reads a program's output in the console's code page).
+# -InFile is a file the command reads on its standard input.
+function Read-SetupCheck {
+  $words = @($args)
+  $in = ''
+  if ($words.Count -ge 2 -and $words[0] -eq '-InFile') { $in = ' <"' + $words[1] + '"'; $words = @($words | Select-Object -Skip 2) }
+  $outFile = [IO.Path]::GetTempFileName()
+  $quoted = @($words | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }) -join ' '
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ' + $quoted + $in + ' >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $code = $LASTEXITCODE
+  $out = [IO.File]::ReadAllText($outFile)
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+  $global:LASTEXITCODE = $code
+  return $out.TrimEnd("`r", "`n")
+}
+
+# What the closing words say about who can open the link: setup-check.mjs share-closing, one part at a time (the sentence before the
+# link, or the paragraph after it). The typed addresses go on its standard input, in a file, because they may hold characters the
+# command interpreter reads. Returns '' when there is nothing to say, and $null when the Module can't answer.
+function Get-ShareClosing([string]$State, [string]$Emails, [bool]$HasLink, [string]$Part) {
+  $inFile = [IO.Path]::GetTempFileName()
+  try {
+    [IO.File]::WriteAllText($inFile, $Emails + "`n", (New-Object Text.UTF8Encoding $false))
+    $words = Read-SetupCheck -InFile $inFile share-closing $State $(if ($HasLink) { '1' } else { '0' }) $Part
+    if ($LASTEXITCODE -eq 0) { return $words }
+    return $null
+  } catch {
+    return $null
+  } finally {
+    Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue
   }
-  return "Couldn't download $what. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with ""npm error"" in the black window say what went wrong."
+}
+
+# The stop for a refused share: setup-check.mjs share-stop <kind> ps, with the typed addresses and Microsoft's line on its standard
+# input (in a file, as for Get-ShareClosing). $Said is passed only when the call failed ($MsSaid is empty otherwise). Returns the words
+# in the dialog's line breaks; when the Module can't answer, words that need none, so a refusal is never silent.
+function Get-ShareStop([string]$Kind, [string]$Emails, [string]$Said) {
+  $inFile = [IO.Path]::GetTempFileName()
+  try {
+    [IO.File]::WriteAllText($inFile, $Emails + "`n" + ($Said -replace '\r?\n', ' ') + "`n", (New-Object Text.UTF8Encoding $false))
+    $words = Read-SetupCheck -InFile $inFile share-stop $Kind ps
+    if ($LASTEXITCODE -eq 0 -and $words) { return ($words -replace '\r?\n', "`r`n") }
+  } catch { }
+  finally { Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue }
+  $text = "Sharing with $Emails didn't work, so these people were not added."
+  if ($Said) { $text += "`r`n`r`nMicrosoft said: $Said" }
+  return "$text`r`n`r`nThe black window shows the details."
+}
+
+# Every npm install and npm ci goes through Invoke-Npm (tests/lint/installer.mjs holds the installer to it): -Kind tool (Microsoft's
+# setup tool, $CliPackage) or app (the parts the app is built from), then npm's arguments. Call it as a statement of its own, so
+# npm's output stays on the black window. When npm fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause.
+# A certificate Node.js doesn't trust (a company network that checks secure connections), a connection that failed, or a proxy that
+# refused gets one more try when retry-env npm <cause> says one applies: it says what to set for the rest of this run (the proxy this
+# computer is set to use, the addresses to leave out of it, NODE_USE_ENV_PROXY, NODE_OPTIONS with the trust option; only names in
+# $RetryNames are set) and the lines to show, and the call runs again through the relay, which keeps npm's error text in
+# npm-error.txt. Nothing is set outside this run. When the call still fails, $NpmStop is the stop's whole words (npm-stop: the
+# certificate stop, the proxy or script sentence, or today's words), else ''.
+$NpmErrors = Join-Path $Tools 'npm-error.txt'
+$NpmStop = ''
+function Invoke-Npm([string]$Kind) {
+  $npmArgs = @($args)
+  $script:NpmStop = ''
+  $since = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
+  & npm @npmArgs
+  $code = $LASTEXITCODE
+  $cause = if ($code -ne 0) { Read-SetupCheck npm-log "$since" $npmArgs[0] $Tools } else { '' }
+  if ($cause -cin 'certificate', 'network', 'proxy-refused') {
+    $retry = Read-SetupCheck retry-env npm $cause
+    if ($LASTEXITCODE -eq 0) {
+      Set-RunVariables $retry
+      & node $SetupCheck tee-errors $NpmErrors npm @npmArgs
+      $code = $LASTEXITCODE
+    }
+  }
+  if ($code -ne 0) {
+    $script:NpmStop = Read-SetupCheck npm-stop ps $Kind $Tools $CliPackage
+    if (-not $script:NpmStop) {
+      $what = if ($Kind -eq 'tool') { "Microsoft's setup tool ($CliPackage)" } else { 'the parts the app is built from' }
+      $script:NpmStop = "Couldn't download $what. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with ""npm error"" in the black window say what went wrong."
+    }
+  }
+  Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue
+  $global:LASTEXITCODE = $code
 }
 
 # Runs git add -A and, when something changed, git commit, and stops with plain words when either fails (git's own
@@ -316,19 +526,182 @@ function Get-NodeMajor {
   return 0
 }
 
-# Installs a program with winget, or sends the person to its download page when winget isn't there.
-function Install-Program([string]$name, [string]$wingetId, [string]$page) {
+# Installs a program with winget, or sends the person to its download page when winget isn't there. $WingetHex is winget's code
+# as 8 hex digits when the install didn't happen, else empty. The code is read on the line right after winget, and PATH is rebuilt
+# from the computer's saved PATH only after a code that went in (the installer lint holds that shape). $note: more words for the
+# question, after the permission sentence.
+function Install-Program([string]$name, [string]$wingetId, [string]$page, [string]$note = '') {
+  $script:WingetHex = ''
   if (Test-Command 'winget') {
-    if (-not (Confirm-Step "Mordecai needs $name. Install it now?`r`n`r`nWindows may ask for permission; click Yes." 'Install')) { Stop-Cancelled }
+    if (-not (Confirm-Step "Mordecai needs $name. Install it now?`r`n`r`nWindows may ask for permission; click Yes.$note" 'Install')) { Stop-Cancelled }
     Write-Step "Installing $name"
     & winget install --id $wingetId -e --silent --accept-package-agreements --accept-source-agreements
-    Update-Path
+    $code = $LASTEXITCODE
+    if ($code -eq 0 -or $WingetWentIn -contains $code) { Update-Path } else { $script:WingetHex = '{0:X8}' -f $code }
   } else {
     if (Confirm-Step "Mordecai needs $name.`r`n`r`nClick Open download page, install it with the normal installer, then double-click Install-Mordecai again." 'Open download page') {
       Start-Process $page
     }
     exit 0
   }
+}
+
+# ---- Setup's own Node.js, when winget can't install one (docs/adr/0021; install-windows.cmd does the same, in the same words) ----
+
+# The version (without its v) of setup's own Node.js in the setup folder, from an earlier run's download, when it runs and reports
+# the floor or newer; else ''. It runs from the setup folder by a bare name, so no error shows the user folder's path.
+function Get-OwnNode {
+  if (-not (Test-Path -LiteralPath (Join-Path $Tools 'node\node.exe'))) { return '' }
+  $v = ''
+  Push-Location -LiteralPath $Tools
+  try { $v = "$(& '.\node\node.exe' --version 2>$null)".Trim() } catch { $v = '' } finally { Pop-Location }
+  if ($v -match '^v(\d+)\.\d+\.\d+$' -and [int]$Matches[1] -ge $NodeFloor) { return $v.Substring(1) }
+  return ''
+}
+
+# This chip's Node.js line in the downloads list, as @{ Version; Hash; File }, only when the list has exactly one such line, of five
+# fields, whose version is three dot-separated numbers, whose SHA-256 is exactly 64 lowercase hex characters, and whose file name
+# is nodejs.org's for that version and chip; else $null.
+function Read-NodePin {
+  if (-not $NodeChip -or -not (Test-Path -LiteralPath $Downloads -PathType Leaf)) { return $null }
+  $found = @()
+  try { $lines = [IO.File]::ReadAllLines($Downloads) } catch { return $null }
+  foreach ($line in $lines) {
+    if ($line -match '^\s*#') { continue }
+    $f = @(-split $line)
+    if ($f.Count -ge 3 -and $f[0] -ceq 'node' -and $f[2] -ceq $NodeChip) { $found += , $f }
+  }
+  if ($found.Count -ne 1) { return $null }
+  $f = $found[0]
+  if ($f.Count -ne 5 -or $f[1] -notmatch '^[0-9]+\.[0-9]+\.[0-9]+$' -or $f[3] -cnotmatch '^[0-9a-f]{64}$' -or $f[4] -cne "node-v$($f[1])-$NodeChip.zip") { return $null }
+  return @{ Version = $f[1]; Hash = $f[3]; File = $f[4] }
+}
+
+# Removes an earlier run's download, its error file and unpack folder from the setup folder.
+function Remove-NodeLeftovers {
+  Remove-Item -LiteralPath (Join-Path $Tools 'node-download.zip') -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $Tools 'node-download-error.txt') -Force -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath (Join-Path $Tools 'node-unpack') -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# The Node.js download's seven stops, through the stop dialog: each removes what this run left (the download and the unpack folder)
+# and leaves the setup folder first. Nothing curl, tar or Get-FileHash printed goes into the dialog.
+function Stop-NodeDownload([ValidateSet('download', 'certificate', 'mismatch', 'unchecked', 'unpack', 'no-tools', 'wont-run')][string]$Kind) {
+  Remove-NodeLeftovers
+  if ($script:InTools) { Pop-Location; $script:InTools = $false }
+  $text = switch ($Kind) {
+    'download' { "Couldn't download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'certificate' { "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate this network showed for the download. On a company network, this is for your IT admin: show them the curl line above. On any other network, don't download Node.js over it. They can also install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'mismatch' { "The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. Double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'unchecked' { "Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }
+    'unpack' { "Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'no-tools' { "This version of Windows has no built-in curl and tar, which setup downloads Node.js with. Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }
+    'wont-run' { "Node.js was downloaded, but Windows wouldn't run it from your user folder. Installing Node.js for everyone on this computer needs an administrator: ask your IT admin to install Node.js $NodeFloor or newer (an LTS version), then double-click Install-Mordecai again." }
+  }
+  Stop-Setup -FreshStart $text
+}
+
+# Asks to download the Node.js downloads.txt pins into the setup folder, then marks the folder, downloads, checks the download against
+# the pinned SHA-256, unpacks it and tries it, and puts it first on PATH for this run only. Every step works in the setup folder and
+# names its files bare, so nothing on screen shows the user folder's path. $OldMajor: the older Node.js on PATH (0: none);
+# $Hex: winget's code when it didn't install Node.js; -NoWinget: the computer has no winget.
+function Install-OwnNode([int]$OldMajor, [string]$Hex, [switch]$NoWinget) {
+  $said = @()
+  if ($env:MORDECAI_DOWNLOADS) { $said += "Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own." }
+  if ($OldMajor -gt 0) { $said += "This computer has Node.js $OldMajor, and Mordecai needs $NodeFloor or newer." }
+  if ($Hex) { $said += "Windows couldn't install Node.js (winget ended with code 0x$Hex)." }
+  if ($NoWinget) { $said += "Windows can't install Node.js here: winget, the program Windows installs it with, isn't on this computer." }
+  Write-Host ''
+  foreach ($line in $said) { Write-Host $line }
+  # The pin is read, and its version, checksum and file name checked, before anything is fetched.
+  $pin = Read-NodePin
+  if (-not $pin) { Stop-NodeDownload 'unchecked' }
+  $question = "Setup can download Node.js $($pin.Version) from nodejs.org into the setup folder and use it for Mordecai only. That needs no administrator and changes nothing else on this computer."
+  if (-not (Confirm-Step ((@($said) + $question) -join "`r`n`r`n") 'Download')) { Stop-Cancelled }
+  # Windows' own curl and tar, by full path: Windows 10 before version 1803 has neither.
+  if (-not (Test-Path -LiteralPath "$env:SystemRoot\System32\curl.exe") -or -not (Test-Path -LiteralPath "$env:SystemRoot\System32\tar.exe")) { Stop-NodeDownload 'no-tools' }
+  New-Item -ItemType Directory -Force -Path $Tools -ErrorAction SilentlyContinue | Out-Null
+  # The mark: the uninstaller counts the setup folder as Mordecai's from here on, even if this run stops.
+  Write-Setting 'node-version' $pin.Version
+  Push-Location -LiteralPath $Tools
+  $script:InTools = $true
+  Remove-NodeLeftovers
+  Write-Step "Downloading Node.js $($pin.Version) from nodejs.org"
+  if ($env:MORDECAI_DOWNLOAD_DIR) {
+    Copy-Item -LiteralPath (Join-Path $env:MORDECAI_DOWNLOAD_DIR $pin.File) -Destination 'node-download.zip' -Force -ErrorAction SilentlyContinue
+    $fetched = $?
+  } else {
+    # Windows' own curl: -q first, so no personal curl settings file (_curlrc) is read; the certificate and settings variables
+    # unset for this call only; HTTPS only, no redirect followed, no certificate or revocation check weakened, a failed HTTP
+    # answer a failure, the connect wait and the low-speed limit.
+    $kept = @{}
+    foreach ($name in 'CURL_CA_BUNDLE', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_HOME') { $kept[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
+    $env:CURL_CA_BUNDLE = $null
+    $env:SSL_CERT_FILE = $null
+    $env:SSL_CERT_DIR = $null
+    $env:CURL_HOME = $null
+    & "$env:SystemRoot\System32\curl.exe" -q --proto =https --fail --show-error --progress-bar --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime -o node-download.zip "https://nodejs.org/dist/v$($pin.Version)/$($pin.File)"
+    $fetched = ($LASTEXITCODE -eq 0)
+    $code = $LASTEXITCODE
+    foreach ($name in $kept.Keys) { [Environment]::SetEnvironmentVariable($name, $kept[$name], 'Process') }
+    # One more try, once, only after curl's certificate exit codes, 35 or 60 (the one rule; tests/lint/installer-network.mjs holds it).
+    if ($code -in 35, 60) { $fetched = Invoke-NodeDownloadRetry $pin $code }
+  }
+  if (-not $fetched -or -not (Test-Path -LiteralPath 'node-download.zip' -PathType Leaf)) { Stop-NodeDownload 'download' }
+  Write-Step "Checking the download against the checksum nodejs.org published"
+  # The hash, lowercased, must itself be 64 hex characters before the two are compared: a hash that couldn't be worked out and a
+  # missing pin are never two empty values that match.
+  $got = "$((Get-FileHash -LiteralPath 'node-download.zip' -Algorithm SHA256 -ErrorAction SilentlyContinue).Hash)".ToLowerInvariant()
+  if ($got -cnotmatch '^[0-9a-f]{64}$') { Stop-NodeDownload 'unchecked' }
+  if ($got -cne $pin.Hash) { Stop-NodeDownload 'mismatch' }
+  Write-Step "Unpacking Node.js into the setup folder"
+  New-Item -ItemType Directory -Force -Path 'node-unpack' -ErrorAction SilentlyContinue | Out-Null
+  & "$env:SystemRoot\System32\tar.exe" -xf node-download.zip -C node-unpack --strip-components=1 2>&1 | Out-Null
+  if ($LASTEXITCODE -ne 0) { Stop-NodeDownload 'unpack' }
+  # The unpacked Node.js must run and report exactly the pinned version before setup uses it.
+  $v = ''
+  try { $v = "$(& '.\node-unpack\node.exe' --version 2>$null)".Trim() } catch { $v = '' }
+  if ($v -cne "v$($pin.Version)") { Stop-NodeDownload 'wont-run' }
+  Remove-Item -LiteralPath 'node' -Recurse -Force -ErrorAction SilentlyContinue
+  if (Test-Path -LiteralPath 'node') { Stop-NodeDownload 'unpack' }
+  Rename-Item -LiteralPath 'node-unpack' -NewName 'node' -ErrorAction SilentlyContinue
+  if (-not (Test-Path -LiteralPath 'node\node.exe' -PathType Leaf)) { Stop-NodeDownload 'unpack' }
+  Remove-Item -LiteralPath 'node-download.zip' -Force -ErrorAction SilentlyContinue
+  Pop-Location
+  $script:InTools = $false
+  # First on PATH for this run only: the rest of setup, npm and Microsoft's setup tool use it. Nothing is saved.
+  $env:Path = (Join-Path $Tools 'node') + ';' + $env:Path
+  Write-Host ''
+  Write-Host "Node.js $($pin.Version) is ready in the setup folder. Setup uses it for Mordecai only."
+}
+
+# The Node.js download's one more try (#343), as Get-Mordecai.cmd's: after the first call ended with curl's certificate exit code
+# $FirstCode (35 or 60), the same call with --ssl-revoke-best-effort, which accepts a certificate whose list of withdrawn certificates
+# can't be reached, as the browser does, and still refuses a withdrawn one. Silent but for curl's error, which the window shows.
+# Returns $true when the download worked; stops with the certificate stop when the retry ended with 60, or with 35 and curl's line
+# names a certificate, or with 2 (curl older than 7.70 refused the option) after a first try that ended with 60; $false otherwise.
+# The installer lint holds these codes and names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs).
+# Runs in the setup folder, with curl's certificate and settings variables unset for the call alone. --ssl-revoke-best-effort is
+# written nowhere else in this file (tests/lint/installer-network.mjs).
+function Invoke-NodeDownloadRetry($Pin, [int]$FirstCode) {
+  Write-Host "Windows didn't accept the certificate for this download. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused."
+  $kept = @{}
+  foreach ($name in 'CURL_CA_BUNDLE', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_HOME') { $kept[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
+  $env:CURL_CA_BUNDLE = $null
+  $env:SSL_CERT_FILE = $null
+  $env:SSL_CERT_DIR = $null
+  $env:CURL_HOME = $null
+  & "$env:SystemRoot\System32\curl.exe" -q --proto =https --fail --silent --show-error --ssl-revoke-best-effort --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime --stderr node-download-error.txt -o node-download.zip "https://nodejs.org/dist/v$($Pin.Version)/$($Pin.File)"
+  $code = $LASTEXITCODE
+  foreach ($name in $kept.Keys) { [Environment]::SetEnvironmentVariable($name, $kept[$name], 'Process') }
+  # curl's own error lines, as it wrote them (--stderr: PowerShell would wrap each line it reads from the error stream).
+  $said = @(Get-Content -LiteralPath 'node-download-error.txt' -ErrorAction SilentlyContinue)
+  Remove-Item -LiteralPath 'node-download-error.txt' -Force -ErrorAction SilentlyContinue
+  foreach ($line in $said) { Write-Host $line }
+  if ($code -eq 0) { return $true }
+  $named = ($said -join "`n") -match 'CRYPT_E_|SEC_E_UNTRUSTED_ROOT|SEC_E_CERT|CERT_E_|certificate'
+  if ($code -eq 60 -or ($code -eq 35 -and $named) -or ($code -eq 2 -and $FirstCode -eq 60)) { Stop-NodeDownload 'certificate' }
+  return $false
 }
 
 # ---- 1. Welcome ----
@@ -349,16 +722,57 @@ if ($Update) {
 
 # ---- 2. Tools: Git and Node.js ----
 
+# 32-bit Windows: Node.js comes only for 64-bit Windows, so with no Node.js at or above the floor on PATH setup stops here, before
+# any winget request. The installer lint holds this check before the Git step, and its sentence the same as install-windows.cmd's.
+if ($Chip -eq 'x86' -and (Get-NodeMajor) -lt $NodeFloor) { Stop-Setup -FreshStart "Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node.js $NodeFloor, which Mordecai needs, comes only for 64-bit Windows. Set Mordecai up on a 64-bit Windows computer or a Mac." }
+
 Write-Step 'Checking for Git'
 if (-not (Test-Command 'git')) {
   Install-Program 'Git' 'Git.Git' 'https://git-scm.com/download/win'
+  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Git (winget ended with code 0x$WingetHex). Install Git for Windows yourself from git-scm.com, or ask your IT admin to install it, then double-click Install-Mordecai again." }
   if (-not (Test-Command 'git')) { Stop-Setup 'Git was installed, but this window cannot find it yet. Close this window and double-click Install-Mordecai again.' }
 }
 
 Write-Step 'Checking for Node.js'
-if ((Get-NodeMajor) -lt 24) {
-  Install-Program 'Node.js (version 24 or newer)' 'OpenJS.NodeJS.LTS' 'https://nodejs.org/en/download'
-  if ((Get-NodeMajor) -lt 24) { Stop-Setup 'Node.js 24 or newer was not found. Close this window and double-click Install-Mordecai again. If it still stops here, install the LTS version from nodejs.org.' }
+$nodeMajor = Get-NodeMajor
+if ($nodeMajor -lt $NodeFloor) {
+  # Setup's own Node.js, from an earlier run's download, is used first; then winget; where winget isn't there or Node.js didn't go
+  # in, the download question (in place of Node.js's download page: its installer needs an administrator).
+  $ownNode = Get-OwnNode
+  if ($ownNode) {
+    $env:Path = (Join-Path $Tools 'node') + ';' + $env:Path
+    Write-Host "Using Node.js $ownNode from the setup folder, where setup put it earlier."
+  } elseif (-not (Test-Command 'winget')) {
+    Install-OwnNode -OldMajor $nodeMajor -NoWinget
+  } else {
+    Install-Program "Node.js (version $NodeFloor or newer)" 'OpenJS.NodeJS.LTS' 'https://nodejs.org/en/download' "`r`n`r`nIf Windows asks for an administrator's name and password and you don't have them, click No: setup then offers another way."
+    if ($WingetHex) { Install-OwnNode -OldMajor $nodeMajor -Hex $WingetHex }
+    elseif ((Get-NodeMajor) -lt $NodeFloor) { Stop-Setup "Node.js $NodeFloor or newer was not found. Close this window and double-click Install-Mordecai again. If it still stops here, install the LTS version from nodejs.org." }
+  }
+}
+
+# The app folder's path (setup-check.mjs folder-stop, spec #304): where the build can't work (an &, a ^ or a ; in the path, or a network
+# share) or the setup tool can't start (those characters in the setup folder's path), setup stops here, before it installs anything for
+# the app and before every npm call, saying whose move it is and where to move the Mordecai folder. Nothing is shown when the path is
+# fine. Only exit code 3 with words in the file stops: any other result (the check couldn't run) goes on as today. The words come
+# through a file, so an accent and an & survive; node gets the paths as arguments, with no cmd between.
+$FolderStop = ''
+try {
+  $FolderWords = [IO.Path]::GetTempFileName()
+  & node $SetupCheck folder-stop $FolderWords $AppDir $Tools $env:USERPROFILE $env:SystemDrive *> $null
+  if ($LASTEXITCODE -eq 3) { $FolderStop = ([IO.File]::ReadAllText($FolderWords, (New-Object Text.UTF8Encoding $false))).Trim() }
+} catch { $FolderStop = '' } finally { if ($FolderWords) { Remove-Item -LiteralPath $FolderWords -Force -ErrorAction SilentlyContinue } }
+if ($FolderStop) { Stop-Setup -FreshStart $FolderStop }
+
+# Git Credential Manager, checked the setup tool's way (setup-check.mjs gcm-state; spec #369): the tool won't register the app without
+# it, so a computer whose Git doesn't use it, or where Windows won't start it, stops here, before the setup tool and the sign-in. Windows
+# never downloads it and never sets a helper. Nothing is shown when it is ready, and a check that couldn't run goes on as today (the
+# tool's own check still stands behind it).
+$gcmKind = Read-GcmState
+if ($gcmKind -and $gcmKind -ne 'ready') {
+  $gcmStop = Read-SetupCheck gcm-stop windows $gcmKind
+  if ($LASTEXITCODE -ne 0 -or -not $gcmStop) { $gcmStop = "Setup couldn't finish getting ready to sign in. Please open an issue on Mordecai's GitHub page with the text in the black window." }
+  Stop-Setup $gcmStop
 }
 
 Write-Step "Getting Microsoft's setup tool"
@@ -376,17 +790,22 @@ if ($toolCheck -eq 1 -and $CliLock.Count) { $toolCheck = 4 }
 if ($toolCheck -eq 2) { Stop-Setup "Couldn't replace Microsoft's setup tool in $Tools. Close any other window that uses it, then double-click Install-Mordecai again." }
 if ($toolCheck -eq 1) {
   New-Item -ItemType Directory -Force -Path $Tools | Out-Null
-  & npm install --prefix $Tools $CliPackage --no-fund --no-audit
-  if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble "Microsoft's setup tool ($CliPackage)") }
+  Invoke-Npm tool install --prefix $Tools $CliPackage --no-fund --no-audit
+  if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }
 } elseif ($toolCheck -eq 3) {
-  & npm ci --prefix $Tools --no-fund --no-audit --ignore-scripts
-  if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble "Microsoft's setup tool ($CliPackage)") }
+  Invoke-Npm tool ci --prefix $Tools --no-fund --no-audit --ignore-scripts
+  if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }
 } elseif ($toolCheck -ne 0) {
   Stop-Setup -FreshStart ("This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts\install\cli is missing or was changed. The black window says what is wrong.`r`n`r`n" +
     'Download the newest Get-Mordecai.cmd and double-click it.')
 }
 Invoke-Ms --version
-if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft's setup tool didn't start." -Said $MsSaid }
+if ($LASTEXITCODE -ne 0) {
+  # Windows' own refusal is for the IT admin and isn't "Microsoft said:": the Module's stop, with this dialog's line breaks.
+  $blocked = Get-BlockedStop
+  if ($blocked) { Stop-Setup ($blocked -replace "`r?`n", "`r`n") }
+  Stop-Setup (Get-MsStop "Microsoft's setup tool didn't start." '') -Said $MsSaid
+}
 # An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
 # a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
 if ("$($env:MORDECAI_GESTALT)".Trim()) {
@@ -405,7 +824,7 @@ $authText | & node $SetupCheck auth
 if ($authExit -ne 0 -or $LASTEXITCODE -eq 1) {
   Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.'
   Invoke-Ms auth login
-  if ($LASTEXITCODE -ne 0) { Stop-Setup "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you." -Said $MsSaid }
+  if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-MsStop "Sign-in didn't finish." 'If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.') -Said $MsSaid }
   $authText = Invoke-Ms -Read auth status --json
 }
 # The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
@@ -422,7 +841,14 @@ if ((Test-Path 'ms.config.json') -and (Select-String -Path 'ms.config.json' -Sim
 if (-not (Test-Path '.git')) {
   Write-Step 'Preparing this folder'
   & git init -q -b main
-  if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't prepare this folder with Git." }
+  if ($LASTEXITCODE -ne 0) {
+    # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
+    # Anything else, a failure of that check included, keeps the plain words. That stop already ends "then run setup again", so it
+    # takes no second re-run line (-FreshStart).
+    $tooOld = "$(& git --version 2>$null | & node $SetupCheck git-floor)".Trim()
+    if ($LASTEXITCODE -eq 0 -and $tooOld) { Stop-Setup -FreshStart $tooOld }
+    Stop-Setup "Couldn't prepare this folder with Git."
+  }
 }
 if (-not (& git config user.email)) {
   & git config user.name 'Mordecai setup'
@@ -441,20 +867,23 @@ if (-not (Test-Path 'ms.config.json')) {
   Write-Step "Registering $name in your Microsoft 365"
   if ($envId) {
     Invoke-Ms app init --display-name "$name" --repo native --environment-id "$envId"
-    if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment." -Said $MsSaid }
+    if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app." 'Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.') -Said $MsSaid }
   } else {
     Invoke-Ms app init --display-name "$name" --repo native
-    if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you." -Said $MsSaid }
+    if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app." 'Ask your IT admin whether Copilot Managed Runtime is turned on for you.') -Said $MsSaid }
   }
 }
 
 # ---- 5. Connectors ----
 
 $config = if (Test-Path 'ms.config.json') { Get-Content 'ms.config.json' -Raw } else { '' }
+# The connectors this copy already holds when the run begins, by the loop's own test and read before it adds any: an update connects one
+# of them once more when an action Mordecai calls is still left out of it (below).
+$held = @(foreach ($c in ($Connectors + $GestaltConnector)) { if ($config -match ('"(shared_)?' + $c + '"')) { $c } })
 $toConnect = [Collections.Generic.List[string]]::new()
-foreach ($c in $Connectors) { if ($config -notmatch ('"(shared_)?' + $c + '"')) { $toConnect.Add($c) } }
+foreach ($c in $Connectors) { if ($held -notcontains $c) { $toConnect.Add($c) } }
 # Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
-if ($WantGestalt -and $config -notmatch ('"(shared_)?' + $GestaltConnector + '"')) { $toConnect.Add($GestaltConnector) }
+if ($WantGestalt -and $held -notcontains $GestaltConnector) { $toConnect.Add($GestaltConnector) }
 $GestaltOff = $false
 $GestaltSaid = ''
 if ($toConnect.Count -gt 0) {
@@ -472,12 +901,60 @@ if ($toConnect.Count -gt 0) {
       Write-Host "Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio (your organization may not allow it). Mordecai works fully without it, so setup goes on." -ForegroundColor Yellow
       continue
     }
-    Stop-Setup "Couldn't connect $c. If the message says it's blocked by policy, ask your IT admin to allow that connector." -Said $MsSaid
+    Stop-Setup (Get-MsStop "Couldn't connect $c." "If the message says it's blocked by policy, ask your IT admin to allow that connector.") -Said $MsSaid
   }
 }
 # Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).
 New-Item -ItemType Directory -Force -Path $Tools | Out-Null
 Write-Setting 'gestalt' $(if ($WantGestalt) { 'yes' } else { 'no' })
+# An update connects a held connector once more when the connector code still lacks an action Mordecai calls (a data policy left it out),
+# in case IT has allowed it since (setup-check.mjs actions-connectors names the connectors, actions-again and actions-again-failed say
+# the words). Once per connector per run, with the call the loop above uses; a first install, and one run again after it stopped, never
+# get here ($Update is false: the policy has not changed). Before each call the registration and the connector code are copied into the
+# setup folder, so a failed call puts them back as they were before that call (not as downloaded: a connector this run just added
+# stays) and goes on.
+if ($Update -and $held.Count -gt 0) {
+  $holes = @(& node $SetupCheck actions-connectors $AppDir @held)
+  if ($LASTEXITCODE -eq 1) {
+    foreach ($again in $holes) {
+      $again = "$again".Trim()
+      if (-not $again) { continue }
+      Write-Step "Connecting $again again"
+      Write-Host (& node $SetupCheck actions-again $again)
+      $copy = Join-Path $Tools 'before-again'
+      $copied = $false
+      try {
+        Remove-Item -Recurse -Force $copy -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $copy | Out-Null
+        Copy-Item -LiteralPath 'ms.config.json' -Destination $copy -ErrorAction Stop
+        Copy-Item -LiteralPath 'generated' -Destination $copy -Recurse -ErrorAction Stop
+        $copied = $true
+      } catch { }
+      Invoke-Ms app add data-source --connector "shared_$again" --as action
+      if ($LASTEXITCODE -ne 0) {
+        if ($copied) {
+          Remove-Item -Recurse -Force 'generated'
+          Copy-Item -LiteralPath (Join-Path $copy 'generated') -Destination 'generated' -Recurse
+          Copy-Item -LiteralPath (Join-Path $copy 'ms.config.json') -Destination 'ms.config.json' -Force
+        }
+        Write-Host (& node $SetupCheck actions-again-failed $again)
+      }
+      Remove-Item -Recurse -Force $copy -ErrorAction SilentlyContinue
+    }
+  }
+}
+
+# Does the connector code still hold every action Mordecai calls? A data policy can leave single actions out of it while the tool exits 0
+# (setup-check.mjs actions says the words; this shell holds none of them). They show here in yellow and again in the closing message. Exit 1
+# with nothing printed (a crash of Node.js) has nothing to say; exit 2 is one line for this window only; a missing action never stops setup.
+$ActionsSaid = ''
+$said = @(& node $SetupCheck actions $AppDir)
+$actionsExit = $LASTEXITCODE
+$saidLines = @(foreach ($line in $said) { if ("$line".Trim()) { "$line".Trim() } })
+if ($saidLines.Count -gt 0 -and ($actionsExit -eq 1 -or $actionsExit -eq 2)) {
+  foreach ($line in $saidLines) { Write-Host $line -ForegroundColor Yellow }
+  if ($actionsExit -eq 1) { $ActionsSaid = $saidLines -join "`r`n" }
+}
 
 # ---- 6. Build and publish ----
 
@@ -493,8 +970,8 @@ if ($sdkCheck -ne 0) {
   Stop-Setup -FreshStart ("This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.`r`n`r`n" +
     "Delete this folder:`r`n$AppDir`r`nand the setup folder:`r`n$Tools`r`n`r`nThen download Get-Mordecai.cmd again and double-click it.")
 }
-& npm install --no-fund --no-audit
-if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-NpmTrouble 'the parts the app is built from') }
+Invoke-Npm app install --no-fund --no-audit
+if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }
 & npm run build
 if ($LASTEXITCODE -ne 0) { Stop-Setup "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the black window." }
 
@@ -531,15 +1008,107 @@ Remove-Item -LiteralPath $GitErrors -Force -ErrorAction SilentlyContinue
 
 Write-Step 'Publishing'
 Invoke-Ms app deploy
-if ($LASTEXITCODE -ne 0) { Stop-Setup "Publishing didn't finish." -Said $MsSaid }
+if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-MsStop "Publishing didn't finish." '') -Said $MsSaid }
 
 $url = Get-FirstUrl (Invoke-Ms -Read app play --no-browser)
 
 # ---- 7. Updates ----
 
-# Writes the Update and Uninstall Mordecai icons and, if wanted, the weekly check. A problem here never
-# undoes the publish.
+# Each part of the last step runs on its own, so a refusal in one never skips another: the setup folder's own files, the Desktop icons,
+# the Start menu icons, then the weekly question and the weekly task. A problem here never undoes the publish. $Updates holds what each
+# part made (State: made, denied, missing or failed; the weekly check also declined or not-offered) and the one line the platform said
+# (Said). Every word a person reads about it comes from setup-check.mjs updates-words, from what was made.
+$Updates = @{ State = @{ files = 'made'; programs = 'made'; desktop = 'made'; weekly = 'not-offered' }; Said = @{} }
+
+# The first line of an exception's message, which is what a person is shown of it.
+function Get-FirstLine($Exception) {
+  $line = @("$($Exception.Message)" -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 1)
+  return "$line".Trim()
+}
+
+# 0x80070005 (E_ACCESSDENIED), as Windows PowerShell holds it and as the unsigned number some exceptions carry.
+$AccessDeniedHResult = -2147024891
+$AccessDeniedUnsigned = $AccessDeniedHResult + 4294967296
+
+# True when the exception, or one inside it, carries the access-denied number (0x80070005): as its HResult, as its native error code, or,
+# for the CimException Register-ScheduledTask fails with (its HResult is a generic 0x80131500 and its NativeErrorCode the CIM enum, where
+# AccessDenied is 2), as that enum or the error_Code of its error data. Named by type name, so the CIM assembly need not be loaded.
+function Test-AccessDeniedNumber($Exception) {
+  for ($e = $Exception; $e; $e = $e.InnerException) {
+    if ($e.HResult -eq $AccessDeniedHResult) { return $true }
+    if ($e.GetType().FullName -eq 'Microsoft.Management.Infrastructure.CimException') {
+      if ("$($e.NativeErrorCode)" -eq 'AccessDenied') { return $true }
+      $code = $null
+      try { $code = $e.ErrorData.CimInstanceProperties['error_Code'].Value } catch { }
+      if (($code -as [long]) -in @($AccessDeniedUnsigned, $AccessDeniedHResult)) { return $true }
+    } else {
+      $native = $e.PSObject.Properties['NativeErrorCode']
+      if ($native -and (($native.Value -as [long]) -in @($AccessDeniedUnsigned, $AccessDeniedHResult))) { return $true }
+    }
+  }
+  return $false
+}
+
+# What setup-check.mjs updates-words says (question, warning or closing) for what each part made, or $null when it can't answer.
+# '' means there is nothing to say (no failure to warn about, or no question to ask). The states go in a UTF-8 file and the words
+# come back in one, so a localized message or an accented setup folder keeps every character (PowerShell 5.1 pipes text in ASCII).
+function Read-UpdatesWords([string]$Kind) {
+  $inFile = [IO.Path]::GetTempFileName()
+  try {
+    $lines = @()
+    foreach ($part in 'files', 'programs', 'desktop', 'weekly') {
+      $lines += "$part=$($Updates.State[$part])"
+      if ($Updates.Said[$part]) { $lines += "$part.said=$($Updates.Said[$part])" }
+    }
+    [IO.File]::WriteAllText($inFile, (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
+    $words = Read-SetupCheck -InFile $inFile updates-words $Kind windows $Tools.TrimEnd('\') powershell.exe
+    if ($LASTEXITCODE -eq 0) { return $words }
+    if ($LASTEXITCODE -eq 1) { return '' }
+    return $null
+  } catch {
+    return $null
+  } finally {
+    Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# What a failed part of the last step says when the Module can't answer: only words that are true without it, so no place is named.
+function Get-UpdatesFallbackWarning {
+  $failed = @($Updates.State.Values | Where-Object { $_ -in 'denied', 'missing', 'failed' })
+  if ($failed.Count) { return "Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed." }
+  return ''
+}
+
+# Makes the Update and Uninstall Mordecai icons in one folder (the desktop or the Start menu). Returns the folder's state and, for a
+# failure, what Windows said. When a shortcut can't be saved, a small temporary file tells a refused folder from any other failure:
+# an access-denied exception type there means the folder was refused (Controlled folder access, say).
+function Save-IconFolder([string]$Folder, $Icons) {
+  if (-not $Folder -or -not (Test-Path -LiteralPath $Folder -PathType Container)) { return @{ State = 'missing'; Said = '' } }
+  try {
+    $shell = New-Object -ComObject WScript.Shell
+    foreach ($icon in $Icons) {
+      $lnk = $shell.CreateShortcut((Join-Path $Folder "$($icon.Name).lnk"))
+      $lnk.TargetPath = $icon.Target
+      $lnk.WorkingDirectory = $Tools
+      $lnk.Description = $icon.Description
+      $lnk.Save()
+    }
+    return @{ State = 'made'; Said = '' }
+  } catch {
+    $said = Get-FirstLine $_.Exception
+    $probe = Join-Path $Folder ('.mordecai-probe-' + [guid]::NewGuid().ToString('N'))
+    try {
+      [IO.File]::WriteAllText($probe, '')
+      Remove-Item -LiteralPath $probe -Force -ErrorAction SilentlyContinue
+    } catch [UnauthorizedAccessException] {
+      return @{ State = 'denied'; Said = $said }
+    } catch { }
+    return @{ State = 'failed'; Said = $said }
+  }
+}
+
 function Set-Updates {
+  # The setup folder's own files (the settings, the updater, the uninstaller copy): without them nothing else can work.
   try {
     New-Item -ItemType Directory -Force -Path $Tools | Out-Null
     # The version in this folder's versions.ts: exactly what was downloaded (a release's tag names the
@@ -549,14 +1118,27 @@ function Set-Updates {
     Write-Setting 'repo' $Repo
     Write-Setting 'branch' $Branch
 
-    # Runs a copy of the app's own Get-Mordecai.cmd, the same updater install-windows.mjs writes. Each
-    # update refreshes that file, and the copy means an update never rewrites the script it is running.
-    # It names no folder: Get-Mordecai.cmd reads app-dir from the setup folder.
+    # Runs a copy of the app's own Get-Mordecai.cmd, the same updater install-windows.mjs writes, byte for
+    # byte. It names no folder: Get-Mordecai.cmd reads app-dir from the setup folder. The update it starts
+    # writes this file again while it runs, and cmd reads on in a running batch file at its old byte count:
+    # older icons land in the colons and end the way their own text ended, and this one hands off in one
+    # parenthesised line, which cmd reads whole before it runs (the installer lint's twenty-second rule).
     $updater = Join-Path $Tools 'Update Mordecai.cmd'
     $lines = @(
       '@echo off',
       'rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.',
-      'rem It runs a copy of Get-Mordecai.cmd, so the update never changes a file while it runs.',
+      'rem The update writes this file again while it runs: older icons land in the colons below.',
+      'goto run',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      'if not defined RUN (echo. & pause & exit /b)',
+      'if not "%RUN:mordecai-update-=%"=="%RUN%" del "%RUN%" 2>nul',
+      'exit /b',
+      ':run',
       'setlocal',
       'rem app-dir is UTF-8: without this, a folder name with accents is read wrongly and the copy fails.',
       'chcp 65001 >nul',
@@ -565,9 +1147,7 @@ function Set-Updates {
       'set "RUN=%TEMP%\mordecai-update-%RANDOM%.cmd"',
       'copy /y "%APPDIR%\Get-Mordecai.cmd" "%RUN%" >nul',
       'if errorlevel 1 goto missing',
-      'call "%RUN%"',
-      'del "%RUN%" 2>nul',
-      'exit /b',
+      '(call "%RUN%" & del "%RUN%" 2>nul & exit /b)',
       ':missing',
       'echo Mordecai isn''t in "%APPDIR%" any more. Download Get-Mordecai.cmd again: see INSTALL.md.',
       'pause')
@@ -577,41 +1157,48 @@ function Set-Updates {
     # a temporary copy of itself, so it can remove the folder it's in.
     $uninstaller = Join-Path $Tools 'Uninstall Mordecai.cmd'
     Copy-Item -LiteralPath (Join-Path $AppDir 'Uninstall-Mordecai.cmd') -Destination $uninstaller -Force -ErrorAction Stop
+  } catch {
+    Write-Host $_.Exception.Message
+    $Updates.State['files'] = 'failed'
+    $Updates.Said['files'] = Get-FirstLine $_.Exception
+    return
+  }
 
-    $shell = New-Object -ComObject WScript.Shell
-    $icons = @(
-      @{ Name = 'Update Mordecai'; Target = $updater; Description = 'Download the newest Mordecai and publish it' },
-      @{ Name = 'Uninstall Mordecai'; Target = $uninstaller; Description = 'Remove Mordecai from this computer' })
-    # The desktop and the Start menu. MORDECAI_SHORTCUT_DIR stands in for both (the installer harness, tests/installer).
-    $iconFolders = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('Programs'))
-    if ($env:MORDECAI_SHORTCUT_DIR) { $iconFolders = @((Join-Path $env:MORDECAI_SHORTCUT_DIR 'Desktop'), (Join-Path $env:MORDECAI_SHORTCUT_DIR 'Programs')) }
-    foreach ($folder in $iconFolders) {
-      if (-not $folder) { continue }
-      foreach ($icon in $icons) {
-        $lnk = $shell.CreateShortcut((Join-Path $folder "$($icon.Name).lnk"))
-        $lnk.TargetPath = $icon.Target
-        $lnk.WorkingDirectory = $Tools
-        $lnk.Description = $icon.Description
-        $lnk.Save()
-      }
-    }
+  # The desktop, then the Start menu, each in its own try and its own state. MORDECAI_SHORTCUT_DIR stands in for both (the installer
+  # harness, tests/installer).
+  $icons = @(
+    @{ Name = 'Update Mordecai'; Target = $updater; Description = 'Download the newest Mordecai and publish it' },
+    @{ Name = 'Uninstall Mordecai'; Target = $uninstaller; Description = 'Remove Mordecai from this computer' })
+  $iconFolders = [ordered]@{ desktop = [Environment]::GetFolderPath('Desktop'); programs = [Environment]::GetFolderPath('Programs') }
+  if ($env:MORDECAI_SHORTCUT_DIR) { $iconFolders = [ordered]@{ desktop = (Join-Path $env:MORDECAI_SHORTCUT_DIR 'Desktop'); programs = (Join-Path $env:MORDECAI_SHORTCUT_DIR 'Programs') } }
+  foreach ($part in $iconFolders.Keys) {
+    $made = Save-IconFolder $iconFolders[$part] $icons
+    $Updates.State[$part] = $made.State
+    if ($made.Said) { $Updates.Said[$part] = $made.Said; Write-Host $made.Said }
+  }
 
-    if (-not (Test-Path (Join-Path $Tools 'check-updates'))) {
-      $ask = "Check for new versions of Mordecai each week?`r`n`r`nWhen there's a new version, a window asks whether to update. Nothing updates without your click. You can also update any time with the Update Mordecai icon on your desktop or in the Start menu."
-      if (Confirm-Step $ask 'Check weekly') { Write-Setting 'check-updates' 'yes' } else { Write-Setting 'check-updates' 'no' }
-    }
-    if ((Read-Setting 'check-updates') -ne 'yes') { return $true }
+  # The weekly question, whatever happened to the icons (unless it was answered before): its last sentence says where Update Mordecai is.
+  if (-not (Test-Path (Join-Path $Tools 'check-updates'))) {
+    $ask = "Check for new versions of Mordecai each week?`r`n`r`nWhen there's a new version, a window asks whether to update. Nothing updates without your click."
+    $where = Read-UpdatesWords 'question'
+    if ($where) { $ask += ' ' + ($where -replace '\r?\n', "`r`n") }
+    if (Confirm-Step $ask 'Check weekly') { Write-Setting 'check-updates' 'yes' } else { Write-Setting 'check-updates' 'no' }
+  }
+  if ((Read-Setting 'check-updates') -ne 'yes') { $Updates.State['weekly'] = 'declined'; return }
 
+  # The weekly task, in its own try: denied only by the access-denied number, else failed with the message line.
+  try {
     $checker = Join-Path $Tools 'check-update.ps1'
-    Copy-Item -Path (Join-Path $PSScriptRoot 'check-update-windows.ps1') -Destination $checker -Force -ErrorAction Stop
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'check-update-windows.ps1') -Destination $checker -Force -ErrorAction Stop
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $checker + '"')
     $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At '10:00'
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $(if ($env:MORDECAI_TASK_NAME) { $env:MORDECAI_TASK_NAME } else { 'Mordecai update check' }) -Action $action -Trigger $trigger -Settings $settings -Description 'Asks whether to update Mordecai when a new version is out.' -Force -ErrorAction Stop | Out-Null
-    return $true
+    $Updates.State['weekly'] = 'made'
   } catch {
     Write-Host $_.Exception.Message
-    return $false
+    $Updates.State['weekly'] = $(if (Test-AccessDeniedNumber $_.Exception) { 'denied' } else { 'failed' })
+    $Updates.Said['weekly'] = Get-FirstLine $_.Exception
   }
 }
 
@@ -622,33 +1209,50 @@ function Read-Setting([string]$name) {
 }
 
 Write-Step 'Setting up updates'
-if (-not (Set-Updates)) {
-  Show-Info "Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
-}
+try { Set-Updates } catch { Write-Host $_.Exception.Message }
+# What failed, in the Module's words (nothing when nothing did). When the Module can't answer, words that need none, so a refusal is never silent.
+$warning = Read-UpdatesWords 'warning'
+if ($null -eq $warning) { $warning = Get-UpdatesFallbackWarning }
+if ($warning) { Show-Info ($warning -replace '\r?\n', "`r`n") }
 
 # ---- 8. Sharing ----
 
-$who = if ($Update) { $null } else { Read-Choice ("Mordecai is published. Who else should be able to open it?`r`n`r`n" +
+# A first install always asks. An update asks only when sharing is still open: the 'share-later' setting reads yes.
+$AskedShare = (-not $Update) -or (Get-ShareLaterAsked)
+$who = if (-not $AskedShare) { $null } else { Read-Choice ("Mordecai is published. Who else should be able to open it?`r`n`r`n" +
   'Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive.') @(
   'Just me for now',
   "Specific people (I'll type their work emails)",
   'Anyone in my organization who has the link') }
 
+$SharedWith = ''
+$LinkMade = $false
+$ShareFailed = $false
 if ($who -like 'Specific*') {
   $emails = Read-Answer 'Type their work emails, separated by commas.' ''
   if ($emails) {
     $emails = $emails -replace '\s', ''
     Write-Step "Sharing with $emails"
     Invoke-Ms app share "$emails"
-    if ($LASTEXITCODE -ne 0) { Show-Info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email" }
+    if ($LASTEXITCODE -ne 0) {
+      $ShareFailed = $true
+      # The setting first, so a window closed on the stop loses nothing: the next update asks about sharing again.
+      Write-Setting 'share-later' "yes`r`n"
+      Show-Info (Get-ShareStop 'people' $emails $MsSaid)
+    }
+    else { $SharedWith = $emails }
   }
 } elseif ($who -like 'Anyone*') {
   Write-Step 'Creating a link for your organization'
   $out = Invoke-Ms -Read app share link create
   Write-Host $out
   $link = Get-FirstUrl $out
-  if ($link) { $url = $link }
+  if ($link) { $url = $link; $LinkMade = $true }
 }
+# The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
+if ($AskedShare -and -not $ShareFailed) { Remove-Item -LiteralPath $ShareLaterFile -Force -ErrorAction SilentlyContinue }
+# Who can open the link, in the Module's words: the state is what this run did.
+$ShareState = if ($LinkMade) { 'link' } elseif ($SharedWith) { $(if ($Update) { 'update-people' } else { 'people' }) } elseif ($ShareFailed) { $(if ($Update) { 'update-failed' } else { 'failed' }) } else { $(if ($Update) { 'update' } else { 'just-me' }) }
 
 # ---- 9. Done ----
 
@@ -668,9 +1272,20 @@ if ($GestaltOff) {
 } elseif ($WantGestalt -and -not $GestaltNamed) {
   $done += "`r`n`r`nMicrosoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $AppDir, then update Mordecai."
 }
-if ($url) { $done += "`r`n`r`nIts link is copied, so you can paste it into an email or chat:`r`n$url" }
+if ($ActionsSaid) { $done += "`r`n`r`n$ActionsSaid" }
+# The sentence before the link and the paragraph after it come from the Module; without it, only words that are true without it.
+$shareBefore = Get-ShareClosing $ShareState $SharedWith ([bool]$url) 'before'
+$shareAfter = Get-ShareClosing $ShareState $SharedWith ([bool]$url) 'after'
+if ($null -eq $shareBefore) { $shareBefore = if ($url) { 'Its link:' } else { '' } }
+$shareBefore = $shareBefore -replace '\r?\n', "`r`n"
+$shareAfter = $shareAfter -replace '\r?\n', "`r`n"
+if ($url) { $done += "`r`n`r`n$shareBefore`r`n$url" }
+if ($shareAfter) { $done += "`r`n`r`n$shareAfter" }
+# Where Update Mordecai is comes from what was made. Without the Module, only words that are true without it.
+$closing = Read-UpdatesWords 'closing'
+if ($closing) { $closing = $closing -replace '\r?\n', "`r`n" } else { $closing = 'To update later, update the way you installed.' }
 $done += "`r`n`r`nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
-  "`r`n`r`nTo update later, double-click Update Mordecai on your desktop or in the Start menu. Uninstall Mordecai, next to it, removes Mordecai from this computer." +
+  "`r`n`r`n$closing" +
   "`r`n`r`nTip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon."
 if (Confirm-Step $done 'Open Mordecai') {
   if ($url) { Start-Process $url } else { Invoke-Ms app play }
