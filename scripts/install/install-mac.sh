@@ -463,6 +463,17 @@ if [ "$UPDATE" = yes ] && [ "${#HELD[@]}" -gt 0 ]; then
   fi
 fi
 
+# Does the connector code still hold every action Mordecai calls? A data policy can leave single actions out of it while the tool exits 0
+# (setup-check.mjs actions says the words; this script holds none of them). They show here and again in the closing message. Exit 1 with
+# nothing printed (a crash of Node.js) has nothing to say; exit 2 is one line for this window only; a missing action never stops setup.
+ACTIONS_SAID=""
+ACTIONS_OUT="$(node "$SETUP_CHECK" actions "$APP_DIR")"
+ACTIONS_EXIT=$?
+if [ -n "$ACTIONS_OUT" ] && { [ "$ACTIONS_EXIT" -eq 1 ] || [ "$ACTIONS_EXIT" -eq 2 ]; }; then
+  printf '%s\n' "$ACTIONS_OUT"
+  [ "$ACTIONS_EXIT" -eq 1 ] && ACTIONS_SAID="$ACTIONS_OUT"
+fi
+
 # ---- 6. Build and publish ----
 
 step "Building the app (a few minutes)"
@@ -730,6 +741,11 @@ elif [ "$WANT_GESTALT" = yes ] && [ "$AGENT_NAMED" = no ]; then
   DONE="$DONE
 
 Microsoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $APP_DIR, then update Mordecai."
+fi
+if [ -n "$ACTIONS_SAID" ]; then
+  DONE="$DONE
+
+$ACTIONS_SAID"
 fi
 # The closing words from the Module (the update sentence, then the Uninstall sentence), already one paragraph with a line break after a
 # path on its own line. If the Module can't run, only words that are true without it.
