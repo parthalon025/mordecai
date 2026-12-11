@@ -22,7 +22,7 @@ import {
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins,
 } from "./mac-harness.mjs";
-import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 
 /** The verdict line, whether it is what the scenario expects, and the exit code. Pure, so the self-test can show it on fixtures. */
 export function verdictLines({ def, verdict, symptom }) {
@@ -46,6 +46,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
     // A phase that must stop (expectStop) names no check: it is held to what it showed and called.
     if (ph.check === undefined ? !ph.expectStop : !CHECKS.includes(ph.check)) throw new Error(`Unknown check '${ph.check}' (${CHECKS.join(", ")}), or no check and no expectStop.`);
     if (ph.before !== undefined && !BEFORES.includes(ph.before)) throw new Error(`Unknown set-up step '${ph.before}' (${BEFORES.join(", ")}).`);
+    const unknownKeys = unknownPhaseKeys(ph);
+    if (unknownKeys.length) throw new Error(`Unknown phase key '${unknownKeys[0]}' (see the header of tests/installer/mac-scenarios.mjs).`);
   }
   const started = Date.now();
   let sandbox = null;
@@ -207,10 +209,10 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         const gestalt = ph.gestalt ?? "none";
         if (ph.expectStop) {
           /* a phase that stops is held to what it showed and called, not to a finished install */
-        } else if (ph.check === "fresh") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, gestalt, lock: toolLock }));
-        else if (ph.check === "update") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock }));
+        } else if (ph.check === "fresh") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
+        else if (ph.check === "update") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
         // A first install run again after it stopped: registering and connecting were done, so it does neither again.
-        else if (ph.check === "resume") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock }));
+        else if (ph.check === "resume") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
         else failures.push(...testUninstalled({ sandbox, appDir, records, weeklyCheck: ph.before === "weekly-check" }));
         if (ph.entry === "update-icon") {
           const urls = records.curl.map((c) => c.url);
