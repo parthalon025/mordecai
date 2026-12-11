@@ -35,6 +35,8 @@
 //     Its source (macGcmSourceProblems, spec #369 decision 10): GCM_RELEASES, GCM_REDIRECT_HOST and GCM_MOST_REDIRECTS named once with
 //     GCM_SOURCE's values (the publisher's release, its redirect host, at most one redirect), the git-credential-manager branch's
 //     url built from them, every curl call in the routine fetching "$url" alone with --max-redirs "$most", and the call handing both on.
+//     Its Node.js source (macNodeSourceProblems, spec #361 decision 9): NODE_RELEASES named once as https://nodejs.org/dist, the node
+//     branch's url built from it, and every node call handing on nodejs.org and 0 as its redirect host and most (macFetchProblems).
 //   Thirty-first rule, the proxy (#377, #378): reg.exe and scutil start only by full path in every installer file (FULL_PATH_ONLY);
 //     the proxy variables, NODE_USE_ENV_PROXY and NODE_OPTIONS are set only inside a route's retrying helpers (RETRY_HELPERS,
 //     retryVariableProblems; the getter's hand-on and the Node.js download's are cmd labels), and each route's one reader of
@@ -1123,22 +1125,32 @@ function bashLines(rel, text) {
   return out;
 }
 
-// The routines of one file named fetch_pinned, as { lines } (the logical lines between the definition and its closing brace).
-function fetchRoutines(lines) {
-  const routines = [];
-  lines.forEach(({ line }, i) => {
-    const m = /^(\s*)(?:function\s+)?fetch_pinned\w*\s*(?:\(\s*\))?\s*\{\s*$/.exec(line);
+/**
+ * The one reader of a bash function's body, shared by the network rules and the sentence rules: `lines` are strings (a line each),
+ * `name` a regex source for the function's name. Returns { start, end } for each definition: the index of its `name() {` line and of
+ * the closing `}` that stands alone at the definition's own indent (lines.length when it never closes). The body is start + 1 .. end.
+ */
+export function bashFunctionRanges(lines, name) {
+  const definition = new RegExp(String.raw`^(\s*)(?:function\s+)?(?:${name})\s*(?:\(\s*\))?\s*\{\s*$`);
+  const found = [];
+  lines.forEach((line, i) => {
+    const m = definition.exec(line);
     if (!m) return;
     let end = lines.length;
     for (let j = i + 1; j < lines.length; j++) {
-      if (lines[j].line === `${m[1]}}`) {
+      if (lines[j] === `${m[1]}}`) {
         end = j;
         break;
       }
     }
-    routines.push({ start: i, lines: lines.slice(i + 1, end) });
+    found.push({ start: i, end });
   });
-  return routines;
+  return found;
+}
+
+// The routines of one file named fetch_pinned, as { lines } (the logical lines between the definition and its closing brace).
+function fetchRoutines(lines) {
+  return bashFunctionRanges(lines.map(({ line }) => line), String.raw`fetch_pinned\w*`).map(({ start, end }) => ({ start, lines: lines.slice(start + 1, end) }));
 }
 
 // curl as a program, not the word that names it to the setup Module (retry-env curl).
@@ -1204,7 +1216,7 @@ export function macFetchProblems(rel, text, presence = false) {
     else if (!node && urls.some((u) => !u.startsWith(NODE_RELEASE_FOLDER) && !u.startsWith("https://github.com/"))) say(n, `fetches ${urls.join(", ")}; a pinned program comes from nodejs.org's release folder or its GitHub release, over https`);
   }
 
-  // Each call of the routine: the nodejs.org call grants no redirect and names only nodejs.org's release folder.
+  // Each call of the routine: the nodejs.org call grants no redirect (redirect host nodejs.org, most 0) and names only nodejs.org's release folder.
   for (const { line, n } of lines) {
     if (!FETCH_CALL.test(line) || SAYS_ONLY.test(line)) continue;
     const call = FETCH_CALL.exec(line);
@@ -1213,6 +1225,9 @@ export function macFetchProblems(rel, text, presence = false) {
     const node = /nodejs\.org/.test(line) || args[0] === "node";
     if (!node) continue;
     if (args.some((a) => a === "-L" || a === "--location" || a === "--proto-redir" || a === "--max-redirs")) say(n, "the nodejs.org call grants a redirect; it follows none");
+    // The routine's one curl line follows -L up to its most; the node call's redirect host and most (its 8th and 9th arguments) are what hold that at none.
+    const redirectWord = (a) => (a ?? "").replace(/[{}]/g, "").replace(/[);]+$/, "");
+    if (args[0] === "node" && (redirectWord(args[7]) !== "nodejs.org" || redirectWord(args[8]) !== "0")) say(n, "the nodejs.org call grants a redirect (its redirect host must be nodejs.org and its most redirects 0); it follows none");
     if (urls.length && (urls.length !== 1 || !urls[0].startsWith(NODE_RELEASE_FOLDER))) say(n, `the Node.js fetch names ${urls.join(", ")}; it names nodejs.org's release folder only, ${NODE_RELEASE_FOLDER}<version>/<file name>`);
   }
 
@@ -1399,7 +1414,7 @@ export function macGcmFloorProblems(rel, text) {
 
 // ---- The Mac's own Node.js (#367, spec #361): the second caller of fetch_pinned ----
 
-/** The names setup's own Node.js keeps in the setup folder (the same as the Windows shells'): the mark, the program's folder, the unpack folder, the file. */
+/** The names setup's own Node.js keeps in the setup folder (the Windows shells' names, with the Mac's file node-download.tar.gz for their node-download.zip): the mark, the program's folder, the unpack folder, the file. */
 export const NODE_SETUP_NAMES = ["node-version", "node", "node-unpack", "node-download.tar.gz"];
 
 /**
@@ -1419,6 +1434,34 @@ export function macNodeFetchProblems(rel, text) {
     const wrong = NODE_SETUP_NAMES.filter((name) => given[name] !== name);
     if (wrong.length) say(n, `the Node.js fetch doesn't name ${wrong.join(", ")} where the routine takes it; it uses the setup folder's names ${NODE_SETUP_NAMES.join(", ")}`);
   }
+  return problems;
+}
+
+/** Where the Mac's own Node.js comes from (spec #361 decision 9): nodejs.org's release folder, over https. */
+export const NODE_SOURCE = { NODE_RELEASES: "https://nodejs.org/dist" };
+// fetch_pinned's node branch: the address it builds, from the constant and the pin alone.
+const NODE_URL_LINE = /^\s*node\)\s*url="\$NODE_RELEASES\/v\$PIN_VERSION\/\$PIN_FILE"(?:\s|;|$)/;
+
+/**
+ * The Mac's Node.js source (`rel`, `text`; the twenty-seventh rule): NODE_RELEASES named once with NODE_SOURCE's value, and
+ * fetch_pinned's node branch builds url="$NODE_RELEASES/v$PIN_VERSION/$PIN_FILE". That every curl call of the routine fetches "$url"
+ * alone is macGcmSourceProblems'; that every node call hands on nodejs.org and 0 is macFetchProblems'. macFetchProblems reads only
+ * literal addresses on the curl line, so without this rule the real address is never checked.
+ */
+export function macNodeSourceProblems(rel, text) {
+  const problems = [];
+  const lines = bashLines(rel, text);
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the twenty-seventh rule, spec #361 decision 9).`);
+  for (const [name, want] of Object.entries(NODE_SOURCE)) {
+    const defs = lines.flatMap(({ line, n }) => {
+      const m = new RegExp(String.raw`^\s*(?:readonly\s+)?${name}=(.*)$`).exec(line);
+      return m ? [{ n, value: plain(m[1].trim()) }] : [];
+    });
+    if (defs.length !== 1) say(defs[0]?.n ?? 0, `names ${name} ${defs.length} times; it names it exactly once`);
+    else if (defs[0].value !== want) say(defs[0].n, `${name} is ${defs[0].value}; it is ${want}, nodejs.org's own`);
+  }
+  const routines = fetchRoutines(lines);
+  if (routines.length && !routines.some((r) => r.lines.some(({ line }) => NODE_URL_LINE.test(line)))) say(0, 'fetch_pinned\'s node branch doesn\'t build url="$NODE_RELEASES/v$PIN_VERSION/$PIN_FILE"');
   return problems;
 }
 
@@ -2567,7 +2610,8 @@ export function networkFailures(app, files, harness) {
     const tarLine = '  /usr/bin/tar -xzf "$FILE" -C "$UNPACK" --strip-components=1 || return 5';
     const constants = ["NODE_FLOOR=24", "DOWNLOAD_CONNECT_WAIT=30", "DOWNLOAD_LOW_SPEED=1000", "DOWNLOAD_LOW_SPEED_TIME=60"].join("\n");
     const routine = (curl = curlLine, sha = shaLine, check = hexCheck, cmp = compare, tar = tarLine) => ["fetch_pinned() {", '  step "Downloading $1"', curl, sha, check, cmp, tar, "}"].join("\n");
-    const installer = (r = routine(), tail = 'fetch_pinned node node-unpack --version "Node.js" 0') => [constants, "DOWNLOADS=\"$APP_DIR/scripts/install/downloads.txt\"", r, tail, ""].join("\n");
+    const fullNodeCall = 'fetch_pinned node node-unpack --version "Node.js" node-version node node-download.tar.gz nodejs.org 0';
+    const installer = (r = routine(), tail = fullNodeCall) => [constants, "DOWNLOADS=\"$APP_DIR/scripts/install/downloads.txt\"", r, tail, ""].join("\n");
     const fetchCase = (what, text, count, presence = false) => expect(`Mac fetch: ${what}`, macFetchProblems(MAC, text, presence), count);
     const withCurl = (change) => installer(routine(curlLine.replace(...change)));
 
@@ -2607,11 +2651,14 @@ export function networkFailures(app, files, harness) {
     fetchCase("the nodejs.org call from another host", withCurl(["https://nodejs.org/dist/", "https://mirror.example/dist/"]), 1);
     fetchCase("the nodejs.org call over http", withCurl(["https://nodejs.org/dist/", "http://nodejs.org/dist/"]), 1);
     fetchCase("the nodejs.org call that names a download page", withCurl(["https://nodejs.org/dist/v$VERSION/$NAME", "https://nodejs.org/en/download"]), 1);
-    fetchCase("a call of the routine for nodejs.org", installer(routine(), 'fetch_pinned node node-unpack --version "Node.js" 0'), 0);
-    fetchCase("a call of the routine in a command substitution", installer(routine(), 'kind="$(fetch_pinned node node-unpack --version "Node.js" 0)"'), 0);
-    fetchCase("a redirect flag on the nodejs.org call of the routine", installer(routine(), 'fetch_pinned node node-unpack --version "Node.js" -L'), 1);
-    fetchCase("a redirect allowance on the nodejs.org call of the routine", installer(routine(), 'fetch_pinned node node-unpack --version "Node.js" --max-redirs 5'), 1);
-    fetchCase("the nodejs.org call of the routine naming another host", installer(routine(), 'fetch_pinned node node-unpack --version "Node.js" https://mirror.example/dist/v$VERSION/x.tar.gz'), 1);
+    fetchCase("a call of the routine for nodejs.org", installer(routine(), fullNodeCall), 0);
+    fetchCase("a call of the routine in a command substitution", installer(routine(), `kind="$(${fullNodeCall})"`), 0);
+    fetchCase("a node call that grants 5 redirects", installer(routine(), fullNodeCall.replace("nodejs.org 0", "nodejs.org 5")), 1);
+    fetchCase("a node call with another redirect host", installer(routine(), fullNodeCall.replace("nodejs.org 0", "github.com 3")), 1);
+    fetchCase("a node call that hands on no redirect host or most", installer(routine(), fullNodeCall.replace(" nodejs.org 0", "")), 1);
+    fetchCase("a redirect flag on the nodejs.org call of the routine", installer(routine(), `${fullNodeCall} -L`), 1);
+    fetchCase("a redirect allowance on the nodejs.org call of the routine", installer(routine(), `${fullNodeCall} --max-redirs 5`), 1);
+    fetchCase("the nodejs.org call of the routine naming another host", installer(routine(), `${fullNodeCall} https://mirror.example/dist/v$VERSION/x.tar.gz`), 1);
     // The hash check and the unpack.
     fetchCase("shasum by name", installer(routine(curlLine, shaLine.replace("/usr/bin/shasum", "shasum"))), 1);
     fetchCase("shasum without -a 256", installer(routine(curlLine, shaLine.replace(" -a 256", ""))), 1);
@@ -2644,7 +2691,7 @@ export function networkFailures(app, files, harness) {
     gcmCase("the fetch as the rules read it", gcmInstaller(), 0);
     gcmCase("a Mac installer with no routine, no list and no call", 'echo "hello"\n', 3);
     gcmCase("no list read", gcmInstaller().replace("downloads.txt", "pins.txt"), 1);
-    gcmCase("no call for git-credential-manager", gcmInstaller(gcmRoutine(), 'fetch_pinned node node-unpack --version "Node.js" 0'), 1);
+    gcmCase("no call for git-credential-manager", gcmInstaller(gcmRoutine(), fullNodeCall), 1);
     gcmCase("a call that names another download file", gcmInstaller(gcmRoutine(), gcmCall.replace("gcm-download.tar.gz", "gcm.tar.gz")), 1);
     gcmCase("a call that names another mark", gcmInstaller(gcmRoutine(), gcmCall.replace("gcm-version", "gcm-pin")), 1);
     gcmCase("the mark after the download", gcmInstaller(["fetch_pinned() {", curlLine, markLine, shaLine, hexCheck, compare, tarLine, "}"].join("\n")), 1);
@@ -2690,6 +2737,17 @@ export function networkFailures(app, files, harness) {
     sourceCase("a curl line with a most of its own", { curl: sourceCurl.replace('--max-redirs "$most"', "--max-redirs 5") }, 1);
     sourceCase("a call that hands on another most", { call: gcmCall.replace('"$GCM_MOST_REDIRECTS"', "5") }, 1);
     sourceCase("a call that hands on another host", { call: gcmCall.replace('"$GCM_REDIRECT_HOST"', "evil.example") }, 1);
+    // The Node.js source (spec #361 decision 9): nodejs.org's release folder, built into "$url".
+    const nodeConstant = 'NODE_RELEASES="https://nodejs.org/dist"';
+    const nodeBranch = '    node) url="$NODE_RELEASES/v$PIN_VERSION/$PIN_FILE" source=nodejs.org ;;';
+    const nodeSourceText = ({ consts = [nodeConstant], branch = nodeBranch } = {}) => [...consts, "fetch_pinned() {", '  local host="$8" most="$9" url', '  case "$1" in', branch, "    *) return 1 ;;", "  esac", sourceCurl, "}", fullNodeCall, ""].join("\n");
+    const nodeSourceCase = (what, change, count) => expect(`Mac Node.js source: ${what}`, macNodeSourceProblems(MAC, nodeSourceText(change)), count);
+    nodeSourceCase("nodejs.org's release folder", {}, 0);
+    nodeSourceCase("another host", { consts: ['NODE_RELEASES="https://mirror.example/dist"'] }, 1);
+    nodeSourceCase("over http", { consts: ['NODE_RELEASES="http://nodejs.org/dist"'] }, 1);
+    nodeSourceCase("never named", { consts: [] }, 1);
+    nodeSourceCase("named twice", { consts: [nodeConstant, 'NODE_RELEASES="https://mirror.example/dist"'] }, 1);
+    nodeSourceCase("a branch that builds another address", { branch: nodeBranch.replace("$NODE_RELEASES/", "https://mirror.example/") }, 1);
     // The macOS floor (#376): the Mac installer asks gcm-macos before the download question (gcm-ask) and before any download.
     const floorLine = '  old="$(node "$SETUP_CHECK" gcm-macos "$(sw_vers -productVersion 2>/dev/null)" 2>/dev/null)" && [ -n "$old" ] && stop "$old"';
     const askLine = '  ask="$(node "$SETUP_CHECK" gcm-ask mac "$cause" 2>/dev/null)" || ask=""';
@@ -2828,7 +2886,7 @@ export function networkFailures(app, files, harness) {
   failures.push(...macGcmSourceProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   failures.push(...macGcmFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, true, MAC_DOWNLOAD_CONSTANTS));
   // The Node.js download (#367) is on: its call names the setup folder's four names.
-  failures.push(...macNodeFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
+  failures.push(...macNodeFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)), ...macNodeSourceProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   // Every installer file: a file outside RETRY_HELPERS has no helper, so any retry variable it sets is red.
   for (const rel of files) failures.push(...retryReaderProblems(rel, read(rel), RETRY_READERS[rel], RETRY_HELPERS[rel] ?? []), ...retryVariableProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []), ...fullPathProblems(rel, read(rel)), ...appliedNamesProblems(rel, read(rel), RETRY_NAMES), ...macEvalProblems(rel, read(rel)));
   for (const rel of Object.keys(RETRY_HELPERS)) if (!files.includes(rel)) failures.push(`${rel}: is in RETRY_HELPERS but not in the installer files the lint reads (the twenty-fifth rule).`);
