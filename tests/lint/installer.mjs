@@ -117,6 +117,16 @@
 // Manager reads about it. Proven on fixture folders made from the committed generated folder: it passes silently, names one, two, six and
 // seven missing actions (five lines, then a count), skips an absent Copilot Studio client, and says "can't check" (exit 2, never 1) for a
 // missing or garbled list, a service file that is a folder, a service file with no static method and an unexpected throw.
+// Twenty-second rule: older Windows Update icons land in the colons. Setup writes the setup folder's Update Mordecai.cmd (and, on the
+// route without PowerShell, the Desktop's and the Start menu's) at its "Setting up updates" step, while the icon that started the
+// update is still running, and cmd reads on in a running batch file at its old byte count, by name, so no move helps on Windows. Each
+// released icon reads on just past its hand-off line (RELEASED_ICON_RESUMES: 404, 486 and 603), and each such byte must fall in the
+// icon text's one block of lines made only of colons, which a plain goto keeps today's icon out of and which is followed by the
+// landing lines (ICON_LANDING) that end an older icon the way its own text ended. Every line that runs another batch file (call,
+// cmd /c, start /wait) is one parenthesised line ending in "exit /b)", which cmd reads whole before it runs, so today's icon never
+// reads its file again and no later release joins the table. The icon names no PowerShell, and both Windows installers write the
+// same text, byte for byte. Each failure names the release, the byte, and how many colons to add or bytes to cut. Proven on
+// fixtures every run; where the release tags are present, the table is checked against each tag's icons (updateIconText).
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -567,8 +577,9 @@ export function routeChecksDiffer(texts) {
 
 // The two Windows shells that ask winget for Git and Node.js before Node.js exists (docs/adr/0016).
 export const WINGET_SHELLS = { cmd: "scripts/install/install-windows.cmd", ps: "scripts/install/install-windows.ps1" };
-// The start of each message the winget step can show, the same sentences on both routes. Later steps add theirs here.
-export const WINGET_STEP_SENTENCES = ["Windows couldn't install Git", "Windows couldn't install Node.js"];
+// The start of each message the winget step can show, the same sentences on both routes. Later steps add theirs here: the 32-bit
+// stop before the Git step (#325).
+export const WINGET_STEP_SENTENCES = ["Windows couldn't install Git", "Windows couldn't install Node.js", "Mordecai can't be set up on this computer"];
 // The re-run phrase a sentence ends with ("double-click Install-Mordecai again", "double-click Get-Mordecai (or ...) again"; the
 // ban pattern #311's table is held to), and a shell's phrase variable or function: one placeholder before sentences are compared.
 const RERUN_PHRASE = /double-click(ing)?\b[^.\n]{0,80}\bagain/gi;
@@ -665,6 +676,45 @@ export function wingetCodeProblems(text) {
   return problems;
 }
 
+// The 32-bit stop (#325): Node.js comes only for 64-bit Windows, so on 32-bit Windows setup stops before any winget request.
+export const STOP_32BIT = WINGET_STEP_SENTENCES[2];
+const GIT_STEP = { cmd: /^\s*echo ==== Checking for Git\s*$/i, ps: /^\s*Write-Step 'Checking for Git'/ };
+const SHELL_COMMENT = { cmd: /^\s*(rem\b|::)/i, ps: /^\s*#/ };
+
+/** The 32-bit check comes before the Git step in each Windows shell (`texts`: { cmd, ps }), and each reads the chip once
+ * (PROCESSOR_ARCHITEW6432 when it is set, else PROCESSOR_ARCHITECTURE) before it. The check is the line that stops: on the
+ * PowerShell route the line holding the stop sentence, in cmd every goto to the label that prints it. */
+export function chipCheckProblems(texts) {
+  const problems = [];
+  for (const shell of ["cmd", "ps"]) {
+    const rel = WINGET_SHELLS[shell];
+    const lines = texts[shell].split(/\r?\n/);
+    const code = (i) => !SHELL_COMMENT[shell].test(lines[i]);
+    const git = lines.findIndex((l) => GIT_STEP[shell].test(l));
+    if (git < 0) {
+      problems.push(`${rel}: has no "Checking for Git" step.`);
+      continue;
+    }
+    let checks = [];
+    if (shell === "ps") checks = lines.flatMap((l, i) => (code(i) && l.includes(STOP_32BIT) ? [i] : []));
+    else {
+      const label = lines.findIndex((l) => /^\s*echo /i.test(l) && l.includes(STOP_32BIT));
+      let at = label;
+      while (at > 0 && !/^:\w/.test(lines[at])) at--;
+      const name = at >= 0 && /^:(\w+)/.exec(lines[at])?.[1];
+      if (name) checks = lines.flatMap((l, i) => (code(i) && new RegExp(`\\bgoto\\s+:?${name}\\b`, "i").test(l) ? [i] : []));
+    }
+    if (!checks.length) {
+      problems.push(`${rel}: has no 32-bit check before the Git step. On 32-bit Windows setup stops with "${STOP_32BIT}: ..." before any winget request.`);
+      continue;
+    }
+    for (const i of checks.filter((i) => i > git)) problems.push(`${rel}:${i + 1}: the 32-bit check comes after the Git step (line ${git + 1}); it comes before it, so 32-bit Windows asks winget for nothing.`);
+    const reads = lines.flatMap((l, i) => (code(i) && /PROCESSOR_ARCHITEW6432/.test(l) ? [i] : []));
+    if (reads.length !== 1 || reads[0] > Math.min(...checks)) problems.push(`${rel}: reads PROCESSOR_ARCHITEW6432 ${reads.length} time(s)${reads.length === 1 ? ", after the 32-bit check" : ""}; it reads the chip once, before the check (PROCESSOR_ARCHITEW6432 when it is set, else PROCESSOR_ARCHITECTURE).`);
+  }
+  return problems;
+}
+
 // ---- The fifteenth rule: where an older getter reads on in this one ----
 
 // The release zip's Get-Mordecai.cmd has CRLF line ends (.gitattributes: *.cmd text eol=crlf, which git archive applies), so every
@@ -746,12 +796,12 @@ export function olderGetterProblems(text, resumes, rel = "Get-Mordecai.cmd") {
   return problems;
 }
 
-/** The update-copy byte of each release tag's Get-Mordecai.cmd that runs where it was double-clicked, as { tag, at }; none without tags. */
-function releasedGetterResumesFromTags() {
+/** A repository file (`rel`) as each release tag (v*) has it, as { tag, text } (latin1, so every byte stays one character); none without tags. */
+function filesAtTags(rel) {
   const tags = spawnSync("git", ["-C", APP, "tag", "--list", "v*"], { encoding: "utf8" });
   const names = tags.status === 0 ? tags.stdout.split(/\r?\n/).filter(Boolean) : [];
   if (!names.length) return [];
-  const read = spawnSync("git", ["-C", APP, "cat-file", "--batch"], { input: names.map((tag) => `${tag}:Get-Mordecai.cmd\n`).join(""), maxBuffer: 1 << 26 });
+  const read = spawnSync("git", ["-C", APP, "cat-file", "--batch"], { input: names.map((tag) => `${tag}:${rel}\n`).join(""), maxBuffer: 1 << 26 });
   if (read.status !== 0) return [];
   const out = read.stdout;
   const found = [];
@@ -761,8 +811,16 @@ function releasedGetterResumesFromTags() {
     const size = /^\S+ blob (\d+)$/.exec(out.subarray(i, end).toString())?.[1];
     i = end + 1;
     if (size === undefined) continue;
-    const text = out.subarray(i, i + Number(size)).toString("latin1");
+    found.push({ tag, text: out.subarray(i, i + Number(size)).toString("latin1") });
     i += Number(size) + 1;
+  }
+  return found;
+}
+
+/** The update-copy byte of each release tag's Get-Mordecai.cmd that runs where it was double-clicked, as { tag, at }; none without tags. */
+function releasedGetterResumesFromTags() {
+  const found = [];
+  for (const { tag, text } of filesAtTags("Get-Mordecai.cmd")) {
     const at = updateCopyEnd(text);
     if (at >= 0 && !crlf(text).split("\r\n").some((line) => RELAUNCH.test(line))) found.push({ tag, at });
   }
@@ -857,6 +915,110 @@ export function writeUpdateIcon(source, route, out) {
   if (text.split("\r\n").some((line) => STARTS_POWERSHELL.test(line))) return "the icon text starts PowerShell, so it is never written to disk";
   fs.writeFileSync(out, text, "latin1");
   return null;
+}
+
+// ---- The twenty-second rule: older Update icons land in the colons ----
+
+// Where each released Windows Update icon reads on in this release's icon once the update it started has written this text over it:
+// the byte just past its hand-off line (the PowerShell line or the call of its getter copy), the default repository and branch, CRLF.
+// The old texts stay out of the repository; the lint checks the table against the release tags where they are present. An icon whose
+// hand-off is one parenthesised line (from the release with this rule on) never reads its file again, so no later release joins it.
+export const RELEASED_ICON_RESUMES = [
+  { releases: "1.8.0 to 1.13.0 (the pop-up route)", at: 404 },
+  { releases: "1.13.1 (the pop-up route), 1.8.0 to 1.13.1 (the route without PowerShell)", at: 486 },
+  { releases: "1.13.2 and later (both routes)", at: 603 },
+];
+
+// The lines an older icon reads after the colons: one that set no getter copy (1.8.0 to 1.13.0's pop-up icon) ends with a blank line
+// and "Press any key", as its own text did; one that did deletes the copy (only a file whose name holds mordecai-update-) and stops.
+// The first must end the run before the second is read: cmd turns %RUN:...% on an unset RUN into a syntax error.
+export const ICON_LANDING = ["if not defined RUN (echo. & pause & exit /b)", 'if not "%RUN:mordecai-update-=%"=="%RUN%" del "%RUN%" 2>nul', "exit /b"];
+
+// A line of a batch file that runs another one (call, cmd /c, start /wait); call :label stays in the file.
+const RUNS_BATCH = /(?:^|[\s(&|])(?:call\s+(?!:)|cmd(?:\.exe)?\s+\/c\b|start\b[^&|]*\s\/wait\b)/i;
+// The hand-off a rewrite can't touch: one parenthesised line that ends the run, which cmd reads whole before it runs any of it.
+const HANDS_OFF_WHOLE = /^\(.*\bexit \/b\)$/i;
+
+/** The byte just past an Update icon's hand-off line (the first line that starts PowerShell or runs a batch file) in its CRLF text, and that line; null if none. */
+export function iconHandOff(text) {
+  let at = 0;
+  for (const line of crlf(text).split("\r\n")) {
+    at += line.length + 2;
+    if (/^\s*rem\b/i.test(line) || /^\s*::/.test(line)) continue;
+    if (STARTS_POWERSHELL.test(line) || RUNS_BATCH.test(line)) return { at, line };
+  }
+  return null;
+}
+
+/**
+ * What keeps a Windows Update icon text (`text`) from ending the released icons that read on in it (`resumes`, as
+ * RELEASED_ICON_RESUMES) or from surviving a later rewrite of itself: it names no PowerShell; it has exactly one block of colon-only
+ * lines, a plain goto just before it, and after it the landing lines (ICON_LANDING); every byte falls in that block; and every line that
+ * runs another batch file is one parenthesised line ending in "exit /b)".
+ */
+export function updateIconProblems(text, resumes, rel = "the Update icon") {
+  const lines = crlf(text).split("\r\n");
+  const starts = [];
+  let at = 0;
+  for (const line of lines) {
+    starts.push(at);
+    at += line.length + 2;
+  }
+  const problems = [];
+  lines.forEach((line, i) => {
+    if (STARTS_POWERSHELL.test(line)) problems.push(`${rel}:${i + 1}: names PowerShell; the Update icon runs the getter copy, which picks the route itself, so the icon works where PowerShell is blocked.`);
+    if (/^\s*rem\b/i.test(line) || !RUNS_BATCH.test(line) || HANDS_OFF_WHOLE.test(line.trim())) return;
+    problems.push(`${rel}:${i + 1}: runs another batch file on a line of its own (${line.trim()}). The update writes this icon again while it runs, and cmd reads on in it at its old byte count: write it as one parenthesised line that ends the run, such as (call "%RUN%" & del "%RUN%" 2>nul & exit /b).`);
+  });
+  const blocks = [];
+  lines.forEach((line, i) => {
+    if (!/^:+$/.test(line)) return;
+    if (blocks.length && blocks.at(-1)[1] === i - 1) blocks.at(-1)[1] = i;
+    else blocks.push([i, i]);
+  });
+  if (blocks.length !== 1) {
+    problems.push(`${rel}: has ${blocks.length} blocks of lines made only of colons; it needs exactly one, where the released Update icons land (RELEASED_ICON_RESUMES in tests/lint/installer.mjs).`);
+    return problems;
+  }
+  const [first, last] = blocks[0];
+  const from = starts[first];
+  const to = starts[last + 1];
+  if (!/^goto \w+$/i.test(lines[first - 1] ?? "")) {
+    problems.push(`${rel}:${first}: the line before the colons must be a plain goto, so that only an older icon that lands in them runs what follows them.`);
+  }
+  const after = lines.slice(last + 1).filter((line) => line.trim() !== "" && !/^\s*rem\b/i.test(line)).slice(0, ICON_LANDING.length);
+  if (after.join("\n") !== ICON_LANDING.join("\n")) {
+    problems.push(`${rel}: the lines after the colons must be ${ICON_LANDING.map((l) => JSON.stringify(l)).join(", ")}, which end an older icon the way its own text ended.`);
+  }
+  for (const { releases, at: byte } of resumes) {
+    if (byte >= from && byte < to) continue;
+    const n = starts.findLastIndex((start) => start <= byte) + 1;
+    const fix = byte < from ? `The lines above the colons grew: cut at least ${from - byte} byte(s) from them.` : `Add at least ${byte - to + 1} colon(s) to them.`;
+    problems.push(`${rel}:${n}: the Update icon from release ${releases} reads on at byte ${byte} of this text once its update has written this text over it, which is not in the lines of colons (bytes ${from} to ${to - 1}). ${fix}`);
+  }
+  return problems;
+}
+
+/** Where the two Windows installers' Update icon texts differ (`texts`: { ps, node }), as a problem; none when they are the same. */
+export function iconParityProblems(texts) {
+  const [a, b] = [texts.ps, texts.node];
+  if (a === null || b === null) return [`The Update icon: ${a === null ? UPDATE_ICON_WRITERS.ps : UPDATE_ICON_WRITERS.node} writes none the lint can read (updateIconText).`];
+  if (a === b) return [];
+  let i = 0;
+  while (i < a.length && a[i] === b[i]) i++;
+  return [`The Update icon: ${UPDATE_ICON_WRITERS.ps} and ${UPDATE_ICON_WRITERS.node} write different texts, first at byte ${i} (${JSON.stringify(a.slice(i, i + 20))} and ${JSON.stringify(b.slice(i, i + 20))}); both routes must write the same icon, byte for byte.`];
+}
+
+/** The hand-off byte of each release tag's Update icon, per route, whose hand-off is not yet one parenthesised line, as { tag, route, at }; none without tags. */
+function releasedIconResumesFromTags() {
+  const found = [];
+  for (const route of ["ps", "node"]) {
+    for (const { tag, text: source } of filesAtTags(UPDATE_ICON_WRITERS[route])) {
+      const hand = iconHandOff(updateIconText(source, route) ?? "");
+      if (hand && !HANDS_OFF_WHOLE.test(hand.line.trim())) found.push({ tag, route, at: hand.at });
+    }
+  }
+  return found;
 }
 
 // ---- The guide reader and the sixteenth rule: INSTALL.md ----
@@ -2590,8 +2752,18 @@ function lint() {
       "echo Setup stopped: Windows couldn't install Node.js (winget ended with code 0x%WINGET_HEX%). Ask your IT admin to install Node.js 24 or newer (an LTS version) on this computer, then double-click Install-Mordecai again.",
       "goto finished",
     ];
+    // The 32-bit check (#325): the chip read once, the check before the Git step, its stop at a label of its own.
+    const chipCmd = ['set "CHIP=%PROCESSOR_ARCHITECTURE%"', 'if defined PROCESSOR_ARCHITEW6432 set "CHIP=%PROCESSOR_ARCHITEW6432%"'];
+    const checkCmd = 'if %NODE_MAJOR% LSS %NODE_FLOOR% if /i "%CHIP%"=="x86" goto windows_32bit';
+    const gitStepCmd = ["echo ==== Checking for Git", "where git >nul 2>&1"];
+    const stop32Cmd = [
+      ":windows_32bit",
+      "echo Setup stopped: Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node.js %NODE_FLOOR%, which",
+      "echo Mordecai needs, comes only for 64-bit Windows. Set Mordecai up on a 64-bit Windows computer or a Mac.",
+      "goto finished",
+    ];
     const cmdList = 'set "WINGET_WENT_IN=0x8A15002B 0x8A150061 0x8A150109 0x8A15010D"';
-    const cmd = [cmdList, ...gitCmd, ...nodeCmd, ""].join("\r\n");
+    const cmd = [cmdList, ...chipCmd, checkCmd, ...gitStepCmd, ...gitCmd, ...nodeCmd, ...stop32Cmd, ""].join("\r\n");
     const todayInstall = [
       "function Install-Program([string]$name, [string]$wingetId, [string]$page) {",
       "  if (Test-Command 'winget') {",
@@ -2609,7 +2781,11 @@ function lint() {
     const psList = "$WingetWentIn = @(0x8A15002B, 0x8A150061, 0x8A150109, 0x8A15010D)";
     const gitPs = `  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Git (winget ended with code 0x$WingetHex). Install Git for Windows yourself from git-scm.com, or ask your IT admin to install it, then double-click Install-Mordecai again." }`;
     const nodePs = `  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Node.js (winget ended with code 0x$WingetHex). Ask your IT admin to install Node.js 24 or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }`;
-    const ps = (install, more = []) => ["function Update-Path {", "}", psList, ...install, gitPs, nodePs, ...more, ""].join("\r\n");
+    const chipPs = "$Chip = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }";
+    const checkPs = `if ($Chip -eq 'x86' -and (Get-NodeMajor) -lt $NodeFloor) { Stop-Setup -FreshStart "Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node.js $NodeFloor, which Mordecai needs, comes only for 64-bit Windows. Set Mordecai up on a 64-bit Windows computer or a Mac." }`;
+    const gitStepPs = "Write-Step 'Checking for Git'";
+    const ps = (install, more = [], step = [chipPs, checkPs, gitStepPs]) =>
+      ["function Update-Path {", "}", psList, ...install, ...step, gitPs, nodePs, ...more, ""].join("\r\n");
     expectProblems("Install-Program that reads winget's code, then rebuilds PATH only for a code that went in", wingetCodeProblems(ps(fixedInstall)), 0);
     // Today's shape: winget's code never read (one problem), and Update-Path before it is (another).
     expectProblems("today's Install-Program: Update-Path with winget's code never read", wingetCodeProblems(ps(todayInstall)), 2);
@@ -2627,8 +2803,18 @@ function lint() {
     expectProblems("a cmd sentence with an escape caret reads as printed", wingetSentenceProblems({ ...texts, cmd: cmd.replace("(an LTS version)", "^(an LTS version^)") }), 0);
     expectProblems("a re-run phrase from a phrase variable reads as the phrase", wingetSentenceProblems({ ...texts, ps: texts.ps.replace("then double-click Install-Mordecai again.\" }\r\n  if", "then $(Get-RerunPhrase).\" }\r\n  if") }), 0);
     expectProblems("a sentence missing from a shell", wingetSentenceProblems({ ...texts, ps: texts.ps.replace(nodePs, "") }), 1);
+    expectProblems("the 32-bit stop differing by one word between the shells", wingetSentenceProblems({ ...texts, cmd: cmd.replace("or a Mac.", "or a Mac computer.") }), 1);
+    expectProblems("the 32-bit stop with the floor written out as 24 in one shell, not built from it", wingetSentenceProblems({ ...texts, cmd: cmd.replace("Node.js %NODE_FLOOR%, which", "Node.js 24, which") }), 1);
+    // The 32-bit check before the Git step: today's installers have none (the PowerShell route's red, #325).
+    expectProblems("the 32-bit check before the Git step in both shells, the chip read once", chipCheckProblems(texts), 0);
+    expectProblems("install-windows.ps1 with no 32-bit check, as today", chipCheckProblems({ ...texts, ps: ps(fixedInstall, [], [gitStepPs]) }), 1);
+    expectProblems("install-windows.cmd with no 32-bit check, as today", chipCheckProblems({ ...texts, cmd: cmd.replace(`${checkCmd}\r\n`, "") }), 1);
+    expectProblems("install-windows.ps1's 32-bit check after the Git step", chipCheckProblems({ ...texts, ps: ps(fixedInstall, [], [chipPs, gitStepPs, checkPs]) }), 1);
+    expectProblems("install-windows.cmd's 32-bit check after the Git step", chipCheckProblems({ ...texts, cmd: cmd.replace(`${checkCmd}\r\n${gitStepCmd[0]}`, `${gitStepCmd[0]}\r\n${checkCmd}`) }), 1);
+    expectProblems("a check that reads the chip without PROCESSOR_ARCHITEW6432", chipCheckProblems({ ...texts, ps: ps(fixedInstall, [], [checkPs, gitStepPs]) }), 1);
+    expectProblems("a shell with no Git step", chipCheckProblems({ ...texts, cmd: cmd.replace(`${gitStepCmd[0]}\r\n`, "") }), 1);
     const real = { cmd: readApp(WINGET_SHELLS.cmd), ps: readApp(WINGET_SHELLS.ps) };
-    failures.push(...wingetCodeProblems(real.ps), ...wentInListProblems(real), ...wingetSentenceProblems(real));
+    failures.push(...wingetCodeProblems(real.ps), ...wentInListProblems(real), ...wingetSentenceProblems(real), ...chipCheckProblems(real));
   }
 
   // ---- Fifteenth rule: the released getters that ran where they were double-clicked land in Get-Mordecai.cmd's colons ----
@@ -2809,6 +2995,53 @@ function lint() {
       if (noConnector.status !== 2) failures.push(`self-test: setup-check.mjs actions-again with no connector gave exit ${noConnector.status}, not 2 (usage)`);
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  }
+
+  // ---- Twenty-second rule: older Update icons land in the colons, and today's hands off in one line ----
+  {
+    const colons = ":".repeat(78);
+    const icon = [
+      "@echo off",
+      "rem Downloads the newest Mordecai and publishes it.",
+      "goto run",
+      ...Array(7).fill(colons),
+      ...ICON_LANDING,
+      ":run",
+      "setlocal",
+      'set "RUN=%TEMP%\\mordecai-update-%RANDOM%.cmd"',
+      'copy /y "%APPDIR%\\Get-Mordecai.cmd" "%RUN%" >nul',
+      "if errorlevel 1 goto missing",
+      '(call "%RUN%" & del "%RUN%" 2>nul & exit /b)',
+      ":missing",
+      "pause",
+      "",
+    ].join("\r\n");
+    const named = (problems, ...words) => problems.length > 0 && words.every((w) => problems.some((p) => p.includes(w)));
+    expectProblems("an Update icon whose colons hold every released icon's byte", updateIconProblems(icon, RELEASED_ICON_RESUMES), 0);
+    const short = updateIconProblems(icon.replace(`${colons}\r\n`, ""), RELEASED_ICON_RESUMES);
+    if (!named(short, "1.13.2 and later", "byte 603", "Add at least")) failures.push(`self-test: an Update icon with one colon line less must fail naming release 1.13.2 and later, byte 603 and the colons to add (got ${JSON.stringify(short)})`);
+    const grown = updateIconProblems(icon.replace("goto run", `rem ${"x".repeat(340)}\r\ngoto run`), RELEASED_ICON_RESUMES);
+    if (!named(grown, "1.8.0 to 1.13.0", "byte 404", "cut at least")) failures.push(`self-test: an Update icon whose lines above the colons grew past byte 404 must fail naming release 1.8.0 to 1.13.0 and the bytes to cut (got ${JSON.stringify(grown)})`);
+    expectProblems("a hand-off outside a block (call on a line of its own)", updateIconProblems(icon.replace('(call "%RUN%" & del "%RUN%" 2>nul & exit /b)', 'call "%RUN%"\r\ndel "%RUN%" 2>nul\r\nexit /b'), RELEASED_ICON_RESUMES), 1);
+    expectProblems("a hand-off in a block that doesn't end the run", updateIconProblems(icon.replace(" & exit /b)", ")\r\nexit /b"), RELEASED_ICON_RESUMES), 1);
+    expectProblems("a cmd /c hand-off on a line of its own", updateIconProblems(icon.replace("if errorlevel 1 goto missing", 'cmd /c "%RUN%"'), RELEASED_ICON_RESUMES), 1);
+    expectProblems("an icon that names PowerShell", updateIconProblems(icon.replace(":missing", ":missing\r\npowershell.exe -File x.ps1"), RELEASED_ICON_RESUMES), 1);
+    expectProblems("an icon whose colons the icon itself runs into", updateIconProblems(icon.replace("goto run", "echo run"), RELEASED_ICON_RESUMES), 1);
+    expectProblems("an icon with no landing after the colons", updateIconProblems(icon.replace(`${ICON_LANDING[0]}\r\n`, ""), RELEASED_ICON_RESUMES), 1);
+    expectProblems("colons split in two", updateIconProblems(icon.replace(`${colons}\r\n${colons}\r\n`, `${colons}\r\nrem\r\n${colons}\r\n`), RELEASED_ICON_RESUMES), 1);
+    expectProblems("two icon texts the same", iconParityProblems({ ps: icon, node: icon }), 0);
+    expectProblems("two icon texts one byte apart", iconParityProblems({ ps: icon, node: icon.replace("pause", "pausE") }), 1);
+    const hand = iconHandOff("@echo off\nrem call nothing\ncall \"%RUN%\"\nexit /b\n");
+    if (hand?.at !== 43) failures.push(`self-test: iconHandOff must count the CRLF bytes through the call line's end (43, got ${hand?.at})`);
+
+    // Today's icon, as both installers write it.
+    const texts = Object.fromEntries(Object.entries(UPDATE_ICON_WRITERS).map(([route, rel]) => [route, updateIconText(readApp(rel) ?? "", route)]));
+    failures.push(...iconParityProblems(texts));
+    if (texts.ps !== null) failures.push(...updateIconProblems(texts.ps, RELEASED_ICON_RESUMES, `the Update icon ${UPDATE_ICON_WRITERS.ps} writes`));
+    const listed = new Set(RELEASED_ICON_RESUMES.map(({ at }) => at));
+    for (const { tag, route, at } of releasedIconResumesFromTags()) {
+      if (!listed.has(at)) failures.push(`The Update icon: release ${tag}'s (${UPDATE_ICON_WRITERS[route]}) reads on at byte ${at} once its update returns; RELEASED_ICON_RESUMES in tests/lint/installer.mjs doesn't list that byte: add it.`);
     }
   }
 

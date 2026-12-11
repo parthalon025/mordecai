@@ -11,6 +11,11 @@ chcp 65001 >nul
 rem The oldest Node.js major Mordecai runs on: every Node.js check and sentence here uses this name, and
 rem install-windows.ps1 names the same floor (the gate's installer lint holds them equal).
 set "NODE_FLOOR=24"
+rem The computer's chip, read once: the 64-bit architecture Windows names for a 32-bit window (PROCESSOR_ARCHITEW6432)
+rem when it is set, else the processor architecture. x86 here is 32-bit Windows; AMD64 is win-x64 and ARM64 is
+rem win-arm64. install-windows.ps1 reads it the same way ($Chip).
+set "CHIP=%PROCESSOR_ARCHITECTURE%"
+if defined PROCESSOR_ARCHITEW6432 set "CHIP=%PROCESSOR_ARCHITEW6432%"
 
 rem An update: registered as this person's own app and published once (installed-version, in the
 rem setup folder, is written after the first publish). Decided the same way as install-windows.mjs.
@@ -69,6 +74,11 @@ rem Where winget puts Git and Node.js, for a window opened before they were inst
 if exist "%ProgramFiles%\Git\cmd\git.exe" set "PATH=%PATH%;%ProgramFiles%\Git\cmd"
 if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=%PATH%;%ProgramFiles%\nodejs"
 
+rem 32-bit Windows: Node.js comes only for 64-bit Windows, so with no Node.js at or above the floor on PATH setup stops
+rem here, before any winget request. The installer lint holds this check before the Git step.
+call :node_major
+if %NODE_MAJOR% LSS %NODE_FLOOR% if /i "%CHIP%"=="x86" goto windows_32bit
+
 echo.
 echo ==== Checking for Git
 where git >nul 2>&1
@@ -118,6 +128,12 @@ goto finished
 echo.
 echo Setup stopped: Windows couldn't install Node.js (winget ended with code 0x%WINGET_HEX%). Ask your IT admin to
 echo install Node.js %NODE_FLOOR% or newer (an LTS version) on this computer, then double-click Install-Mordecai again.
+goto finished
+
+:windows_32bit
+echo.
+echo Setup stopped: Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node.js %NODE_FLOOR%, which
+echo Mordecai needs, comes only for 64-bit Windows. Set Mordecai up on a 64-bit Windows computer or a Mac.
 goto finished
 
 :cancelled
