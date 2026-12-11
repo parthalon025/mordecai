@@ -201,53 +201,96 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 # the tool's errors red in the file, which is how that line is found. -Read also returns what the tool printed, without
 # colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's. $MsErrorText keeps what a failed call
 # printed on its error stream, colour codes and all, for the registration stop (Get-GcmSaid).
+# A call (not -Read) that failed on a certificate Node.js doesn't trust (setup-check.mjs tool-cause reads $MsSaid) gets one more
+# try, as Invoke-Npm's does: retry-env tool says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the
+# lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while this copy has no
+# ms.config.json. No retry applies to any other line, or when the run already trusts the computer's certificates.
 $MsErrors = Join-Path $Tools 'ms-error.txt'
 $MsSaid = ''
 $MsErrorText = ''
 function Invoke-Ms {
   param([switch]$Read)
-  $words = @($Ms) + @($args) | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }
-  # Handed to cmd in a variable, so PowerShell's own quoting never touches the arguments; cmd expands % only once.
-  if ($Read) { $env:MORDECAI_MS_CALL = ($words -join ' ') + ' 2>"' + $MsErrors + '"' }
-  else { $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" tee-errors "' + $MsErrors + '" ' + ($words -join ' ') }
-  $color = $env:FORCE_COLOR
-  $env:FORCE_COLOR = '1'
-  # CI is left out because the tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a
-  # service principal", and then refuses every call but --version with a service-principal error. Windows reads CI in any
-  # letter case, and a parent such as Git Bash can pass two (CI and ci), where the Env: drive fails and finds neither. So
-  # .NET removes one at a time, up to the four spellings of CI. It comes back after the call, so Git, npm and Node.js see it.
-  $ci = [Environment]::GetEnvironmentVariable('CI')
-  foreach ($spelling in 1..4) { if ($null -ne [Environment]::GetEnvironmentVariable('CI')) { [Environment]::SetEnvironmentVariable('CI', $null) } }
-  try {
-    if ($Read) { $out = (& cmd.exe /d /c '%MORDECAI_MS_CALL%') | Out-String } else { & cmd.exe /d /c '%MORDECAI_MS_CALL%' }
-    $code = $LASTEXITCODE
-  } finally {
-    $env:FORCE_COLOR = $color
-    if ($null -ne $ci) { [Environment]::SetEnvironmentVariable('CI', $ci) }
+  $callArgs = @($args)
+  $words = @($Ms) + $callArgs | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }
+  for ($try = 1; ; $try++) {
+    # Handed to cmd in a variable, so PowerShell's own quoting never touches the arguments; cmd expands % only once.
+    if ($Read) { $env:MORDECAI_MS_CALL = ($words -join ' ') + ' 2>"' + $MsErrors + '"' }
+    else { $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" tee-errors "' + $MsErrors + '" ' + ($words -join ' ') }
+    $color = $env:FORCE_COLOR
+    $env:FORCE_COLOR = '1'
+    # CI is left out because the tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a
+    # service principal", and then refuses every call but --version with a service-principal error. Windows reads CI in any
+    # letter case, and a parent such as Git Bash can pass two (CI and ci), where the Env: drive fails and finds neither. So
+    # .NET removes one at a time, up to the four spellings of CI. It comes back after the call, so Git, npm and Node.js see it.
+    $ci = [Environment]::GetEnvironmentVariable('CI')
+    foreach ($spelling in 1..4) { if ($null -ne [Environment]::GetEnvironmentVariable('CI')) { [Environment]::SetEnvironmentVariable('CI', $null) } }
+    try {
+      if ($Read) { $out = (& cmd.exe /d /c '%MORDECAI_MS_CALL%') | Out-String } else { & cmd.exe /d /c '%MORDECAI_MS_CALL%' }
+      $code = $LASTEXITCODE
+    } finally {
+      $env:FORCE_COLOR = $color
+      if ($null -ne $ci) { [Environment]::SetEnvironmentVariable('CI', $ci) }
+    }
+    $script:MsSaid = ''
+    $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }
+    $script:MsErrorText = if ($code -ne 0) { $errors } else { '' }
+    if ($Read -and $errors.Trim()) { Write-Host (Remove-Ansi $errors).TrimEnd() }
+    if ($code -ne 0 -and $errors.Trim()) {
+      # Through files, so the line keeps every character (PowerShell 5.1 pipes text to a program in ASCII).
+      $saidFile = [IO.Path]::GetTempFileName()
+      $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" error-line <"' + $MsErrors + '" >"' + $saidFile + '"'
+      & cmd.exe /d /c '%MORDECAI_MS_CALL%'
+      if ($LASTEXITCODE -eq 0) { $script:MsSaid = ([IO.File]::ReadAllText($saidFile)).Trim() }
+      Remove-Item -LiteralPath $saidFile -Force -ErrorAction SilentlyContinue
+    }
+    Remove-Item Env:MORDECAI_MS_CALL -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $MsErrors -Force -ErrorAction SilentlyContinue
+    if ($code -eq 0 -or $Read -or $try -gt 1 -or -not $script:MsSaid) { break }
+    $verb = "$($callArgs[0]) $($callArgs[1])"
+    if ($verb -eq 'app init' -and (Test-Path 'ms.config.json')) { break }
+    if ((Read-ToolLine tool-cause $script:MsSaid) -ne 'certificate') { break }
+    $retry = if ($verb -eq 'auth login') { Read-SetupCheck retry-env tool sign-in } else { Read-SetupCheck retry-env tool }
+    if ($LASTEXITCODE -ne 0) { break }
+    foreach ($line in ($retry -split "`r?`n")) {
+      if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] }
+      elseif ($line) { Write-Host $line }
+    }
   }
-  $script:MsSaid = ''
-  $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }
-  $script:MsErrorText = if ($code -ne 0) { $errors } else { '' }
-  if ($Read -and $errors.Trim()) { Write-Host (Remove-Ansi $errors).TrimEnd() }
-  if ($code -ne 0 -and $errors.Trim()) {
-    # Through files, so the line keeps every character (PowerShell 5.1 pipes text to a program in ASCII).
-    $saidFile = [IO.Path]::GetTempFileName()
-    $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" error-line <"' + $MsErrors + '" >"' + $saidFile + '"'
-    & cmd.exe /d /c '%MORDECAI_MS_CALL%'
-    if ($LASTEXITCODE -eq 0) { $script:MsSaid = ([IO.File]::ReadAllText($saidFile)).Trim() }
-    Remove-Item -LiteralPath $saidFile -Force -ErrorAction SilentlyContinue
-  }
-  Remove-Item Env:MORDECAI_MS_CALL -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $MsErrors -Force -ErrorAction SilentlyContinue
   $global:LASTEXITCODE = $code
   if ($Read) { return (Remove-Ansi $out) }
 }
 
-# The registration stop's first sentence after a failed app init: the Git Credential Manager stop (setup-check.mjs gcm-said) when
-# the tool refused with one of its Git Credential Manager sentences, else -Today, the sentence setup has always said (a failed or
-# crashed check keeps it too). Through files, so the text keeps every character, as for error-line.
-function Get-RegisterStop([string]$Today) {
-  if (-not $MsErrorText.Trim()) { return $Today }
+# What setup-check.mjs prints for a command that reads the setup tool's line ($MsSaid) on standard input (tool-cause, tool-lead),
+# without the last line break, or '' when it prints nothing. Through files, so the line keeps every character, as for error-line.
+function Read-ToolLine([string]$Command, [string]$Line) {
+  if (-not $Line) { return '' }
+  $inFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllText($inFile, $Line, (New-Object Text.UTF8Encoding $false))
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ' + $Command + ' <"' + $inFile + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $said = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() } else { '' }
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+  return $said
+}
+
+# The words of a stop after a failed setup tool call, without "Microsoft said:" (Stop-Setup -Said adds it): -First, what didn't happen,
+# then the lead for the tool's line (setup-check.mjs tool-lead: a certificate the network showed, or a service it couldn't reach) in
+# place of -Advice; any other line keeps -Advice as it always was. A stop with no advice passes ''.
+function Get-MsStop([string]$First, [string]$Advice) {
+  $lead = Read-ToolLine tool-lead $MsSaid
+  if ($lead) { return "$First $lead" }
+  if ($Advice) { return "$First $Advice" }
+  return $First
+}
+
+# The registration stop after a failed app init: the Git Credential Manager stop (setup-check.mjs gcm-said) when the tool refused with
+# one of its Git Credential Manager sentences, else Get-MsStop's words from -First and -Advice (a failed or crashed check keeps those
+# too). Through files, so the text keeps every character, as for error-line.
+function Get-RegisterStop([string]$First, [string]$Advice) {
+  $today = Get-MsStop $First $Advice
+  if (-not $MsErrorText.Trim()) { return $today }
   $inFile = [IO.Path]::GetTempFileName()
   $outFile = [IO.Path]::GetTempFileName()
   [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
@@ -257,7 +300,7 @@ function Get-RegisterStop([string]$Today) {
   Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
   if ($stop) { return $stop }
-  return $Today
+  return $today
 }
 
 function Get-FirstUrl([string]$text) {
@@ -611,7 +654,7 @@ if ($toolCheck -eq 1) {
     'Download the newest Get-Mordecai.cmd and double-click it.')
 }
 Invoke-Ms --version
-if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft's setup tool didn't start." -Said $MsSaid }
+if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-MsStop "Microsoft's setup tool didn't start." '') -Said $MsSaid }
 # An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
 # a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
 if ("$($env:MORDECAI_GESTALT)".Trim()) {
@@ -630,7 +673,7 @@ $authText | & node $SetupCheck auth
 if ($authExit -ne 0 -or $LASTEXITCODE -eq 1) {
   Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.'
   Invoke-Ms auth login
-  if ($LASTEXITCODE -ne 0) { Stop-Setup "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you." -Said $MsSaid }
+  if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-MsStop "Sign-in didn't finish." 'If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.') -Said $MsSaid }
   $authText = Invoke-Ms -Read auth status --json
 }
 # The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
@@ -672,10 +715,10 @@ if (-not (Test-Path 'ms.config.json')) {
   Write-Step "Registering $name in your Microsoft 365"
   if ($envId) {
     Invoke-Ms app init --display-name "$name" --repo native --environment-id "$envId"
-    if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.") -Said $MsSaid }
+    if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app." 'Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.') -Said $MsSaid }
   } else {
     Invoke-Ms app init --display-name "$name" --repo native
-    if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you.") -Said $MsSaid }
+    if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app." 'Ask your IT admin whether Copilot Managed Runtime is turned on for you.') -Said $MsSaid }
   }
 }
 
@@ -703,7 +746,7 @@ if ($toConnect.Count -gt 0) {
       Write-Host "Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio (your organization may not allow it). Mordecai works fully without it, so setup goes on." -ForegroundColor Yellow
       continue
     }
-    Stop-Setup "Couldn't connect $c. If the message says it's blocked by policy, ask your IT admin to allow that connector." -Said $MsSaid
+    Stop-Setup (Get-MsStop "Couldn't connect $c." "If the message says it's blocked by policy, ask your IT admin to allow that connector.") -Said $MsSaid
   }
 }
 # Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).
@@ -762,7 +805,7 @@ Remove-Item -LiteralPath $GitErrors -Force -ErrorAction SilentlyContinue
 
 Write-Step 'Publishing'
 Invoke-Ms app deploy
-if ($LASTEXITCODE -ne 0) { Stop-Setup "Publishing didn't finish." -Said $MsSaid }
+if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-MsStop "Publishing didn't finish." '') -Said $MsSaid }
 
 $url = Get-FirstUrl (Invoke-Ms -Read app play --no-browser)
 
