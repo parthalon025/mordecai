@@ -30,6 +30,9 @@ $OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
 $Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')
 $GestaltConnector = 'microsoftcopilotstudio'
 $Title = 'Mordecai setup'
+# The oldest Node.js major Mordecai runs on: every Node.js check and sentence here uses this name, and install-windows.cmd
+# names the same floor (the gate's installer lint holds them equal).
+$NodeFloor = 24
 $Repo = if ($env:MORDECAI_REPO) { $env:MORDECAI_REPO } else { 'parthalon025/mordecai' }   # where updates come from
 # Updates download the newest release; this branch is where the updater script comes from, and what
 # they download before the first release exists.
@@ -356,9 +359,9 @@ if (-not (Test-Command 'git')) {
 }
 
 Write-Step 'Checking for Node.js'
-if ((Get-NodeMajor) -lt 24) {
-  Install-Program 'Node.js (version 24 or newer)' 'OpenJS.NodeJS.LTS' 'https://nodejs.org/en/download'
-  if ((Get-NodeMajor) -lt 24) { Stop-Setup 'Node.js 24 or newer was not found. Close this window and double-click Install-Mordecai again. If it still stops here, install the LTS version from nodejs.org.' }
+if ((Get-NodeMajor) -lt $NodeFloor) {
+  Install-Program "Node.js (version $NodeFloor or newer)" 'OpenJS.NodeJS.LTS' 'https://nodejs.org/en/download'
+  if ((Get-NodeMajor) -lt $NodeFloor) { Stop-Setup "Node.js $NodeFloor or newer was not found. Close this window and double-click Install-Mordecai again. If it still stops here, install the LTS version from nodejs.org." }
 }
 
 Write-Step "Getting Microsoft's setup tool"

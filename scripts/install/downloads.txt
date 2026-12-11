@@ -1,0 +1,7 @@
+# The programs setup may download into the setup folder when the computer's own installer can't (docs/adr/0021).
+# One entry per line, five fields separated by single spaces: program version platform-chip sha256 file-name.
+# The file name is the publisher's. The SHA-256 is 64 lowercase hex characters, copied from the publisher's checksum list
+# after that list's signature was checked, and recomputed from the file itself. docs/adr/0021 has the bump procedure.
+# The gate's installer lint (tests/lint/installer.mjs) checks this file's format.
+node 24.24.0 win-x64 97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc node-v24.24.0-win-x64.zip
+node 24.24.0 win-arm64 e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f node-v24.24.0-win-arm64.zip
