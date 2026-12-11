@@ -8,6 +8,9 @@ setlocal
 cd /d "%~dp0..\.."
 rem Lets names and messages with accents show and be typed correctly.
 chcp 65001 >nul
+rem The oldest Node.js major Mordecai runs on: every Node.js check and sentence here uses this name, and
+rem install-windows.ps1 names the same floor (the gate's installer lint holds them equal).
+set "NODE_FLOOR=24"
 
 rem An update: registered as this person's own app and published once (installed-version, in the
 rem setup folder, is written after the first publish). Decided the same way as install-windows.mjs.
@@ -75,12 +78,12 @@ if errorlevel 1 goto restart_needed
 echo.
 echo ==== Checking for Node.js
 call :node_major
-if %NODE_MAJOR% GEQ 24 goto have_node
-call :install_program "Node.js (version 24 or newer)" "OpenJS.NodeJS.LTS" "https://nodejs.org/en/download"
+if %NODE_MAJOR% GEQ %NODE_FLOOR% goto have_node
+call :install_program "Node.js (version %NODE_FLOOR% or newer)" "OpenJS.NodeJS.LTS" "https://nodejs.org/en/download"
 if errorlevel 1 goto finished
 if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=%ProgramFiles%\nodejs;%PATH%"
 call :node_major
-if %NODE_MAJOR% LSS 24 goto restart_needed
+if %NODE_MAJOR% LSS %NODE_FLOOR% goto restart_needed
 :have_node
 
 node "%~dp0install-windows.mjs"

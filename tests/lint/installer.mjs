@@ -79,6 +79,12 @@
 // which overwrites ms.config.json. Get-Mordecai.cmd itself runs from a copy in the temporary folder, as Uninstall-Mordecai.cmd does,
 // so no later release joins the table. Proven on fixtures every run; where the release tags are present, the table is checked
 // against each tag's getter.
+// Sixteenth rule: the downloads list (scripts/install/downloads.txt, docs/adr/0021), the programs setup may download into the
+// setup folder when the computer's own installer can't, pinned with their SHA-256. Its format is one cmd, PowerShell and the
+// Mac's bash 3.2 can all read before Node.js exists: five fields separated by single spaces, a known program and chip, a
+// three-number version, 64 lowercase hex characters, the publisher's file name, one Node.js line per Windows chip. Each Windows
+// shell names the Node.js floor once (NODE_FLOOR, $NodeFloor), both the same; the pinned Node.js is at or above it, and every
+// "Node.js <n> or newer" and "needs <n> or newer" in the Windows shells and the setup Module equals it. Proven on fixtures every run.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
 // The route check: the one PowerShell start a run on the blocked route may make is the three .cmd files' check of whether
@@ -611,6 +617,97 @@ function releasedGetterResumesFromTags() {
     if (at >= 0 && !crlf(text).split("\r\n").some((line) => RELAUNCH.test(line))) found.push({ tag, at });
   }
   return found;
+}
+
+// ---- The sixteenth rule: the downloads list and the Node.js floor (docs/adr/0021) ----
+
+// The pinned downloads setup may fetch into the setup folder when the computer's own installer can't: one entry per line,
+// "program version platform-chip sha256 file-name", single spaces, # starts a comment. A later package adds its program or chip here.
+export const DOWNLOADS_REL = "scripts/install/downloads.txt";
+export const DOWNLOAD_PROGRAMS = ["node"];
+export const DOWNLOAD_CHIPS = ["win-x64", "win-arm64"];
+// The Node.js lines every Windows shell needs: exactly one per chip.
+const NODE_CHIPS = ["win-x64", "win-arm64"];
+
+/** The downloads list's problems: each line's format, one Node.js line per Windows chip, and each Node.js major at or above `floor` (when known). */
+export function downloadsProblems(text, floor, rel = DOWNLOADS_REL) {
+  const problems = [];
+  const seen = {};
+  text.split(/\r?\n/).forEach((line, i) => {
+    if (line === "" || line.startsWith("#")) return;
+    const at = `${rel}:${i + 1}`;
+    const fields = line.split(" ");
+    const [program, version, chip, hash, file] = fields;
+    // Counted by program and chip even when another field or a space is wrong, so one bad field is one problem.
+    const [p, , c] = line.trim().split(/\s+/);
+    if (p && c) seen[`${p} ${c}`] = (seen[`${p} ${c}`] ?? 0) + 1;
+    if (fields.length !== 5 || fields.some((f) => f === "")) {
+      problems.push(`${at}: needs five fields separated by single spaces (program version platform-chip sha256 file-name); cmd, PowerShell and the Mac's bash 3.2 all read it that way.`);
+      return;
+    }
+    if (!DOWNLOAD_PROGRAMS.includes(program)) problems.push(`${at}: unknown program "${program}" (known: ${DOWNLOAD_PROGRAMS.join(", ")}).`);
+    if (!DOWNLOAD_CHIPS.includes(chip)) problems.push(`${at}: unknown platform-chip "${chip}" (known: ${DOWNLOAD_CHIPS.join(", ")}).`);
+    if (!/^\d+\.\d+\.\d+$/.test(version)) problems.push(`${at}: the version "${version}" isn't three dot-separated numbers.`);
+    if (/^[0-9a-fA-F]{64}$/.test(hash) && hash !== hash.toLowerCase()) problems.push(`${at}: the SHA-256 is in uppercase; write its 64 hex characters in lowercase.`);
+    else if (!/^[0-9a-f]{64}$/.test(hash)) problems.push(`${at}: the SHA-256 isn't 64 lowercase hex characters (it has ${hash.length}).`);
+    if (program === "node" && chip.startsWith("win-")) {
+      const want = `node-v${version}-${chip}.zip`;
+      if (file !== want) problems.push(`${at}: a Windows Node.js file is named ${want} on nodejs.org, not ${file}.`);
+      const major = Number(version.split(".")[0]);
+      if (floor !== null && major < floor) problems.push(`${at}: Node.js ${version} is below the floor the Windows shells name (${floor}).`);
+    }
+  });
+  for (const chip of NODE_CHIPS) {
+    const count = seen[`node ${chip}`] ?? 0;
+    if (count !== 1) problems.push(`${rel}: has ${count} node lines for ${chip}; it needs exactly one, which the Windows shells read.`);
+  }
+  for (const [key, count] of Object.entries(seen)) {
+    if (count > 1 && !NODE_CHIPS.some((chip) => key === `node ${chip}`)) problems.push(`${rel}: has ${count} lines for ${key}; one program has one line per chip.`);
+  }
+  return problems;
+}
+
+// The Windows shells that check for Node.js before it exists, and how each names the Node.js floor (one constant definition).
+export const NODE_FLOOR_SHELLS = {
+  "scripts/install/install-windows.cmd": /^\s*set\s+"?NODE_FLOOR=([^"]*)"?\s*$/i,
+  "scripts/install/install-windows.ps1": /^\s*\$NodeFloor\s*=\s*(.*?)\s*$/,
+};
+// The setup Module: its sentences name the floor too.
+const SETUP_MODULE = "scripts/install/setup-check.mjs";
+
+/** The floor the Windows shells name (`texts`: file -> text), as { floor, problems }: floor is null unless each names it exactly once, as a whole number, and all the same. */
+export function nodeFloorProblems(texts) {
+  const problems = [];
+  const floors = {};
+  for (const [rel, text] of Object.entries(texts)) {
+    if (text === null) {
+      problems.push(`${rel}: is missing`);
+      continue;
+    }
+    const defs = codeLines(rel, text).flatMap(({ line }) => {
+      const m = NODE_FLOOR_SHELLS[rel].exec(line);
+      return m ? [m[1]] : [];
+    });
+    if (defs.length !== 1) problems.push(`${rel}: names the Node.js floor ${defs.length} times; it names it exactly once, and every comparison and sentence uses that name.`);
+    else if (!/^\d+$/.test(defs[0])) problems.push(`${rel}: the Node.js floor is ${defs[0]}; it is a whole number, written plainly.`);
+    else floors[rel] = Number(defs[0]);
+  }
+  const values = [...new Set(Object.values(floors))];
+  if (values.length > 1) problems.push(`The Windows shells name different Node.js floors: ${Object.entries(floors).map(([rel, n]) => `${rel} ${n}`).join(", ")}. They name the same one.`);
+  const floor = !problems.length && values.length === 1 ? values[0] : null;
+  return { floor, problems };
+}
+
+// A Node.js version the words name: "Node.js 24 or newer", "Node.js (version 24 or newer)", "needs 24 or newer".
+const FLOOR_LITERAL = /\bNode\.js\s+\(?(?:version\s+)?(\d+)\s+or\s+newer|\bneeds\s+(\d+)\s+or\s+newer/gi;
+/** The lines of one file whose "Node.js <n> or newer" or "needs <n> or newer" names a number other than `floor`. */
+export function floorLiteralProblems(rel, text, floor) {
+  return codeLines(rel, text).flatMap(({ line, n }) =>
+    [...line.matchAll(FLOOR_LITERAL)]
+      .map((m) => Number(m[1] ?? m[2]))
+      .filter((v) => v !== floor)
+      .map((v) => `${rel}:${n}: names Node.js ${v} or newer, but the Windows shells' floor is ${floor}. Build the number from the floor's name, or write the floor.`),
+  );
 }
 
 // The rules. Run only when the lint itself runs (the snapshot maker imports the extraction above).
@@ -1818,6 +1915,65 @@ function lint() {
     const listed = new Set(RELEASED_GETTER_RESUMES.map(({ at }) => at));
     for (const { tag, at } of releasedGetterResumesFromTags()) {
       if (!listed.has(at)) failures.push(`Get-Mordecai.cmd: release ${tag}'s getter runs where it was double-clicked and reads on at byte ${at} after its copy step; RELEASED_GETTER_RESUMES in tests/lint/installer.mjs doesn't list that byte: add it.`);
+    }
+  }
+
+  // ---- Sixteenth rule: the downloads list, and the Node.js floor each Windows shell names once ----
+  {
+    const hex = (c) => c.repeat(64);
+    const nodeLine = (version, chip, hash = hex("0"), file = `node-v${version}-${chip}.zip`) => `node ${version} ${chip} ${hash} ${file}`;
+    const x64 = nodeLine("24.24.0", "win-x64", hex("a"));
+    const arm = nodeLine("24.24.0", "win-arm64", hex("9"));
+    const list = (...lines) => ["# program version platform-chip sha256 file-name", "", ...lines, ""].join("\n");
+    const listed = (what, text, count, floor = 24) => expectProblems(`downloads list: ${what}`, downloadsProblems(text, floor, "fixture.txt"), count);
+    listed("one Node.js line per Windows chip", list(x64, arm), 0);
+    listed("CRLF line ends", list(x64, arm).replaceAll("\n", "\r\n"), 0);
+    listed("a short hash", list(x64.replace(hex("a"), "a".repeat(63)), arm), 1);
+    listed("uppercase hex", list(x64.replace(hex("a"), hex("A")), arm), 1);
+    listed("a missing field", list(x64.replace(/ node-v\S+$/, ""), arm), 1);
+    listed("two spaces between fields", list(x64.replace(" win-x64", "  win-x64"), arm), 1);
+    listed("an unknown chip", list(x64, arm, nodeLine("24.24.0", "win-x86")), 1);
+    listed("an unknown program", list(x64, arm, "python 3.13.1 win-x64 " + hex("1") + " python-3.13.1-amd64.zip"), 1);
+    listed("a version that isn't three numbers", list(nodeLine("24.24", "win-x64"), arm), 1);
+    listed("a file name that doesn't match the version", list(nodeLine("24.24.0", "win-x64", hex("0"), "node-v24.23.0-win-x64.zip"), arm), 1);
+    listed("a file name that doesn't match the chip", list(nodeLine("24.24.0", "win-x64", hex("0"), "node-v24.24.0-win-arm64.zip"), arm), 1);
+    listed("two lines for one chip", list(x64, arm, nodeLine("24.23.0", "win-x64")), 1);
+    listed("no line for win-arm64", list(x64), 1);
+    listed("Node.js 22", list(nodeLine("22.21.1", "win-x64"), arm), 1);
+    listed("a floor raised above the pins", list(x64, arm), 2, 26);
+
+    const cmdShell = (def = 'set "NODE_FLOOR=24"') => `@echo off\n${def}\nif %NODE_MAJOR% GEQ %NODE_FLOOR% goto have_node\n`;
+    const psShell = (def = "$NodeFloor = 24") => `${def}\nif ((Get-NodeMajor) -lt $NodeFloor) { }\n`;
+    const [cmdRel, psRel] = Object.keys(NODE_FLOOR_SHELLS);
+    const floorOf = (texts, count, want) => {
+      const { floor, problems } = nodeFloorProblems(texts);
+      expectProblems(`Node.js floor: ${JSON.stringify(texts)}`, problems, count);
+      if (floor !== want) failures.push(`self-test: Node.js floor: expected ${want}, got ${floor} for ${JSON.stringify(texts)}`);
+    };
+    floorOf({ [cmdRel]: cmdShell(), [psRel]: psShell() }, 0, 24);
+    floorOf({ [cmdRel]: cmdShell('set "NODE_FLOOR=24"\nset "NODE_FLOOR=24"'), [psRel]: psShell() }, 1, null);
+    floorOf({ [cmdRel]: cmdShell(), [psRel]: psShell("$NodeFloor = 24\n$NodeFloor = 24") }, 1, null);
+    floorOf({ [cmdRel]: cmdShell('set "NODE_FLOOR=24"'), [psRel]: psShell("$NodeFloor = 26") }, 1, null);
+    floorOf({ [cmdRel]: cmdShell("rem no floor"), [psRel]: psShell() }, 1, null);
+    floorOf({ [cmdRel]: cmdShell(), [psRel]: psShell("$NodeFloor = '24'") }, 1, null);
+    floorOf({ [cmdRel]: cmdShell(), [psRel]: null }, 1, null);
+
+    const literals = (what, rel, text, count) => expectProblems(`Node.js floor literal: ${what}`, floorLiteralProblems(rel, text, 24), count);
+    literals("the floor itself", "x.ps1", "Stop-Setup 'Node.js 24 or newer was not found.'\n", 0);
+    literals("the floor's name", "x.cmd", 'call :install_program "Node.js (version %NODE_FLOOR% or newer)"\n', 0);
+    literals("a sentence with another version", "x.ps1", "Stop-Setup 'Node.js 22 or newer was not found.'\n", 1);
+    literals("a question with another version", "x.cmd", 'call :install_program "Node.js (version 22 or newer)"\n', 1);
+    literals("a cause line with another version", "x.mjs", "say(`This computer has Node.js ${major}, and Mordecai needs 26 or newer.`);\n", 1);
+    literals("another version in a comment", "x.cmd", "rem Releases before 1.10 asked for Node.js 20 or newer.\n", 0);
+
+    const shellTexts = Object.fromEntries(Object.keys(NODE_FLOOR_SHELLS).map((rel) => [rel, readApp(rel)]));
+    const { floor, problems } = nodeFloorProblems(shellTexts);
+    failures.push(...problems);
+    const downloads = readApp(DOWNLOADS_REL);
+    if (downloads === null) failures.push(`${DOWNLOADS_REL}: is missing (docs/adr/0021).`);
+    else failures.push(...downloadsProblems(downloads, floor));
+    if (floor !== null) {
+      for (const rel of [...Object.keys(NODE_FLOOR_SHELLS), SETUP_MODULE]) failures.push(...floorLiteralProblems(rel, readApp(rel) ?? "", floor));
     }
   }
 
