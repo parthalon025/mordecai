@@ -2505,6 +2505,37 @@ function lint() {
     if (!lines.some((line) => AUTH_STATUS.test(line) && line.includes("--json") && !isCommentLine(rel, line))) failures.push(`${rel}: never asks "ms auth status --json".`);
   }
 
+  // ---- The Mac Git step keeps what Git and Apple said (spec #361, ticket #363) ----
+  // A Git that won't run, and Apple's request to install the command line tools, say why in their own words (Xcode's licence not
+  // accepted; the tools already installed): the stop quotes the first line, so neither the Git check (git --version) nor the request
+  // (xcode-select --install) may send its output to /dev/null. A call whose output is piped on to a reader (the version floor's) is
+  // not the check. Red on a fixture of each, a comment and a piped call passing; then the Mac installer.
+  const MAC_TOOLS_CALL = /\bgit\s+--version\b|\bxcode-select\s+--install\b/;
+  const macToolsHit = (rel, line) => !isCommentLine(rel, line) && MAC_TOOLS_CALL.test(line) && /\/dev\/null/.test(line) && !/(git --version|xcode-select --install)[^|]*\|/.test(line);
+  const MAC_TOOLS_TESTS = [
+    ["x.sh", 'if ! git --version >/dev/null 2>&1; then', true],
+    ["x.sh", "  xcode-select --install >/dev/null 2>&1", true],
+    ["x.sh", 'if ! GIT_SAID="$(git --version 2>/dev/null)"; then', true],
+    ["x.sh", 'if ! GIT_SAID="$(git --version 2>&1)"; then', false],
+    ["x.sh", 'if ! APPLE_SAID="$(xcode-select --install 2>&1)"; then', false],
+    ["x.sh", "# never sent to /dev/null: git --version and xcode-select --install say why", false],
+    ["x.sh", 'NODE_MAJOR="$(node --version 2>/dev/null)"', false],
+    ["x.sh", 'TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor 2>/dev/null)"', false],
+  ];
+  for (const [rel, line, want] of MAC_TOOLS_TESTS) {
+    if (macToolsHit(rel, line) !== want) failures.push(`self-test: expected ${want ? "a hit" : "no hit"} for: ${line}`);
+  }
+  {
+    const rel = "scripts/install/install-mac.sh";
+    const lines = fs.readFileSync(path.join(APP, rel), "utf8").split(/\r?\n/);
+    lines.forEach((line, i) => {
+      if (macToolsHit(rel, line)) failures.push(`${rel}:${i + 1}: sends the output of the Git check or of Apple's install request to /dev/null. Keep it ($(...) with 2>&1): the stop quotes the tool's first line.`);
+    });
+    for (const call of ["git --version", "xcode-select --install"]) {
+      if (!lines.some((line) => !isCommentLine(rel, line) && line.includes(call))) failures.push(`${rel}: never runs ${call}.`);
+    }
+  }
+
   // ---- Sixth rule: Copilot Studio is optional, and the three installers decide it the same way ----
 
   const REQUIRED_CONNECTORS = ["onedriveforbusiness", "excelonlinebusiness", "microsoftforms", "office365", "sharepointonline", "office365users"];

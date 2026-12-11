@@ -102,6 +102,16 @@ The Terminal window shows the details.$AGAIN" "$TITLE" >/dev/null 2>&1
   exit 1
 }
 
+# tool_said "Git said" "text": " Git said: <the text's first non-empty line>" (nothing when the text has none), with the home folder
+# shown as a literal ~ (Apple's lines can carry the path when Xcode lives under the Manager's Applications folder). The tilde sits in a
+# variable so bash doesn't expand it back to the home folder (bash 3.2 and 5 differ on a quoted one in a replacement).
+tool_said() {
+  local line tilde='~'
+  line="$(printf '%s\n' "$2" | tr -d '\r' | awk 'NF { print; exit }')"
+  [ -z "$HOME" ] || line="${line//"$HOME"/$tilde}"
+  [ -z "$line" ] || printf ' %s: %s' "$1" "$line"
+}
+
 cancelled() { printf '\nSetup cancelled. Nothing more was changed.\n'; exit 0; }
 
 first_url() { grep -Eo 'https://[^[:space:]"'"'"'<>]+' | head -1; }
@@ -234,9 +244,18 @@ fi
 # ---- 2. Tools: Git and Node.js ----
 
 step "Checking for Git"
-if ! git --version >/dev/null 2>&1; then
-  xcode-select --install >/dev/null 2>&1
-  info "Your Mac needs Apple's command line tools, which include Git. A window to install them should be open now; click Install there.
+# Git on a Mac comes from Apple's command line tools. What Git prints when it won't run, and what Apple's install request prints when it
+# fails, are kept (never sent to /dev/null: tests/lint/installer.mjs holds it), so a stop can say why, in the tool's own first line.
+if ! GIT_SAID="$(git --version 2>&1)"; then
+  # Xcode's licence was never accepted: Git refuses to run, and an install request would open a window whose install can't clear it,
+  # so the licence is checked first and Apple is not asked. Apple prints "license" and "licence" in different releases.
+  if printf '%s\n' "$GIT_SAID" | grep -qi 'xcode' && printf '%s\n' "$GIT_SAID" | grep -Eqi 'licen[cs]e'; then
+    stop "Git won't run because Xcode's licence on this computer hasn't been accepted. Accepting it needs an administrator: if you are one, open Xcode once and click Agree; if not, ask your IT admin to accept it. Then double-click Install-Mordecai again.$(tool_said "Git said" "$GIT_SAID")" fresh
+  fi
+  if ! APPLE_SAID="$(xcode-select --install 2>&1)"; then
+    stop "Git doesn't run on this computer, and Apple's tool for installing its command line tools said it couldn't. Ask your IT admin to install or repair Apple's command line tools (they include Git), then double-click Install-Mordecai again.$(tool_said "Apple said" "$APPLE_SAID")" fresh
+  fi
+  info "Your Mac needs Apple's command line tools, which include Git. A window to install them should be open now; click Install there. If Apple's window says it can't install them, close it and ask your IT admin to install them.
 
 When it finishes, double-click Install-Mordecai again."
   exit 0

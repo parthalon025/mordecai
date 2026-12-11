@@ -495,9 +495,8 @@ jobs:
           exit $status
 
       # Apple's Git that won't run and Apple's request to install the command line tools (spec #361; a stand-in git and xcode-select). A step of
-      # its own, so a red here never hides the five above. Recorded red (exit 1) on today's code with today's symptom, the false "a window to
-      # install them should be open now" dialog (tools-install-window: only the sentence the fix adds); its fix ticket (#363) moves each to
-      # green (exit 0) here and in mac-scenarios.mjs.
+      # its own, so a red here never hides the five above. Recorded red by #362 on the code before the fix (the false "a window to install
+      # them should be open now" dialog); #363's fix made each green (exit 0), here and in mac-scenarios.mjs.
       - name: The Git and Apple tool scenarios (#362)
         if: ${{ !cancelled() }}
         timeout-minutes: 15
@@ -515,12 +514,12 @@ jobs:
               status=1
             fi
           }
-          run_one git-licence-window 1
-          run_one git-licence-no-window 1
-          run_one git-licence-home 1
-          run_one tools-refused 1
-          run_one tools-refused-home 1
-          run_one tools-install-window 1
+          run_one git-licence-window 0
+          run_one git-licence-no-window 0
+          run_one git-licence-home 0
+          run_one tools-refused 0
+          run_one tools-refused-home 0
+          run_one tools-install-window 0
           exit $status
 
       # The pin-time check of the downloads list's Git Credential Manager lines (docs/adr/0021, "Git Credential Manager on the Mac"),
