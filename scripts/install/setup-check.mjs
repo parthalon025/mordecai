@@ -57,6 +57,9 @@
 //   node scripts/install/setup-check.mjs account-words <named|unnamed|several|logout-failed> [<account>]
 //     0  the question before registering is printed (accountWords): its paragraphs one a line, an empty line, then its options one
 //        a line (none for several and logout-failed); 2  usage (an unknown kind)
+//   node scripts/install/setup-check.mjs account-tail connect [<account>]
+//     0  the connector stop's account sentence is printed (accountTail below), for after the shell's connector sentence; 2  usage
+//        (an unknown step, or none). ms-stop takes --account <account> for the register and sign-in stops' account sentences.
 //   <what git push printed on its error stream> | node scripts/install/setup-check.mjs git-retry [<kinds already tried>]
 //     0  setup uploads once more (uploadRetry below): "<kind> <seconds to wait> <line to show>" is printed, the kind "sign-in"
 //        (the host refused a sign-in and no sign-in window was closed) or "check-timeout" (a check on Microsoft's side timed
@@ -1813,8 +1816,9 @@ const CREATION_WHERE = "(in the admin center, under Copilot > Settings > Managed
 const ASK_FOR_ID = "ask them for an environment ID for Mordecai, then run setup again and paste it when it asks.";
 
 // The two stops that read the same on both paths.
+// Several accounts with none chosen: setup now offers the sign-out itself when it runs again (spec #354), so the stop names no account.
 const ACCOUNTS_STOP =
-  "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen. It is your move: send the line below to whoever supports Mordecai, who can clear the extra accounts.";
+  "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen. It is your move: run setup again. It offers to sign those accounts out, and then you sign in with your Microsoft 365 work or school account.";
 const AADSTS_STOP =
   "Microsoft didn't register the app: Microsoft refused the request. This is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs.";
 
@@ -1877,6 +1881,34 @@ export const REGISTER_NOTHING = Object.freeze({
     sentence: `Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you. If it is, ${ASK_FOR_ID} This is for your IT admin: show them this message.`,
   },
 });
+
+// ---- The account sentences (spec #354, ticket #359) ----
+
+/**
+ * The account sentences a stop carries after its own sentence: on the register step (every row of REGISTER_TABLE but several accounts, and a
+ * refusal setup can't place) and on the connector stop, the account setup used and the way to change it; each holds its guide key (the
+ * clause INSTALL.md's troubleshooting row is keyed on) word for word. The connector sentence itself stays in the shells (account-tail).
+ */
+export const ACCOUNT_TAILS = Object.freeze({
+  register: { key: "If that isn't your Microsoft 365 work or school account", move: 'it is your move: run setup again and choose "Use a different account".' },
+  connect: { key: "the app was registered with that account", move: "tell whoever supports Mordecai before you run setup again: the app was registered with that account." },
+});
+/** The sign-in rows' account sentence (an AADSTS refusal, and one setup can't place; never the time limit). It adds no move, so no guide row. */
+export const SIGN_IN_ACCOUNT = "When you run setup again, the browser asks which account to use: choose your Microsoft 365 work or school account.";
+
+/**
+ * The account sentence for a stop of `step` (register, connect or sign-in). `account` is the name accountState read: a plain account name
+ * is named ("Setup used <account>."); anything else, an empty one too, is the unnamed form, so a stop never shows text setup didn't check.
+ * Throws on any other step.
+ */
+export function accountTail(step, account = "") {
+  if (step === "sign-in") return SIGN_IN_ACCOUNT;
+  const tail = Object.hasOwn(ACCOUNT_TAILS, step) ? ACCOUNT_TAILS[step] : null;
+  if (!tail) throw new Error(`accountTail: unknown step ${JSON.stringify(step)}`);
+  const name = accountName(account);
+  const used = name ? `Setup used ${name}.` : "Setup used the account Microsoft's setup tool is signed in to.";
+  return `${used} ${ACCOUNT_TAILS.register.key}, ${tail.move}`;
+}
 
 // ---- The sign-in stop (spec #281, ticket #294) ----
 
@@ -2067,8 +2099,11 @@ export const SIGN_IN_NOTHING = Object.freeze({
  * First the readings gcmSaid (the tool refusing for Git Credential Manager, "gcm") and toolLead (a certificate, an unreachable service or a
  * proxy, "tool") give, called as they are (their words and retry rule stay theirs). Then the table's rows on the reason, then "nothing" (a refusal setup cannot place). `line` is the "Microsoft said:" line (errorLine), "" when the tool said
  * nothing a person can use.
+ * `account`: the account accountState read (#359). A register row but several accounts, and a register refusal setup can't place, end with
+ * the register account sentence (accountTail: named when it is a plain account name, else unnamed); a sign-in row (an AADSTS refusal, and
+ * one setup can't place) ends with the sign-in account sentence. The time limit and the readings' stops carry none.
  */
-export function msStop(step, text, { withId = false, fallback, platform = "windows", env = {}, reading = () => readProxy({ env }) } = {}) {
+export function msStop(step, text, { withId = false, fallback, platform = "windows", env = {}, reading = () => readProxy({ env }), account = "" } = {}) {
   if (step !== "register" && step !== "sign-in") return null;
   fallback ??= step === "register" ? REGISTER_FALLBACK : SIGN_IN_FALLBACK;
   const all = String(text ?? "");
@@ -2083,12 +2118,14 @@ export function msStop(step, text, { withId = false, fallback, platform = "windo
   if (lead) return { cause: "tool", sentence: [fallback, lead].join(" "), line };
   if (step === "sign-in") {
     const signIn = SIGN_IN_TABLE.find((r) => !r.marker && r.pattern.test(reason));
-    return signIn ? { cause: signIn.cause, sentence: signIn.sentence, line } : { cause: "nothing", sentence: SIGN_IN_NOTHING.sentence, line };
+    const [cause, sentence] = signIn ? [signIn.cause, signIn.sentence] : ["nothing", SIGN_IN_NOTHING.sentence];
+    return { cause, sentence: `${sentence} ${accountTail("sign-in")}`, line };
   }
   const path = withId ? "with-id" : "no-id";
   const row = REGISTER_TABLE.find((r) => r.sentences[path] !== undefined && r.pattern.test(reason));
-  if (row) return { cause: row.cause, sentence: row.sentences[path], line };
-  return { cause: "nothing", sentence: REGISTER_NOTHING[path].sentence, line };
+  if (row?.cause === "accounts") return { cause: row.cause, sentence: row.sentences[path], line };
+  const [cause, sentence] = row ? [row.cause, row.sentences[path]] : ["nothing", REGISTER_NOTHING[path].sentence];
+  return { cause, sentence: `${sentence} ${accountTail("register", account)}`, line };
 }
 
 /** A stop (msStop's answer) as the window shows it: the sentence, then a blank line and "Microsoft said: <line>" when there is a line. */
@@ -2827,8 +2864,8 @@ export function lockFromRelease(lockText) {
   );
 }
 
-// The route key's window phrase (ROUTE_WORDS); a phrase given for a route key is taken as it is.
-const windowOf = (route) => ROUTE_WORDS[route] ?? String(route ?? "");
+// The route key's window phrase (ROUTE_WORDS); callers pass the key (ps, node, mac), never a phrase. An unknown key is the ps window.
+const windowOf = (route) => ROUTE_WORDS[route] ?? ROUTE_WORDS.ps;
 
 /**
  * May setup skip its own check of the app after the app's install still failed (#386)? `npmText`: npm's error text the relay kept from
@@ -2837,10 +2874,12 @@ const windowOf = (route) => ROUTE_WORDS[route] ?? String(route ?? "");
  *  - { act: "npm-stop" }: a company package source (the registry's host is not npm's own; one setup can't read is npm's own), or a
  *    cause in APP_SKIP_STOPS. The route runs fix 9's stop for the app's parts.
  *  - { act: "lock-stop", words }: the lock is not the release's (lockFromRelease), checked only when npm's answer allows a skip.
- *  - { act: "skip", words }: anything else. The words are paragraphs; the route prints them on one line, joined by a space.
+ *  - { act: "skip", words }: anything else. The words are paragraphs; the route prints them on one line, joined by a space. Its
+ *    "npm said:" line is the reader's cleaned line, then the program application control refused to start, "(esbuild.exe)", which
+ *    the cleaning took out of the line with its folder: for an IT admin it is the useful part.
  */
 export function appSkip({ npmText = "", registry = "", lock = "", window = "ps" } = {}) {
-  const said = npmLogSaid(npmText, { windows: window !== "mac" && window !== ROUTE_WORDS.mac });
+  const said = npmLogSaid(npmText, { windows: window !== "mac" });
   if (registryHost(registry) !== PUBLIC_SOURCE || APP_SKIP_STOPS.includes(said.cause)) return { act: "npm-stop" };
   const where = windowOf(window);
   if (!lockFromRelease(lock)) {
@@ -2856,10 +2895,13 @@ export function appSkip({ npmText = "", registry = "", lock = "", window = "ps" 
     act: "skip",
     words: [
       `Setup couldn't download the parts the app is built from, so it ${SKIP_PHRASES.skip} and goes on. Microsoft builds the app itself when setup publishes it. You don't need to do anything.`,
-      said.line ? `npm said: ${said.line}` : `The lines starting with "npm error" in ${where} say why the download failed.`,
+      said.line ? `npm said: ${saidWithProgram(said)}` : `The lines starting with "npm error" in ${where} say why the download failed.`,
     ],
   };
 }
+
+// The reader's line with the refused program's name after it, when the line doesn't already hold it.
+const saidWithProgram = ({ line, program }) => (program && !line.includes(program) ? `${line} (${program})` : line);
 
 /** The line a route shows before it asks Microsoft for its report on the app's build: only after a skip (`skipped`), else "". */
 export const buildReport = (skipped) => (skipped ? "Publishing stopped. Setup is asking Microsoft for its report on the app's build." : "");
@@ -3215,6 +3257,16 @@ function main([command, ...args]) {
     if (account) console.log(account);
     return state === "named" ? 0 : state === "several" ? 3 : 1;
   }
+  if (command === "account-tail") {
+    // account-tail connect [<account>] (#359): the connector stop's account sentence, which the shells put after their own connector
+    // sentence. An unknown step, or none, is usage: exit 2, and the shell's stop goes on without it.
+    if (args[0] !== "connect") {
+      console.log("Usage: node setup-check.mjs account-tail connect [<account>]");
+      return 2;
+    }
+    console.log(accountTail("connect", args[1] ?? ""));
+    return 0;
+  }
   if (command === "account-words" && ACCOUNT_WORD_KINDS.includes(args[0])) {
     const { question, options } = accountWords(args[0], args[1] ?? "");
     for (const line of [...question, "", ...options]) console.log(line);
@@ -3284,15 +3336,22 @@ function main([command, ...args]) {
   if (command === "ms-stop") {
     // ms-stop register with-id|no-id [windows|mac [<fallback clause>]], the tool's error text on standard input. An unknown step or path is
     // usage, exit 2. Any other error is exit 1 with nothing printed: the shell keeps its fallback clause and the "Microsoft said:" line.
-    // ms-stop sign-in [windows|mac [<fallback clause>]]: the sign-in step has no path word.
-    const [step, ...rest] = args;
+    // ms-stop sign-in [windows|mac [<fallback clause>]]: the sign-in step has no path word. --account <account> (#359), anywhere among the
+    // words: the account accountState read, which the account sentence names ("" or none: the unnamed form).
+    const at = args.indexOf("--account");
+    if (at >= 0 && at + 1 >= args.length) {
+      console.log("Usage: --account needs the account after it (\"\" for none)");
+      return 2;
+    }
+    const account = at >= 0 ? args[at + 1] : "";
+    const [step, ...rest] = at >= 0 ? [...args.slice(0, at), ...args.slice(at + 2)] : args;
     const [idPath, platform = "windows", fallback] = step === "register" ? rest : [null, ...rest];
     if (!["register", "sign-in"].includes(step) || (step === "register" && !["with-id", "no-id"].includes(idPath)) || !["windows", "mac"].includes(platform)) {
-      console.log("Usage: node setup-check.mjs ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream)");
+      console.log("Usage: node setup-check.mjs ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] [--account <account>] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream)");
       return 2;
     }
     try {
-      console.log(msStopText(msStop(step, readStdin(), { withId: idPath === "with-id", platform, fallback, env: process.env })));
+      console.log(msStopText(msStop(step, readStdin(), { withId: idPath === "with-id", platform, fallback, env: process.env, account })));
       return 0;
     } catch {
       return 1;
@@ -3424,7 +3483,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | account-words <named|unnamed|several|logout-failed> [<account>] | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor [<windows|mac> <entry> <folder>] (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | npm-rerun-line | app-skip <ps|node|mac> <npm error file> | build-report <checked|skipped> | publish-stop <reported|unreported> <ps|node|mac> (reads the deploy's Microsoft said line) | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | account-words <named|unnamed|several|logout-failed> [<account>] | account-tail connect [<account>] | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor [<windows|mac> <entry> <folder>] (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] [--account <account>] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | npm-rerun-line | app-skip <ps|node|mac> <npm error file> | build-report <checked|skipped> | publish-stop <reported|unreported> <ps|node|mac> (reads the deploy's Microsoft said line) | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }

@@ -1629,7 +1629,7 @@ const STOP_NOTHING_PLACED_NO_ID = "Microsoft didn't register the app\\. Ask your
 const STOP_NO_ENVIRONMENT = "Microsoft didn't register the app: it couldn't give you a developer environment\\. This is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks\\. If your organization uses environment routing, they can also add you to a group that a routing rule covers, so that you get an environment of your own\\.";
 const STOP_TIMEOUT = "Microsoft didn't register the app: it took too long to set up your developer environment\\. It is your move: wait a few minutes, then run setup again\\. If it stops here again, this is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks\\.";
 const STOP_REFUSED_CODE = "Microsoft didn't register the app: Microsoft refused the request\\. This is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs\\.";
-const STOP_ACCOUNTS = "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen\\. It is your move: send the line below to whoever supports Mordecai, who can clear the extra accounts\\.";
+const STOP_ACCOUNTS = "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen\\. It is your move: run setup again\\. It offers to sign those accounts out, and then you sign in with your Microsoft 365 work or school account\\.";
 const SAID_TIMEOUT = "Microsoft said: Failed to resolve a developer environment\\. Timed out waiting for a Developer environment to provision\\. Try again\\. To retry, run the same command again\\. Alternatively, pass --environment-id <id> to use a known environment\\.";
 const SAID_REFUSED_CODE = "Microsoft said: AADSTS53003: Access has been blocked by Conditional Access policies\\. The access policy does not allow token issuance\\. Timestamp: 2026-12-10 09:41:07Z \\(fake, FAKE_MS_FAIL=init-aadsts\\)";
 const SAID_ACCOUNTS = "Microsoft said: Multiple accounts are cached and no active account is selected\\. <email> <email> Run `ms auth switch` to choose the account to use \\(fake, FAKE_MS_FAIL=init-accounts\\)\\.";
@@ -1646,19 +1646,30 @@ const STOP_NOTHING_PLACED_ID = `Microsoft didn't register the app\\. Check the e
 const STOP_CREATION_OFF = `Microsoft didn't register the app: that environment doesn't let people create apps with the setup tool\\. This is for your IT admin: ask them to turn on "${CREATION_SETTING}" for that environment \\(in the admin center, under Copilot > Settings > Managed apps\\), or to make you an admin of that environment\\.`;
 const SAID_CREATION_OFF = "Microsoft said: App creation with the command line interface is not allowed in the environment \\(assumed wording, fake, FAKE_MS_FAIL=init-creation-off\\)\\.";
 const NO_GUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+// The account sentences (spec #354, ticket #359), as the Module words them (setup-check.mjs accountTail; the Windows scenarios' $*Account): a register
+// stop and the connector stop name the account setup used and the way to change it, after the stop's own sentence; a sign-in stop says the browser asks
+// which account to use next time. The several-accounts stop and the time-limit stop name none.
+const registerAccount = (account) => `Setup used ${account.replace(/\./g, "\\.")}\\. If that isn't your Microsoft 365 work or school account, it is your move: run setup again and choose "Use a different account"\\.`;
+const HARNESS_REGISTER_ACCOUNT = registerAccount("harness@contoso.example");
+const HARNESS_CONNECT_ACCOUNT = "Setup used harness@contoso\\.example\\. If that isn't your Microsoft 365 work or school account, tell whoever supports Mordecai before you run setup again: the app was registered with that account\\.";
+const SIGN_IN_ACCOUNT = "When you run setup again, the browser asks which account to use: choose your Microsoft 365 work or school account\\.";
+const NO_ACCOUNT_WORDS = ["Setup used ", "When you run setup again, the browser asks which account"];
+// The made-up second email and tenant id in the stand-in's init-other-account line: Microsoft's line hides them, and the stop names only the account.
+const OTHER_ACCOUNT_SAID_NOT_SAW = ["guest\\.person@northwind\\.example", "7d3c2b1a-0f9e-4d8c-b7a6-5e4f3d2c1b0a"];
+const SAID_BLOCKED = "Microsoft said: The API 'shared_office365' is blocked by your organization's data loss prevention \\(DLP\\) policy \\(fake, FAKE_MS_FAIL=data-source\\)\\.";
 // A register fault on the Mac: the stop dialog (the stop, then the "Microsoft said:" paragraph), nothing connected or published, and a second
 // phase that removes the fault, uses the fresh check and so asserts exactly one registration in that phase.
 // With `typed` (#293) the phases answer the environment ID question with the made-up ID, and msCalls shows the call carried it (the second
-// phase registers with it too, once).
-const registerFault = (description, fail, stop, said, { notSaw = [], typed = false } = {}) => ({
+// phase registers with it too, once). `account`: the account sentence after the stop's own (#359; none for several accounts).
+const registerFault = (description, fail, stop, said, { notSaw = [], typed = false, account = HARNESS_REGISTER_ACCOUNT } = {}) => ({
   description,
   expect: "green",
   phases: [
     {
       entry: "package", env: { FAKE_MS_FAIL: fail },
       ...(typed ? TYPED_ENV_ID : {}),
-      stopDialog: [`^Setup stopped\\.\\n\\n${stop}\\n\\n${said}\\n\\nThe Terminal window shows the details\\.`],
-      expectStop: stop, lastNotSaw: ["Session ID", NO_GUID, ...notSaw], sawInWindow: ["Session ID: [0-9a-f-]{36}"],
+      stopDialog: [`^Setup stopped\\.\\n\\n${stop}${account ? ` ${account}` : ""}\\n\\n${said}\\n\\nThe Terminal window shows the details\\.`],
+      expectStop: stop, ...(account ? { lastSaw: [account] } : {}), lastNotSaw: ["Session ID", NO_GUID, ...(account ? [] : NO_ACCOUNT_WORDS), ...notSaw], sawInWindow: ["Session ID: [0-9a-f-]{36}"], noPrivateText: true,
       msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
     },
     { entry: "package", check: "fresh", ...(typed ? TYPED_ENV_ID : {}) },
@@ -1673,7 +1684,7 @@ export const FAULT_SCENARIOS = {
     phases: [
       {
         entry: "package", env: { FAKE_MS_FAIL: "login" },
-        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_SIGN_IN_REFUSED}\\n\\nMicrosoft said: AADSTS50020: User account from identity provider does not exist in tenant \\(fake, FAKE_MS_FAIL=login\\)\\.\\n\\nThe Terminal window shows the details\\.`],
+        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_SIGN_IN_REFUSED} ${SIGN_IN_ACCOUNT}\\n\\nMicrosoft said: AADSTS50020: User account from identity provider does not exist in tenant \\(fake, FAKE_MS_FAIL=login\\)\\.\\n\\nThe Terminal window shows the details\\.`],
         expectStop: STOP_SIGN_IN_REFUSED, lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], noMsCalls: ["app init", "app add data-source", "app deploy"],
       },
       { entry: "package", check: "fresh" },
@@ -1685,7 +1696,7 @@ export const FAULT_SCENARIOS = {
     phases: [
       {
         entry: "package", env: { FAKE_MS_FAIL: "login-plain" },
-        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_SIGN_IN_PLAIN}\\n\\nMicrosoft said: Sign-in failed \\(fake, FAKE_MS_FAIL=login-plain\\)\\.\\n\\nThe Terminal window shows the details\\.`],
+        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_SIGN_IN_PLAIN} ${SIGN_IN_ACCOUNT}\\n\\nMicrosoft said: Sign-in failed \\(fake, FAKE_MS_FAIL=login-plain\\)\\.\\n\\nThe Terminal window shows the details\\.`],
         expectStop: STOP_SIGN_IN_PLAIN, lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], noMsCalls: ["app init", "app add data-source", "app deploy"],
       },
       { entry: "package", check: "fresh" },
@@ -1697,7 +1708,7 @@ export const FAULT_SCENARIOS = {
     phases: [
       {
         entry: "package", env: { FAKE_MS_FAIL: "login-hang", MORDECAI_SIGN_IN_SECONDS: "20" },
-        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_SIGN_IN_HANG}`], expectStop: STOP_SIGN_IN_HANG, lastNotSaw: ["Microsoft said:"], saw: [SIGN_IN_WORDS],
+        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_SIGN_IN_HANG}`], expectStop: STOP_SIGN_IN_HANG, lastNotSaw: ["Microsoft said:", ...NO_ACCOUNT_WORDS], saw: [SIGN_IN_WORDS],
         sawInWindow: ["Opening your browser to sign in \u2014 complete the sign-in there to continue\\.\\.\\."], noMsCalls: ["app init", "app add data-source", "app deploy"],
         msCallCounts: { "^auth login$": 1 }, msTrust: { "^auth login$": ["plain"] }, msProxied: { "^auth login$": ["direct"] }, childrenEnded: true,
       },
@@ -1710,8 +1721,8 @@ export const FAULT_SCENARIOS = {
     phases: [
       {
         entry: "package", env: { FAKE_MS_FAIL: "init" },
-        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_NOTHING_PLACED_NO_ID}\\n\\nMicrosoft said: The environment is not enabled for Copilot Managed Runtime \\(fake, FAKE_MS_FAIL=init\\)\\.\\n\\nThe Terminal window shows the details\\.`],
-        expectStop: "Microsoft didn't register the app\\. Ask your IT admin", lastSaw: ["If it is, ask them for an environment ID for Mordecai", "This is for your IT admin:"], lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
+        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_NOTHING_PLACED_NO_ID} ${HARNESS_REGISTER_ACCOUNT}\\n\\nMicrosoft said: The environment is not enabled for Copilot Managed Runtime \\(fake, FAKE_MS_FAIL=init\\)\\.\\n\\nThe Terminal window shows the details\\.`],
+        expectStop: "Microsoft didn't register the app\\. Ask your IT admin", lastSaw: ["If it is, ask them for an environment ID for Mordecai", "This is for your IT admin:", HARNESS_REGISTER_ACCOUNT], lastNotSaw: ["Session ID"], noPrivateText: true, sawInWindow: ["Session ID: [0-9a-f-]{36}"], msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
       },
       { entry: "package", check: "fresh" },
     ],
@@ -1742,8 +1753,22 @@ export const FAULT_SCENARIOS = {
   ),
   "fault-register-accounts": registerFault(
     "Microsoft's setup tool holds several accounts and none is chosen (FAKE_MS_FAIL=init-accounts): setup stops with the several-accounts sentence (the Manager's move), the line after \"Microsoft said:\" shows both addresses as <email> and never in full, and nothing is connected. Run again with the fault gone: one registration.",
-    "init-accounts", STOP_ACCOUNTS, SAID_ACCOUNTS, { notSaw: ["ana@contoso\\.example", "ben@fabrikam\\.example"] },
+    "init-accounts", STOP_ACCOUNTS, SAID_ACCOUNTS, { notSaw: ["ana@contoso\\.example", "ben@fabrikam\\.example", "send the line below"], account: "" },
   ),
+  // A required connector blocked by policy (#359; the Windows fault-connector's twin): the connector stop, then the account sentence that names the
+  // account the app was registered with, then what Microsoft said; nothing is published. Written red first (the stop named no account), green since.
+  "fault-connector": {
+    description: "A required connector is blocked by policy (FAKE_MS_FAIL=data-source:office365): setup stops naming it, names the account the app was registered with and says to tell whoever supports Mordecai before running setup again, adds what Microsoft said, and publishes nothing.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_MS_FAIL: "data-source:office365" },
+        stopDialog: [`^Setup stopped\\.\\n\\nCouldn't connect office365\\. If the message says it's blocked by policy, ask your IT admin to allow that connector\\. ${HARNESS_CONNECT_ACCOUNT}\\n\\n${SAID_BLOCKED}\\n\\nThe Terminal window shows the details\\.`],
+        expectStop: "Couldn't connect office365\\.", lastSaw: [SAID_BLOCKED, HARNESS_CONNECT_ACCOUNT], lastNotSaw: ["Session ID", ...OTHER_ACCOUNT_SAID_NOT_SAW], sawInWindow: ["Session ID: [0-9a-f-]{36}"], noPrivateText: true,
+        noMsCalls: ["app deploy", "app play"],
+      },
+    ],
+  },
 };
 Object.assign(SCENARIOS, FAULT_SCENARIOS);
 
@@ -1765,7 +1790,7 @@ export const ACCOUNT_SCENARIOS = {
     description: "Microsoft's setup tool holds another organization's account, active, and registering refuses it (FAKE_MS_FAIL=init-other-account): setup asks \"Continue as <that account>?\", the first option goes on and stops at registering, with no sign-out and no sign-in. Run again and choose \"Use a different account\": the tool is signed out before the new sign-in, and the run finishes with one registration.",
     expect: "green",
     phases: [
-      { entry: "package", before: "other-account", env: { FAKE_MS_FAIL: "init-other-account" }, saw: [ASKED_OTHER_ACCOUNT], expectStop: "Microsoft didn't register the app", noMsCalls: ["auth logout", "auth login", "app add data-source", "app deploy"] },
+      { entry: "package", before: "other-account", env: { FAKE_MS_FAIL: "init-other-account" }, saw: [ASKED_OTHER_ACCOUNT], expectStop: "Microsoft didn't register the app", lastSaw: [registerAccount("other.person@fabrikam.example")], lastNotSaw: OTHER_ACCOUNT_SAID_NOT_SAW, noPrivateText: true, noMsCalls: ["auth logout", "auth login", "app add data-source", "app deploy"] },
       { entry: "package", env: { FAKE_MS_FAIL: "init-other-account" }, dialogs: USE_OTHER_DIALOGS, saw: [ASKED_OTHER_ACCOUNT], sawInWindow: [SIGNING_OUT_STEP], msOrder: SIGN_OUT_FIRST, msCallCounts: ONE_SIGN_OUT_ONE_SIGN_IN, check: "fresh" },
     ],
   },
@@ -1773,7 +1798,7 @@ export const ACCOUNT_SCENARIOS = {
     description: "Microsoft's setup tool holds two accounts and none is chosen (registering then fails, FAKE_MS_FAIL=init-other-account): setup says so, signs them out, signs in and finishes with one registration.",
     expect: "green",
     phases: [
-      { entry: "package", before: "accounts-none-active", env: { FAKE_MS_FAIL: "init-other-account" }, saw: [ASKED_SEVERAL], sawInWindow: [SIGNING_OUT_STEP], msOrder: SIGN_OUT_FIRST, msCallCounts: ONE_SIGN_OUT_ONE_SIGN_IN, check: "fresh" },
+      { entry: "package", before: "accounts-none-active", env: { FAKE_MS_FAIL: "init-other-account" }, saw: [ASKED_SEVERAL], sawInWindow: [SIGNING_OUT_STEP], lastNotSaw: [...OTHER_ACCOUNT_SAID_NOT_SAW, "ana@contoso\\.example", "ben@fabrikam\\.example"], noPrivateText: true, msOrder: SIGN_OUT_FIRST, msCallCounts: ONE_SIGN_OUT_ONE_SIGN_IN, check: "fresh" },
     ],
   },
   "signin-logout-fails": {

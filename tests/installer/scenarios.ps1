@@ -363,7 +363,7 @@ $SaidSignInPlain = 'Microsoft said: Sign-in failed \(fake, FAKE_MS_FAIL=login-pl
 $StopSignInHang = "Sign-in didn't finish: the browser didn't come back to setup within 20 seconds\. If you closed the browser tab, it is your move: run setup again and leave the tab open until it says `"You can close this window now`"\."
 $SignInWords = 'Next, a browser opens\. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says "You can close this window now"\. Then come back here\.'
 $HangLine = "Opening your browser to sign in $([char]0x2014) complete the sign-in there to continue\.\.\."
-$SignInHang = @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'login-hang'; MORDECAI_SIGN_IN_SECONDS = '20' }; ExpectStop = $StopSignInHang; LastNotSaw = @('Microsoft said:'); Saw = @($SignInWords); SawInWindow = @($HangLine)
+$SignInHang = @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'login-hang'; MORDECAI_SIGN_IN_SECONDS = '20' }; ExpectStop = $StopSignInHang; LastNotSaw = @('Microsoft said:') + $NoAccountWords; Saw = @($SignInWords); SawInWindow = @($HangLine)
   NoMsCalls = @('app init', 'app add data-source', 'app deploy'); MsCallCounts = @{ '^auth login$' = 1 }; MsTrust = @{ '^auth login$' = @('plain') }; MsProxied = @{ '^auth login$' = @('direct') }; ChildrenEnded = $true }
 # Microsoft's tool, asked for a developer environment with no environment ID typed (FAKE_MS_FAIL=init-no-environment, #284): the stop's line holds the
 # status, the service's words and the way past it, and no session ID or GUID-shaped id.
@@ -374,7 +374,7 @@ $StopNothingPlacedNoId = @('Ask your IT admin whether Copilot Managed Runtime is
 $StopNoEnvironment = "Microsoft didn't register the app: it couldn't give you a developer environment\. This is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks\."
 $StopTimeout = "Microsoft didn't register the app: it took too long to set up your developer environment\. It is your move: wait a few minutes, then run setup again\. If it stops here again, this is for your IT admin: ask them for an environment ID for Mordecai"
 $StopRefusedCode = "Microsoft didn't register the app: Microsoft refused the request\. This is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs\."
-$StopAccounts = "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen\. It is your move: send the line below to whoever supports Mordecai, who can clear the extra accounts\."
+$StopAccounts = "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen\. It is your move: run setup again\. It offers to sign those accounts out, and then you sign in with your Microsoft 365 work or school account\."
 $SaidTimeout = 'Microsoft said: Failed to resolve a developer environment\. Timed out waiting for a Developer environment to provision\. Try again\. To retry, run the same command again\. Alternatively, pass --environment-id <id> to use a known environment\.'
 $SaidRefusedCode = 'Microsoft said: AADSTS53003: Access has been blocked by Conditional Access policies\. The access policy does not allow token issuance\. Timestamp: 2026-12-10 09:41:07Z \(fake, FAKE_MS_FAIL=init-aadsts\)'
 # With an environment ID typed (#293): the nothing-placed words that name the setting and the organization, and the creation-refused stop, whose
@@ -404,6 +404,17 @@ $UseOtherConsole = @(@{ Prompt = 'Type 1 or 2 \[1\]: '; Send = "2`r`n" })
 $SeveralQuestion = "Sign them out and sign in again\? Press Y and Enter for yes, or just Enter for no: "
 $SignOutFirst = @('^auth logout$', '^auth login$')
 $OneSignOutOneSignIn = @{ '^auth logout$' = 1; '^auth login$' = 1 }
+# The account sentences (spec #354, ticket #359), as the Module words them (setup-check.mjs accountTail): a register stop and the connector stop
+# name the account setup used (the stand-in's harness account, or the made-up other one) and the way to change it; a sign-in stop says the
+# browser asks which account to use next time. The several-accounts stop names none, and its own sentence now says setup offers the sign-out.
+$RegisterAccountWords = { param($Account) "Setup used $([regex]::Escape($Account))\. If that isn't your Microsoft 365 work or school account, it is your move: run setup again and choose `"Use a different account`"\." }
+$HarnessRegisterAccount = & $RegisterAccountWords 'harness@contoso.example'
+$OtherRegisterAccount = & $RegisterAccountWords $OtherAccount
+$HarnessConnectAccount = "Setup used harness@contoso\.example\. If that isn't your Microsoft 365 work or school account, tell whoever supports Mordecai before you run setup again: the app was registered with that account\."
+$SignInAccount = 'When you run setup again, the browser asks which account to use: choose your Microsoft 365 work or school account\.'
+$NoAccountWords = @('Setup used ', 'When you run setup again, the browser asks which account')
+# The made-up second email and the tenant id in the stand-in's init-other-account line: Microsoft's line hides them, the stop names only the account.
+$OtherAccountSaidNotSaw = @('guest\.person@northwind\.example', '7d3c2b1a-0f9e-4d8c-b7a6-5e4f3d2c1b0a')
 
 # A made-up environment ID, and made-up people to share with.
 $MadeUpEnvId = '11111111-2222-4333-8444-555555555555'
@@ -524,55 +535,55 @@ $Scenarios = @{
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'deploy' }; ExpectStop = "Publishing didn't finish\."; MsCallCounts = @{ '^app build-status' = 0 }; LastSaw = @("Publishing didn't finish\.\r?\n\r?\n$SaidDeploy"); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app play', 'app share', 'app share link create') })
   }
   'fault-connector' = @{
-    Description = 'fresh-ps where a required connector is blocked by policy (FAKE_MS_FAIL=data-source:office365): setup stops naming it, adds what Microsoft said, and publishes nothing.'
+    Description = 'fresh-ps where a required connector is blocked by policy (FAKE_MS_FAIL=data-source:office365): setup stops naming it, names the account the app was registered with (tell whoever supports Mordecai before running setup again), adds what Microsoft said, and publishes nothing.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'data-source:office365' }; ExpectStop = "Couldn't connect office365\."; LastSaw = @($SaidBlocked); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app deploy', 'app play') })
+    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'data-source:office365' }; ExpectStop = "Couldn't connect office365\."; LastSaw = @($SaidBlocked, $HarnessConnectAccount); LastNotSaw = $NoSessionId + $OtherAccountSaidNotSaw; NoPrivateText = $true; Saw = $WindowShowsSessionId; NoMsCalls = @('app deploy', 'app play') })
   }
   'fault-connector-node' = @{
     Description = 'fault-connector where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'data-source:office365' }; ExpectStop = "Couldn't connect office365\."; LastSaw = @($SaidBlocked); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app deploy', 'app play') })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'data-source:office365' }; ExpectStop = "Couldn't connect office365\."; LastSaw = @($SaidBlocked, $HarnessConnectAccount); LastNotSaw = $NoSessionId + $OtherAccountSaidNotSaw; NoPrivateText = $true; Saw = $WindowShowsSessionId; NoMsCalls = @('app deploy', 'app play') })
   }
   'fault-register' = @{
     Description = 'fresh-ps where Microsoft refuses to register the app (FAKE_MS_FAIL=init): setup stops in plain words, adds what Microsoft said, and connects nothing.'
     Expect = 'green'
     Phases = @(
-      @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init' }; ExpectStop = "Microsoft didn't register the app\. Ask your IT admin"; LastSaw = @($SaidInit) + $StopNothingPlacedNoId; LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+      @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init' }; ExpectStop = "Microsoft didn't register the app\. Ask your IT admin"; LastSaw = @($SaidInit, $HarnessRegisterAccount) + $StopNothingPlacedNoId; LastNotSaw = $NoSessionId; NoPrivateText = $true; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
       @{ Entry = 'package'; Check = 'fresh' })
   }
   'fault-register-node' = @{
     Description = 'fault-register where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
     Phases = @(
-      @{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'init' }; ExpectStop = "Microsoft didn't register the app\. Ask your IT admin"; LastSaw = @($SaidInit) + $StopNothingPlacedNoId; LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'init' }; ExpectStop = "Microsoft didn't register the app\. Ask your IT admin"; LastSaw = @($SaidInit, $HarnessRegisterAccount) + $StopNothingPlacedNoId; LastNotSaw = $NoSessionId; NoPrivateText = $true; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
       @{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' })
   }
   'fault-register-env-id' = @{
     Description = 'fault-register with a made-up environment ID typed in: the call carries it, and the stop says to check it, names the setting IT checks and that Copilot Managed Runtime is available to the organization (never "turned on for that environment"), and adds what Microsoft said. Run again with the fault gone: one registration, with the ID.'
     Expect = 'green'
     Phases = @(
-      @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit) + $StopNothingPlacedId; LastNotSaw = $NoSessionId + $NoOldIdAdvice; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+      @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit, $HarnessRegisterAccount) + $StopNothingPlacedId; LastNotSaw = $NoSessionId + $NoOldIdAdvice; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
       @{ Entry = 'package'; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); MsCallCounts = @{ '^app init' = 1 }; Check = 'fresh' })
   }
   'fault-register-env-id-node' = @{
     Description = 'fault-register-env-id where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
     Phases = @(
-      @{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit) + $StopNothingPlacedId; LastNotSaw = $NoSessionId + $NoOldIdAdvice; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit, $HarnessRegisterAccount) + $StopNothingPlacedId; LastNotSaw = $NoSessionId + $NoOldIdAdvice; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
       @{ Entry = 'package'; PowerShell = 'blocked'; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); MsCallCounts = @{ '^app init' = 1 }; Check = 'fresh' })
   }
   'fault-signin' = @{
     Description = 'fresh-ps where Microsoft refuses the sign-in with a Microsoft error code (FAKE_MS_FAIL=login): setup stops with the AADSTS sentence (check the account, then the IT admin), adds what Microsoft said (the code), and registers nothing. Run again with the fault gone: one registration.'
     Expect = 'green'
     Phases = @(
-      @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'login' }; ExpectStop = $StopSignInRefused; LastSaw = @($SaidSignIn); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app init', 'app add data-source', 'app deploy') },
+      @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'login' }; ExpectStop = $StopSignInRefused; LastSaw = @($SaidSignIn, $SignInAccount); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app init', 'app add data-source', 'app deploy') },
       @{ Entry = 'package'; Check = 'fresh' })
   }
   'fault-signin-node' = @{
     Description = 'fault-signin where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
     Phases = @(
-      @{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'login' }; ExpectStop = $StopSignInRefused; LastSaw = @($SaidSignIn); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app init', 'app add data-source', 'app deploy') },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'login' }; ExpectStop = $StopSignInRefused; LastSaw = @($SaidSignIn, $SignInAccount); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app init', 'app add data-source', 'app deploy') },
       @{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' })
   }
   'fault-signin-hang' = @{
@@ -1260,24 +1271,24 @@ foreach ($k in $Upload.Keys) { $Scenarios[$k] = $Upload[$k] }
 # same name). The second phase removes the fault: the fresh check, and exactly one registration.
 $Register = @{}
 Add-RouteScenario $Register 'fault-register-no-environment' 'Microsoft gives the Manager no developer environment (FAKE_MS_FAIL=init-no-environment, no ID typed): setup stops with the no-developer-environment sentence (ask your IT admin for an environment ID, and the routing group), and the line after "Microsoft said:" holds the status, the service''s words and the way past it (never the session ID); nothing is connected. Run again with the fault gone: one registration.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-no-environment' }; ExpectStop = $StopNoEnvironment; LastSaw = @($SaidNoEnvironment, 'If your organization uses environment routing, they can also add you to a group that a routing rule covers'); LastNotSaw = $NoSessionId + $NoGuid; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-no-environment' }; ExpectStop = $StopNoEnvironment; LastSaw = @($SaidNoEnvironment, 'If your organization uses environment routing, they can also add you to a group that a routing rule covers', $HarnessRegisterAccount); LastNotSaw = $NoSessionId + $NoGuid; NoPrivateText = $true; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
   @{ Entry = 'package'; Check = 'fresh' }) -BarePs
 Add-RouteScenario $Register 'fault-register-timeout' 'The developer environment took too long (FAKE_MS_FAIL=init-timeout, no ID typed): setup stops with the too-slow sentence (wait, run again, then ask IT for an environment ID), the line after "Microsoft said:" keeps the tool''s timeout sentence, and nothing is connected. Run again with the fault gone: one registration.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-timeout' }; ExpectStop = $StopTimeout; LastSaw = @($SaidTimeout); LastNotSaw = $NoSessionId + $NoGuid; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-timeout' }; ExpectStop = $StopTimeout; LastSaw = @($SaidTimeout, $HarnessRegisterAccount); LastNotSaw = $NoSessionId + $NoGuid; NoPrivateText = $true; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
   @{ Entry = 'package'; Check = 'fresh' }) -BarePs
 Add-RouteScenario $Register 'fault-register-refused-code' 'Microsoft refuses registering with a Microsoft error code (FAKE_MS_FAIL=init-aadsts): setup stops with the AADSTS sentence, the code whole in the line after "Microsoft said:" (no trace or correlation id, no session id), and nothing is connected. Run again with the fault gone: one registration.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-aadsts' }; ExpectStop = $StopRefusedCode; LastSaw = @($SaidRefusedCode); LastNotSaw = $NoSessionId + $NoGuid + @('Trace ID', 'Correlation ID'); Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-aadsts' }; ExpectStop = $StopRefusedCode; LastSaw = @($SaidRefusedCode, $HarnessRegisterAccount); LastNotSaw = $NoSessionId + $NoGuid + @('Trace ID', 'Correlation ID'); NoPrivateText = $true; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
   @{ Entry = 'package'; Check = 'fresh' }) -BarePs
 Add-RouteScenario $Register 'fault-register-accounts' 'Microsoft''s setup tool holds several accounts and none is chosen (FAKE_MS_FAIL=init-accounts): setup stops with the several-accounts sentence (the Manager''s move), the line after "Microsoft said:" shows both addresses as <email> and never in full, and nothing is connected. Run again with the fault gone: one registration.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-accounts' }; ExpectStop = $StopAccounts; LastSaw = @($SaidAccounts); LastNotSaw = $NoSessionId + $NoGuid + @('ana@contoso\.example', 'ben@fabrikam\.example'); Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-accounts' }; ExpectStop = $StopAccounts; LastSaw = @($SaidAccounts); LastNotSaw = $NoSessionId + $NoGuid + $NoAccountWords + @('ana@contoso\.example', 'ben@fabrikam\.example', 'send the line below'); NoPrivateText = $true; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
   @{ Entry = 'package'; Check = 'fresh' }) -BarePs
 # The sign-in stop that has no cause in it (ticket #294): today's sentence exactly, and the line after "Microsoft said:" (fault-signin-plain and
 # fault-signin-plain-node; the Mac twin has the first's name). Nothing is registered; run again with the fault gone: one registration.
 Add-RouteScenario $Register 'fault-signin-plain' 'Microsoft refuses the sign-in with no cause in it (FAKE_MS_FAIL=login-plain): setup stops with today''s sentence exactly (ask your IT admin whether Copilot Managed Runtime is turned on for you), adds what Microsoft said, and registers nothing. Run again with the fault gone: one registration.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'login-plain' }; ExpectStop = $StopSignInPlain; LastSaw = @($SaidSignInPlain); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app init', 'app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'login-plain' }; ExpectStop = $StopSignInPlain; LastSaw = @($SaidSignInPlain, $SignInAccount); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app init', 'app add data-source', 'app deploy') },
   @{ Entry = 'package'; Check = 'fresh' }) -BarePs
 Add-RouteScenario $Register 'fault-register-id-creation-off' 'An environment ID typed in for an environment where app creation with the command line is off (FAKE_MS_FAIL=init-creation-off): the call carries the ID, setup stops with the creation-refused sentence that names the setting and is for the IT admin (never "turned on for that environment"), the line after "Microsoft said:" is the tool''s, and nothing is connected. Run again with the fault gone: one registration, with the ID.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-creation-off' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = $StopCreationOff; LastSaw = @($SaidCreationOff); LastNotSaw = $NoSessionId + $NoGuid + $NoOldIdAdvice; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-creation-off' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = $StopCreationOff; LastSaw = @($SaidCreationOff, $HarnessRegisterAccount); LastNotSaw = $NoSessionId + $NoGuid + $NoOldIdAdvice; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
   @{ Entry = 'package'; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); MsCallCounts = @{ '^app init' = 1 }; Check = 'fresh' }) -BarePs
 foreach ($k in $Register.Keys) { $Scenarios[$k] = $Register[$k] }
 
@@ -1287,10 +1298,10 @@ foreach ($k in $Register.Keys) { $Scenarios[$k] = $Register[$k] }
 # (<name> and <name>-node), but the cancel and the stray answer, which only the numbered question has.
 $Accounts = @{}
 Add-RouteScenario $Accounts 'signin-other-account' 'Microsoft''s setup tool holds another organization''s account, active, and registering refuses it (FAKE_MS_FAIL=init-other-account): setup asks "Continue as <that account>?", the first option goes on and stops at registering, with no sign-out and no sign-in. Run again and choose "Use a different account": the tool is signed out before the new sign-in, and the run finishes with one registration.' @(
-  @{ Entry = 'package'; Before = $SeedOtherAccount; Env = @{ FAKE_MS_FAIL = 'init-other-account' }; Saw = @($AskedOtherAccount); ExpectStop = "Microsoft didn't register the app"; NoMsCalls = @('auth logout', 'auth login', 'app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Before = $SeedOtherAccount; Env = @{ FAKE_MS_FAIL = 'init-other-account' }; Saw = @($AskedOtherAccount); ExpectStop = "Microsoft didn't register the app"; LastSaw = @($OtherRegisterAccount); LastNotSaw = $OtherAccountSaidNotSaw; NoPrivateText = $true; NoMsCalls = @('auth logout', 'auth login', 'app add data-source', 'app deploy') },
   @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-other-account' }; Dialogs = $UseOtherDialogs; Console = $UseOtherConsole; Saw = @($AskedOtherAccount, $SigningOutStep); MsOrder = $SignOutFirst; MsCallCounts = $OneSignOutOneSignIn; Check = 'fresh' }) -BarePs
 Add-RouteScenario $Accounts 'signin-accounts-none-active' 'Microsoft''s setup tool holds two accounts and none is chosen (registering then fails, FAKE_MS_FAIL=init-other-account): setup says so, signs them out, signs in and finishes with one registration.' @(
-  @{ Entry = 'package'; Before = $SeedNoneActive; Env = @{ FAKE_MS_FAIL = 'init-other-account' }; Saw = @($AskedSeveral, $SigningOutStep); MsOrder = $SignOutFirst; MsCallCounts = $OneSignOutOneSignIn; Check = 'fresh' }) -BarePs
+  @{ Entry = 'package'; Before = $SeedNoneActive; Env = @{ FAKE_MS_FAIL = 'init-other-account' }; Saw = @($AskedSeveral, $SigningOutStep); LastNotSaw = $OtherAccountSaidNotSaw + @('ana@contoso\.example', 'ben@fabrikam\.example'); NoPrivateText = $true; MsOrder = $SignOutFirst; MsCallCounts = $OneSignOutOneSignIn; Check = 'fresh' }) -BarePs
 Add-RouteScenario $Accounts 'signin-logout-fails' 'signin-other-account''s second run where the sign-out fails (FAKE_MS_FAIL=logout): the window says the tool couldn''t sign out and the next sign-in is the one setup uses, and the run finishes with one registration.' @(
   @{ Entry = 'package'; Before = $SeedOtherAccount; Env = @{ FAKE_MS_FAIL = 'init-other-account,logout' }; Dialogs = $UseOtherDialogs; Console = $UseOtherConsole; Saw = @($AskedOtherAccount, $LogoutFailedLine); MsOrder = $SignOutFirst; MsCallCounts = $OneSignOutOneSignIn; Check = 'fresh' }) -BarePs
 $Accounts['signin-accounts-cancel-node'] = @{

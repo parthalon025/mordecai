@@ -291,15 +291,16 @@ ms_said() {
   printf '\n\nMicrosoft said: %s' "$said"
 }
 
-# ms_stop "first sentence" "advice": the stop after a failed setup tool call. Its first sentence (what didn't happen), then the lead for
-# the tool's line (setup-check.mjs tool-lead: a certificate the network showed, or a service it couldn't reach) in place of the advice;
-# any other line, a failed or crashed check too, keeps the advice as it always was ("" for a stop that has none). "Microsoft said:"
-# follows either way.
+# ms_stop "first sentence" "advice" ["account sentence"]: the stop after a failed setup tool call. Its first sentence (what didn't happen),
+# then the lead for the tool's line (setup-check.mjs tool-lead: a certificate the network showed, or a service it couldn't reach) in place
+# of the advice; any other line, a failed or crashed check too, keeps the advice as it always was ("" for a stop that has none). The
+# account sentence, when one is given (#359), follows; "Microsoft said:" follows either way.
 ms_stop() {
   local said lead words="$1"
   said="$(node "$SETUP_CHECK" error-line 2>/dev/null < "$MS_ERRORS")" || said=""
   if [ -n "$said" ] && lead="$(printf '%s\n' "$said" | node "$SETUP_CHECK" tool-lead 2>/dev/null)" && [ -n "$lead" ]; then words="$1 $lead"
   elif [ -n "$2" ]; then words="$1 $2"; fi
+  if [ -n "${3:-}" ]; then words="$words $3"; fi
   stop "$words$(ms_said)"
 }
 
@@ -314,8 +315,9 @@ module_stop() {
   stop "$fallback$(ms_said)"
 }
 
-# register_stop with-id|no-id: the stop after a failed app init, with an environment ID or without one.
-register_stop() { module_stop "Microsoft didn't register the app." register "$1"; }
+# register_stop with-id|no-id: the stop after a failed app init, with an environment ID or without one. Its account sentence names the
+# account setup-check.mjs account read ($ACCOUNT, #359; "" gives the unnamed form).
+register_stop() { module_stop "Microsoft didn't register the app." register "$1" --account "${ACCOUNT:-}"; }
 
 # sign_in_stop: the stop after a failed sign-in (spec #281, ticket #294); the step has no path word.
 sign_in_stop() { module_stop "Sign-in didn't finish." sign-in; }
@@ -871,7 +873,8 @@ For each one, the Terminal window asks which connection to use. Use the arrow ke
         GESTALT_SAID="$(ms_said)"
         printf "Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio (your organization may not allow it). Mordecai works fully without it, so setup goes on.\n"
       else
-        ms_stop "Couldn't connect $c." "If the message says it's blocked by policy, ask your IT admin to allow that connector."
+        # The connector sentence, then the account sentence that names the account the app was registered with (account-tail, #359).
+        ms_stop "Couldn't connect $c." "If the message says it's blocked by policy, ask your IT admin to allow that connector." "$(node "$SETUP_CHECK" account-tail connect "${ACCOUNT:-}" 2>/dev/null)"
       fi
     fi
   done
