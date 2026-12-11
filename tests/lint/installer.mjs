@@ -79,6 +79,12 @@
 // which overwrites ms.config.json. Get-Mordecai.cmd itself runs from a copy in the temporary folder, as Uninstall-Mordecai.cmd does,
 // so no later release joins the table. Proven on fixtures every run; where the release tags are present, the table is checked
 // against each tag's getter.
+// Seventeenth rule: the Mac installer writes the Update icon only by moving a new file into place. bash also keeps its place in a running
+// script as a byte count, and setup rewrites the Update icon (the setup folder's and the Desktop's) during that icon's own run, so an
+// icon written in place reads on in the middle of the new text once the update returns, as soon as a release changes the icon's text.
+// A move within one folder gives the name a new file, and the running bash keeps reading the file it opened. No Mac script may write
+// an Update Mordecai.command with an output redirect into it, a copy onto it or tee; install-mac.sh moves a file over the setup
+// folder's icon and over the Desktop's. Proven on fixtures every run: the in-place write fails, the move passes.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
 // The route check: the one PowerShell start a run on the blocked route may make is the three .cmd files' check of whether
@@ -611,6 +617,59 @@ function releasedGetterResumesFromTags() {
     if (at >= 0 && !crlf(text).split("\r\n").some((line) => RELAUNCH.test(line))) found.push({ tag, at });
   }
   return found;
+}
+
+// ---- The seventeenth rule: the Mac Update icon is written by a move ----
+
+// A bash command line's words, with their quotes kept (a word in quotes stays one word).
+const shWords = (text) => text.match(/"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']+(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']*)*/g) ?? [];
+
+/**
+ * Where a Mac script (`rel`, `text`) writes an Update Mordecai.command other than by moving a file over it: an output redirect into it,
+ * a copy onto it (cp, ditto, install, rsync) or tee. An icon is a word whose last path part is exactly "Update Mordecai.command", or a
+ * variable the script sets to one. With `moves` true (install-mac.sh) it must also move a file over the setup folder's icon and over
+ * the Desktop's (mv, last word).
+ */
+export function macIconWriteProblems(rel, text, { moves = false } = {}) {
+  const code = codeLines(rel, text);
+  const unquote = (word) => word.replace(/^(["'])(.*)\1$/, "$2");
+  const ICON = /(^|\/)Update Mordecai\.command$/;
+  const vars = new Map();
+  for (const { line } of code) {
+    for (const m of line.matchAll(/\b(\w+)=("[^"]*"|'[^']*'|\S+)/g)) if (ICON.test(unquote(m[2]))) vars.set(m[1], unquote(m[2]));
+  }
+  // The icon a word names, as its path, or null.
+  const icon = (word) => {
+    const w = unquote(word);
+    const v = /^\$\{?(\w+)\}?$/.exec(w)?.[1];
+    if (v !== undefined) return vars.get(v) ?? null;
+    return ICON.test(w) ? w : null;
+  };
+  const problems = [];
+  const moved = { setup: false, desktop: false };
+  const why = "bash reads on in a running script at its old byte count, and setup writes this icon during its own run; write a hidden file beside it, make it runnable, and move it over the icon (the seventeenth rule)";
+  for (const { line, n } of code) {
+    for (const m of line.matchAll(/(?:^|[^0-9&<>])>>?\|?[ \t]*("[^"]*"|'[^']*'|[^\s;&|)<>]+)/g)) {
+      if (icon(m[1])) problems.push(`${rel}:${n}: writes ${unquote(m[1])} with an output redirect into it; ${why}.`);
+    }
+    for (const part of line.split(/&&|\|\||;|\|/)) {
+      const words = shWords(part.trim()).filter((w) => !/^[0-9]?>/.test(w));
+      const at = words.findIndex((w) => /^(cp|ditto|install|rsync|tee|mv)$/.test(w));
+      if (at < 0) continue;
+      const tool = words[at];
+      const args = words.slice(at + 1).filter((w) => !w.startsWith("-"));
+      const targets = tool === "tee" ? args : args.slice(-1);
+      for (const t of targets) {
+        const named = icon(t);
+        if (!named) continue;
+        if (tool === "mv") moved[/(^|\/)Desktop\//.test(named) ? "desktop" : "setup"] = true;
+        else problems.push(`${rel}:${n}: writes ${unquote(t)} with ${tool} onto it; ${why}.`);
+      }
+    }
+  }
+  if (moves && !moved.setup) problems.push(`${rel}: never moves a file over the setup folder's Update Mordecai.command; ${why}.`);
+  if (moves && !moved.desktop) problems.push(`${rel}: never moves a file over the Desktop's Update Mordecai.command; ${why}.`);
+  return problems;
 }
 
 // The rules. Run only when the lint itself runs (the snapshot maker imports the extraction above).
@@ -1819,6 +1878,35 @@ function lint() {
     for (const { tag, at } of releasedGetterResumesFromTags()) {
       if (!listed.has(at)) failures.push(`Get-Mordecai.cmd: release ${tag}'s getter runs where it was double-clicked and reads on at byte ${at} after its copy step; RELEASED_GETTER_RESUMES in tests/lint/installer.mjs doesn't list that byte: add it.`);
     }
+  }
+
+  // ---- Seventeenth rule: the Mac installer writes the Update icon only by moving a file into place ----
+  {
+    const inPlace = [
+      'local updater="$TOOLS/Update Mordecai.command"',
+      "{",
+      "  printf '#!/bin/bash\\n'",
+      '} > "$updater" && chmod +x "$updater"',
+      'cp "$updater" "$HOME/Desktop/Update Mordecai.command"',
+      "",
+    ].join("\n");
+    const moved = [
+      'local updater="$TOOLS/Update Mordecai.command"',
+      'local next="$TOOLS/.Update Mordecai.next"',
+      "{",
+      "  printf '#!/bin/bash\\n'",
+      '} > "$next" && chmod +x "$next" && mv -f "$next" "$updater"',
+      'cp "$updater" "$HOME/Desktop/.Update Mordecai.next" && mv -f "$HOME/Desktop/.Update Mordecai.next" "$HOME/Desktop/Update Mordecai.command"',
+      "# Never: printf x > \"$updater\"",
+      "",
+    ].join("\n");
+    expectProblems("the Update icon written in place (a redirect into it, a copy onto the Desktop's)", macIconWriteProblems("x.sh", inPlace, { moves: true }), 4);
+    expectProblems("the Update icon moved into place", macIconWriteProblems("x.sh", moved, { moves: true }), 0);
+    expectProblems("an append to the icon by its name", macIconWriteProblems("x.sh", 'echo x >> "$TOOLS/Update Mordecai.command"\n'), 1);
+    expectProblems("tee into the icon", macIconWriteProblems("x.sh", 'printf x | tee "$updater" >/dev/null\nupdater="$T/Update Mordecai.command"\n'), 1);
+    expectProblems("a copy onto the Desktop's icon by a variable", macIconWriteProblems("x.sh", 'D="$HOME/Desktop/Update Mordecai.command"\ncp -f a "${D}"\n'), 1);
+    expectProblems("a copy of the icon somewhere else", macIconWriteProblems("x.sh", 'cp "$TOOLS/Update Mordecai.command" "$HOME/backup"\n'), 0);
+    for (const rel of macFiles) failures.push(...macIconWriteProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8"), { moves: rel === "scripts/install/install-mac.sh" }));
   }
 
   for (const h of foreignSdkImports(APP)) {

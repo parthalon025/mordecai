@@ -108,8 +108,7 @@ export const SCENARIOS = {
   },
   "update-icon-older": {
     description: "fresh with the fake build, then the Update Mordecai icon as an older release wrote it (older-update-icon: a shorter text), which the update writes again while it runs: one publish, and the icon finishes its own text with no error line.",
-    expect: "red",
-    expectSymptom: "the Manager was shown: (syntax error|unexpected EOF|command not found)",
+    expect: "green",
     phases: [
       { entry: "get-mordecai", check: "fresh" },
       {

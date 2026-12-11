@@ -321,7 +321,7 @@ jobs:
           }
           run_one fresh 0
           run_one update 0
-          run_one update-icon-older 1
+          run_one update-icon-older 0
           run_one gestalt-added 0
           run_one uninstall 0
           run_one fault-build 1
