@@ -785,6 +785,29 @@ jobs:
           run_one second-copy 0
           exit $status
 
+      # A ZIP-route update copied the release's ms.config.json over the Manager's own (#348): the earlier-publish question offers to put the
+      # folder's own file back from its Git history, and the run is an update with no app init. The Mac twin of zip-update-overwrote-config;
+      # it must be green.
+      - name: The overwritten ms.config.json scenario (#348)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one update-overwrote-config 0
+          exit $status
+
       # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". All seven are
       # green (exit 0): setup names the blocked action (#336), and an update connects the connector once more (#334).
       - name: The connector action scenarios (#318)

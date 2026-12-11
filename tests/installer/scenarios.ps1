@@ -115,6 +115,8 @@
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
 #   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up with 1.13.2
 #               or earlier lacks: the update brings in the release's empty one)
+#   AppFilesAs  @{ '<file in the app folder>' = '<file in the sandbox's harness folder>' }: the app file must equal, byte for byte, the
+#               copy a Before saved there (#348: ms.config.json as the first install left it)
 #   AppFileCounts  @{ '<file in the app folder>' = @{ '<regex>' = <count> } }: how many times each regex must match the file's text after the
 #               phase (the connector code holds a method once, or not at all; ms.config.json holds one reference per connector)
 #   NoMsCalls   ms verbs this run must never have reached (['app deploy']: a stop before publishing), as the log names them
@@ -2420,6 +2422,34 @@ $Scenarios['fault-list-hang'] = @{
   Expect = 'green'
   Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'list-hang' }; SawInWindow = @("$ListFailedLine\s*\r?\n[\s\S]*==== Registering Mordecai"); NotSaw = @('Listed after the time limit', $NewComputerQuestion, "$ListFailedLine\s+Microsoft said:")
     MsCallCounts = @{ '^app list' = 1; '^app init' = 1 }; Check = 'fresh' })
+}
+
+# ---- A ZIP-route update copied the release's ms.config.json over the Manager's own (#348, spec #344) ----
+# Install from the zip; then a Before keeps a copy of the app folder's own ms.config.json in the harness folder and copies the release's
+# over it, as an update by hand that missed "except ms.config.json" does, and Install-Mordecai runs in the same folder. The recorded
+# folder is this one and its own file is in its Git history, so the earlier-publish question offers to put it back, and its default
+# answer, Put back the file and update, does: the line, then an update (no app init, no sharing question) and the folder's own
+# ms.config.json, byte for byte. Today's red: a second app init (before #347), or the question with no put-back.
+$OverwriteConfig = { param($Sandbox, $AppDir)
+  Copy-Item -LiteralPath (Join-Path $AppDir 'ms.config.json') -Destination (Join-Path $Sandbox.Harness 'own-ms.config.json')
+  Copy-Item -LiteralPath (Join-Path $RepoRoot 'ms.config.json') -Destination (Join-Path $AppDir 'ms.config.json') -Force }
+$PutBackQuestion = "This computer already published Mordecai from this folder, but its ms\.config\.json, the file that says which app it is, was replaced or removed\. Setup can put back this folder's own copy of that file and update the app you already published\."
+$PutBackLine = "Setup put back this folder's own ms\.config\.json\.\r?\n"
+$PutBackPhase = @{ Entry = 'package'; Before = $OverwriteConfig; AppFilesAs = @{ 'ms.config.json' = 'own-ms.config.json' }
+  MsCallCounts = @{ '^app init' = 0; '^app deploy$' = 1 }; NotSaw = @('Who else should be able to open it'); Check = 'update' }
+$Scenarios['zip-update-overwrote-config'] = @{
+  Description = 'Install from the zip, then copy the release''s ms.config.json over the app folder''s and run Install-Mordecai there: the earlier-publish question offers to put back the folder''s own file from its Git history; Put back the file and update does, says so, and the run is an update: no app init, no sharing question, ms.config.json as the first install left it.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+    (Join-Phase $PutBackPhase @{ Dialogs = @(@{ Match = '^This computer already published Mordecai from this folder'; Choose = 'Put back the file and update'; Click = 'OK' })
+      Saw = @("dialog: $PutBackQuestion", 'Everyone who uses it gets this version'); SawInWindow = @($PutBackLine) }))
+}
+$Scenarios['zip-update-overwrote-config-node'] = @{
+  Description = 'zip-update-overwrote-config where PowerShell is blocked: the question in the black window, numbered 1 to 3, and 1 (Put back the file and update) puts the file back and updates.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+    (Join-Phase $PutBackPhase @{ PowerShell = 'blocked'; Console = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "1`r`n" })
+      SawInWindow = @("$PutBackQuestion[\s\S]*  1  Put back the file and update\r?\n  2  Stop here\r?\n  3  Make a second app, with a new link\r?\nType 1, 2 or 3 \[1\]: [\s\S]*$PutBackLine"); Saw = @('Everyone who uses it gets this version') }))
 }
 
 # The Node.js download on a network that needs a proxy (#377, #384), with no download folder: its first try goes to a closed port the

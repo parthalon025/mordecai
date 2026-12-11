@@ -63,7 +63,11 @@ APP_VERSION="$(grep -Eo 'version: "[0-9]+\.[0-9]+\.[0-9]+"' src/lib/versions.ts 
 # Already registered as this person's own app and published once (installed-version is written after the
 # first publish): this run is an update. A first install that stopped after registering runs again as a
 # first install: registering is still skipped, and the sharing question still comes.
-if [ -f ms.config.json ] && ! grep -q "$ORIGINAL_APP_ID" ms.config.json && [ -f "$TOOLS/installed-version" ]; then UPDATE=yes; else UPDATE=no; fi
+# Read again after put-back (#348).
+update_rule() {
+  if [ -f ms.config.json ] && ! grep -q "$ORIGINAL_APP_ID" ms.config.json && [ -f "$TOOLS/installed-version" ]; then UPDATE=yes; else UPDATE=no; fi
+}
+update_rule
 
 # Does this organization have its own Gestalt, so Copilot Studio gets connected? An explicit answer: MORDECAI_GESTALT (1, yes, true
 # or on asks for it; anything else, such as 0 or no, doesn't), else the answer remembered in the setup folder ('gestalt': yes or
@@ -682,7 +686,9 @@ esac
 # This computer already published Mordecai (setup-check.mjs earlier-publish; spec #344, #347): a run about to register, where the setup
 # folder records an earlier publish, asks first, before the setup tool is fetched, so stopping changes nothing here or in Microsoft 365.
 # The Module gives the answers (a line each), a blank line, then the text; the choice list acts on the chosen answer's position: only
-# the second answer goes on, and Cancel stops. No question, or a check that couldn't run, goes on as today.
+# the last answer goes on, and Cancel stops. With put-back (#348: this folder's own ms.config.json is in its Git history) the first
+# answer puts that file back (setup-check.mjs put-back), and the run reads the update rule again and goes on as an update. No question,
+# or a check that couldn't run, goes on as today.
 if EARLIER="$(node "$SETUP_CHECK" earlier-publish "$TOOLS" "$APP_DIR" "$ORIGINAL_APP_ID" mac 2>/dev/null)" && [ -n "$EARLIER" ]; then
   EARLIER_ANSWERS=()
   while IFS= read -r EARLIER_LINE; do
@@ -694,7 +700,13 @@ EOF_EARLIER
   if [ "${#EARLIER_ANSWERS[@]}" -gt 1 ]; then
     EARLIER_TEXT="$(printf '%s\n' "$EARLIER" | awk 'after { print; next } /^$/ { after = 1 }')"
     EARLIER_CHOSEN="$(choose "$EARLIER_TEXT" "${EARLIER_ANSWERS[@]}")" || cancelled
-    [ "$EARLIER_CHOSEN" = "${EARLIER_ANSWERS[1]}" ] || cancelled
+    if [ "${#EARLIER_ANSWERS[@]}" -gt 2 ] && [ "$EARLIER_CHOSEN" = "${EARLIER_ANSWERS[0]}" ]; then
+      PUT_BACK="$(node "$SETUP_CHECK" put-back "$APP_DIR" "$ORIGINAL_APP_ID")" || stop "${PUT_BACK:-Setup couldn't put back this folder's own ms.config.json.}"
+      printf '%s\n' "$PUT_BACK"
+      update_rule
+    else
+      [ "$EARLIER_CHOSEN" = "${EARLIER_ANSWERS[${#EARLIER_ANSWERS[@]}-1]}" ] || cancelled
+    fi
   fi
 fi
 

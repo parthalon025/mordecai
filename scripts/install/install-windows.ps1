@@ -64,9 +64,12 @@ if (Test-Path 'src\lib\versions.ts') {
 }
 # Already registered as this person's own app and published once (installed-version is written after the
 # first publish): this run is an update. A first install that stopped after registering runs again as a
-# first install: registering is still skipped, and the sharing question still comes.
-$Update = (Test-Path 'ms.config.json') -and -not (Select-String -Path 'ms.config.json' -SimpleMatch $OriginalAppId -Quiet) -and
-  (Test-Path (Join-Path $Tools 'installed-version'))
+# first install: registering is still skipped, and the sharing question still comes. Read again after put-back (#348).
+function Test-Update {
+  return (Test-Path 'ms.config.json') -and -not (Select-String -Path 'ms.config.json' -SimpleMatch $OriginalAppId -Quiet) -and
+    (Test-Path (Join-Path $Tools 'installed-version'))
+}
+$Update = Test-Update
 
 # Does this organization have its own Gestalt, so Copilot Studio gets connected? An explicit answer: MORDECAI_GESTALT (1, yes, true
 # or on asks for it; anything else, such as 0 or no, doesn't), else the answer remembered in the setup folder ('gestalt': yes or
@@ -943,16 +946,24 @@ if ($gcmKind -and $gcmKind -ne 'ready') {
 # This computer already published Mordecai (setup-check.mjs earlier-publish; spec #344, #347): a run about to register, where the setup
 # folder records an earlier publish, asks first, before the setup tool is fetched, so stopping changes nothing here or in Microsoft 365.
 # The Module gives the answers (a line each), a blank line, then the text; this dialog acts on the chosen answer's position: only the
-# one that goes on (the second) goes on, and Cancel or a closed dialog stops. No question, or a check that couldn't run, goes on as today.
-# $SecondApp: the Manager chose to make a second app, so the new computer's list below is never read (#349).
+# one that goes on (the last) goes on, and Cancel or a closed dialog stops. With put-back (#348: this folder's own ms.config.json is in its
+# Git history) the first answer puts that file back (setup-check.mjs put-back), and the run reads the update rule again and goes on as an
+# update. No question, or a check that couldn't run, goes on as today. $SecondApp: the Manager chose to make a second app, so the new
+# computer's list below is never read (#349).
 $SecondApp = $false
 $earlier = Read-SetupCheck earlier-publish $Tools $AppDir $OriginalAppId ps
 if ($LASTEXITCODE -eq 0 -and $earlier) {
   $earlierParts = $earlier -split '\r?\n\r?\n', 2
   $earlierAnswers = @($earlierParts[0] -split '\r?\n')
   $chosen = Read-Choice ($earlierParts[1] -replace '\r?\n', "`r`n") $earlierAnswers
-  if ($null -eq $chosen -or [array]::IndexOf($earlierAnswers, $chosen) -ne 1) { Stop-Cancelled }
-  $SecondApp = $true
+  $at = if ($null -eq $chosen) { -1 } else { [array]::IndexOf($earlierAnswers, $chosen) }
+  if ($at -eq 0 -and $earlierAnswers.Count -gt 2) {
+    $putBack = "$(Read-SetupCheck put-back $AppDir $OriginalAppId)".Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $putBack) { Stop-Setup $(if ($putBack) { $putBack } else { "Setup couldn't put back this folder's own ms.config.json." }) }
+    Write-Host $putBack
+    $Update = Test-Update
+  } elseif ($at -ne $earlierAnswers.Count - 1) { Stop-Cancelled }
+  else { $SecondApp = $true }
 }
 
 Write-Step "Getting Microsoft's setup tool"

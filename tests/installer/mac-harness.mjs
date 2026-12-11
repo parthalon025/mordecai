@@ -799,8 +799,10 @@ export function downloadMarkProblems({ sandbox, copies }, xattr = macXattr) {
  * to macOS's "would like to access files in your Desktop folder". quarantined: Apple's download mark (the quarantine attribute, as Safari
  * writes it) goes on the sandbox copy of the Mac uninstaller inside the unzipped release (entry package), and on an Uninstall Mordecai
  * icon already on the Desktop; each is read back first, and a mark the file will not give back is an error, so a badly formed one cannot
- * make a green. move-folder: the recorded app folder is renamed to MOVED_FOLDER, as a Manager who moved it (#345). `tools.xattr` stands in
- * for macOS's xattr in the runner's self-test.
+ * make a green. move-folder: the recorded app folder is renamed to MOVED_FOLDER, as a Manager who moved it (#345). overwrite-config (#348):
+ * the app folder's own ms.config.json is kept in the harness folder (OWN_CONFIG_COPY, for appFilesAs) and the release's is copied over
+ * it, as a ZIP-route update by hand that missed "except ms.config.json" does. `tools.xattr` stands in for macOS's xattr in the runner's
+ * self-test.
  */
 // The app folder a moved-folder scenario renames the recorded one to (#345), relative to the sandbox, as a phase's `folder` names it: a
 // space, parentheses and an accent, as the Windows twin's.
@@ -811,6 +813,9 @@ export function resolveAppFolder(sandbox, folder) {
   if (path.isAbsolute(folder) || folder.split(/[\\/]/).includes("..")) throw new Error(`folder '${folder}' must be a path inside the sandbox, relative to it.`);
   return path.join(sandbox.dir, folder);
 }
+
+// Where overwrite-config keeps the app folder's own ms.config.json, in the sandbox's harness folder (#348).
+export const OWN_CONFIG_COPY = "own-ms.config.json";
 
 export function prepareBefore(before, sandbox, appDir, tools = {}) {
   const expired = () => fs.writeFileSync(path.join(sandbox.harness, "fake-gcm.json"), '{"token":"expired-1","renewable":true,"next":1}');
@@ -866,6 +871,13 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
       if (!fs.existsSync(appDir)) throw new Error(`move-folder: the app folder ${appDir} isn't there to move`);
       fs.mkdirSync(path.dirname(to), { recursive: true });
       return fs.renameSync(appDir, to);
+    }
+    case "overwrite-config": {
+      // A ZIP-route update by hand copied the release's ms.config.json over the Manager's own (#348); the own one is kept for appFilesAs.
+      const config = path.join(appDir, "ms.config.json");
+      if (!fs.existsSync(config)) throw new Error(`overwrite-config: the app folder ${appDir} has no ms.config.json of its own to overwrite`);
+      fs.copyFileSync(config, path.join(sandbox.harness, OWN_CONFIG_COPY));
+      return fs.copyFileSync(path.join(REPO_ROOT, "ms.config.json"), config);
     }
     case "own-gcm-broken":
     case "own-gcm-outdated": {
@@ -1443,6 +1455,20 @@ export function lockKeptProblems({ appDir, msCalls = [], release }) {
   if (shown.status !== 0) return [`the uploaded commit ${uploaded.head.slice(0, 7)} holds no package-lock.json`];
   const lf = (text) => String(text).replace(/\r\n/g, "\n");
   return lf(shown.stdout) === lf(release) ? [] : [`the uploaded commit's package-lock.json is not the release's (commit ${uploaded.head.slice(0, 7)})`];
+}
+
+/**
+ * appFilesAs (#348; the Windows harness's AppFilesAs): a map from a file in the app folder to a copy a set-up step kept in the sandbox's
+ * harness folder; after the phase each must equal its copy, byte for byte.
+ */
+export function appFilesAsProblems(map, { appDir, harness }) {
+  return Object.entries(map ?? {}).flatMap(([file, copy]) => {
+    const saved = path.join(harness, copy);
+    if (!fs.existsSync(saved)) throw new Error(`appFilesAs: no saved copy ${copy} in the harness folder.`);
+    const now = path.join(appDir, file);
+    if (!fs.existsSync(now)) return [`the app folder has no '${file}'`];
+    return fs.readFileSync(now).equals(fs.readFileSync(saved)) ? [] : [`the app folder's '${file}' isn't the one saved before the run (${copy})`];
+  });
 }
 
 /**

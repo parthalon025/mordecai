@@ -57,7 +57,7 @@ import {
   MOVED_FOLDER, NODE_MODES, prepareDownloads, resolveAppFolder, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems,
   writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msCallProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   HELD_PROXY, PROXY_ENV_NAMES, callRoute, childrenEndedProblems, canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun, withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT,
-  appBuildProblems, lockKeptProblems, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
+  appBuildProblems, appFilesAsProblems, lockKeptProblems, OWN_CONFIG_COPY, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, CURL_NETWORKS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, curlArgsLogged, curlGetsThrough, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { linePhaseProblem } from "./mac-run.mjs";
@@ -584,6 +584,31 @@ const outside = ["../elsewhere", path.resolve(moveDir, "x")].filter((f) => {
   }
 });
 expect("a phase's folder that climbs out of the sandbox, or is rooted, is refused", outside.length === 0);
+// overwrite-config (#348): the app folder's own ms.config.json is kept in the harness folder and the release's is copied over it;
+// appFilesAs then holds the app file to that copy, byte for byte.
+const overDir = fresh("overwrite-config");
+const overSandbox = { harness: path.join(overDir, "harness") };
+const overApp = path.join(overDir, "app");
+fs.mkdirSync(overSandbox.harness, { recursive: true });
+fs.mkdirSync(overApp, { recursive: true });
+const ownConfig = '{ "appId": "33333333-3333-4333-8333-333333333333" }\n';
+fs.writeFileSync(path.join(overApp, "ms.config.json"), ownConfig);
+prepareBefore("overwrite-config", overSandbox, overApp);
+expect("overwrite-config keeps the folder's own ms.config.json in the harness folder", fs.readFileSync(path.join(overSandbox.harness, OWN_CONFIG_COPY), "utf8") === ownConfig);
+expect("overwrite-config copies the release's ms.config.json over it", fs.readFileSync(path.join(overApp, "ms.config.json"), "utf8") === fs.readFileSync(path.join(REPO_ROOT, "ms.config.json"), "utf8"));
+const asSaved = { appDir: overApp, harness: overSandbox.harness };
+expect("appFilesAs is red while the app file isn't the saved copy", appFilesAsProblems({ "ms.config.json": OWN_CONFIG_COPY }, asSaved).length === 1);
+fs.writeFileSync(path.join(overApp, "ms.config.json"), ownConfig);
+expect("appFilesAs is green when the app file is the saved copy", appFilesAsProblems({ "ms.config.json": OWN_CONFIG_COPY }, asSaved).length === 0);
+fs.rmSync(path.join(overApp, "ms.config.json"));
+expect("appFilesAs is red when the app file is gone", appFilesAsProblems({ "ms.config.json": OWN_CONFIG_COPY }, asSaved).length === 1);
+let noOwn = "";
+try {
+  prepareBefore("overwrite-config", overSandbox, overApp);
+} catch (error) {
+  noOwn = error.message;
+}
+expect("overwrite-config refuses an app folder with no ms.config.json of its own", /no ms\.config\.json of its own/.test(noOwn));
 // old-module (#383): the app folder's setup Module becomes one that knows retry-env but not curl-stop, the word the Update icon looks
 // for; run anyway, it would answer a proxy and a line.
 const oldApp = fresh("old-module-app");
