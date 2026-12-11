@@ -1891,8 +1891,9 @@ $Scenarios['node-download-cert'] = @{
 # at once with curl exit 7 and reaches nothing. The computer's proxy comes from a settings fixture: stand-in names the stand-in Git host,
 # which refuses each CONNECT (403) and counts it. The retry line, one CONNECT for nodejs.org:443, curl's line, then the Node.js proxy stop
 # with the route's detail. With a proxy script instead (script): no retry line and no CONNECT, and the proxy stop as well, because the
-# proxy that failed is the run's own (the script sentence needs a first try with no proxy of the run's own, which would reach nodejs.org;
-# the installer lint holds its words). Nothing is unpacked or run, and the download and the unpack folder are gone.
+# proxy that failed is the run's own. The script sentence itself needs a first try with no proxy of the run's own, which would reach
+# nodejs.org, so it is proven at the setup Module's seam (nodeDownloadProxyStop, in the installer lint's self-test), and the lint holds
+# each route's copy of that choice (NODE_STOP_CHOICE) and its words. Nothing is unpacked or run, and the download and the unpack folder are gone.
 $NodeProxyRetryLine = [regex]::Escape("Windows couldn't connect to nodejs.org directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run.")
 $NodeProxyStops = @{
   node = "Couldn't download Node.js from nodejs.org. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block nodejs.org. Show them the curl line above. They can also install Node.js 24 or newer (an LTS version) on this computer."
@@ -1912,7 +1913,7 @@ foreach ($route in 'node', 'ps') {
     Phases = @(Join-Phase $base ((Join-Phase $NodeProxyHeld $NodeProxyThrough) + @{ ExpectStop = "Setup stopped: $stop" } + $last))
   }
   $Scenarios["node-fallback-script-$route"] = @{
-    Description = "node-fallback-proxy-$route on a computer that finds its proxy through a proxy script: no retry line and no CONNECT (the script names no proxy to try), and the Node.js proxy stop, since the proxy that failed is the run's own. Nothing unpacked, run or left."
+    Description = "node-fallback-proxy-$route on a computer that finds its proxy through a proxy script: no retry line and no CONNECT (the script names no proxy to try), and the Node.js proxy stop, since the proxy that failed is the run's own (the held port). The script sentence needs a first try with no proxy of the run's own, which would reach nodejs.org, so the setup Module proves it instead (nodeDownloadProxyStop). Nothing unpacked, run or left."
     Expect = 'green'
     Phases = @(Join-Phase $base ((Join-Phase $NodeProxyHeld $NodeProxyScript) + @{ ExpectStop = "Setup stopped: $stop" } + $last))
   }

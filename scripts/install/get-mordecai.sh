@@ -1,6 +1,6 @@
 #!/bin/bash
 # Mac: downloads the newest Mordecai release and starts its installer. Paste this line into Terminal:
-#   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"
+#   s="$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)" || s=""; case "$s" in '#!'*) /bin/bash -c "$s";; *) echo "Setup stopped: couldn't download Mordecai's setup program. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address). Or download Mordecai.zip in your browser from https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip and do what INSTALL.md says for this message (under If something goes wrong)."; (exit 1);; esac
 # (bash -c, not a pipe into bash, so the installer can still ask its questions in Terminal.)
 # First run: puts Mordecai in a Mordecai folder in your home folder. Later runs: update that folder,
 # keeping what makes the app yours (ms.config.json, gestalt.config.json, generated, the Git history), then publish.

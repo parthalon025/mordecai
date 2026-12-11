@@ -6,10 +6,23 @@
 //               update-icon   the Update Mordecai.command the installer left in the setup folder; the curl stand-in serves the getter
 //                             from the working tree for the one address the icon asks for, at the repository and branch the setup folder records
 //               uninstall     the Uninstall Mordecai.command the installer left in the setup folder
-//               uninstall-line  INSTALL.md's Mac no-icon line (/bin/bash -c "$(curl -fsSL <address of uninstall-mac.sh>)"), run as text; the
-//                             curl stand-in serves the working tree's uninstall-mac.sh for that one address, and the app folder is the default
-//                             <home>/Mordecai. After a run that stopped no Uninstall icon exists (the icons are written near the end), so
-//                             this is how a Manager reaches the uninstaller then; package 12's `line` entry (#315) later folds it in
+//               line          a documented Mac line of the guide, run as text in an interactive shell (mac-harness.mjs macGuideLine, read through the
+//                             guide's reader): kind install (default; the first Mac line under "The quickest way"), gestalt (the line with
+//                             MORDECAI_GESTALT=1) or uninstall (the no-icon line; after a run that stopped no Uninstall icon exists, so this is
+//                             how a Manager reaches the uninstaller then), as shell bash (/bin/bash --norc -i -c, default) or zsh (/bin/zsh -f -i
+//                             -c). The curl stand-in answers the line's one address as the phase's `curl` says (serve the working tree's getter or
+//                             uninstaller, by default), and the app folder is the default <home>/Mordecai. The line entry is exempt from "curl was
+//                             asked for ..., though this entry needs no download" and gets MORDECAI_ARCHIVE (the getter's one test seam). Every
+//                             address the line asks curl for must be one the stand-in routes, every other address in its text one it knows
+//   kind        (entry line) install (default) | gestalt | uninstall: which of the guide's three Mac lines runs
+//   shell       (entry line) bash (default) | zsh: the interactive shell the line runs under
+//   curl        (entry line) how the curl stand-in answers the line's one address: serve (default; the working tree's file), unreachable (curl's
+//               "(6) Could not resolve host" line, exit 6), block-page (HTTP 200, an HTML page, exit 0), partial (the first 200 bytes of the
+//               file, then exit 18). A modeled answer is recorded in curl.jsonl with `served`, never as a problem (which turns a run red)
+//   curlAsked   (entry line) the addresses the line must have asked curl for, in order (default: its one address)
+//   exitStatus  (entry line) zero | nonzero: the status the line itself ended with (a wrapper writes it to a file: the pseudo-terminal's own
+//               exit code is not relied on). A line phase that must end nonzero names no check and no expectStop: it must show its stop
+//   noAppFolder (entry line) true: no Mordecai folder was made in the home folder
 //   env         more environment for the installer (MORDECAI_GESTALT, FAKE_MS_FAIL, FAKE_NPM_FAIL, ...). FAKE_MS_FAIL also reaches the
 //               stand-in Git host and Git Credential Manager (fake-git.mjs lists their upload-* and gcm-* words)
 //   before      what the sandbox needs before the entry runs (mac-harness.mjs prepareBefore). weekly-check: the runs decline the weekly
@@ -162,7 +175,7 @@ export const UNINSTALL_DIALOGS = [
 export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. ", send: "\n" }];
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
-export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "uninstall-line"];
+export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "line"];
 export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
@@ -171,6 +184,7 @@ export const PHASE_KEYS = [
   "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
   "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary",
+  "kind", "shell", "curl", "curlAsked", "exitStatus", "noAppFolder",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -633,7 +647,7 @@ export const GCM_SCENARIOS = {
         setupHas: ["gcm/git-credential-manager", "gcm-version"],
         noMsCalls: ["auth login", "app init", "app deploy"],
       }),
-      { entry: "uninstall-line", gcm: "none", check: "uninstalled" },
+      { entry: "line", kind: "uninstall", gcm: "none", check: "uninstalled" },
     ],
   },
   "gcm-declined": gcmCheckStop(
@@ -1042,8 +1056,8 @@ export const NODE_SCENARIOS = {
     })],
   ),
   "node-stop-uninstall": nodeScenario(
-    "A checksum-mismatch stop, then INSTALL.md's no-icon Mac line through the uninstall-line entry (no Uninstall icon exists after a stop): the setup folder the mark made is gone. Package 12's line entry (#315) replaces this entry later.",
-    [nodeStop("wrong-hash", NODE_STOPS.mismatch), nodePhase({ entry: "uninstall-line", check: "uninstalled" })],
+    "A checksum-mismatch stop, then INSTALL.md's no-icon Mac line through the line entry, kind uninstall (no Uninstall icon exists after a stop): the setup folder the mark made is gone.",
+    [nodeStop("wrong-hash", NODE_STOPS.mismatch), nodePhase({ entry: "line", kind: "uninstall", check: "uninstalled" })],
   ),
 };
 Object.assign(SCENARIOS, NODE_SCENARIOS);
@@ -1496,6 +1510,78 @@ export const SHARE_SCENARIOS = {
 };
 Object.assign(SCENARIOS, SHARE_SCENARIOS);
 
+// ---- The Mac's pasted lines when their download fails (#315) ----
+// The documented lines (read from the guide, mac-harness.mjs macGuideLine) run in an interactive shell, bash and zsh, against the curl stand-in's
+// modeled answers: an address that doesn't resolve, a company filter's block page (HTTP 200), a download that stops part-way (exit 18). Each
+// stop is in Mordecai's words with a non-zero status and no Mordecai folder; the working path is guarded green.
+const LINE_ADDRESS = "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh";
+const LINE_UNINSTALL_ADDRESS = "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh";
+const LINE_PROXY_WORDS = "Check that this Mac is online and try again\\. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin \\(the curl line above, if there is one, names the address\\)\\.";
+const LINE_INSTALL_STOP = `Setup stopped: couldn't download Mordecai's setup program\\. ${LINE_PROXY_WORDS} Or download Mordecai\\.zip in your browser from https://github\\.com/parthalon025/mordecai/releases/latest/download/Mordecai\\.zip and do what INSTALL\\.md says for this message \\(under If something goes wrong\\)\\.`;
+const LINE_UNINSTALL_STOP = `Uninstall stopped: couldn't download Mordecai's uninstaller, so nothing was removed\\. ${LINE_PROXY_WORDS}`;
+const MISREAD_LINE_WORDS = ["syntax error", "command not found"];
+// A line phase that must stop: the stop in the Terminal, a non-zero status, no dialog, no Mordecai folder, curl asked for the one address.
+const lineStops = (shell, curl, over = {}) => ({
+  entry: "line", kind: "install", shell, curl, curlAsked: [LINE_ADDRESS], exitStatus: "nonzero", noAppFolder: true,
+  sawInWindow: [LINE_INSTALL_STOP], notSaw: ["dialog: ", ...MISREAD_LINE_WORDS], ...over,
+});
+const lineWorks = (shell, over = {}) => ({ entry: "line", kind: "install", shell, curl: "serve", curlAsked: [LINE_ADDRESS], notSaw: NO_GCM_WORDS, check: "fresh", ...over });
+export const LINE_SCENARIOS = {
+  "line-blocked-bash": {
+    description: "The documented install line under bash, its address unreachable (curl's 'Could not resolve host'): the Terminal shows the install stop, the line ends with a failing status, no dialog opens and no Mordecai folder is made.",
+    expect: "green",
+    phases: [lineStops("bash", "unreachable", { sawInWindow: ["curl: \\(6\\) Could not resolve host", LINE_INSTALL_STOP] })],
+  },
+  "line-blocked-zsh": {
+    description: "line-blocked-bash under /bin/zsh.",
+    expect: "green",
+    phases: [lineStops("zsh", "unreachable", { sawInWindow: ["curl: \\(6\\) Could not resolve host", LINE_INSTALL_STOP] })],
+  },
+  "line-block-page-bash": {
+    description: "The install line under bash, the address answering 200 with a company filter's HTML page: the stop shows, the status is not 0, and the Terminal shows no 'syntax error' and no 'command not found' (bash never ran the page).",
+    expect: "green",
+    phases: [lineStops("bash", "block-page")],
+  },
+  "line-block-page-zsh": {
+    description: "line-block-page-bash under /bin/zsh.",
+    expect: "green",
+    phases: [lineStops("zsh", "block-page")],
+  },
+  "line-partial-bash": {
+    description: "The install line under bash, the address serving the first 200 bytes of the getter and curl exiting 18 (the download dropped): the stop shows, the status is not 0, no Mordecai folder is made, and the getter never ran (its start is a valid #! script).",
+    expect: "green",
+    phases: [lineStops("bash", "partial")],
+  },
+  "line-works-bash": {
+    description: "The install line under bash, the address serving the working tree's getter (a local archive): a green first install, curl asked for exactly the one address. Guards the working path.",
+    expect: "green",
+    phases: [lineWorks("bash")],
+  },
+  "line-works-zsh": {
+    description: "line-works-bash under /bin/zsh.",
+    expect: "green",
+    phases: [lineWorks("zsh")],
+  },
+  "line-uninstall-blocked": {
+    description: "A first install, then the uninstall line with its address unreachable: the uninstall stop shows ('so nothing was removed'), the status is not 0, and the app folder and the setup folder's icons are all still there.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      {
+        entry: "line", kind: "uninstall", shell: "bash", curl: "unreachable", curlAsked: [LINE_UNINSTALL_ADDRESS], exitStatus: "nonzero",
+        sawInWindow: ["curl: \\(6\\) Could not resolve host", LINE_UNINSTALL_STOP], notSaw: ["dialog: ", ...MISREAD_LINE_WORDS],
+        keeps: ["package.json", ".git"], setupHas: ["Uninstall Mordecai.command", "Update Mordecai.command"],
+      },
+    ],
+  },
+  "line-gestalt-works": {
+    description: "The Gestalt line under bash, the address serving the working tree's getter: the install runs with MORDECAI_GESTALT=1 (Copilot Studio is connected as the seventh connector and the answer is remembered). Guards the variant.",
+    expect: "green",
+    phases: [lineWorks("bash", { kind: "gestalt", gestalt: "added" })],
+  },
+};
+Object.assign(SCENARIOS, LINE_SCENARIOS);
+
 // ---- The one Mac listing: which macOS CI step runs which scenarios, and with which exit code ----
 // Every Mac CI step is `run_one <name> <code>` lines, exactly its group's, in this order (.github/workflows/ci.yml, job mac-installer); a
 // group of its own is a step of its own, so a red one never hides another. The exit code follows the scenario's verdict (0 green, 1 red),
@@ -1515,4 +1601,5 @@ export const CI_GROUPS = [
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
   { step: "The sharing scenarios (#301)", scenarios: ciCodes(Object.keys(SHARE_SCENARIOS)), windows: { helper: "Add-ShareScenario", list: "$Share", macOnly: [] } },
   { step: "The proxy scenarios (#379)", scenarios: ciCodes(Object.keys(PROXY_SCENARIOS)), windows: null },
+  { step: "The Mac line scenarios (#315)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
 ];
