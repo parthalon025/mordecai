@@ -181,9 +181,11 @@ import {
   parseSpec,
   prepareSdk,
   prepareTool,
+  proxySentence,
   readToolLock,
   renameImports,
   samePath,
+  scriptSentence,
   SDK_RENAMES,
   setupFolderShown,
   signedOut,
@@ -480,6 +482,8 @@ export const FROZEN_ENV = {
   // The Node.js download's levers (#326, docs/adr/0021): another downloads list, and a local folder standing in for nodejs.org.
   MORDECAI_DOWNLOADS: ["scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
   MORDECAI_DOWNLOAD_DIR: ["scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
+  // The proxy reader's lever (#377): a file holding what reg.exe prints, read instead of the computer's settings (the harness's only).
+  MORDECAI_PROXY_SETTINGS: ["scripts/install/setup-check.mjs"],
   MORDECAI_DIR: [
     "Get-Mordecai.cmd",
     "Uninstall-Mordecai.cmd",
@@ -1488,6 +1492,51 @@ export function findGuideRow(guide, predicate) {
     return problems;
   }
   throw new Error("findGuideRow: the predicate must have opens, contains, perCause or paragraphStart");
+}
+
+// ---- The proxy guide check (#377, #378): a row for each of the stops' proxy and script sentences, and the IT paragraph ----
+// The rows open with the sentence's first sentence, as the stops say it (setup-check.mjs proxySentence and scriptSentence), and say
+// whose move it is; the paragraph under "Before you start" holds every clause the spec lists. Later tickets check only their clause.
+export const PROXY_GUIDE_HEAD = "For your IT admin: networks that need a proxy.";
+const leadOf = (sentence) => sentence.slice(0, sentence.indexOf(". "));
+export const PROXY_GUIDE_ROWS = [leadOf(proxySentence("", "")), leadOf(scriptSentence(""))];
+export const PROXY_GUIDE_CLAUSES = [
+  "connects the way it always has first",
+  "after a connection fails",
+  "per-user proxy in Windows' internet settings",
+  "on a Mac, the network settings",
+  "try once more through it",
+  "For the rest of that run",
+  "curl's `-x` option",
+  "`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and `NODE_USE_ENV_PROXY`",
+  "loopback",
+  "list of addresses to leave out of the proxy",
+  "Nothing is saved and no setting changes",
+  "can't read a proxy script or automatic detection",
+  "can't sign in to a proxy",
+  "a proxy that policy sets for the whole computer or the WinHTTP proxy",
+  "set `HTTPS_PROXY` for the Manager's account",
+  "without a sign-in",
+  "Put only the proxy's address in HTTPS_PROXY, never a user name or password.",
+];
+export function proxyGuideProblems(guide) {
+  const problems = [];
+  for (const lead of PROXY_GUIDE_ROWS) {
+    const rows = guide.rows.filter((row) => row.first.includes(lead));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${lead}", expected one.`);
+    for (const row of rows) {
+      if (!row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for "${lead}" doesn't say whose move it is ("Your IT admin's").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for "${lead}" says "team": the guide says "Manager".`);
+    }
+  }
+  const paragraphs = findGuideRow(guide, { paragraphStart: PROXY_GUIDE_HEAD });
+  if (paragraphs.length !== 1) return [...problems, `${GUIDE_REL}: ${paragraphs.length} paragraphs start with "${PROXY_GUIDE_HEAD}", expected one, under "Before you start".`];
+  const paragraph = squash(paragraphs[0].text);
+  for (const clause of PROXY_GUIDE_CLAUSES) {
+    if (!paragraph.includes(clause)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${PROXY_GUIDE_HEAD}" doesn't say "${clause}".`);
+  }
+  if (/\bteam\b/i.test(paragraph)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${PROXY_GUIDE_HEAD}" says "team": the guide says "Manager".`);
+  return problems;
 }
 
 // The sixteenth rule's patterns: a sentence that recommends one of these folders as the place to unzip.
@@ -4255,6 +4304,19 @@ function lint() {
     expectProblems("a sentence advising to disable Smart App Control, wrapped over two lines", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " You can disable\nSmart App Control." })), 1);
     expectProblems("a sentence that says to leave Smart App Control as it is", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " Leave Smart App Control as it is." })), 0);
     failures.push(...guideSmartAppControlProblems(readGuide()));
+  }
+
+  // ---- The proxy guide check (#377, #378) ----
+  {
+    const real = readGuide().text;
+    expectProblems("the guide as it is", proxyGuideProblems(readGuide(real)), 0);
+    expectProblems("a paragraph without one clause", proxyGuideProblems(readGuide(real.replace(PROXY_GUIDE_CLAUSES[0], "connects"))), 1);
+    expectProblems("a paragraph wrapped over lines still holds its clauses", proxyGuideProblems(readGuide(real.replace("Nothing is saved and no setting changes", "Nothing is saved\nand no setting changes"))), 0);
+    expectProblems("no proxy paragraph", proxyGuideProblems(readGuide(real.replace(`**${PROXY_GUIDE_HEAD}**`, "**For IT.**"))), 1);
+    expectProblems("a paragraph that says team", proxyGuideProblems(readGuide(real.replace("the Manager's account", "the team's account"))), 2);
+    expectProblems("no row for the script sentence", proxyGuideProblems(readGuide(real.replace(`"... ${PROXY_GUIDE_ROWS[1]}`, `"... A proxy script`))), 1);
+    expectProblems("two rows for the proxy sentence", proxyGuideProblems(readGuide(real.replace(`| "... ${PROXY_GUIDE_ROWS[0]}`, `| "... ${PROXY_GUIDE_ROWS[0]}" | Your IT admin's. |\n| "... ${PROXY_GUIDE_ROWS[0]}`))), 1);
+    failures.push(...proxyGuideProblems(readGuide()));
   }
 
   // ---- The AppLocker start-places rule: the guide's IT paragraph names every place the installers start something from ----
