@@ -143,6 +143,8 @@
 #   ProxyStays  $true: every npm and ms call from the first one through the proxy on goes through it too
 #   NoProxyHas  a host every npm install after the first holds in NO_PROXY
 #   MsProxied   @{ <regex> = 'direct'/'proxy' for each ms call of that kind, in order }, matched as MsCalls (#381; proxy as NpmProxied)
+#   ChildrenEnded  $true (#355): right after the stop, before the harness's own clean-up, no process the stand-in setup tool recorded in
+#               this phase (its login-hang mode: itself and the child it started) still runs (harness.psm1 Test-ChildrenEnded)
 #   NotLogged   text no harness log of the run holds, in any letter case: the stand-ins' logs, Git's trace, the run's log (#381)
 #   Gcm         this computer's Git Credential Manager in the phase (harness.psm1 Set-GcmPhase): set-up (default) the stand-in's
 #               launcher (gcm-standin.cs) on PATH and the sandbox's own Git settings set to use it; not-set-up the launcher on PATH
@@ -353,6 +355,14 @@ $SaidSignIn = 'Microsoft said: AADSTS50020: User account from identity provider 
 $StopSignInRefused = "Sign-in didn't finish: Microsoft refused it\. Check that you signed in with your Microsoft 365 work or school account\. If you did, this is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs\."
 $StopSignInPlain = "Sign-in didn't finish\. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you\."
 $SaidSignInPlain = 'Microsoft said: Sign-in failed \(fake, FAKE_MS_FAIL=login-plain\)\.'
+# A sign-in whose browser never comes back (#355; FAKE_MS_FAIL=login-hang, the limit at 20 seconds through MORDECAI_SIGN_IN_SECONDS): the
+# time-limit stop, as the Module words it, with no "Microsoft said:"; the words before the browser opens; the stand-in's own line in the black
+# window, its em dash matched as [char]0x2014 (this file stays plain ASCII).
+$StopSignInHang = "Sign-in didn't finish: the browser didn't come back to setup within 20 seconds\. If you closed the browser tab, it is your move: run setup again and leave the tab open until it says `"You can close this window now`"\."
+$SignInWords = 'Next, a browser opens\. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says "You can close this window now"\. Then come back here\.'
+$HangLine = "Opening your browser to sign in $([char]0x2014) complete the sign-in there to continue\.\.\."
+$SignInHang = @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'login-hang'; MORDECAI_SIGN_IN_SECONDS = '20' }; ExpectStop = $StopSignInHang; LastNotSaw = @('Microsoft said:'); Saw = @($SignInWords); SawInWindow = @($HangLine)
+  NoMsCalls = @('app init', 'app add data-source', 'app deploy'); MsCallCounts = @{ '^auth login$' = 1 }; MsTrust = @{ '^auth login$' = @('plain') }; MsProxied = @{ '^auth login$' = @('direct') }; ChildrenEnded = $true }
 # Microsoft's tool, asked for a developer environment with no environment ID typed (FAKE_MS_FAIL=init-no-environment, #284): the stop's line holds the
 # status, the service's words and the way past it, and no session ID or GUID-shaped id.
 $SaidNoEnvironment = 'Microsoft said: Failed to resolve a developer environment\. Could not provision a Developer environment for your tenant \(status 403\): Routing is off \(fake, FAKE_MS_FAIL=init-no-environment\)\. To retry, run the same command again\. Alternatively, pass --environment-id <id> to use a known environment\.'
@@ -562,6 +572,16 @@ $Scenarios = @{
     Phases = @(
       @{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'login' }; ExpectStop = $StopSignInRefused; LastSaw = @($SaidSignIn); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app init', 'app add data-source', 'app deploy') },
       @{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' })
+  }
+  'fault-signin-hang' = @{
+    Description = 'fresh-ps where the browser never comes back to the sign-in (FAKE_MS_FAIL=login-hang: the stand-in starts a child and waits for ever), with the limit at 20 seconds: setup ends the sign-in and every program it started, stops with the time-limit sentence and no "Microsoft said:", signs in once with no certificate or proxy retry, and registers nothing. Run again with the fault gone: one registration.'
+    Expect = 'green'
+    Phases = @($SignInHang, @{ Entry = 'package'; Check = 'fresh' })
+  }
+  'fault-signin-hang-node' = @{
+    Description = 'fault-signin-hang where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(($SignInHang + @{ PowerShell = 'blocked' }), @{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' })
   }
   'env-id-share-ps' = @{
     Description = 'fresh-ps registering in a made-up environment ID, then sharing with two made-up example.com addresses: both calls carry what was typed.'

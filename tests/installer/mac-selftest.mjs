@@ -56,7 +56,7 @@ import tls from "node:tls";
 import {
   NODE_MODES, prepareDownloads, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems,
   writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msCallProblems, msOrderProblems, holdFakeMsAccounts, FAKE_MS_OTHER_ACCOUNT, FAKE_MS_SEVERAL_ACCOUNTS, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
-  HELD_PROXY, PROXY_ENV_NAMES, callRoute, canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun, withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT,
+  HELD_PROXY, PROXY_ENV_NAMES, callRoute, childrenEndedProblems, canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun, withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT,
   appBuildProblems, lockKeptProblems, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, CURL_NETWORKS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, curlArgsLogged, curlGetsThrough, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
@@ -848,6 +848,20 @@ function faultTwinProblems(macFaults, windowsText, waiting) {
   for (const n of Object.keys(macFaults)) if (!names.has(n)) problems.push(`Mac scenario ${n} has no Windows twin`);
   if (!names.size) problems.push("the scan finds no Windows fault-register or fault-signin scenario");
   return problems;
+}
+// childrenEnded (#355): the processes the stand-in recorded for a hung sign-in, read before the harness's clean-up. One still running is red, one gone
+// is not, and a phase whose stand-in recorded nothing is red too (the check needs the login-hang mode).
+{
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-children-ended-"));
+  try {
+    expect("childrenEnded with nothing recorded is red", childrenEndedProblems(dir).length === 1);
+    fs.writeFileSync(path.join(dir, "fake-ms-hang.jsonl"), `${JSON.stringify({ at: "x", pids: [101, 202] })}\n`);
+    expect("childrenEnded with the stand-in's child still running is red", childrenEndedProblems(dir, 0, (pid) => pid === 202).length === 1);
+    expect("childrenEnded with both ended is green", childrenEndedProblems(dir, 0, () => false).length === 0);
+    expect("childrenEnded reads only this phase's lines", childrenEndedProblems(dir, 1, () => true).length === 1);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 }
 const faultProblems = faultTwinProblems(FAULT_SCENARIOS, windowsScenarios, FAULT_WAITING);
 expect(`every Windows fault-register and fault-signin scenario has a Mac twin in FAULT_SCENARIOS or is on the waiting list${faultProblems.length ? `: ${faultProblems.join("; ")}` : ""}`, faultProblems.length === 0);

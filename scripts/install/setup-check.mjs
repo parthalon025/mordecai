@@ -211,7 +211,10 @@
 //   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
 //     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
 //     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
-//     program's. How the Windows installers run every setup tool call that isn't read: a sign-in fallback link or a prompt's
+//     program's. When the two words right after the program are exactly auth and login, the call runs under the sign-in's time
+//     limit (runWithLimit, #355): when the limit (SIGN_IN_LIMIT_SECONDS; MORDECAI_SIGN_IN_SECONDS may shorten it) is up, the call
+//     and every program it started are ended, the marker line (SIGN_IN_MARKER) goes to the errors file only, and the exit code is
+//     SIGN_IN_TIMED_OUT (124). ms-stop sign-in reads the marker as the time-limit stop, and error-line gives no line for it. How the Windows installers run every setup tool call that isn't read: a sign-in fallback link or a prompt's
 //     error must not wait for the call to end, and a stop still adds the line the tool said (error-line, above). Setup's
 //     upload (git push) runs through it too, so Git's and Git Credential Manager's lines show as they come and the stop
 //     reads why the upload failed from the file (git-retry, upload-stop, above). install-mac.sh has git_call for that.
@@ -816,12 +819,16 @@ function cleanSaid(line) {
  *  - With no red: the first line that starts with "error:" or names an error ("TypeError: ..."), else the last line that
  *    isn't blank or a session line. cmd.exe's "... is not recognized as an internal or external command, operable program
  *    or batch file." or "The system cannot find the path specified." (the tool isn't there to start) is Windows' own text and gives no line.
+ *  - A call the sign-in's time limit ended (the marker, signInTimedOut) gives no line: setup ended it, so nothing Microsoft printed
+ *    before is why, and no retry cause follows from it (#355).
  *  - Private details are hidden on every line (cleanSaid: ids, quoted names beside a Microsoft error code, web addresses, email
  *    addresses, user-folder paths), then the line is cut at 300 characters, keeping an AADSTS code whole (cutLine). A line for a
  *    service the tool couldn't reach (toolCause "unreachable") goes through hidePrivate alone, so it names no proxy address,
  *    user name or password and keeps the service's address, which is what IT looks up (#381).
  */
 export function errorLine(text) {
+  // A call setup ended at its time limit (#355): what the tool said before is not why it ended, so no line, and so no retry cause.
+  if (signInTimedOut(text)) return "";
   return lineOfReason(errorReason(text));
 }
 
@@ -836,7 +843,11 @@ function lineOfReason(reason) {
  * picks. The registration stop's rows match on it, so an AADSTS code in an earlier print or a warning never gives the AADSTS stop.
  */
 function errorReason(text) {
-  const all = String(text ?? "");
+  // The time limit's marker is setup's own line, never Microsoft's reason.
+  const all = String(text ?? "")
+    .split(/(?<=\n)/)
+    .filter((line) => line.trim() !== SIGN_IN_MARKER)
+    .join("");
   const red = redReason(all);
   const lines = linesOf(all).filter((line) => !SESSION_LINE.test(line) && !CMD_REFUSAL.test(line));
   return red ?? lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
@@ -1868,12 +1879,140 @@ export const REGISTER_NOTHING = Object.freeze({
 /** The clause the shells hold for the sign-in step when the Module cannot run, and the first sentence of a sign-in stop that keeps a lead after it. */
 export const SIGN_IN_FALLBACK = "Sign-in didn't finish.";
 
+// ---- The sign-in's time limit (spec #354, ticket #355) ----
+
+/** How long setup waits for the browser to come back to the sign-in, in seconds: one constant, for every route. */
+export const SIGN_IN_LIMIT_SECONDS = 600;
+/** The exit code of a call the time limit ended (runWithLimit). A tool that exits 124 by itself is an ordinary failure: the marker decides. */
+export const SIGN_IN_TIMED_OUT = 124;
 /**
- * The sign-in stop's table (the rows after the tool's own readings), first match wins, on the reason as REGISTER_TABLE's. Each row: its
- * cause word, the pattern, the stop sentence and the guide key. A Microsoft error code is the only row; a row for a time limit goes
- * ahead of it. The several-accounts text never comes from `auth login` (it is a register stop), so the sign-in step never reads it.
+ * The line the runner writes to the errors file (never to the window) when the time limit ended the sign-in. It holds no word any failure
+ * classifier reads (no "timed out", no "ETIMEDOUT", no "Network"), so nothing but the time-limit stop reads it.
+ */
+export const SIGN_IN_MARKER = "mordecai-sign-in-limit";
+/** How long a polite signal has before the forced one, on a system that isn't Windows (Windows' taskkill /F ends the tree at once). */
+export const KILL_GRACE_SECONDS = 5;
+
+/**
+ * The limit in force: MORDECAI_SIGN_IN_SECONDS when it is a whole number from 1 to SIGN_IN_LIMIT_SECONDS (the harness proves the limit in
+ * seconds with it), else the constant. It can only shorten the wait: 0, a larger number, a fraction or anything else is ignored.
+ */
+export function signInSeconds(env = process.env) {
+  const value = String(env?.MORDECAI_SIGN_IN_SECONDS ?? "").trim();
+  if (!/^[0-9]+$/.test(value)) return SIGN_IN_LIMIT_SECONDS;
+  const seconds = Number(value);
+  return seconds >= 1 && seconds <= SIGN_IN_LIMIT_SECONDS ? seconds : SIGN_IN_LIMIT_SECONDS;
+}
+
+/** A limit in plain words: whole minutes when it divides by 60, else seconds; one is singular ("1 minute", "1 second"). */
+export function limitWords(seconds) {
+  const [n, unit] = seconds % 60 === 0 ? [seconds / 60, "minute"] : [seconds, "second"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** Whether a call's error text holds the marker: the time limit ended it, and setup, not Microsoft, ended the call. */
+export const signInTimedOut = (text) => String(text ?? "").split(/\r\n|\r|\n/).some((line) => line.trim() === SIGN_IN_MARKER);
+
+/** The time-limit stop, for the limit in force. No "Microsoft said:" line goes with it: Microsoft said nothing. */
+const signInLimitSentence = (seconds) =>
+  `Sign-in didn't finish: the browser didn't come back to setup within ${limitWords(seconds)}. If you closed the browser tab, it is your move: run setup again and leave the tab open until it says "You can close this window now". If the browser showed a Microsoft page such as "You can't get there from here", your organization lets you sign in only from a browser or computer it trusts: make Microsoft Edge, signed in to your work account, your default browser, then run setup again. If that page comes back, this is for your IT admin: show them the page. If no browser opened at all, this is for your IT admin: show them this message.`;
+
+/** taskkill by its full path (Windows' own folder, as regExe), never by name: a program planted in the app folder never runs. */
+export const taskkillExe = (env = process.env) => path.win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "taskkill.exe");
+/** pgrep by its full path, never from PATH. */
+export const PGREP = "/usr/bin/pgrep";
+
+/** Every program under `pid`, found with pgrep -P and followed down (children before their own children), on a system that isn't Windows. */
+function programsUnder(pid, pgrep = (id) => spawnSync(PGREP, ["-P", String(id)], { encoding: "utf8" }).stdout ?? "") {
+  const found = [];
+  for (let at = [pid]; at.length; ) {
+    const next = at.flatMap((id) => String(pgrep(id)).split(/\s+/).filter((x) => /^[0-9]+$/.test(x)).map(Number));
+    found.push(...next);
+    at = next;
+  }
+  return found;
+}
+
+/**
+ * Ends a call and every program it started: on Windows %SystemRoot%\System32\taskkill.exe /T /F /PID <pid> (it collects the tree, then ends
+ * it); elsewhere every program under the call is collected first (pgrep -P, followed down), then each and the call get a polite signal and,
+ * after KILL_GRACE_SECONDS, a forced one, through Node.js's own process.kill, never a kill command.
+ */
+function endTree(pid, { platform = process.platform, env = process.env } = {}) {
+  if (platform === "win32") {
+    spawnSync(taskkillExe(env), ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
+    return;
+  }
+  const all = [...programsUnder(pid), pid];
+  const signal = (name) => {
+    for (const id of all) {
+      try {
+        process.kill(id, name);
+      } catch {
+        /* already gone */
+      }
+    }
+  };
+  signal("SIGTERM");
+  setTimeout(() => signal("SIGKILL"), KILL_GRACE_SECONDS * 1000).unref();
+}
+
+/**
+ * A time-limited call (spec #354): spawns `file` with `args` and spawn's `options` (the caller's standard streams; `capture` pipes standard
+ * output and returns it as `stdout`), and when `seconds` pass before the call ends, ends it and every program it started (endTree), calls
+ * `marker(SIGN_IN_MARKER + "\n")` when the caller gave one (tee-errors writes it to the errors file; a caller with none gets no marker line),
+ * and answers code SIGN_IN_TIMED_OUT. It ends nothing when the call has already exited. The call stays in this process's group, so Ctrl+C and
+ * closing the window end it as they end setup. `started(child)` sees the call as it starts (tee-errors reads its error stream there).
+ * Resolves { code, timedOut, stdout }; a call that can't start rejects with spawn's error.
+ */
+export function runWithLimit(file, args, { seconds = signInSeconds(), options = {}, capture = false, marker = null, started = () => {}, platform = process.platform, env = process.env } = {}) {
+  return new Promise((resolve, reject) => {
+    const stdio = capture ? [options.stdio?.[0] ?? "inherit", "pipe", options.stdio?.[2] ?? "inherit"] : options.stdio;
+    const child = spawn(file, args, { ...options, stdio });
+    let out = "";
+    let exited = false;
+    let timedOut = false;
+    if (capture) {
+      child.stdout.setEncoding("utf8");
+      child.stdout.on("data", (chunk) => (out += chunk));
+    }
+    started(child);
+    const timer = setTimeout(() => {
+      if (exited || child.exitCode !== null || child.signalCode !== null) return;
+      timedOut = true;
+      endTree(child.pid, { platform, env });
+      if (marker) marker(`${SIGN_IN_MARKER}\n`);
+    }, seconds * 1000);
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(error);
+    });
+    // A program the call started that escaped the tree may still hold its streams open: after a time-limit end the call's own exit is enough.
+    child.on("exit", () => {
+      exited = true;
+      clearTimeout(timer);
+      if (timedOut) resolve({ code: SIGN_IN_TIMED_OUT, timedOut, stdout: out });
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      if (!timedOut) resolve({ code: code ?? 1, timedOut, stdout: out });
+    });
+  });
+}
+
+/**
+ * The sign-in stop's table (the rows after the tool's own readings), first match wins. Each row: its cause word, the pattern, the stop
+ * sentence and the guide key. The time-limit row is first and matched on the marker (signInTimedOut on the whole text), ahead of every
+ * reading: its sentence names the limit in force, and it has no "Microsoft said:" line. The other rows match on the reason as REGISTER_TABLE's.
+ * The several-accounts text never comes from `auth login` (it is a register stop), so the sign-in step never reads it.
  */
 export const SIGN_IN_TABLE = Object.freeze([
+  {
+    cause: "time-limit",
+    marker: true,
+    key: "the browser didn't come back to setup within",
+    sentence: signInLimitSentence,
+  },
   {
     cause: "aadsts",
     pattern: MICROSOFT_CODE,
@@ -1896,6 +2035,7 @@ export const SIGN_IN_NOTHING = Object.freeze({
  * `fallback`: the shell's clause, the first sentence of a stop that keeps the tool's lead after it. `platform`: windows or mac (the Git
  * Credential Manager stop is the platform's). `env` and `reading`: the run's variables and the computer's proxy settings, as toolLead takes them
  * (with no `reading`, the computer's own settings are read, once, and only when a rule needs them).
+ * A sign-in the time limit ended (the marker, #355) is the time-limit row before anything else, with an empty line.
  * First the readings gcmSaid (the tool refusing for Git Credential Manager, "gcm") and toolLead (a certificate, an unreachable service or a
  * proxy, "tool") give, called as they are (their words and retry rule stay theirs). Then the table's rows on the reason, then "nothing" (a refusal setup cannot place). `line` is the "Microsoft said:" line (errorLine), "" when the tool said
  * nothing a person can use.
@@ -1904,6 +2044,9 @@ export function msStop(step, text, { withId = false, fallback, platform = "windo
   if (step !== "register" && step !== "sign-in") return null;
   fallback ??= step === "register" ? REGISTER_FALLBACK : SIGN_IN_FALLBACK;
   const all = String(text ?? "");
+  // The time limit ended the sign-in (#355): checked first, on the marker, with no line of Microsoft's.
+  const limit = SIGN_IN_TABLE.find((r) => r.marker);
+  if (step === "sign-in" && signInTimedOut(all)) return { cause: limit.cause, sentence: limit.sentence(signInSeconds(env)), line: "" };
   const reason = errorReason(all);
   const line = lineOfReason(reason);
   const gcm = gcmSaid(all, platform);
@@ -1911,7 +2054,7 @@ export function msStop(step, text, { withId = false, fallback, platform = "windo
   const lead = toolLead(line, { env, reading });
   if (lead) return { cause: "tool", sentence: [fallback, lead].join(" "), line };
   if (step === "sign-in") {
-    const signIn = SIGN_IN_TABLE.find((r) => r.pattern.test(reason));
+    const signIn = SIGN_IN_TABLE.find((r) => !r.marker && r.pattern.test(reason));
     return signIn ? { cause: signIn.cause, sentence: signIn.sentence, line } : { cause: "nothing", sentence: SIGN_IN_NOTHING.sentence, line };
   }
   const path = withId ? "with-id" : "no-id";
@@ -2749,7 +2892,9 @@ function readStdin() {
 /**
  * Runs a program with this process's input and output and returns, through process.exit, its exit code: the program's error
  * stream is shown on this process's error stream line by line as it comes (colour codes dropped) and written whole to the
- * errors file. A program that can't start gives the file its error and exit code 1.
+ * errors file. A program that can't start gives the file its error and exit code 1. When the two words right after the program
+ * are exactly auth and login, the call runs under the sign-in's time limit (runWithLimit, #355): the marker goes to the errors file
+ * only, and the exit code is SIGN_IN_TIMED_OUT. Every other call, Git's upload among them, runs as it always did.
  */
 function teeErrors([file, ...words]) {
   const line = words.map((word) => `"${String(word).replace(/"/g, "")}"`).join(" ");
@@ -2761,21 +2906,34 @@ function teeErrors([file, ...words]) {
     fs.closeSync(out);
     process.exit(code);
   };
+  const relay = (child) => {
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (chunk) => {
+      fs.writeSync(out, chunk);
+      pending += chunk;
+      const cut = pending.lastIndexOf("\n");
+      if (cut >= 0) {
+        show(pending.slice(0, cut + 1));
+        pending = pending.slice(cut + 1);
+      }
+    });
+  };
   // cmd /s /c "<line>" runs the line as written (Node's own quoting would double the quotes around every word).
-  const child = spawn(process.env.ComSpec || "cmd.exe", ["/d", "/s", "/c", `"${line}"`], {
-    stdio: ["inherit", "inherit", "pipe"],
-    windowsVerbatimArguments: true,
-  });
-  child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (chunk) => {
-    fs.writeSync(out, chunk);
-    pending += chunk;
-    const cut = pending.lastIndexOf("\n");
-    if (cut >= 0) {
-      show(pending.slice(0, cut + 1));
-      pending = pending.slice(cut + 1);
-    }
-  });
+  const shell = process.env.ComSpec || "cmd.exe";
+  const shellArgs = ["/d", "/s", "/c", `"${line}"`];
+  const options = { stdio: ["inherit", "inherit", "pipe"], windowsVerbatimArguments: true };
+  if (words[1] === "auth" && words[2] === "login") {
+    runWithLimit(shell, shellArgs, { options, started: relay, marker: (text) => fs.writeSync(out, text) }).then(
+      ({ code }) => finish(code),
+      (error) => {
+        fs.writeSync(out, `${error.message}\n`);
+        finish(1);
+      },
+    );
+    return;
+  }
+  const child = spawn(shell, shellArgs, options);
+  relay(child);
   child.on("error", (error) => {
     fs.writeSync(out, `${error.message}\n`);
     finish(1);
