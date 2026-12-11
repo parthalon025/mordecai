@@ -65,6 +65,8 @@
 //               a refusal whose line holds the sandbox's home folder, exit 1
 //   xcodeInstallCalls  how many `xcode-select --install` calls this run must have made (the licence stops make none)
 // A scenario with realBuild = true always runs the real npm install and vite build (--real-build runs any scenario that way).
+// A scenario with pristine = true sets FAKE_MS_PRISTINE, for every phase, to the working tree's generated folder: the stand-in setup tool then
+// puts back a connector file it trimmed (FAKE_MS_SKIP) when a later add comes without the policy; a file it never trimmed is never touched.
 // expect is what the scenario says today: green, or red with the symptom (expectSymptom, a regex) a Manager sees.
 // Every phase is also held to testMsConsole: signing in, registering and adding a connector ran with standard output on the Terminal;
 // and to credentialHelperProblems: Git ran no credential helper but the stand-in.
@@ -435,6 +437,32 @@ export const GCM_SCENARIOS = {
 };
 Object.assign(SCENARIOS, GCM_SCENARIOS);
 
+// ---- A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped" ----
+// The Windows twins are scenarios.ps1's Add-ConnectorActionScenario block (<name>-ps and <name>-node). FAKE_MS_SKIP (fake-ms/bin/ms.mjs)
+// does what a data policy does: an add for office365 leaves the listed method out of the connector's service file, prints the "Skipped"
+// line and exits 0, so setup finishes and publishes with nothing said. pristine: the stand-in can put a trimmed file back (later tickets).
+// connector-action-skipped is recorded red on today's code, on the words a later ticket adds; the other stays green.
+const SKIPPED_LINE = words("Skipped 1 of");
+const BLOCKS_OUTLOOK_SEND = words("Your organization's data policy blocks Send an email (V2) on Office 365 Outlook, so sending email won't work.");
+const ASK_IT_ALLOW = words("Ask your IT admin to allow it, then update Mordecai.");
+
+export const CONNECTOR_ACTION_SCENARIOS = {
+  "connector-action-skipped": {
+    description: "A first install where the data policy leaves Send an email (V2) out of the Office 365 Outlook code (FAKE_MS_SKIP=office365:SendEmailV2): setup finishes and publishes, the Terminal shows the tool's Skipped line, and the Terminal and the last message must name the blocked action, the connector, the feature and whose move it is. Today nothing does, so it is red on the missing words.",
+    expect: "red",
+    expectSymptom: "check failed: the Terminal window never showed: Your\\\\s\\+organization",
+    pristine: true,
+    phases: [{ entry: "package", env: { FAKE_MS_SKIP: "office365:SendEmailV2" }, notSaw: ["Setup stopped"], sawInWindow: [SKIPPED_LINE, BLOCKS_OUTLOOK_SEND, ASK_IT_ALLOW], lastSaw: [BLOCKS_OUTLOOK_SEND, ASK_IT_ALLOW], check: "fresh" }],
+  },
+  "connector-action-unused-skipped": {
+    description: "A first install where the data policy leaves out an action Mordecai does not call (FAKE_MS_SKIP=office365:SharedMailboxSendEmailV2): the Terminal shows the tool's Skipped line and nothing about a data policy; setup finishes as it always did.",
+    expect: "green",
+    pristine: true,
+    phases: [{ entry: "package", env: { FAKE_MS_SKIP: "office365:SharedMailboxSendEmailV2" }, notSaw: ["Setup stopped", "data policy blocks"], sawInWindow: [SKIPPED_LINE], lastNotSaw: ["data policy blocks"], check: "fresh" }],
+  },
+};
+Object.assign(SCENARIOS, CONNECTOR_ACTION_SCENARIOS);
+
 // ---- The Git step (spec #361): Apple's Git that won't run, and Apple's request to install the command line tools ----
 // Each is recorded red on today's code with today's symptom: setup throws away what Git and Apple said, asks Apple anyway, and shows
 // "A window to install them should be open now" (exit 0) even when Git refuses over Xcode's licence and when Apple's request failed. The
@@ -604,5 +632,7 @@ export const CI_GROUPS = [
   { step: "The Git scenarios (#320)", scenarios: ciCodes(Object.keys(SCENARIOS).filter((n) => !(n in TOOLS_SCENARIOS) && SCENARIOS[n].phases.some((p) => p.git !== undefined))), windows: null },
   { step: "The Git and Apple tool scenarios (#362)", scenarios: ciCodes(Object.keys(TOOLS_SCENARIOS)), windows: null },
   { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none"] } },
+  { step: "The connector action scenarios (#318)", scenarios: ciCodes(Object.keys(CONNECTOR_ACTION_SCENARIOS)), windows: { helper: "Add-ConnectorActionScenario", list: "$ConnectorAction", macOnly: [] } },
+
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
 ];

@@ -143,9 +143,12 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         kept[k] = k === ".git" ? gitHistory(appDir) : k === "generated" ? treeHash(p) : fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
       }
 
-      // The two levers on every phase, MORDECAI_ARCHIVE for the entries that fetch the getter, npm's logs folder, then the phase's env
-      // (null unsets).
+      // The two levers on every phase, MORDECAI_ARCHIVE for the entries that fetch the getter, the runner's own variables below, then the
+      // phase's env (null unsets).
       const more = {};
+      // pristine (the scenario's field): the working tree's generated folder, which the stand-in setup tool puts back into a connector file it
+      // trimmed for a data policy (FAKE_MS_SKIP) when a later add comes without the policy.
+      if (def.pristine === true) more.FAKE_MS_PRISTINE = path.join(REPO_ROOT, "generated");
       // npmLogs sandbox: npm's debug logs (and the stand-in npm's) in a folder of the run's own, where the installer finds them.
       if (ph.npmLogs === "sandbox") {
         more.npm_config_logs_dir = path.join(sandbox.dir, "npm-logs");
