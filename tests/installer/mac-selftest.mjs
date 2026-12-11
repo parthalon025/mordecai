@@ -54,18 +54,23 @@ import path from "node:path";
 import process from "node:process";
 import tls from "node:tls";
 import {
-  MOVED_FOLDER, NODE_MODES, prepareDownloads, resolveAppFolder, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems,
-  writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msCallProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
-  HELD_PROXY, PROXY_ENV_NAMES, callRoute, childrenEndedProblems, canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun, withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT,
-  appBuildProblems, appFilesAsProblems, lockKeptProblems, OWN_CONFIG_COPY, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
+  MOVED_FOLDER, NODE_MODES, prepareDownloads, resolveAppFolder, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems,
+  curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems,
+  shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems, writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE,
+  MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems,
+  downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msCallProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
+  HELD_PROXY, PROXY_ENV_NAMES, callRoute, childrenEndedProblems, canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun,
+  withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT, appBuildProblems, appFilesAsProblems, lockKeptProblems, OWN_CONFIG_COPY, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz,
+  removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems, msOrderProblems, holdFakeMsAccounts, FAKE_MS_OTHER_ACCOUNT,
+  FAKE_MS_SEVERAL_ACCOUNTS, msSameEnvProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, CURL_NETWORKS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, curlArgsLogged, curlGetsThrough, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { linePhaseProblem } from "./mac-run.mjs";
 import { readGuide } from "../lint/installer.mjs";
-import { BEFORES, CHECKS, CI_GROUPS, SHARE_SCENARIOS, CONSOLE_ANSWERS, ENTRIES, FAULT_SCENARIOS, GCM_SCENARIOS, LINE_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { ACCOUNT_QUESTION_NOT_SAW, ACCOUNT_SCENARIOS, BEFORES, CHECKS, CI_GROUPS, SHARE_SCENARIOS, CONSOLE_ANSWERS, ENTRIES, FAULT_SCENARIOS, GCM_SCENARIOS, LINE_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, GIT_TRACE2_ENV_VARS, PATH_GIT_MODES, hideTraceCredentials, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
-import { parseMacProxy, shareClosing, uploadWords } from "../../scripts/install/setup-check.mjs";
+import { accountState, accountWords, parseMacProxy, shareClosing, uploadWords } from "../../scripts/install/setup-check.mjs";
 import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
 import { npmAnswer } from "./fake-npm.mjs";
@@ -873,7 +878,7 @@ expect("a scenario in no group is reported", ciGroupProblems(CI_GROUPS, { ...SCE
 expect("a Windows-only twin that has a Mac scenario is reported (#333)", ciGroupProblems(CI_GROUPS.map((g) => (g.step.includes("(#333)") ? { ...g, windows: { ...g.windows, windowsOnly: ["npm-app-control", "npm-network"] } } : g)), SCENARIOS, ciText, windowsScenarios).some((p) => /npm-network has a Mac scenario/.test(p)));
 expect("a Windows twin with no Mac one, and not on the windows-only list, is reported (#333)", ciGroupProblems(CI_GROUPS.map((g) => (g.step.includes("(#333)") ? { ...g, windows: { ...g.windows, windowsOnly: [] } } : g)), SCENARIOS, ciText, windowsScenarios).some((p) => /npm-app-control/.test(p)));
 expect("a Windows twin with no Mac one is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText, `${windowsScenarios}\nAdd-UploadScenario $Upload 'upload-new-one' 'x' @()\n`).some((p) => /upload-new-one/.test(p)));
-// Every Windows register and sign-in fault scenario has its Mac twin in FAULT_SCENARIOS (#284), or is on this commented waiting list until the ticket that
+// Every Windows register, sign-in and connector fault scenario (fault-connector since #359) has its Mac twin in FAULT_SCENARIOS (#284), or is on this commented waiting list until the ticket that
 // gives the Mac its twin lands. A Windows name is the scenario's key or the name a route helper is given, its route suffix (-ps, -node) dropped.
 const FAULT_WAITING = [];
 function faultTwinProblems(macFaults, windowsText, waiting) {
@@ -881,7 +886,7 @@ function faultTwinProblems(macFaults, windowsText, waiting) {
   const names = new Set(
     [...windowsText.matchAll(/^\s*(?:'([^']+)' = @\{|Add-\w+ \$\w+ '([^']+)')/gm)]
       .map((m) => (m[1] ?? m[2]).replace(/-(?:ps|node)$/, ""))
-      .filter((n) => /^fault-(?:register|signin)/.test(n)),
+      .filter((n) => /^fault-(?:register|signin|connector)/.test(n)),
   );
   for (const n of names) if (!(n in macFaults) && !waiting.includes(n)) problems.push(`Windows scenario ${n} has no Mac twin in FAULT_SCENARIOS and is not on the waiting list`);
   for (const w of waiting) {
@@ -1801,6 +1806,16 @@ function echoedStop(line) {
   expect("npm installs that went another way are red, naming both", /\[direct,direct,proxy\], not \[direct,proxy,proxy\]/.test(npmProxyProblems({ npmCalls: [recovered[0], via(2, ci, ""), recovered[2]], msCalls: [], phase: { npmProxied: phase.npmProxied }, proxy }).join()));
   expect("a call after the retry off the proxy is red, naming it", /ms app deploy/.test(npmProxyProblems({ npmCalls: recovered, msCalls: [msThrough[0], via(5, ["app", "deploy"], "")], phase: { proxyStays: true }, proxy }).join()));
   expect("no call through the proxy at all is red where it must stay", npmProxyProblems({ npmCalls: [recovered[0]], msCalls: [], phase: { proxyStays: true }, proxy }).length === 1);
+  // msSameEnv (#357): the sign-in got the same proxy record and NODE_OPTIONS as registering; a different NO_PROXY, a missing trust option or a
+  // pattern no call matched is red.
+  const trusted = (call, nodeOptions = "--use-system-ca") => ({ ...call, nodeOptions });
+  const sameEnv = { msSameEnv: { "^auth login$": "^app init" } };
+  const init = trusted(via(6, ["app", "init", "--display-name", "Mordecai"], proxy));
+  expect("a sign-in with registering's proxy and trust settings passes msSameEnv", msSameEnvProblems([trusted(via(3, ["auth", "login"], proxy)), init], sameEnv).length === 0);
+  expect("a sign-in whose NO_PROXY differs from registering's is red", msSameEnvProblems([trusted(via(3, ["auth", "login"], proxy, { noProxy: ".local" })), init], sameEnv).length === 1);
+  expect("a sign-in without registering's trust option is red", msSameEnvProblems([trusted(via(3, ["auth", "login"], proxy), ""), init], sameEnv).length === 1);
+  expect("a sign-in off the proxy is red", msSameEnvProblems([trusted(via(3, ["auth", "login"], "")), init], sameEnv).length === 1);
+  expect("msSameEnv with no sign-in logged is red", /no ms call matched \^auth login\$/.test(msSameEnvProblems([init], sameEnv).join()));
   // noCanary: a file named CANARY anywhere in the sandbox is red.
   const sandboxDir = fs.mkdtempSync(path.join(scratch, "canary-"));
   fs.mkdirSync(path.join(sandboxDir, "home", "Documents"), { recursive: true });
@@ -1911,6 +1926,58 @@ function echoedStop(line) {
   const installer = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
   const uninstaller = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/uninstall-mac.sh"), "utf8");
   expect("the Mac installer reads share-later and the Mac uninstaller lists it among the setup folder's files", /\$TOOLS\/share-later/.test(installer) && /^SETUP_FILES=\(.*\bshare-later\b/m.test(uninstaller));
+}
+
+// ---- Before registering: the account question (spec #354, ticket #358) ----
+{
+  // The two set-up steps seed what the stand-in setup tool reads, in the real tool's shape: one other account active, or two with none active.
+  const accountStatus = (before) => {
+    const sandbox = { harness: fresh(`accounts-${before}`) };
+    prepareBefore(before, sandbox, sandbox.harness);
+    const env = { PATH: process.env.PATH ?? "", FAKE_MS_CONTRACT: path.join(REPO_ROOT, "scripts", "install", "cli", "contract.json"), FAKE_MS_LOG: path.join(sandbox.harness, "ms.jsonl"), FAKE_MS_STATE: sandbox.harness };
+    const r = spawnSync(process.execPath, [MS, "auth", "status", "--json"], { cwd: sandbox.harness, env, encoding: "utf8" });
+    return { ...accountState(r.stdout), status: r.status };
+  };
+  const other = accountStatus("other-account");
+  expect("other-account seeds a made-up other account, active: the tool reports it by name", BEFORES.includes("other-account") && other.status === 0 && other.state === "named" && other.account === FAKE_MS_OTHER_ACCOUNT && other.account !== "harness@contoso.example");
+  const several = accountStatus("accounts-none-active");
+  expect("accounts-none-active seeds two made-up accounts with none active: the tool reports several", BEFORES.includes("accounts-none-active") && several.status === 0 && several.state === "several" && FAKE_MS_SEVERAL_ACCOUNTS.length === 2);
+  expect("an active account that isn't held is refused", (() => { try { holdFakeMsAccounts({ harness: fresh("accounts-bad") }, ["a@contoso.example"], "b@contoso.example"); return false; } catch { return true; } })());
+
+  // msOrder: the sign-out before the new sign-in, shown red when it comes after, or never.
+  const call = (...argv) => ({ argv });
+  const order = ["^auth logout$", "^auth login$"];
+  expect("msOrder holds when the sign-out comes first", PHASE_KEYS.includes("msOrder") && msOrderProblems(order, [call("auth", "status", "--json"), call("auth", "logout"), call("auth", "login"), call("app", "init")]).length === 0);
+  expect("msOrder names a sign-in that came before the sign-out", /before \/\^auth logout\$\//.test(msOrderProblems(order, [call("auth", "login"), call("auth", "logout")])[0] ?? ""));
+  expect("msOrder names a call never made", /never asked for \/\^auth logout\$\//.test(msOrderProblems(order, [call("auth", "login")])[0] ?? ""));
+  expect("a phase with no msOrder has nothing to hold", msOrderProblems(undefined, []).length === 0);
+
+  // The default rules answer the question in setup-check.mjs's words with its first option, and several accounts with Sign in again; the
+  // twins' own rule picks "Use a different account". The dialog is the paragraphs with a blank line between them.
+  const named = accountWords("named", FAKE_MS_OTHER_ACCOUNT);
+  const unnamed = accountWords("unnamed");
+  const choice = (words) => dialog("choose", words.question.join("\n\n"), ["Cancel", "OK"], words.options);
+  for (const words of [named, unnamed]) {
+    const answered = answerDialog(SETUP_DIALOGS, choice(words));
+    expect(`the default rules answer the question with its first option (${words.options[0]})`, answered.problem === null && !answered.record.symptom && answered.stdout === `${words.options[0]}\n`);
+  }
+  const useOther = answerDialog([...ACCOUNT_SCENARIOS["signin-other-account"].phases[1].dialogs, ...SETUP_DIALOGS], choice(named));
+  expect("the twins' rule chooses Use a different account", useOther.problem === null && useOther.stdout === `${named.options[1]}\n`);
+  const severalAnswer = answerDialog(SETUP_DIALOGS, dialog("dialog", accountWords("several").question.join("\n\n"), ["Cancel", "Sign in again"]));
+  expect("the default rules answer several accounts with Sign in again", severalAnswer.problem === null && severalAnswer.record.click === "Sign in again" && !severalAnswer.record.symptom);
+  expect("the twins' saw words are the Module's", new RegExp(ACCOUNT_QUESTION_NOT_SAW[0]).test(named.question[0]) && new RegExp(ACCOUNT_QUESTION_NOT_SAW[0]).test(unnamed.question[0]) && new RegExp(ACCOUNT_QUESTION_NOT_SAW[1]).test(accountWords("several").question[0]) && new RegExp(ACCOUNT_SCENARIOS["signin-other-account"].phases[0].saw[0]).test(named.question[0]));
+
+  // The installer reads the question's words, options and lines from setup-check.mjs account-words, and the state from the account command's
+  // exit code (3 for several); it holds no copy of the words. Its setup tool calls go through ms_with_retry.
+  const installerText = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
+  expect("the Mac installer asks account-words for the question and the logout-failed line", /account-words "\$ACCOUNT_KIND" "\$HELD_ACCOUNT"/.test(installerText) && /account-words logout-failed/.test(installerText) && /\b3\) ACCOUNT_KIND=several\b/.test(installerText));
+  expect("the Mac installer holds no copy of the question's words", !["Use a different account", "Continue as", "Continue with that account", "More than one account is signed in", "couldn't sign out"].some((w) => installerText.includes(w)));
+  expect("the Mac installer signs out through ms_with_retry, and shows the step line", /ms_with_retry auth logout/.test(installerText) && /step "Signing every account out of Microsoft's setup tool"/.test(installerText) && /confirm "\$QUESTION" "Sign in again" \|\| cancelled/.test(installerText));
+
+  // The twins: the Windows names, and fresh and update never show the question.
+  expect("the account twins are the Windows scenarios' names", Object.keys(ACCOUNT_SCENARIOS).join() === "signin-other-account,signin-accounts-none-active,signin-logout-fails");
+  expect("every account twin phase names only keys, entries and set-up steps this runner knows", Object.values(ACCOUNT_SCENARIOS).every((sc) => sc.phases.every((p) => unknownPhaseKeys(p).length === 0 && ENTRIES.includes(p.entry) && (p.before === undefined || BEFORES.includes(p.before)))));
+  expect("fresh and update hold every phase to never showing the question", ["fresh", "update"].every((n) => SCENARIOS[n].phases.every((p) => ACCOUNT_QUESTION_NOT_SAW.every((w) => (p.notSaw ?? []).includes(w)))));
 }
 
 fs.rmSync(scratch, { recursive: true, force: true });

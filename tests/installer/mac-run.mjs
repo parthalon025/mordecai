@@ -18,9 +18,10 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, childrenEndedProblems, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
-  gitHistory, invokeEntry, resolveAppFolder, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msCallProblems, appBuildProblems, appFilesAsProblems, lockKeptProblems, msVerb, newSandbox, pinnedCli,
+  gitHistory, invokeEntry, resolveAppFolder, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msCallProblems, appBuildProblems, appFilesAsProblems,
+  lockKeptProblems, msVerb, newSandbox, pinnedCli, msOrderProblems,
   clipboardProblems, shareLaterProblems, downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
-  canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
+  canaryProblems, curlProxiedProblems, envProxyProblems, msSameEnvProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
   LINE_ROUTES, LINE_SHELLS, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, noNodeProblem, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
@@ -365,12 +366,16 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...(ph.lockKept ? lockKeptProblems({ appDir, msCalls: calls, release: fs.readFileSync(path.join(REPO_ROOT, "package-lock.json"), "utf8") }) : []),
           // msCalls: each pattern matched at least one call (the call carried the typed environment ID).
           ...msCallProblems(ph.msCalls, calls),
+          // msOrder: calls this run made in that order (the sign-out before the new sign-in, #358).
+          ...msOrderProblems(ph.msOrder, calls),
           // xcodeInstallCalls: exactly this many `xcode-select --install` requests (the licence stops make none; the working path one).
           ...xcodeInstallCallProblems(ph.xcodeInstallCalls, records.xcodeSelect),
           // npmInstalls, trustStays, nodeOptionsKept, noTrust: the certificate retry, from the stand-in npm's and ms's logs.
           ...trustRetryProblems({ npmCalls, msCalls: calls, phase: ph }),
           // npmProxied, proxyStays: the proxy retry, from the same logs (#379); noCanary: no value setup handed on ran as a command.
           ...npmProxyProblems({ npmCalls, msCalls: calls, phase: ph, proxy: proxied.proxy }),
+          // msSameEnv (#357): the sign-in, through the Module's runner, got the same proxy and trust settings as registering.
+          ...msSameEnvProblems(calls, ph),
           // pushProxied, connects, connectTo: the upload through a proxy (#382), from Git's event trace and the stand-in host's log.
           ...pushProxyProblems({ pushes, hostCalls, phase: ph }),
           ...(ph.noCanary ? canaryProblems(sandbox.dir) : []),

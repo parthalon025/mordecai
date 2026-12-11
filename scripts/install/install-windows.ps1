@@ -196,15 +196,14 @@ function Set-ShareLater { Write-Setting 'share-later' 'yes' }
 # The one table is setup-check.mjs RERUN_TABLE: once Node.js is known to work ($NodeReady, set after the Node.js check) the words come
 # from it (rerun-words). The stops before that (the download page, Git and Node.js, and any stop when node gives nothing) use the
 # copy below, which the installer lint holds equal to the table's phrases. Every sentence in this file that says how to run setup again
-# takes the words from here; -Capital starts a sentence with them. $AgainNamed: the entry named a way in of its own.
+# takes the words from here; -Capital starts a sentence with them.
 $NodeReady = $false
-$AgainNamed = $false
 function Get-AgainWords([switch]$Capital) {
   $entry = "$($env:MORDECAI_ENTRY)".Trim().ToLower()
   # rerun-words-begin
-  $words = 'double-click Install-Mordecai again'; $script:AgainNamed = $false
-  if ($entry -eq 'get-mordecai') { $words = "double-click Get-Mordecai again, or Install-Mordecai in your Mordecai folder (""$AppDir"")"; $script:AgainNamed = $true }
-  if ($entry -eq 'get-mordecai-update') { $words = "double-click Get-Mordecai (or Update Mordecai) again, or Install-Mordecai in your Mordecai folder (""$AppDir"")"; $script:AgainNamed = $true }
+  $words = 'double-click Install-Mordecai again'
+  if ($entry -eq 'get-mordecai') { $words = "double-click Get-Mordecai again, or Install-Mordecai in your Mordecai folder (""$AppDir"")" }
+  if ($entry -eq 'get-mordecai-update') { $words = "double-click Get-Mordecai (or Update Mordecai) again, or Install-Mordecai in your Mordecai folder (""$AppDir"")" }
   # rerun-words-end
   if ($NodeReady) {
     $said = Read-SetupCheck rerun-words windows "$($env:MORDECAI_ENTRY)" $AppDir
@@ -351,12 +350,13 @@ function Get-MsStop([string]$First, [string]$Advice) {
 # may be empty) and gives the whole stop, the sentence and its "Microsoft said:" paragraph, with the line breaks the dialog shows (it holds
 # the Git Credential Manager stop and the certificate and connection leads too, as the first of its readings; spec #281). The shell holds
 # only the fallback clause, used when the Module cannot run ('' is returned and the caller stops with the clause and $MsSaid). Through
-# files, so the text keeps every character, as for error-line.
-function Get-ModuleStop([string]$Words, [string]$Fallback) {
+# files, so the text keeps every character, as for error-line. -Account: the account setup-check.mjs account read (#359), which the
+# register stop's account sentence names ('' gives its unnamed form); it is a plain account name or empty, so it needs no quoting care.
+function Get-ModuleStop([string]$Words, [string]$Fallback, [string]$Account = '') {
   $inFile = [IO.Path]::GetTempFileName()
   $outFile = [IO.Path]::GetTempFileName()
   [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
-  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ms-stop ' + $Words + ' "' + $Fallback + '" <"' + $inFile + '" >"' + $outFile + '"'
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ms-stop ' + $Words + ' "' + $Fallback + '" --account "' + ($Account -replace '"', '') + '" <"' + $inFile + '" >"' + $outFile + '"'
   & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
   $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() -replace "`r?`n", "`r`n" } else { '' }
   Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
@@ -365,7 +365,7 @@ function Get-ModuleStop([string]$Words, [string]$Fallback) {
 }
 
 # The registration stop after a failed app init, for the path with an environment ID or without one (-Path with-id | no-id; spec #281).
-function Get-RegisterStop([string]$Path, [string]$Fallback) { return Get-ModuleStop "register $Path windows" $Fallback }
+function Get-RegisterStop([string]$Path, [string]$Fallback) { return Get-ModuleStop "register $Path windows" $Fallback $Account }
 
 # The sign-in stop (spec #281, ticket #294): the step sign-in has no path word.
 function Get-SignInStop([string]$Fallback) { return Get-ModuleStop 'sign-in windows' $Fallback }
@@ -1079,12 +1079,9 @@ if (-not (Test-Path '.git')) {
   if ($LASTEXITCODE -ne 0) {
     # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
     # Anything else, a failure of that check included, keeps the plain words. That stop already ends "then run setup again", so it
-    # takes no second re-run line (-FreshStart).
-    $tooOld = "$(& git --version 2>$null | & node $SetupCheck git-floor)".Trim()
+    # takes no second re-run line (-FreshStart); the Module ends it with the entry's way in.
+    $tooOld = "$(& git --version 2>$null | & node $SetupCheck git-floor windows "$($env:MORDECAI_ENTRY)" $AppDir)".Trim()
     if ($LASTEXITCODE -eq 0 -and $tooOld) {
-      # The Module's stop ends "then run setup again.": where the entry named a way in, that last sentence takes the entry's words.
-      $again = Get-AgainWords
-      if ($AgainNamed) { $tooOld = $tooOld -replace 'run setup again\.$', ($again.Replace('$', '$$') + '.') }
       Stop-Setup -FreshStart $tooOld
     }
     Stop-Setup "Couldn't prepare this folder with Git."
@@ -1205,7 +1202,10 @@ if ($toConnect.Count -gt 0) {
       Write-Host "Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio (your organization may not allow it). Mordecai works fully without it, so setup goes on." -ForegroundColor Yellow
       continue
     }
-    Stop-Setup (Get-MsStop "Couldn't connect $c." "If the message says it's blocked by policy, ask your IT admin to allow that connector.") -Said $MsSaid
+    # The connector sentence, then the account sentence that names the account the app was registered with (setup-check.mjs account-tail, #359).
+    $accountTail = "$(Read-SetupCheck account-tail connect $Account)".Trim()
+    if ($LASTEXITCODE -ne 0) { $accountTail = '' }
+    Stop-Setup ((Get-MsStop "Couldn't connect $c." "If the message says it's blocked by policy, ask your IT admin to allow that connector.") + $(if ($accountTail) { " $accountTail" })) -Said $MsSaid
   }
 }
 # Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).

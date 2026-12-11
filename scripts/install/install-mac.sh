@@ -82,6 +82,10 @@ GESTALT_LINE=""
 
 # ---- Dialogs (text goes in as arguments, never into the AppleScript itself) ----
 
+# A line break: the Module's words come one paragraph a line, and a dialog shows them with a blank line between.
+NL='
+'
+
 info() {
   osascript -e 'on run argv' \
     -e 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"OK"} default button "OK"' \
@@ -119,15 +123,26 @@ step() { printf '\n==== %s\n' "$1"; }
 # can't run it. The stops and pauses before Node.js is known to work (the Git stops, the Node.js question and its stops) use the copy
 # directly: tests/lint/installer-rerun.mjs runs it against the table for every entry. Nothing else in this file says how to run setup again.
 rerun_words() {
-  node "$SETUP_CHECK" rerun-words mac "${MORDECAI_ENTRY:-}" "$APP_DIR" 2>/dev/null || rerun_copy
+  node "$SETUP_CHECK" rerun-words mac "${MORDECAI_ENTRY:-}" "$(shown_folder)" 2>/dev/null || rerun_copy
 }
 # rerun-copy-begin
+# shown_folder: the Mordecai folder as a sentence shows it. No sentence of the Node.js or Git step may show the home folder (spec #361, so a
+# screenshot is safe), so a folder under it is written with a literal ~ (Finder's Go to Folder, Shift-Command-G, takes ~/Mordecai). The
+# tilde sits in a variable so bash can't expand it back to the home folder.
+shown_folder() {
+  local tilde='~'
+  case "$APP_DIR" in
+    "${HOME:-/nonexistent}") printf '%s' "$tilde" ;;
+    "${HOME:-/nonexistent}"/*) printf '%s' "$tilde${APP_DIR#"$HOME"}" ;;
+    *) printf '%s' "$APP_DIR" ;;
+  esac
+}
 rerun_copy() {
   local entry
   entry="$(printf '%s' "${MORDECAI_ENTRY:-}" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
   case "$entry" in
-    terminal-line) printf 'paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("%s")' "$APP_DIR" ;;
-    update-icon) printf 'double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder ("%s")' "$APP_DIR" ;;
+    terminal-line) printf 'paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("%s")' "$(shown_folder)" ;;
+    update-icon) printf 'double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder ("%s")' "$(shown_folder)" ;;
     *) printf 'double-click Install-Mordecai again' ;;
   esac
 }
@@ -176,9 +191,18 @@ first_url() { grep -Eo 'https://[^[:space:]"'"'"'<>]+' | head -1; }
 # CI is left out because the tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a
 # service principal", and then refuses every call but --version with a service-principal error. The unset is in the tool's
 # own subshell, so the rest of setup (Git, npm, Node.js) keeps CI.
+# The sign-in (auth login) runs under the sign-in's time limit (spec #354, #357): in the same subshell, the setup Module's runner
+# (setup-check.mjs tee-errors) starts the tool itself, with no shell and this environment unchanged, keeps its error stream in
+# ms-error.txt and shows it on the window as it comes (without colour). When the browser never comes back, the runner ends the tool and
+# every program it started, writes its marker to ms-error.txt only and exits 124: sign_in_stop then gives the time-limit stop, and no retry
+# follows. The call stays in setup's process group, so Ctrl+C and closing the window end it as before.
 # GitHub Actions runs this function by itself under bash 3.2 (.github/workflows/ci.yml): keep its name and keep it to one function.
 ms_call() {
   local status
+  if [ "${1:-} ${2:-}" = "auth login" ]; then
+    ( unset CI; FORCE_COLOR=1 exec node "$SETUP_CHECK" tee-errors "$MS_ERRORS" "$MS" "$@" )
+    return $?
+  fi
   { ( unset CI; FORCE_COLOR=1 exec "$MS" "$@" ) 2>&1 1>&3 3>&- | tee "$MS_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
   return "$status"
 }
@@ -271,15 +295,16 @@ ms_said() {
   printf '\n\nMicrosoft said: %s' "$said"
 }
 
-# ms_stop "first sentence" "advice": the stop after a failed setup tool call. Its first sentence (what didn't happen), then the lead for
-# the tool's line (setup-check.mjs tool-lead: a certificate the network showed, or a service it couldn't reach) in place of the advice;
-# any other line, a failed or crashed check too, keeps the advice as it always was ("" for a stop that has none). "Microsoft said:"
-# follows either way.
+# ms_stop "first sentence" "advice" ["account sentence"]: the stop after a failed setup tool call. Its first sentence (what didn't happen),
+# then the lead for the tool's line (setup-check.mjs tool-lead: a certificate the network showed, or a service it couldn't reach) in place
+# of the advice; any other line, a failed or crashed check too, keeps the advice as it always was ("" for a stop that has none). The
+# account sentence, when one is given (#359), follows; "Microsoft said:" follows either way.
 ms_stop() {
   local said lead words="$1"
   said="$(node "$SETUP_CHECK" error-line 2>/dev/null < "$MS_ERRORS")" || said=""
   if [ -n "$said" ] && lead="$(printf '%s\n' "$said" | node "$SETUP_CHECK" tool-lead 2>/dev/null)" && [ -n "$lead" ]; then words="$1 $lead"
   elif [ -n "$2" ]; then words="$1 $2"; fi
+  if [ -n "${3:-}" ]; then words="$words $3"; fi
   stop "$words$(ms_said)"
 }
 
@@ -294,8 +319,9 @@ module_stop() {
   stop "$fallback$(ms_said)"
 }
 
-# register_stop with-id|no-id: the stop after a failed app init, with an environment ID or without one.
-register_stop() { module_stop "Microsoft didn't register the app." register "$1"; }
+# register_stop with-id|no-id: the stop after a failed app init, with an environment ID or without one. Its account sentence names the
+# account setup-check.mjs account read ($ACCOUNT, #359; "" gives the unnamed form).
+register_stop() { module_stop "Microsoft didn't register the app." register "$1" --account "${ACCOUNT:-}"; }
 
 # sign_in_stop: the stop after a failed sign-in (spec #281, ticket #294); the step has no path word.
 sign_in_stop() { module_stop "Sign-in didn't finish." sign-in; }
@@ -754,10 +780,53 @@ if [ "$SIGNED_OUT" = no ]; then
   printf '%s\n' "$AUTH_TEXT" | node "$SETUP_CHECK" auth
   [ $? -ne 1 ] || SIGNED_OUT=yes
 fi
-if [ "$SIGNED_OUT" = yes ]; then
-  info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
+# sign_in: the words before the browser opens, then the tool's own sign-in, and what the tool says afterwards. A failed one stops with
+# the sign-in stop.
+sign_in() {
+  info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says \"You can close this window now\". Then come back here."
   ms_with_retry auth login || sign_in_stop
   AUTH_TEXT="$(ms_read auth status --json)"
+}
+if [ "$SIGNED_OUT" = yes ]; then
+  sign_in
+elif [ ! -f ms.config.json ] || grep -q "$ORIGINAL_APP_ID" ms.config.json; then
+  # The tool already holds an account this run didn't sign in, and this copy isn't registered as the Manager's own yet (the test
+  # registering uses below): setup shows the account before registering with it, so a wrong one can be changed here (spec #354). An
+  # update and a rerun after registering never ask. setup-check.mjs account: 0 prints the name, 3 is several accounts with none
+  # chosen, and anything else is an account setup can't name. The words are setup-check.mjs account-words: the question's paragraphs
+  # one a line, an empty line, then its options one a line. When the Module can't say them, nothing is asked, as before.
+  HELD_ACCOUNT="$(printf '%s\n' "$AUTH_TEXT" | node "$SETUP_CHECK" account 2>/dev/null)"
+  case $? in 0) ACCOUNT_KIND=named ;; 3) ACCOUNT_KIND=several ;; *) ACCOUNT_KIND=unnamed ;; esac
+  ACCOUNT_WORDS="$(node "$SETUP_CHECK" account-words "$ACCOUNT_KIND" "$HELD_ACCOUNT" 2>/dev/null)" || ACCOUNT_WORDS=""
+  QUESTION="${ACCOUNT_WORDS%%$NL$NL*}"
+  QUESTION="${QUESTION//$NL/$NL$NL}"
+  OPTIONS=""
+  case "$ACCOUNT_WORDS" in *"$NL$NL"*) OPTIONS="${ACCOUNT_WORDS#*$NL$NL}" ;; esac
+  FIRST_OPTION="${OPTIONS%%$NL*}"
+  OTHER_OPTION="${OPTIONS#*$NL}"
+  OTHER_OPTION="${OTHER_OPTION%%$NL*}"
+  USE_OTHER=no
+  if [ -z "$QUESTION" ]; then
+    :
+  elif [ "$ACCOUNT_KIND" = several ]; then
+    # Several accounts and none chosen: every call that needs a token fails, so the only way on is to sign them out (Cancel cancels).
+    confirm "$QUESTION" "Sign in again" || cancelled
+    USE_OTHER=yes
+  elif [ -n "$FIRST_OPTION" ] && [ -n "$OTHER_OPTION" ] && [ "$FIRST_OPTION" != "$OTHER_OPTION" ]; then
+    # The list's first option is the default: going on with the account the tool holds.
+    CHOICE="$(choose "$QUESTION" "$FIRST_OPTION" "$OTHER_OPTION")" || cancelled
+    [ "$CHOICE" != "$OTHER_OPTION" ] || USE_OTHER=yes
+  fi
+  if [ "$USE_OTHER" = yes ]; then
+    # The tool signs out every account it holds (it takes no account): then the new sign-in is the one it uses. A sign-out that failed
+    # says so in the Terminal window and goes on, because the tool makes a new sign-in the active account.
+    step "Signing every account out of Microsoft's setup tool"
+    if ! ms_with_retry auth logout; then
+      LOGOUT_FAILED="$(node "$SETUP_CHECK" account-words logout-failed 2>/dev/null)" || LOGOUT_FAILED=""
+      [ -z "$LOGOUT_FAILED" ] || printf '%s\n' "${LOGOUT_FAILED%%$NL*}"
+    fi
+    sign_in
+  fi
 fi
 # The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
 # (setup-check.mjs account; read once more after a sign-in). Empty when it names none, and the words say which account to use.
@@ -773,9 +842,9 @@ if [ ! -d .git ]; then
   step "Preparing this folder"
   if ! git init -q -b main; then
     # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
-    # Anything else, a failure of that check included, keeps the plain words. That stop already says to run setup again, so it
-    # takes no second re-run line (stop's second argument).
-    TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor 2>/dev/null)" || TOO_OLD=""
+    # Anything else, a failure of that check included, keeps the plain words. That stop already ends with how to run setup again
+    # (the entry's phrase, from the Module), so it takes no second re-run line (stop's second argument).
+    TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor mac "${MORDECAI_ENTRY:-}" "$(shown_folder)" 2>/dev/null)" || TOO_OLD=""
     [ -z "$TOO_OLD" ] || stop "$TOO_OLD" fresh
     stop "Couldn't prepare this folder with Git."
   fi
@@ -835,7 +904,8 @@ For each one, the Terminal window asks which connection to use. Use the arrow ke
         GESTALT_SAID="$(ms_said)"
         printf "Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio (your organization may not allow it). Mordecai works fully without it, so setup goes on.\n"
       else
-        ms_stop "Couldn't connect $c." "If the message says it's blocked by policy, ask your IT admin to allow that connector."
+        # The connector sentence, then the account sentence that names the account the app was registered with (account-tail, #359).
+        ms_stop "Couldn't connect $c." "If the message says it's blocked by policy, ask your IT admin to allow that connector." "$(node "$SETUP_CHECK" account-tail connect "${ACCOUNT:-}" 2>/dev/null)"
       fi
     fi
   done
@@ -914,8 +984,6 @@ REMOTE="$(upload_remote)"
 # are setup-check.mjs upload-words, one paragraph a line, the same on every route: one line in the Terminal, paragraphs in the dialog.
 if [ "$UPDATE" = yes ]; then UPLOAD_KIND=update; else UPLOAD_KIND=first; fi
 UPLOAD_WORDS="$(node "$SETUP_CHECK" upload-words "$UPLOAD_KIND" "the Terminal window" "$ACCOUNT")"
-NL='
-'
 printf '%s\n' "${UPLOAD_WORDS//$NL/ }"
 [ "$UPDATE" = yes ] || info "${UPLOAD_WORDS//$NL/$NL$NL}"
 # One more upload when what Git said calls for it: first the network step (upload_through_proxy: Git couldn't connect or a proxy refused,
