@@ -111,6 +111,12 @@
 // that went in; the two shells list the same went-in codes; and each winget-step sentence (WINGET_STEP_SENTENCES) is the same on
 // both routes, compared as printed words (cmd's echo lines joined with one space, carets removed; PowerShell's `r`n as one space)
 // with the re-run phrase and the shown values each one placeholder. Proven on fixtures every run, today's Install-Program among them.
+// Twenty-first rule: the setup's check of the connector code (spec #317). A data policy can make Microsoft's setup tool leave single actions out
+// of the generated code, and it exits 0. setup-check.mjs `actions`, `actions-connectors`, `actions-again` and `actions-again-failed` read the list of
+// the actions Mordecai calls (src/lib/connector-actions.json; tests/lint/check.mjs holds that list to the source) and build every sentence a
+// Manager reads about it. Proven on fixture folders made from the committed generated folder: it passes silently, names one, two, six and
+// seven missing actions (five lines, then a count), skips an absent Copilot Studio client, and says "can't check" (exit 2, never 1) for a
+// missing or garbled list, a service file that is a folder, a service file with no static method and an unexpected throw.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -118,6 +124,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import {
+  actionsCheck,
   activeAccount,
   CODEGEN_PARTNER,
   clearTool,
@@ -2767,6 +2774,105 @@ function lint() {
     if (gitShow("v1.13.1", UPDATE_ICON_WRITERS.ps) !== null) {
       const texts = ["ps", "node"].map((route) => releasedUpdateIconText("v1.13.1", route));
       if (texts.some((t) => t?.length !== 625) || texts[0] !== texts[1]) failures.push(`self-test: release v1.13.1's Update icon must be 625 bytes and the same from both installers (got ${texts.map((t) => t?.length).join(" and ")})`);
+    }
+  }
+
+  // ---- Twenty-first rule: the setup's check of the connector code (setup-check.mjs actions, actions-connectors, actions-again; spec #317) ----
+  // A Power Platform data policy can make Microsoft's setup tool leave single actions out of the generated code. The setup Module reads
+  // src/lib/connector-actions.json (the actions Mordecai calls, linted against the source by tests/lint/check.mjs) and says which are
+  // missing. These fixtures are folders made from the committed generated folder with methods taken out of the service files.
+  {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-actions-lint-"));
+    try {
+      const copyApp = (name) => {
+        const dir = path.join(scratch, name);
+        fs.cpSync(path.join(APP, "generated"), path.join(dir, "generated"), { recursive: true });
+        fs.mkdirSync(path.join(dir, "src", "lib"), { recursive: true });
+        fs.copyFileSync(path.join(APP, "src", "lib", "connector-actions.json"), path.join(dir, "src", "lib", "connector-actions.json"));
+        return dir;
+      };
+      const service = (dir, client) => path.join(dir, "generated", "services", `${client}.ts`);
+      // The method's comment block and body, as the setup tool writes them (two-space indent, closing brace at two spaces).
+      const dropMethod = (dir, client, method) => {
+        const file = service(dir, client);
+        const text = fs.readFileSync(file, "utf8");
+        const cut = text.replace(new RegExp(`\\n  /\\*\\*(?:(?!\\*/)[\\s\\S])*\\*/\\n  public static async ${method}\\b[\\s\\S]*?\\n  }\\n`), "\n");
+        if (cut === text) failures.push(`self-test: the fixture could not take ${method} out of ${client}`);
+        fs.writeFileSync(file, cut);
+      };
+      const run = (args) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), ...args], { encoding: "utf8" });
+      const ask = (what, args, status, lines) => {
+        const got = run(args);
+        const want = lines.length ? `${lines.join("\n")}\n` : "";
+        if (got.status !== status || got.stdout !== want) failures.push(`self-test: setup-check.mjs ${args[0]} ${what} gave exit ${got.status} and ${JSON.stringify(got.stdout)}, expected exit ${status} and ${JSON.stringify(want)}`);
+      };
+      const CANT_CHECK = "Setup couldn't check which actions your organization's data policy allows, so it goes on.";
+      const blocked = (action, connector, feature) => `Your organization's data policy blocks ${action} on ${connector}, so ${feature} won't work.`;
+      const AFTER = (n) => `Ask your IT admin to allow ${n === 1 ? "it" : "them"}, then update Mordecai.`;
+      const SEVEN = [
+        ["Office365OutlookService", "SendEmailV2", blocked("Send an email (V2)", "Office 365 Outlook", "sending email")],
+        ["Office365OutlookService", "V4CalendarPostItem", blocked("Create event (V4)", "Office 365 Outlook", "adding check-ins to your calendar")],
+        ["Office365OutlookService", "GetEventsCalendarViewV3", blocked("Get calendar view of events (V3)", "Office 365 Outlook", "reading your 1:1s from your calendar")],
+        ["Office365OutlookService", "CalendarGetTables", blocked("Get calendars", "Office 365 Outlook", "calendar check-ins and 1:1s")],
+        ["Office365UsersService", "MyProfile_V2", blocked("Get my profile (V2)", "Office 365 Users", "finding you in your company directory")],
+        ["Office365UsersService", "UserProfile_V2", blocked("Get user profile (V2)", "Office 365 Users", "looking people up in your company directory")],
+        ["Office365UsersService", "Manager_V2", blocked("Get manager (V2)", "Office 365 Users", "finding a person's manager")],
+      ];
+      const holes = (name, n) => {
+        const dir = copyApp(name);
+        for (const [client, method] of SEVEN.slice(0, n)) dropMethod(dir, client, method);
+        return dir;
+      };
+      ask("on the committed generated folder", ["actions", APP], 0, []);
+      ask("on a copy of it", ["actions", copyApp("whole")], 0, []);
+      ask("with one action out", ["actions", holes("one", 1)], 1, [SEVEN[0][2], AFTER(1)]);
+      ask("with two actions out", ["actions", holes("two", 2)], 1, [SEVEN[0][2], SEVEN[1][2], AFTER(2)]);
+      ask("with five actions out (all shown)", ["actions", holes("five", 5)], 1, [...SEVEN.slice(0, 5).map((s) => s[2]), AFTER(5)]);
+      const sixDir = holes("six", 6);
+      ask("with six actions out (five shown, one counted)", ["actions", sixDir], 1, [...SEVEN.slice(0, 5).map((s) => s[2]), "And 1 more action is blocked.", AFTER(6)]);
+      ask("with seven actions out (five shown, two counted)", ["actions", holes("seven", 7)], 1, [...SEVEN.slice(0, 5).map((s) => s[2]), "And 2 more actions are blocked.", AFTER(7)]);
+      // Copilot Studio: optional. Absent is skipped; present is held to ExecuteCopilotAsyncV2.
+      const noCopilot = copyApp("no-copilot");
+      fs.rmSync(service(noCopilot, "MicrosoftCopilotStudioService"));
+      ask("with no Copilot Studio client", ["actions", noCopilot], 0, []);
+      const copilotHole = copyApp("copilot-hole");
+      dropMethod(copilotHole, "MicrosoftCopilotStudioService", "ExecuteCopilotAsyncV2");
+      ask("with the Copilot Studio client missing its call", ["actions", copilotHole], 1, [blocked("Execute Agent and wait", "Microsoft Copilot Studio", "Ask Gestalt"), AFTER(1)]);
+      // Can't check: exit 2 and one line, never "every action blocked" and never node's own 1.
+      const noList = copyApp("no-list");
+      fs.rmSync(path.join(noList, "src", "lib", "connector-actions.json"));
+      ask("with no list", ["actions", noList], 2, [CANT_CHECK]);
+      for (const [what, text] of [["a garbled list", "{not json"], ["a list that is not a list of clients", '{"a":1}'], ["a client with no actions", '[{"client":"SharePointService","connector":"sharepointonline","name":"SharePoint"}]']]) {
+        const dir = copyApp("list");
+        fs.writeFileSync(path.join(dir, "src", "lib", "connector-actions.json"), text);
+        ask(`with ${what}`, ["actions", dir], 2, [CANT_CHECK]);
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+      const folderService = copyApp("folder-service");
+      fs.rmSync(service(folderService, "SharePointService"));
+      fs.mkdirSync(service(folderService, "SharePointService"));
+      ask("with a service file that is a folder", ["actions", folderService], 2, [CANT_CHECK]);
+      const literal = copyApp("literal");
+      fs.writeFileSync(service(literal, "Office365OutlookService"), "export const Office365OutlookService = {\n  async SendEmailV2() {},\n  async CalendarGetTables() {},\n};\n");
+      ask("with a service file whose methods are an object literal", ["actions", literal], 2, [CANT_CHECK]);
+      ask("with no such folder", ["actions", path.join(scratch, "nowhere")], 2, [CANT_CHECK]);
+      // An unexpected throw inside the check is 2, never node's own 1.
+      const thrown = actionsCheck(copyApp("thrown"), () => {}, () => { throw "not even an Error"; });
+      if (thrown !== 2) failures.push(`self-test: an unexpected throw inside actionsCheck gave ${thrown}, not 2`);
+      // actions-connectors: the connectors with a hole.
+      ask("(actions-connectors) on the committed folder", ["actions-connectors", APP], 0, []);
+      ask("(actions-connectors) on six actions out", ["actions-connectors", sixDir], 1, ["office365", "office365users"]);
+      ask("(actions-connectors) with the ids asked about", ["actions-connectors", sixDir, "office365users", "sharepointonline"], 1, ["office365users"]);
+      ask("(actions-connectors) with an id that has no hole", ["actions-connectors", sixDir, "sharepointonline"], 0, []);
+      ask("(actions-connectors) with no list", ["actions-connectors", noList], 2, []);
+      ask("(actions-connectors) with a service file that is a folder", ["actions-connectors", folderService], 2, []);
+      // The two sentences of the second connection.
+      ask("(actions-again)", ["actions-again", "office365"], 0, ["Setup connects office365 again, in case your IT admin has allowed the blocked action since. If it asks which connection to use, choose the one you chose before."]);
+      ask("(actions-again-failed)", ["actions-again-failed", "office365"], 0, ["Setup couldn't connect office365 again, so that part stays as it was."]);
+      const noConnector = run(["actions-again"]);
+      if (noConnector.status !== 2) failures.push(`self-test: setup-check.mjs actions-again with no connector gave exit ${noConnector.status}, not 2 (usage)`);
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
     }
   }
 

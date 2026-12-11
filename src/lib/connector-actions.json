@@ -1,0 +1,191 @@
+[
+  {
+    "client": "Office365OutlookService",
+    "connector": "office365",
+    "name": "Office 365 Outlook",
+    "actions": [
+      {
+        "method": "SendEmailV2",
+        "action": "Send an email (V2)",
+        "feature": "sending email"
+      },
+      {
+        "method": "V4CalendarPostItem",
+        "action": "Create event (V4)",
+        "feature": "adding check-ins to your calendar"
+      },
+      {
+        "method": "GetEventsCalendarViewV3",
+        "action": "Get calendar view of events (V3)",
+        "feature": "reading your 1:1s from your calendar"
+      },
+      {
+        "method": "CalendarGetTables",
+        "action": "Get calendars",
+        "feature": "calendar check-ins and 1:1s"
+      }
+    ]
+  },
+  {
+    "client": "Office365UsersService",
+    "connector": "office365users",
+    "name": "Office 365 Users",
+    "actions": [
+      {
+        "method": "MyProfile_V2",
+        "action": "Get my profile (V2)",
+        "feature": "finding you in your company directory"
+      },
+      {
+        "method": "UserProfile_V2",
+        "action": "Get user profile (V2)",
+        "feature": "looking people up in your company directory"
+      },
+      {
+        "method": "Manager_V2",
+        "action": "Get manager (V2)",
+        "feature": "finding a person's manager"
+      },
+      {
+        "method": "DirectReports_V2",
+        "action": "Get direct reports (V2)",
+        "feature": "finding your direct reports"
+      },
+      {
+        "method": "SearchUserV2",
+        "action": "Search for users (V2)",
+        "feature": "searching your company directory"
+      },
+      {
+        "method": "UserPhoto_V2",
+        "action": "Get user photo (V2)",
+        "feature": "showing people's photos"
+      }
+    ]
+  },
+  {
+    "client": "OneDriveforBusinessService",
+    "connector": "onedriveforbusiness",
+    "name": "OneDrive for Business",
+    "actions": [
+      {
+        "method": "GetFileContentByPath",
+        "action": "Get file content using path",
+        "feature": "reading your files in OneDrive"
+      },
+      {
+        "method": "GetFileMetadataByPath",
+        "action": "Get file metadata using path",
+        "feature": "finding your files in OneDrive"
+      },
+      {
+        "method": "GetFileContent",
+        "action": "Get file content",
+        "feature": "reading your files in OneDrive"
+      },
+      {
+        "method": "CreateFile",
+        "action": "Create file",
+        "feature": "saving new files in OneDrive"
+      },
+      {
+        "method": "UpdateFile",
+        "action": "Update file",
+        "feature": "saving changes to your files in OneDrive"
+      },
+      {
+        "method": "DeleteFile",
+        "action": "Delete file",
+        "feature": "removing files from OneDrive"
+      }
+    ]
+  },
+  {
+    "client": "SharePointService",
+    "connector": "sharepointonline",
+    "name": "SharePoint",
+    "actions": [
+      {
+        "method": "GetItems",
+        "action": "Get items",
+        "feature": "reading votes and shared totals in SharePoint"
+      },
+      {
+        "method": "PostItem",
+        "action": "Create item",
+        "feature": "sharing totals in a SharePoint list"
+      },
+      {
+        "method": "DeleteItem",
+        "action": "Delete item",
+        "feature": "clearing votes from a SharePoint list"
+      },
+      {
+        "method": "GetFileContentByPath",
+        "action": "Get file content using path",
+        "feature": "reading your company file in SharePoint"
+      },
+      {
+        "method": "GetFileMetadataByPath",
+        "action": "Get file metadata using path",
+        "feature": "finding your company file in SharePoint"
+      },
+      {
+        "method": "CreateFile",
+        "action": "Create file",
+        "feature": "saving your company file in SharePoint"
+      },
+      {
+        "method": "UpdateFile",
+        "action": "Update file",
+        "feature": "saving your company file in SharePoint"
+      }
+    ]
+  },
+  {
+    "client": "MicrosoftFormsService",
+    "connector": "microsoftforms",
+    "name": "Microsoft Forms",
+    "actions": [
+      {
+        "method": "GetFormDetailsById",
+        "action": "Get form details",
+        "feature": "reading votes from Microsoft Forms"
+      },
+      {
+        "method": "GetFormResponseById",
+        "action": "Get response details",
+        "feature": "reading votes from Microsoft Forms"
+      }
+    ]
+  },
+  {
+    "client": "ExcelOnline_Business_Service",
+    "connector": "excelonlinebusiness",
+    "name": "Excel Online (Business)",
+    "actions": [
+      {
+        "method": "GetTables",
+        "action": "Get tables",
+        "feature": "reading votes from an Excel workbook"
+      },
+      {
+        "method": "GetItems",
+        "action": "List rows present in a table",
+        "feature": "reading votes from an Excel workbook"
+      }
+    ]
+  },
+  {
+    "client": "MicrosoftCopilotStudioService",
+    "connector": "microsoftcopilotstudio",
+    "name": "Microsoft Copilot Studio",
+    "actions": [
+      {
+        "method": "ExecuteCopilotAsyncV2",
+        "action": "Execute Agent and wait",
+        "feature": "Ask Gestalt"
+      }
+    ]
+  }
+]
