@@ -315,8 +315,9 @@ export const QUICK_WAY_HEADINGS = ["The quickest way", "The easy way: double-cli
 export const LINK_SENTENCE = "Its link is copied";
 
 // The table of setup-folder settings: every name the installers write into the setup folder that the uninstallers' lists carry (the files,
-// the Node.js and Git Credential Manager fallbacks' names and node_modules too), with the platforms that write it (windows, mac or both). Each name must be in the list of every uninstaller of its platforms, so the next
-// setting cannot strand an uninstall (docs/adr/0016's amendment). A new name joins this table in the change that first writes it.
+// the Node.js and Git Credential Manager fallbacks' names and node_modules too), with the platforms that write it (windows, mac or both).
+// Each name must be in the list of every uninstaller of its platforms, so the next setting cannot strand an uninstall (docs/adr/0016's
+// amendment). A new name joins this table in the change that first writes it.
 export const SETUP_SETTINGS = [
   { name: "app-dir", platform: "both" },
   { name: "installed-version", platform: "both" },
