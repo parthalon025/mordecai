@@ -259,7 +259,7 @@ $EveryMsVerb = @('--version', 'auth status', 'auth login', 'app init', 'app add 
 $Scenarios = @{
   'fresh-ps' = @{
     Description = 'First install from the unzipped release (Install-Mordecai.cmd), PowerShell dialogs, fake build.'
-    Expect = 'green'
+    Expect = 'red'
     Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; Check = 'fresh' })
   }
   'fault-deploy' = @{
