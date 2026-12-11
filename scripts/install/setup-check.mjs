@@ -2354,6 +2354,13 @@ export const ROUTE_WORDS = Object.freeze({ ps: "the black window", node: "this w
 export const EARLIER_PUBLISH_ANSWERS = Object.freeze(["Stop here", "Make a second app, with a new link"]);
 /** The position (from 0) of the answer that goes on and registers a second app; every other answer stops. */
 export const EARLIER_PUBLISH_GO_ON = 1;
+/**
+ * With put-back (variant 4, this folder's own ms.config.json found in its Git history; ticket #348): the first answer, the default, puts
+ * that file back and goes on as an update; then the two usual answers. The answer that goes on is always the last one.
+ */
+export const EARLIER_PUBLISH_PUT_BACK_ANSWERS = Object.freeze(["Put back the file and update", ...EARLIER_PUBLISH_ANSWERS]);
+/** The line after put-back wrote the file. */
+export const PUT_BACK_LINE = "Setup put back this folder's own ms.config.json.";
 const EARLIER_PUBLISH_PLATFORM = Object.freeze({ ps: "windows", node: "windows", mac: "mac" });
 const SECOND_APP = "Going on makes a second app, with a new link, and the people who use the first one won't get this version.";
 const COPY_LEAVING_OUT = "except ms.config.json, the generated folder and gestalt.config.json";
@@ -2368,6 +2375,57 @@ function realFolder(folder) {
   } catch {
     return "";
   }
+}
+
+/**
+ * The newest ms.config.json committed in this folder's own Git history that doesn't carry the original app id (setup commits the
+ * Manager's own file after registering), as Git would check it out: a Buffer, or null when there is none, the folder has no Git history
+ * of its own (a .git in it; never a parent folder's, nor one a GIT_DIR names), or Git can't be read. A commit that deleted the file is passed over.
+ */
+function ownConfigInHistory(appFolder, originalAppId) {
+  if (!appFolder || !fs.existsSync(path.join(appFolder, ".git"))) return null;
+  // None of the run's GIT_ variables: GIT_DIR would point Git at another repository than this folder's (#400).
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const git = (args, encoding) => spawnSync("git", ["-C", appFolder, ...args], { encoding, env, stdio: ["ignore", "pipe", "ignore"], windowsHide: true, maxBuffer: 16 * 1024 * 1024 });
+  const log = git(["log", "--format=%H", "--", "ms.config.json"], "utf8");
+  if (log.status !== 0) return null;
+  for (const commit of log.stdout.split(/\r?\n/).filter(Boolean)) {
+    // --filters: the file as a checkout writes it (line ends included); a commit that deleted it has none, and is passed over.
+    const blob = git(["cat-file", "--filters", `${commit}:ms.config.json`], "buffer");
+    if (blob.status !== 0 || !blob.stdout?.length) continue;
+    if (originalAppId && blob.stdout.toString("utf8").includes(originalAppId)) continue;
+    return blob.stdout;
+  }
+  return null;
+}
+
+/**
+ * Put back this folder's own ms.config.json (ticket #348, on the put-back answer): the newest committed one without the original app id
+ * (ownConfigInHistory). { line } when it is written (the run then reads the installer's update rule again and goes on as an update), else
+ * { stop }: the words of the stop, the Manager's move (each route's stop adds its own re-run line).
+ */
+export function putBack({ appFolder, originalAppId } = {}) {
+  const stop = "Setup couldn't put back this folder's own ms.config.json: the file couldn't be changed. Close any program that has it open.";
+  appFolder = folderPathAsRead(appFolder);
+  const own = ownConfigInHistory(appFolder, originalAppId);
+  if (!own) return { stop };
+  try {
+    fs.writeFileSync(path.join(appFolder, "ms.config.json"), own);
+  } catch {
+    return { stop };
+  }
+  return { line: PUT_BACK_LINE };
+}
+
+/**
+ * What the earlier-publish answer at `position` (from 0) in `answers` (the list earlierPublish returned) does: "put-back" (the first,
+ * when the list offers it), "go-on" (the last: register a second app) or "stop" (every other, as Cancel, a closed dialog or Enter do).
+ */
+export function earlierPublishAct(answers, position) {
+  if (!Number.isInteger(position) || position < 0 || position >= answers.length) return "stop";
+  if (position === answers.length - 1) return "go-on";
+  if (position === 0 && answers[0] === EARLIER_PUBLISH_PUT_BACK_ANSWERS[0]) return "put-back";
+  return "stop";
 }
 
 /** Is this run about to register: the app folder has no ms.config.json of its own (none, or one that still carries the original author's app id)? */
@@ -2430,6 +2488,15 @@ export function earlierPublish({ setupFolder, appFolder, originalAppId, route, e
     );
   }
   if (there === realFolder(appFolder)) {
+    if (ownConfigInHistory(appFolder, originalAppId)) {
+      return {
+        text: [
+          "This computer already published Mordecai from this folder, but its ms.config.json, the file that says which app it is, was replaced or removed. Setup can put back this folder's own copy of that file and update the app you already published.",
+          "Going on without it makes a second app, with a new link, and the people who use the first one won't get this version.",
+        ].join("\n\n"),
+        answers: [...EARLIER_PUBLISH_PUT_BACK_ANSWERS],
+      };
+    }
     return paragraphs(
       `This computer already published Mordecai from this folder, but its ms.config.json, the file that says which app it is, was replaced or removed. ${SECOND_APP}`,
       `If you have a copy of that file, choose Stop here, put it back in this folder, then ${rerunWords(platform, env.MORDECAI_ENTRY, appFolder)}.`,
@@ -3207,6 +3274,17 @@ function main([command, ...args]) {
       return 1;
     }
   }
+  if (command === "put-back") {
+    // put-back <app folder> <original app id> (putBack): exit 0 with its line when the file is written, exit 1 with the stop's words.
+    const [appFolder, originalAppId] = args;
+    if (args.length !== 2 || !appFolder || !originalAppId) {
+      console.log("Usage: node setup-check.mjs put-back <app folder> <original app id>");
+      return 2;
+    }
+    const done = putBack({ appFolder, originalAppId });
+    console.log(done.line ?? done.stop);
+    return done.line ? 0 : 1;
+  }
   if (command === "app-skip") {
     // app-skip <ps|node|mac> <npm error file>: an unknown route or no file is 1 with nothing printed (the route runs fix 9's stop); never 2,
     // which is the lock stop's.
@@ -3269,7 +3347,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | earlier-publish <setup folder> <app folder> <original app id> <ps|node|mac> | npm-rerun-line | app-skip <ps|node|mac> <npm error file> | build-report <checked|skipped> | publish-stop <reported|unreported> <ps|node|mac> (reads the deploy's Microsoft said line) | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | earlier-publish <setup folder> <app folder> <original app id> <ps|node|mac> | put-back <app folder> <original app id> | npm-rerun-line | app-skip <ps|node|mac> <npm error file> | build-report <checked|skipped> | publish-stop <reported|unreported> <ps|node|mac> (reads the deploy's Microsoft said line) | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }

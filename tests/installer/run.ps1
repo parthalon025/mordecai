@@ -567,6 +567,14 @@ try {
       foreach ($k in @($ph.AppFilesPresent | Where-Object { $_ })) {
         if (-not (Test-Path -LiteralPath (Join-Path $appDir $k))) { $failures += "the app folder has no '$k' after the update" }
       }
+      # AppFilesAs: files in the app folder that must equal, byte for byte, a copy a Before saved in the sandbox's harness folder (#348).
+      foreach ($k in @($ph.AppFilesAs.Keys | Sort-Object)) {
+        $p = Join-Path $appDir $k
+        $saved = Join-Path $sandbox.Harness $ph.AppFilesAs[$k]
+        if (-not (Test-Path -LiteralPath $saved)) { throw "AppFilesAs: no saved copy $($ph.AppFilesAs[$k]) in the harness folder." }
+        if (-not (Test-Path -LiteralPath $p)) { $failures += "the app folder has no '$k'"; continue }
+        if ((Get-FileHash -LiteralPath $p).Hash -ne (Get-FileHash -LiteralPath $saved).Hash) { $failures += "the app folder's '$k' isn't the one saved before the run ($($ph.AppFilesAs[$k]))" }
+      }
       # AppFileCounts: how many times each regex matches the text of a file in the app folder after the phase.
       foreach ($k in @($ph.AppFileCounts.Keys | Sort-Object)) {
         $p = Join-Path $appDir $k

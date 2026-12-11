@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
-  gitHistory, invokeEntry, resolveAppFolder, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msCallProblems, appBuildProblems, lockKeptProblems, msVerb, newSandbox, pinnedCli,
+  gitHistory, invokeEntry, resolveAppFolder, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msCallProblems, appBuildProblems, appFilesAsProblems, lockKeptProblems, msVerb, newSandbox, pinnedCli,
   clipboardProblems, shareLaterProblems, downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
@@ -352,6 +352,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...(ph.noMsCalls ?? []).filter((verb) => calls.some((c) => msVerb(c) === verb)).map((verb) => `ms was asked to '${verb}', which this run must never reach`),
           // msCallCounts: exactly this many calls of each kind (one app deploy: an update that ran twice publishes twice).
           ...msCallCountProblems(ph.msCallCounts, calls),
+          // appFilesAs: app files equal to the copy a set-up step kept in the harness folder (#348: the folder's own ms.config.json).
+          ...appFilesAsProblems(ph.appFilesAs, { appDir, harness: sandbox.harness }),
           // The guard by the phase's last app install (#386): one build after a good one; no upload or publish after a failed one that stopped.
           ...appBuildProblems({ npmCalls, msCalls: calls, pushes: pushes.length, stopped: hasSymptom || !done }),
           // lockKept: the uploaded commit carries the release's package-lock.json.

@@ -45,6 +45,8 @@
 //               job has no extended attributes
 //               move-folder: the recorded app folder is renamed to mac-harness.mjs MOVED_FOLDER (a space, parentheses and an accent), as a
 //               Manager who moved it (#345)
+//               overwrite-config: the app folder's own ms.config.json is kept in the harness folder (mac-harness.mjs OWN_CONFIG_COPY) and
+//               the release's is copied over it, as a ZIP-route update by hand that missed "except ms.config.json" (#348)
 //               stale-own-node: the setup folder holds a Node.js that reports v22. own-gcm-broken | own-gcm-outdated: the setup folder holds
 //               setup's own Git Credential Manager (gcm/git-credential-manager, and the gcm-version mark) that won't start (no execute
 //               permission), or that reports another version than the downloads list pins
@@ -84,6 +86,8 @@
 //               good (default), file-missing, wrong-hash, no-chip-line, short-hash, bad-archive, not-a-program, other-version. Every
 //               phase gets MORDECAI_DOWNLOADS (the sandbox's list) and MORDECAI_DOWNLOAD_DIR (its download folder); env may set both
 //               to null, which unsets them
+//   appFilesAs  { <file in the app folder>: <file in the sandbox's harness folder> }: the app file must equal, byte for byte, the copy a
+//               set-up step kept there (#348: ms.config.json as the first install left it; mac-harness.mjs appFilesAsProblems)
 //   msCallCounts  a map from a call pattern (a regex on the call's arguments joined by spaces) to the exact number of setup-tool
 //               calls this run must have made that match it, as { "^app deploy$": 1 }; a different count fails, naming it
 //   lockKept    true: the uploaded commit (the last app deploy that found its commit pushed) carries the release's package-lock.json
@@ -170,7 +174,7 @@
 // and to credentialHelperProblems: Git ran no credential helper but the stand-in.
 
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN } from "./fake-git.mjs";
-import { MOVED_FOLDER } from "./mac-harness.mjs";
+import { MOVED_FOLDER, OWN_CONFIG_COPY } from "./mac-harness.mjs";
 
 // Dialog answers (install-mac.sh, window title "Mordecai setup"): the first rule whose match fits the dialog's text. `match` is a
 // regex source; the osascript stand-in reads them from the phase's rules file. Never "Open Mordecai", "Open download page" or
@@ -212,12 +216,12 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "line"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated", "old-module", "move-folder"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated", "old-module", "move-folder", "overwrite-config"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "folder", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
-  "keeps", "noMsCalls", "msCalls", "msCallCounts", "lockKept", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
+  "keeps", "noMsCalls", "msCalls", "msCallCounts", "appFilesAs", "lockKept", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
   "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged", "curlMode", "curlProxied", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
   "kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder",
@@ -2184,6 +2188,37 @@ export const SECOND_COPY_SCENARIOS = {
 };
 Object.assign(SCENARIOS, SECOND_COPY_SCENARIOS);
 
+// ---- A ZIP-route update copied the release's ms.config.json over the Manager's own (#348, spec #344): the Mac twin of
+// zip-update-overwrote-config ----
+// Install from the zip; the overwrite-config set-up step keeps the app folder's own ms.config.json in the harness folder and copies the
+// release's over it; Install-Mordecai.command runs in the same folder. The earlier-publish question offers to put the folder's own file
+// back from its Git history, and its default answer does: the line, then an update (no app init, no sharing question) with the folder's
+// own ms.config.json, byte for byte. Today's red: the question with no put-back (or, before #347, a second app init).
+export const OVERWROTE_CONFIG_SCENARIOS = {
+  "update-overwrote-config": {
+    description: "Install from the zip, then copy the release's ms.config.json over the app folder's and run Install-Mordecai.command there: the earlier-publish question offers to put back the folder's own file from its Git history; Put back the file and update does, says so, and the run is an update: no app init, no sharing question, ms.config.json as the first install left it.",
+    expect: "green",
+    phases: [
+      { entry: "package", check: "fresh" },
+      {
+        entry: "package",
+        before: "overwrite-config",
+        dialogs: [{ match: "^This computer already published Mordecai from this folder", choose: "Put back the file and update", click: "OK" }],
+        saw: [
+          "This computer already published Mordecai from this folder, but its ms\\.config\\.json, the file that says which app it is, was replaced or removed\\. Setup can put back this folder's own copy of that file and update the app you already published\\.",
+          "Everyone who uses it gets this version",
+        ],
+        sawInWindow: ["Setup put back this folder's own ms\\.config\\.json\\.\\n"],
+        notSaw: ["Who else should be able to open it"],
+        msCallCounts: { "^app init": 0, "^app deploy$": 1 },
+        appFilesAs: { "ms.config.json": OWN_CONFIG_COPY },
+        check: "update",
+      },
+    ],
+  },
+};
+Object.assign(SCENARIOS, OVERWROTE_CONFIG_SCENARIOS);
+
 // ---- The one Mac listing: which macOS CI step runs which scenarios, and with which exit code ----
 // Every Mac CI step is `run_one <name> <code>` lines, exactly its group's, in this order (.github/workflows/ci.yml, job mac-installer); a
 // group of its own is a step of its own, so a red one never hides another. The exit code follows the scenario's verdict (0 green, 1 red),
@@ -2209,4 +2244,5 @@ export const CI_GROUPS = [
   { step: "The proxy upload scenarios (#382)", scenarios: ciCodes(Object.keys(PROXY_UPLOAD_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$ProxyUpload", macOnly: [] } },
   { step: "The moved app folder scenario (#345)", scenarios: ciCodes(Object.keys(MOVED_FOLDER_SCENARIOS)), windows: null },
   { step: "The second copy scenario (#347)", scenarios: ciCodes(Object.keys(SECOND_COPY_SCENARIOS)), windows: null },
+  { step: "The overwritten ms.config.json scenario (#348)", scenarios: ciCodes(Object.keys(OVERWROTE_CONFIG_SCENARIOS)), windows: null },
 ];

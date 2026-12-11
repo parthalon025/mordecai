@@ -191,6 +191,8 @@ import {
   earlierPublish,
   EARLIER_PUBLISH_ANSWERS,
   EARLIER_PUBLISH_GO_ON,
+  earlierPublishAct,
+  putBack,
   numberedQuestion,
   IT_ADMIN_HEAD,
   joinSentences,
@@ -1636,7 +1638,9 @@ export const UPDATE_ICON_WRITERS = { ps: "scripts/install/install-windows.ps1", 
 
 /** A file as a git revision has it (latin1, so every byte stays one character); null if the revision or file isn't there. */
 function gitShow(rev, rel) {
-  const read = spawnSync("git", ["-C", APP, "show", `${rev}:${rel}`], { maxBuffer: 1 << 26 });
+  // None of the run's GIT_ variables: a gate run from the Git hook (or the #400 guard's decoy) sets GIT_DIR, and this reads this repository's own history.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+  const read = spawnSync("git", ["-C", APP, "show", `${rev}:${rel}`], { maxBuffer: 1 << 26, env });
   return read.status === 0 ? read.stdout.toString("latin1") : null;
 }
 
@@ -3430,6 +3434,96 @@ function lint() {
       const quiet = cli(none.setup, none.app, ORIGINAL, "mac");
       if (quiet.status !== 1 || quiet.stdout !== "") failures.push(`self-test: setup-check.mjs earlier-publish with no question gave exit ${quiet.status} and ${JSON.stringify(quiet.stdout)}`);
       if (cli(icons.setup, icons.app, ORIGINAL, "windows").status !== 2 || cli(icons.setup).status !== 2) failures.push("self-test: setup-check.mjs earlier-publish with a wrong route or too few arguments isn't usage (exit 2)");
+
+      // Put-back (spec #344, ticket #348): variant 4, with this folder's own ms.config.json in its Git history (a temporary fixture
+      // history: the newest committed file that doesn't carry the original app id), offers to put it back; with none, variant 4 stands.
+      const git = (dir, ...args) => {
+        // None of the gate's GIT_ variables, so a run from the Git hook never touches the repository GIT_DIR names (#400).
+        const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
+        const run = spawnSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@contoso.example", "-C", dir, ...args], { encoding: "utf8", env });
+        if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
+      };
+      const commitConfig = (dir, text, message) => {
+        if (text === null) fs.rmSync(path.join(dir, "ms.config.json"), { force: true });
+        else write(path.join(dir, "ms.config.json"), text);
+        git(dir, "add", "-A");
+        git(dir, "commit", "-q", "--allow-empty", "-m", message);
+      };
+      const OWN_OLD = '{ "appId": "22222222-2222-4222-8222-222222222222" }\n';
+      const OWN = '{ "appId": "33333333-3333-4333-8333-333333333333" }\n';
+      const ORIGINAL_TEXT = `{ "appId": "${ORIGINAL}" }\n`;
+      // `history` is the ms.config.json of each commit, oldest first (null: a commit that deleted it); `now` what the folder holds now.
+      const withHistory = (history, now = ORIGINAL_TEXT) => {
+        const c = setUp({ record: "this", config: "none" });
+        git(c.app, "init", "-q");
+        git(c.app, "config", "core.autocrlf", "false");
+        write(path.join(c.app, "package.json"), "{}\n");
+        commitConfig(c.app, null, "as downloaded");
+        for (const text of history) commitConfig(c.app, text, text === null ? "deleted" : "next");
+        if (now === null) fs.rmSync(path.join(c.app, "ms.config.json"), { force: true });
+        else write(path.join(c.app, "ms.config.json"), now);
+        return c;
+      };
+      const putBackText =
+        "This computer already published Mordecai from this folder, but its ms.config.json, the file that says which app it is, was replaced or removed. Setup can put back this folder's own copy of that file and update the app you already published.\n\n" +
+        `Going on without it makes a second app, with a new link, and the people who use the first one won't get this version.`;
+      const PUT_BACK_ANSWERS = ["Put back the file and update", "Stop here", "Make a second app, with a new link"];
+      const PUT_BACK_LINE = "Setup put back this folder's own ms.config.json.";
+      const readConfig = (c) => fs.readFileSync(path.join(c.app, "ms.config.json"), "utf8");
+      const putBackCases = [
+        ["an own file in the last commit", [ORIGINAL_TEXT, OWN], ORIGINAL_TEXT, OWN],
+        ["an own file only in an earlier commit, after a commit that deleted it", [OWN_OLD, OWN, null, ORIGINAL_TEXT], null, OWN],
+        ["no own file", [ORIGINAL_TEXT], ORIGINAL_TEXT, null],
+        ["no own file, only a commit that deleted the original", [ORIGINAL_TEXT, null], null, null],
+      ];
+      for (const [what, history, now, own] of putBackCases) {
+        for (const route of ["ps", "node", "mac"]) {
+          const c = withHistory(history, now);
+          const got = ask(c, route);
+          eqText(`put-back, ${what}, ${route}`, got?.text, own ? putBackText : thisFolder);
+          const wantAnswers = own ? PUT_BACK_ANSWERS : ["Stop here", "Make a second app, with a new link"];
+          if (JSON.stringify(got?.answers) !== JSON.stringify(wantAnswers)) failures.push(`self-test: earlierPublish, put-back, ${what}, ${route}: answers ${JSON.stringify(got?.answers)}`);
+          // Each answer's act, by its position: put back (only when offered), stop, or go on and register a second app.
+          const acts = wantAnswers.map((_, i) => earlierPublishAct(got?.answers ?? [], i));
+          const wantActs = own ? ["put-back", "stop", "go-on"] : ["stop", "go-on"];
+          if (JSON.stringify(acts) !== JSON.stringify(wantActs)) failures.push(`self-test: earlierPublishAct, ${what}, ${route}: ${JSON.stringify(acts)}`);
+        }
+        const c = withHistory(history, now);
+        const done = putBack({ appFolder: c.app, originalAppId: ORIGINAL });
+        if (own) {
+          if (done.line !== PUT_BACK_LINE || done.stop) failures.push(`self-test: putBack, ${what}: ${JSON.stringify(done)}`);
+          else eqText(`putBack wrote, ${what}`, readConfig(c), own);
+          if (ask(c, "ps") !== null) failures.push(`self-test: earlierPublish still asks after putBack, ${what}: the run is an update now`);
+        } else if (!done.stop || done.line) failures.push(`self-test: putBack with no own file in the history, ${what}: ${JSON.stringify(done)}`);
+      }
+      // A folder with no Git history of its own (inside another one's, even) offers no put-back.
+      const outer = setUp({ record: "this", config: "original" });
+      git(outer.app, "init", "-q");
+      const inner = path.join(outer.app, "inner");
+      write(path.join(inner, "ms.config.json"), ORIGINAL_TEXT);
+      commitConfig(outer.app, OWN, "outer's own");
+      fs.writeFileSync(path.join(outer.setup, "app-dir"), inner);
+      eqText("put-back, a folder with no Git history of its own", ask({ ...outer, app: inner }, "ps")?.text, thisFolder);
+      // A write that fails is reported: the stop's words, and the file left as it was.
+      const stuck = withHistory([ORIGINAL_TEXT, OWN], null);
+      fs.mkdirSync(path.join(stuck.app, "ms.config.json"));
+      const failed = putBack({ appFolder: stuck.app, originalAppId: ORIGINAL });
+      eqText(
+        "putBack, a write that fails",
+        failed.stop,
+        "Setup couldn't put back this folder's own ms.config.json: the file couldn't be changed. Close any program that has it open.",
+      );
+      if (failed.line) failures.push(`self-test: putBack reported a write that failed as done: ${JSON.stringify(failed)}`);
+      // The command the PowerShell route and the Mac call: the three answers, then the text; put-back prints its line (exit 0) or its stop (exit 1).
+      const cliBack = withHistory([ORIGINAL_TEXT, OWN]);
+      const offered = cli(cliBack.setup, cliBack.app, ORIGINAL, "mac");
+      if (offered.status !== 0 || offered.stdout.replace(/\r\n/g, "\n") !== `${PUT_BACK_ANSWERS.join("\n")}\n\n${putBackText}\n`) failures.push(`self-test: setup-check.mjs earlier-publish with put-back gave exit ${offered.status} and ${JSON.stringify(offered.stdout)}`);
+      const putCli = (...args) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "put-back", ...args], { encoding: "utf8" });
+      const wrote = putCli(cliBack.app, ORIGINAL);
+      if (wrote.status !== 0 || wrote.stdout.replace(/\r\n/g, "\n") !== `${PUT_BACK_LINE}\n` || readConfig(cliBack) !== OWN) failures.push(`self-test: setup-check.mjs put-back gave exit ${wrote.status} and ${JSON.stringify(wrote.stdout)}`);
+      const notWrote = putCli(stuck.app, ORIGINAL);
+      if (notWrote.status !== 1 || !notWrote.stdout.startsWith("Setup couldn't put back this folder's own ms.config.json")) failures.push(`self-test: setup-check.mjs put-back on a write that fails gave exit ${notWrote.status} and ${JSON.stringify(notWrote.stdout)}`);
+      if (putCli(cliBack.app).status !== 2) failures.push("self-test: setup-check.mjs put-back with too few arguments isn't usage (exit 2)");
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }

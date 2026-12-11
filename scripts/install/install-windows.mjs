@@ -16,8 +16,9 @@ import {
   actionsConnectors,
   activeAccount,
   blockedToolStop,
-  EARLIER_PUBLISH_GO_ON,
   earlierPublish,
+  earlierPublishAct,
+  putBack,
   errorLine,
   folderStopWords,
   gcmReading,
@@ -97,8 +98,10 @@ const readConfig = () => (fs.existsSync("ms.config.json") ? fs.readFileSync("ms.
 // Already registered as this person's own app and published once (installed-version is written after the
 // first publish): this run is an update. A first install that stopped after registering runs again as a
 // first install: registering is still skipped, and the sharing question still comes.
-const isUpdate =
+// Read again after put-back (#348).
+const updateRule = () =>
   fs.existsSync("ms.config.json") && !readConfig().includes(originalAppId) && fs.existsSync(path.join(tools, "installed-version"));
+let isUpdate = updateRule();
 
 // Does this organization have its own Gestalt, so Copilot Studio gets connected? An explicit answer: MORDECAI_GESTALT (1, yes, true
 // or on asks for it; anything else, such as 0 or no, doesn't), else the answer remembered in the setup folder ('gestalt': yes or
@@ -419,8 +422,9 @@ function npmCall(kind, args) {
 
 // This computer already published Mordecai (setup-check.mjs earlierPublish; spec #344, #347): a run about to register, where the setup
 // folder records an earlier publish, asks first, before the setup tool is fetched, so stopping changes nothing here or in Microsoft 365.
-// The answers are numbered and Enter takes 1 (Stop here); only the answer that goes on (EARLIER_PUBLISH_GO_ON) goes on, and anything
-// else stops as a cancel does. A check that throws goes on as today.
+// The answers are numbered and Enter takes 1; earlierPublishAct says what the chosen position does: go on (the last answer), put back
+// this folder's own ms.config.json from its Git history (the first, when offered; #348: then the update rule is read again and the run
+// goes on as an update), or stop as a cancel does. A check that throws goes on as today.
 {
   let question = null;
   try {
@@ -428,7 +432,13 @@ function npmCall(kind, args) {
   } catch {
     question = null;
   }
-  if (question && Number(ask(numberedQuestion(question), "1")) - 1 !== EARLIER_PUBLISH_GO_ON) {
+  const act = question ? earlierPublishAct(question.answers, Number(ask(numberedQuestion(question), "1")) - 1) : "go-on";
+  if (act === "put-back") {
+    const done = putBack({ appFolder: appDir, originalAppId });
+    if (done.stop) stopSetup(done.stop);
+    console.log(done.line);
+    isUpdate = updateRule();
+  } else if (act !== "go-on") {
     console.log("\nSetup cancelled. Nothing more was changed.");
     process.exit(0);
   }
