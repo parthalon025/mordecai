@@ -111,6 +111,8 @@ import {
   gestaltNamed,
   gitFloorStop,
   gitSaid,
+  iconWhere,
+  joinSentences,
   microsoftImports,
   parseSpec,
   prepareSdk,
@@ -121,6 +123,7 @@ import {
   signedOut,
   toolState,
   treeDrift,
+  updatesWords,
   UPLOAD_RETRY_WAIT_SECONDS,
   uploadRetry,
   uploadStop,
@@ -463,6 +466,21 @@ export function codeLines(rel, text) {
     if (!skip) code.push({ line, n: i + 1 });
   });
   return code;
+}
+
+// The eighteenth rule: the places Update Mordecai is are the Module's words, not the installers' (spec #280). A fixed "on your desktop or in
+// the Start menu" or "on your desktop" in an installer says an icon exists whether or not it was made, which is what the last step's
+// words (setup-check.mjs updatesWords) now decide from what each part made. Comments are exempt, and so is the Module itself. The rule
+// is switched on per installer by the ticket that moves it to the Module (ICON_PLACE_ON); until then the installer is an expected hit.
+export const ICON_PLACE_INSTALLERS = ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"];
+export const ICON_PLACE_ON = [];
+const FIXED_ICON_PLACE = /on your desktop/;
+/** The code lines of an installer's text that hold a fixed icon place, as one problem each. */
+export function fixedIconPlaceProblems(rel, text) {
+  if (!ICON_PLACE_INSTALLERS.includes(rel)) return [];
+  return codeLines(rel, text)
+    .filter(({ line }) => FIXED_ICON_PLACE.test(line))
+    .map(({ n }) => `${rel}:${n}: holds a fixed icon place ("on your desktop ..."). Take where Update Mordecai is from the Module (setup-check.mjs updatesWords or iconWhere), so the words name only what was made.`);
 }
 
 /** The frozen files that `listing(folder)` (the names in a folder, "." for the top) doesn't list, by exact name: a case-only rename counts. */
@@ -1313,6 +1331,221 @@ function lint() {
     }
     const unknown = check(["upload-words", "later", "the black window"]);
     if (unknown.status !== 2) failures.push(`self-test: setup-check.mjs upload-words later gave exit ${unknown.status}, not 2 (usage)`);
+  }
+  // The last step's words (setup-check.mjs updatesWords, iconWhere): what a Manager reads after the icons, the weekly question and the
+  // weekly task, built from what each part made (#280). Every state combination on both platforms is run; the literals are today's text.
+  {
+    const FOLDER = "C:\\Users\\Zo\u00eb N\u00fa\u00f1ez\\AppData\\Local\\MordecaiSetup";
+    const MAC_FOLDER = "/Users/zo\u00eb/.mordecai-setup";
+    const UNINSTALL = "Uninstall Mordecai, next to it, removes Mordecai from this computer.";
+    // Today's text, copied from the installers: the Windows route's and the Mac's closing words are one paragraph; the no-PowerShell route prints two lines.
+    const TODAY = {
+      winQuestion: "You can also update any time with the Update Mordecai icon on your desktop or in the Start menu.",
+      macQuestion: "You can also update any time with the Update Mordecai icon on your desktop.",
+      winParagraph: "To update later, double-click Update Mordecai on your desktop or in the Start menu. Uninstall Mordecai, next to it, removes Mordecai from this computer.",
+      macParagraph: "To update later, double-click Update Mordecai on your desktop. Uninstall Mordecai, next to it, removes Mordecai from this computer.",
+      nodeLines: ["To update later, double-click Update Mordecai on your desktop or in the Start menu.", UNINSTALL],
+    };
+    const MOVE = /IT admin|run setup again|Connect it|You can update any time/;
+    const parts = (over = {}, said = {}) => ({ files: "made", programs: "made", desktop: "made", weekly: "made", ...over, said });
+    const win = (kind, over, said, program = "powershell.exe") => updatesWords(kind, "windows", FOLDER, program, parts(over, said));
+    const mac = (kind, over, said) => updatesWords(kind, "mac", MAC_FOLDER, "Terminal", parts({ programs: undefined, ...over }, said));
+    const eq = (what, got, want) => {
+      if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: updatesWords ${what} gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    };
+    const has = (what, got, re, want = true) => {
+      if (re.test(got) !== want) failures.push(`self-test: updatesWords ${what} gave ${JSON.stringify(got)}, ${want ? "expected" : "which must not match"} ${re}`);
+    };
+
+    // Every icon made: today's bytes.
+    eq("windows question, every part made", win("question"), TODAY.winQuestion);
+    eq("windows closing as a paragraph, every part made", joinSentences(win("closing")), TODAY.winParagraph);
+    eq("windows closing as two lines, every part made", win("closing", {}, {}, "node.exe"), TODAY.nodeLines);
+    eq("mac question, every part made", mac("question"), TODAY.macQuestion);
+    eq("mac closing as a paragraph, every part made", joinSentences(mac("closing")), TODAY.macParagraph);
+    eq("windows warning, every part made", win("warning"), "");
+    eq("mac warning, every part made", mac("warning"), "");
+    for (const weekly of ["declined", "not-offered"]) eq(`windows warning, weekly ${weekly}`, win("warning", { weekly }), "");
+
+    // Windows, Desktop denied, Start menu made: the Start menu is where to update, once for each program.
+    for (const program of ["powershell.exe", "node.exe"]) {
+      const warning = win("warning", { desktop: "denied" }, {}, program);
+      has(`windows desktop denied (${program}): Controlled folder access`, warning, /Controlled folder access/);
+      has(`windows desktop denied (${program}): the program`, warning, new RegExp(`allow ${program.replace(".", "\\.")} to change it`));
+      has(`windows desktop denied (${program}): the other program`, warning, new RegExp(program === "node.exe" ? "powershell" : "node\\.exe"), false);
+      has(`windows desktop denied (${program}): IT admin`, warning, /IT admin/);
+      has(`windows desktop denied (${program}): the Start menu to update`, warning, /You can update any time with the Update Mordecai icon in the Start menu\.$/);
+      has(`windows desktop denied (${program}): never the desktop to update`, warning.replace(/^[^.]*\./, ""), /on your desktop/, false);
+    }
+    eq("windows desktop denied: question", win("question", { desktop: "denied" }), "You can also update any time with the Update Mordecai icon in the Start menu.");
+    eq("windows desktop denied: closing", win("closing", { desktop: "denied" }), ["To update later, double-click Update Mordecai in the Start menu.", UNINSTALL]);
+    eq("windows start menu denied: closing", win("closing", { programs: "denied" }), ["To update later, double-click Update Mordecai on your desktop.", UNINSTALL]);
+    has("windows start menu denied: warning", win("warning", { programs: "denied" }), /^Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons in the Start menu\. Windows refused to change your Start menu folder\. Ask your IT admin to allow powershell\.exe to change it, then run setup again\. You can update any time with the Update Mordecai icon on your desktop\.$/);
+
+    // Windows, both folders failed (one denied, one missing): both reasons, and the setup folder to update from.
+    {
+      const warning = win("warning", { desktop: "denied", programs: "missing" });
+      has("windows both folders failed: lead", warning, /^Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons on your desktop or in the Start menu\. /);
+      has("windows both folders failed: the desktop reason first", warning, /Controlled folder access[\s\S]*Start menu folder isn't available\. Run setup again once it is\./);
+      eq("windows both folders failed: the update line", warning.split(". ").pop(), `You can update any time with Update Mordecai in this folder:\n${FOLDER}`);
+      eq("windows both folders failed: closing", win("closing", { desktop: "denied", programs: "missing" }), [`To update later, double-click Update Mordecai in this folder:\n${FOLDER}`, UNINSTALL]);
+      eq("windows both folders failed: question", win("question", { desktop: "denied", programs: "missing" }), `You can also update any time with Update Mordecai in this folder:\n${FOLDER}`);
+      eq("the closing words as a paragraph keep the path on its own line", joinSentences(win("closing", { desktop: "denied", programs: "missing" })), `To update later, double-click Update Mordecai in this folder:\n${FOLDER}\n${UNINSTALL}`);
+    }
+    has("windows desktop missing", win("warning", { desktop: "missing" }), /Your desktop folder isn't available right now \(it may be kept on a network drive that isn't connected\)\. Connect it and run setup again\./);
+    has("windows desktop failed: what Windows said", win("warning", { desktop: "failed" }, { desktop: "The network path was not found." }), /Windows said: The network path was not found\./);
+
+    // Mac.
+    {
+      const warning = mac("warning", { desktop: "denied" });
+      for (const word of ["Terminal", "Files & Folders", "IT admin", "Setup opened that folder for you."]) has(`mac desktop denied: ${word}`, warning, new RegExp(word.replace(/[.&]/g, "\\$&")));
+      eq("mac desktop denied: the update line is the setup folder, then the folder was opened", warning.slice(warning.indexOf("You can update")), `You can update any time with Update Mordecai in this folder:\n${MAC_FOLDER}\nSetup opened that folder for you.`);
+      eq("mac desktop denied: closing", mac("closing", { desktop: "denied" }), [`To update later, double-click Update Mordecai in this folder:\n${MAC_FOLDER}`, UNINSTALL]);
+      has("mac desktop missing", mac("warning", { desktop: "missing" }), /There is no Desktop folder in your home folder, so the icons are only in the folder below\./);
+      has("mac desktop failed", mac("warning", { desktop: "failed" }, { desktop: "cp: no space" }), /macOS said: cp: no space\. /);
+    }
+
+    // The weekly check on its own.
+    {
+      const weekly = win("warning", { weekly: "failed" }, { weekly: "The task XML is not valid." });
+      has("weekly failed, every icon made: the weekly-only lead", weekly, /^Mordecai is published, but the weekly check for new versions couldn't be set up\. Windows said: The task XML is not valid\. You can update any time with the Update Mordecai icon on your desktop or in the Start menu\.$/);
+      has("weekly failed, every icon made: no icon sentence", weekly, /couldn't put|either/, false);
+      has("weekly failed after an icon failure", win("warning", { desktop: "denied", weekly: "failed" }, { weekly: "x" }), /The weekly check for new versions couldn't be set up either\. Windows said: x/);
+      has("weekly denied", win("warning", { weekly: "denied" }), /Windows didn't let your account add it to Task Scheduler\. Ask your IT admin to allow it, or update by hand when you want a new version\./);
+      has("weekly denied after an icon failure", win("warning", { programs: "missing", weekly: "denied" }), /either\. Windows didn't let your account add it to Task Scheduler\. Ask your IT admin/);
+      has("mac weekly failed", mac("warning", { weekly: "failed" }, { weekly: "launchctl: bootstrap failed" }), /^Mordecai is published, but the weekly check for new versions couldn't be set up\. macOS said: launchctl: bootstrap failed\. You can update any time with the Update Mordecai icon on your desktop\.$/);
+    }
+
+    // The setup folder's own files failed: the files lead and what was said, and nothing else.
+    for (const [platform, ask] of [["windows", win], ["mac", mac]]) {
+      const said = ask("warning", { files: "failed", desktop: "denied", weekly: "failed" }, { files: "Access to the path is denied." });
+      const os = platform === "windows" ? "Windows" : "macOS";
+      eq(`${platform} files failed: the warning`, said, `Mordecai is published, but setup couldn't write its update files in ${platform === "windows" ? FOLDER : MAC_FOLDER}. ${os} said: Access to the path is denied. You can update any time the way you installed.`);
+      eq(`${platform} files failed: the closing words`, ask("closing", { files: "failed" }), ["To update later, update the way you installed."]);
+      eq(`${platform} files failed: no weekly question`, ask("question", { files: "failed" }), "");
+      has(`${platform} files failed: no icon, folder or Uninstall sentence in the closing words`, ask("closing", { files: "failed" }).join(" "), /icon|folder|Uninstall|Update Mordecai/i, false);
+    }
+
+    // iconWhere: the place of Update Mordecai from the Desktop and Start menu states (made or missing), one rule for every caller.
+    eq("iconWhere, both made", iconWhere({ desktop: "made", programs: "made" }), "on your desktop or in the Start menu");
+    eq("iconWhere, Start menu only", iconWhere({ desktop: "missing", programs: "made" }), "in the Start menu");
+    eq("iconWhere, Desktop only", iconWhere({ desktop: "made", programs: "missing" }), "on your desktop");
+    eq("iconWhere, the Mac's Desktop alone", iconWhere({ desktop: "made" }), "on your desktop");
+    eq("iconWhere, neither, with the setup folder", iconWhere({ desktop: "missing", programs: "missing" }, FOLDER), `in this folder:\n${FOLDER}`);
+    eq("iconWhere, neither, no folder given", iconWhere({ desktop: "missing", programs: "missing" }), "in this folder:");
+
+    // Every state combination on both platforms: the invariants of the words.
+    {
+      const ICON = ["made", "denied", "missing", "failed"];
+      const WEEKLY = ["made", "declined", "denied", "failed", "not-offered"];
+      let runs = 0;
+      for (const platform of ["windows", "mac"]) {
+        for (const files of ["made", "failed"]) for (const desktop of ICON) for (const programs of platform === "mac" ? [undefined] : ICON) for (const weekly of WEEKLY) {
+          runs += 1;
+          const folder = platform === "mac" ? MAC_FOLDER : FOLDER;
+          const states = { files, desktop, programs, weekly };
+          const at = `${platform} ${JSON.stringify(states)}`;
+          const said = { files: "x said", desktop: "y said", programs: "z said", weekly: "w said" };
+          const words = (kind) => updatesWords(kind, platform, folder, "powershell.exe", { ...states, said });
+          const warning = words("warning");
+          const closing = words("closing");
+          const question = words("question");
+          const failedAny = files !== "made" || [desktop, programs].some((s) => s !== undefined && s !== "made") || ["denied", "failed"].includes(weekly);
+          if (!warning === failedAny) failures.push(`self-test: updatesWords ${at}: the warning is ${JSON.stringify(warning)} and something ${failedAny ? "failed" : "did not fail"}`);
+          for (const [what, text] of [["warning", warning], ["closing", closing.join("\n")], ["question", question]]) {
+            const plain = text.split(folder).join("").replace(/ said: [^ ]+ said/g, "");
+            if (/[^\x20-\x7e\n]/.test(plain) || /[\u2018\u2019]/.test(plain)) failures.push(`self-test: updatesWords ${at}: the ${what} is not plain ASCII with straight apostrophes: ${JSON.stringify(plain)}`);
+            if (platform === "mac" && /Start menu/.test(text)) failures.push(`self-test: updatesWords ${at}: the Mac ${what} says "Start menu"`);
+          }
+          // The warning's last sentence (leaving out the setup folder's path and, on the Mac, "Setup opened that folder for you.") is a move.
+          const lastSentence = warning.split(folder).join("").replace(/\s*Setup opened that folder for you\.$/, "").trim().split(/(?<=[.!?])\s+/).pop();
+          if (warning && !MOVE.test(lastSentence)) failures.push(`self-test: updatesWords ${at}: the warning does not end in a move: ${JSON.stringify(warning)}`);
+          // Where to update is a place that was made.
+          const made = { desktop: desktop === "made", programs: programs === "made" };
+          const place = (text) => ({ desktop: /on your desktop/.test(text), programs: /in the Start menu/.test(text), folder: /in this folder:/.test(text) });
+          const asked = files === "made" ? question : "";
+          const updating = files === "made" ? closing[0] : "";
+          const warnUpdate = files === "made" && warning ? warning.slice(warning.lastIndexOf("You can update any time with")) : "";
+          for (const [what, text] of [["question", asked], ["closing", updating], ["warning's update line", warnUpdate]]) {
+            if (!text) continue;
+            const p = place(text);
+            if (p.desktop && !made.desktop) failures.push(`self-test: updatesWords ${at}: the ${what} says the desktop, which was not made: ${JSON.stringify(text)}`);
+            if (p.programs && !made.programs) failures.push(`self-test: updatesWords ${at}: the ${what} says the Start menu, which was not made: ${JSON.stringify(text)}`);
+            if (p.folder !== (!made.desktop && !made.programs)) failures.push(`self-test: updatesWords ${at}: the ${what} ${p.folder ? "names" : "leaves out"} the setup folder wrongly: ${JSON.stringify(text)}`);
+          }
+          if (files === "made") {
+            if (!question) failures.push(`self-test: updatesWords ${at}: no weekly question although the files were made`);
+            if (closing.length !== 2 || closing[1] !== UNINSTALL) failures.push(`self-test: updatesWords ${at}: the closing words are ${JSON.stringify(closing)}`);
+          } else if (question || closing.length !== 1 || /icon|folder|Uninstall/.test(closing[0])) {
+            failures.push(`self-test: updatesWords ${at}: with the files failed, the question is ${JSON.stringify(question)} and the closing words ${JSON.stringify(closing)}`);
+          }
+        }
+      }
+      if (runs !== 2 * (4 * 4 * 5 + 4 * 5)) failures.push(`self-test: updatesWords ran ${runs} state combinations, not every one`);
+    }
+
+    // The command line (updates-words <question|warning|closing> <windows|mac> <setup folder> <program>, the part states on standard input):
+    // exit 0 and the text the function gives, exit 1 and nothing when there is none (no failure to warn about, no question to ask).
+    {
+      const run = (kind, platform, folder, program, states) =>
+        spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "updates-words", kind, platform, folder, program], { input: states, encoding: "utf8" });
+      const lines = (over = {}, said = {}) =>
+        Object.entries({ ...parts(over), ...Object.fromEntries(Object.entries(said).map(([k, v]) => [`${k}.said`, v])) }).filter(([, v]) => v !== undefined && typeof v === "string").map(([k, v]) => `${k}=${v}`).join("\r\n") + "\r\n";
+      const say = { desktop: "Zugriff verweigert: C\u00f3mo" };
+      const CASES = [
+        ["question", {}, {}, 0, win("question")],
+        ["closing", {}, {}, 0, win("closing").join("\n")],
+        ["warning", {}, {}, 1, ""],
+        ["warning", { desktop: "denied" }, {}, 0, win("warning", { desktop: "denied" })],
+        ["warning", { desktop: "denied", programs: "missing" }, {}, 0, win("warning", { desktop: "denied", programs: "missing" })],
+        ["warning", { desktop: "failed", weekly: "denied" }, say, 0, win("warning", { desktop: "failed", weekly: "denied" }, say)],
+        ["closing", { desktop: "denied", programs: "missing" }, {}, 0, win("closing", { desktop: "denied", programs: "missing" }).join("\n")],
+        ["question", { files: "failed" }, {}, 1, ""],
+        ["closing", { files: "failed" }, {}, 0, "To update later, update the way you installed."],
+      ];
+      for (const [kind, over, said, status, want] of CASES) {
+        const got = run(kind, "windows", FOLDER, "powershell.exe", lines(over, said));
+        if (got.status !== status || got.stdout !== (want ? `${want}\n` : "")) failures.push(`self-test: setup-check.mjs updates-words ${kind} ${JSON.stringify(over)} gave exit ${got.status} and ${JSON.stringify(got.stdout)}, expected exit ${status} and ${JSON.stringify(want)}`);
+      }
+      const macRun = run("warning", "mac", MAC_FOLDER, "Terminal", "files=made\ndesktop=denied\nweekly=made\n");
+      if (macRun.status !== 0 || macRun.stdout !== `${updatesWords("warning", "mac", MAC_FOLDER, "Terminal", { files: "made", desktop: "denied", weekly: "made", said: {} })}\n`) {
+        failures.push(`self-test: setup-check.mjs updates-words warning mac gave exit ${macRun.status} and ${JSON.stringify(macRun.stdout)}`);
+      }
+      for (const [what, args, input] of [
+        ["an unknown kind", ["later", "windows", FOLDER, "powershell.exe"], "files=made\n"],
+        ["an unknown platform", ["warning", "linux", FOLDER, "powershell.exe"], "files=made\n"],
+        ["no setup folder", ["warning", "windows"], "files=made\n"],
+        ["an unknown state", ["warning", "windows", FOLDER, "powershell.exe"], "desktop=broken\n"],
+        ["an unknown part", ["warning", "windows", FOLDER, "powershell.exe"], "taskbar=made\n"],
+      ]) {
+        const got = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "updates-words", ...args], { input, encoding: "utf8" });
+        if (got.status !== 2) failures.push(`self-test: setup-check.mjs updates-words with ${what} gave exit ${got.status}, not 2 (usage)`);
+      }
+    }
+  }
+  // The rule that keeps the fixed icon places out of the installers (the sentences "on your desktop or in the Start menu" and "on your
+  // desktop" are the Module's, so they change with what was made): red on a fixture every run. The three installers are on the rule's
+  // list of expected hits until the ticket that moves each to the Module switches it on (ICON_PLACE_ON).
+  {
+    const fixed = (rel, text) => fixedIconPlaceProblems(rel, text);
+    const expectProblemsLater = (what, got, count) => {
+      if (got.length !== count) failures.push(`self-test: ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
+    };
+    const WIN = "scripts/install/install-windows.ps1";
+    expectProblemsLater("an installer holding the fixed two-place sentence", fixed(WIN, '  "To update later, double-click Update Mordecai on your desktop or in the Start menu."\n'), 1);
+    expectProblemsLater("an installer holding the fixed desktop sentence", fixed("scripts/install/install-mac.sh", "To update later, double-click Update Mordecai on your desktop.\n"), 1);
+    expectProblemsLater("the fallback text of the Node route", fixed("scripts/install/install-windows.mjs", '  console.log("To update later, double-click Update Mordecai on your desktop or in the Start menu.");\n'), 1);
+    expectProblemsLater("two lines, two problems", fixed(WIN, '$a = "on your desktop"\n$b = "on your desktop or in the Start menu"\n'), 2);
+    expectProblemsLater("an installer that takes its places from the Module", fixed(WIN, '$where = Invoke-UpdatesWords closing\n'), 0);
+    expectProblemsLater("a comment that names the sentence", fixed(WIN, '# the words say "on your desktop" only when it was made\n'), 0);
+    expectProblemsLater("the Module itself", fixed("scripts/install/setup-check.mjs", 'const WHERE = "on your desktop";\n'), 0);
+    expectProblemsLater("the Mac uninstaller's list of what it removes", fixed("scripts/install/uninstall-mac.sh", 'say "  - the Mordecai icons on your desktop (Update Mordecai, Uninstall Mordecai)"\n'), 0);
+    // On the repository: an installer on the list holds none; one not yet on it still does (so the list is the one place to flip).
+    for (const rel of ICON_PLACE_INSTALLERS) {
+      const problems = fixed(rel, fs.readFileSync(path.join(APP, rel), "utf8"));
+      if (ICON_PLACE_ON.includes(rel)) failures.push(...problems);
+      else if (!problems.length) failures.push(`${rel}: no longer holds a fixed icon place, so the rule is ready: add it to ICON_PLACE_ON in scripts/install/setup-check.mjs's lint (tests/lint/installer.mjs).`);
+    }
   }
   // The account setup signed in with, read from `ms auth status --json` (the active account), for the words before the upload.
   const ACCOUNT_TESTS = [
