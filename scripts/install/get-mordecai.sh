@@ -10,6 +10,17 @@
 # names a Mordecai zip on this computer to use instead of any lookup or download; a Manager never sets it.
 set -euo pipefail
 
+# How setup started, for the words of its stops (spec #305, MORDECAI_ENTRY, frozen in docs/adr/0016): the Update Mordecai icon exports
+# MORDECAI_DIR, MORDECAI_SETUP_DIR and MORDECAI_REPO together, so all three set means update-icon; anything else is the pasted Terminal line.
+# A marker the caller already set (even empty) is kept.
+# entry-begin
+[ -n "${MORDECAI_ENTRY+x}" ] || if [ -n "${MORDECAI_DIR:-}" ] && [ -n "${MORDECAI_SETUP_DIR:-}" ] && [ -n "${MORDECAI_REPO:-}" ]; then
+  MORDECAI_ENTRY=update-icon
+else
+  MORDECAI_ENTRY=terminal-line
+fi
+# entry-end
+
 # The installer records where it put the app and where updates come from, so every way of
 # updating finds the same copy instead of making a second app.
 TOOLS="${MORDECAI_SETUP_DIR:-$HOME/.mordecai-setup}"
@@ -76,4 +87,4 @@ else
     || { echo "Setup stopped: couldn't copy the new version into $DEST."; exit 1; }
 fi
 
-MORDECAI_REPO="$REPO" MORDECAI_BRANCH="$BRANCH" bash "$DEST/scripts/install/install-mac.sh"
+MORDECAI_ENTRY="$MORDECAI_ENTRY" MORDECAI_REPO="$REPO" MORDECAI_BRANCH="$BRANCH" bash "$DEST/scripts/install/install-mac.sh"

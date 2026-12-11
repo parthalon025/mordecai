@@ -17,6 +17,16 @@ const CHECK = path.join(APP, MODULE);
 
 // The pattern of the re-run rule (#312 and #314 hold the shells' half with the same one): a way-in name followed by "again".
 export const WAY_IN = /double-click(ing)?\b[^.\n]{0,80}\bagain/i;
+// The Mac shells' half of the rule (#314; #312 and #313 hold the Windows shells'): in these files no code line names a way in or says
+// "run setup again" outside the Mac installer's copy of the phrases (between RERUN_COPY_BEGIN and RERUN_COPY_END). A stop takes the phrase
+// from the Module (rerun-words) or, before Node.js is known to work, from the copy.
+export const MAC_SHELLS = ["scripts/install/install-mac.sh", "scripts/install/get-mordecai.sh", "scripts/install/uninstall-mac.sh", "scripts/install/check-update-mac.sh", "Install-Mordecai.command"];
+export const MAC_RUN_AGAIN = /run (setup|it) again/i;
+export const RERUN_COPY_BEGIN = "# rerun-copy-begin";
+export const RERUN_COPY_END = "# rerun-copy-end";
+// The Mac sentences that may name a way in and are start-over words: none today (the start-over stops say "Run the Terminal line in INSTALL.md
+// (The quickest way) again", which names no double-click). Each entry would be [sentence, why].
+export const ALLOWED_MAC_WAY_IN = [];
 // The sentences of the Module that name a way in outside the table, each with why. Start-over sentences go here (delete the folder,
 // download the newest Get-Mordecai, run the Terminal line from the guide). "Run setup again" in a cause sentence needs no entry: the
 // pattern is about the double-click.
@@ -43,6 +53,125 @@ export function wayInProblems(text, allowed = ALLOWED_WAY_IN, rel = MODULE) {
     }
   });
   return found;
+}
+
+/**
+ * The problems of the Mac shells' half of the re-run rule in one file's text: each code line (not a comment) outside the copy markers that
+ * names a way in (WAY_IN) or says "run setup/it again" (MAC_RUN_AGAIN), as "<file>:<line>: <the line>", unless it holds an allowed sentence.
+ */
+export function macWayInProblems(rel, text, allowed = ALLOWED_MAC_WAY_IN) {
+  const lines = text.split(/\r?\n/);
+  const begin = lines.findIndex((line) => line.startsWith(RERUN_COPY_BEGIN));
+  const end = lines.findIndex((line) => line.startsWith(RERUN_COPY_END));
+  const found = [];
+  lines.forEach((line, at) => {
+    if (/^\s*#/.test(line) || (begin >= 0 && at >= begin && at <= end)) return;
+    if ((WAY_IN.test(line) || MAC_RUN_AGAIN.test(line)) && !allowed.some(([sentence]) => line.includes(sentence))) {
+      found.push(`${rel}:${at + 1}: names a way in outside the re-run table and the Mac installer's copy (${line.trim().slice(0, 100)}): the stop's tail takes the entry's phrase from rerun_words, a pause's from rerun_copy (#314)`);
+    }
+  });
+  return found;
+}
+
+/** The text between the copy's markers, markers included ("" when they are missing or out of order). */
+export function macCopyBlock(text) {
+  const lines = text.split(/\r?\n/);
+  const begin = lines.findIndex((line) => line.startsWith(RERUN_COPY_BEGIN));
+  const end = lines.findIndex((line) => line.startsWith(RERUN_COPY_END));
+  return begin < 0 || end < begin ? "" : lines.slice(begin, end + 1).join("\n");
+}
+
+/** Runs bash on a script with the given environment (and the PATH); { status, stdout }. */
+function bashRun(script, env) {
+  const run = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { PATH: process.env.PATH, ...env } });
+  return { status: run.status, stdout: run.stdout };
+}
+
+/**
+ * The problems of the Mac installer's copy of the phrases (its rerun_copy function, between the markers): run under bash, for each entry and
+ * folder, it prints what the Module's rerunWords does, and rerun_first the same with its first letter a capital.
+ */
+export function macCopyProblems(text) {
+  const block = macCopyBlock(text);
+  if (!block) return [`scripts/install/install-mac.sh: the copy's markers (${RERUN_COPY_BEGIN}, ${RERUN_COPY_END}) are missing or out of order`];
+  const problems = [];
+  const entries = ["", "terminal-line", "update-icon", " UPDATE-ICON\t", "Terminal-Line ", "get-mordecai", "get-mordecai-update", "bogus"];
+  const folders = ["/Users/example/Mordecai", "/Users/a$&b/Mor`d", '/Users/Zoë "N"/Mordecai'];
+  for (const entry of entries) {
+    for (const folder of folders) {
+      const want = rerunWords("mac", entry, folder);
+      const env = { APP_DIR: folder, MORDECAI_ENTRY: entry };
+      const copy = bashRun(`set -u\n${block}\nprintf "%s" "$(rerun_copy)"`, env);
+      if (copy.status !== 0 || copy.stdout !== want) problems.push(`scripts/install/install-mac.sh: rerun_copy for ${JSON.stringify(entry)} in ${JSON.stringify(folder)} printed ${JSON.stringify(copy.stdout)}, the Module's rerunWords says ${JSON.stringify(want)}`);
+      const first = bashRun(`set -u\n${block}\nprintf "%s" "$(rerun_first)"`, env);
+      const wantFirst = want[0].toUpperCase() + want.slice(1);
+      if (first.status !== 0 || first.stdout !== wantFirst) problems.push(`scripts/install/install-mac.sh: rerun_first for ${JSON.stringify(entry)} printed ${JSON.stringify(first.stdout)}, expected ${JSON.stringify(wantFirst)}`);
+    }
+  }
+  // MORDECAI_ENTRY unset (set -u) is the default words, not an error.
+  const unset = bashRun(`set -u\nunset MORDECAI_ENTRY\n${block}\nprintf "%s" "$(rerun_copy)"`, { APP_DIR: "/x" });
+  if (unset.stdout !== "double-click Install-Mordecai again") problems.push(`scripts/install/install-mac.sh: rerun_copy with MORDECAI_ENTRY unset printed ${JSON.stringify(unset.stdout)}, not today's words`);
+  return problems;
+}
+
+/**
+ * The problems of how the Mac installer uses the phrases: stop() takes its tail from rerun_words (no tail when it has a second word),
+ * rerun_words asks the Module (rerun-words mac <entry> <app folder>) before the copy, and the npm stop is given the entry.
+ */
+export function macStopProblems(text) {
+  const problems = [];
+  const code = text.split(/\r?\n/).filter((line) => !/^\s*#/.test(line)).join("\n");
+  if (!/^\s*node "\$SETUP_CHECK" rerun-words mac "\$\{MORDECAI_ENTRY:-\}" "\$APP_DIR" 2>\/dev\/null \|\| rerun_copy\s*$/m.test(code)) {
+    problems.push('scripts/install/install-mac.sh: rerun_words doesn\'t run node "$SETUP_CHECK" rerun-words mac "${MORDECAI_ENTRY:-}" "$APP_DIR" with the copy as its fallback');
+  }
+  if (!/AGAIN=" You can fix the problem and \$\(rerun_words\): it picks up where it stopped\."/.test(code)) {
+    problems.push("scripts/install/install-mac.sh: stop() doesn't end with ' You can fix the problem and $(rerun_words): it picks up where it stopped.'");
+  }
+  if (!/npm-stop mac "\$kind" "\$TOOLS" "\$CLI_PACKAGE" "\$folder" "\$\{MORDECAI_ENTRY:-\}"/.test(code)) {
+    problems.push('scripts/install/install-mac.sh: the npm stop isn\'t given the entry (npm-stop mac <kind> <setup folder> <spec> <folder> "${MORDECAI_ENTRY:-}"), so its newest words can\'t come from the entry\'s row');
+  }
+  return problems;
+}
+
+/** The text of the getter's entry block (between its markers), "" when missing. */
+export function getterEntryBlock(text) {
+  const lines = text.split(/\r?\n/);
+  const begin = lines.findIndex((line) => line.startsWith("# entry-begin"));
+  const end = lines.findIndex((line) => line.startsWith("# entry-end"));
+  return begin < 0 || end < begin ? "" : lines.slice(begin, end + 1).join("\n");
+}
+
+/** What MORDECAI_ENTRY holds after the getter's block runs with these variables set (null for unset) and the marker as given (null for unset). */
+export function getterEntry(text, vars, marker = null) {
+  const block = getterEntryBlock(text);
+  const set = Object.entries(vars).filter(([, v]) => v !== null).map(([k, v]) => `export ${k}=${JSON.stringify(v)}`).join("\n");
+  const preset = marker === null ? "" : `export MORDECAI_ENTRY=${JSON.stringify(marker)}`;
+  const run = bashRun(`set -euo pipefail\n${set}\n${preset}\n${block}\nprintf "%s" "\${MORDECAI_ENTRY-unset}"`, {});
+  return run.status === 0 ? run.stdout : `(failed ${run.status})`;
+}
+
+/** The problems of the Mac getter: the entry block, and that it passes the marker to the installer. */
+export function macGetterProblems(text) {
+  if (!getterEntryBlock(text)) return ["scripts/install/get-mordecai.sh: the entry block's markers (# entry-begin, # entry-end) are missing or out of order"];
+  const problems = [];
+  const all = { MORDECAI_DIR: "/Users/example/Mordecai", MORDECAI_SETUP_DIR: "/Users/example/.mordecai-setup", MORDECAI_REPO: "owner/name" };
+  const cases = [
+    ["nothing set: the Terminal line", {}, null, "terminal-line"],
+    ["all three set (the Update icon's exports)", all, null, "update-icon"],
+    ["only MORDECAI_DIR set", { MORDECAI_DIR: all.MORDECAI_DIR }, null, "terminal-line"],
+    ["MORDECAI_DIR and MORDECAI_SETUP_DIR set, no repository", { MORDECAI_DIR: all.MORDECAI_DIR, MORDECAI_SETUP_DIR: all.MORDECAI_SETUP_DIR }, null, "terminal-line"],
+    ["all three set and a marker already set", all, "terminal-line", "terminal-line"],
+    ["a marker already set with nothing else", {}, "update-icon", "update-icon"],
+    ["an empty marker stays as it was", all, "", ""],
+  ];
+  for (const [what, vars, marker, want] of cases) {
+    const got = getterEntry(text, vars, marker);
+    if (got !== want) problems.push(`scripts/install/get-mordecai.sh: ${what}: MORDECAI_ENTRY is ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+  }
+  if (!/MORDECAI_ENTRY="\$MORDECAI_ENTRY"[^\n]*bash "\$DEST\/scripts\/install\/install-mac\.sh"/.test(text)) {
+    problems.push("scripts/install/get-mordecai.sh: the last line doesn't pass MORDECAI_ENTRY to install-mac.sh");
+  }
+  return problems;
 }
 
 /** The failures of the re-run table, its functions and commands, and of the Module half of the rule (`rerunFailures.fixtures` counts the fixtures). */
@@ -177,6 +306,57 @@ export function rerunFailures() {
     [],
   );
   same("the way-in rule: the markers are needed", wayInProblems("const X = 1;\n").length, 1);
+
+  // The Mac shells' half of the rule (#314): each fixture is a shell's text; the repository's own files are checked last.
+  const macPlant = (line) => macWayInProblems("x.sh", `echo ok\n${line}\n`).length;
+  same("the Mac rule: today's stop tail", macPlant('  AGAIN=" You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped."'), 1);
+  same("the Mac rule: today's pause", macPlant('When it finishes, double-click Install-Mordecai again."'), 1);
+  same("the Mac rule: 'then double-click again'", macPlant('stop "Fix it, then double-click again."'), 1);
+  same("the Mac rule: 'double-click Install-Mordecai (or Get-Mordecai) again'", macPlant('stop "double-click Install-Mordecai (or Get-Mordecai) again"'), 1);
+  same("the Mac rule: 'run setup again'", macPlant('stop "Windows refused it, so run setup again."'), 1);
+  same("the Mac rule: 'run it again'", macPlant('stop "Fix it and run it again."'), 1);
+  same("the Mac rule: a comment is not a sentence", macPlant("# double-click Install-Mordecai again"), 0);
+  same("the Mac rule: the stop with a phrase variable", macPlant('stop "Close it, then $(rerun_copy)."'), 0);
+  same("the Mac rule: a start-over sentence names no double-click", macPlant('stop "Run the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai." fresh'), 0);
+  same(
+    "the Mac rule: a start-over sentence on the allow-list is allowed",
+    macWayInProblems("x.sh", 'stop "Delete the folder, then double-click Get-Mordecai again."\n', [["then double-click Get-Mordecai again", "a start-over sentence"]]),
+    [],
+  );
+  same("the Mac rule: the copy's lines are exempt", macWayInProblems("x.sh", `${RERUN_COPY_BEGIN}\nprintf "double-click Install-Mordecai again"\n${RERUN_COPY_END}\n`), []);
+  same("the Mac rule: a line after the copy is not", macWayInProblems("x.sh", `${RERUN_COPY_BEGIN}\n:\n${RERUN_COPY_END}\nprintf "double-click Install-Mordecai again"\n`).length, 1);
+  const MAC_INSTALLER_TEXT = fs.readFileSync(path.join(APP, "scripts/install/install-mac.sh"), "utf8");
+  const GETTER_TEXT = fs.readFileSync(path.join(APP, "scripts/install/get-mordecai.sh"), "utf8");
+  // The copy: red when it drifts from the Module's table, green on the repository's.
+  same("the Mac copy is the Module's phrases for every entry and folder", macCopyProblems(MAC_INSTALLER_TEXT), []);
+  same("the Mac copy: a changed update-icon phrase is caught", macCopyProblems(MAC_INSTALLER_TEXT.replace("double-click Update Mordecai again, or Install-Mordecai", "double-click Update Mordecai, or Install-Mordecai")).length > 0, true);
+  same("the Mac copy: a dropped terminal-line arm is caught", macCopyProblems(MAC_INSTALLER_TEXT.replace(/^\s*terminal-line\).*$/m, "")).length > 0, true);
+  same("the Mac copy: today's one-phrase copy is caught", macCopyProblems(`${RERUN_COPY_BEGIN}\nrerun_copy() { printf "double-click Install-Mordecai again"; }\nrerun_first() { printf "Double-click Install-Mordecai again"; }\n${RERUN_COPY_END}\n`).length > 0, true);
+  same("the Mac copy: missing markers are a problem", macCopyProblems("echo hi\n").length, 1);
+  same("the Mac copy's block holds both functions", [macCopyBlock(MAC_INSTALLER_TEXT).includes("rerun_copy()"), macCopyBlock(MAC_INSTALLER_TEXT).includes("rerun_first()")], [true, true]);
+  // The stop and the npm stop.
+  same("the Mac installer's stop, rerun_words and npm stop are as the rule needs", macStopProblems(MAC_INSTALLER_TEXT), []);
+  same("the Mac stop: today's tail is caught", macStopProblems(MAC_INSTALLER_TEXT.replace("fix the problem and $(rerun_words)", "fix the problem and double-click Install-Mordecai again")).length, 1);
+  same("the Mac stop: a rerun_words that skips the Module is caught", macStopProblems(MAC_INSTALLER_TEXT.replace('rerun-words mac "${MORDECAI_ENTRY:-}"', "rerun-words mac terminal-line")).length, 1);
+  same("the Mac stop: an npm stop with no entry is caught", macStopProblems(MAC_INSTALLER_TEXT.replace(' "${MORDECAI_ENTRY:-}" 2>/dev/null)', ' 2>/dev/null)')).length, 1);
+  // The getter.
+  same("the Mac getter infers the entry and passes it on", macGetterProblems(GETTER_TEXT), []);
+  same("the Mac getter: an inference from MORDECAI_DIR alone is caught", macGetterProblems(GETTER_TEXT.replace(/ && \[ -n "\$\{MORDECAI_SETUP_DIR:-\}" \] && \[ -n "\$\{MORDECAI_REPO:-\}" \]/, "")).length > 0, true);
+  same("the Mac getter: no marker at all is caught", macGetterProblems(GETTER_TEXT.replace(/^\s*MORDECAI_ENTRY=.*$/gm, ":")).length > 0, true);
+  same("the Mac getter: an installer call without the marker is caught", macGetterProblems(GETTER_TEXT.replace('MORDECAI_ENTRY="$MORDECAI_ENTRY" ', "")).length, 1);
+  same("the Mac getter: a marker the caller set, overwritten, is caught", macGetterProblems(GETTER_TEXT.replace('[ -n "${MORDECAI_ENTRY+x}" ] || ', "")).length > 0, true);
+  // The ban on every Mac shell file of the repository.
+  for (const rel of MAC_SHELLS) {
+    const file = path.join(APP, rel);
+    same(`the Mac rule is green on ${rel}`, fs.existsSync(file) ? macWayInProblems(rel, fs.readFileSync(file, "utf8")) : [`missing: ${rel}`], []);
+  }
+  // The frozen name: both Mac files name MORDECAI_ENTRY in code, and the decision record lists it.
+  for (const rel of ["scripts/install/get-mordecai.sh", "scripts/install/install-mac.sh"]) {
+    const code = fs.readFileSync(path.join(APP, rel), "utf8").split(/\r?\n/).filter((l) => !/^\s*#/.test(l)).join("\n");
+    same(`${rel} names MORDECAI_ENTRY`, /(?<![A-Za-z0-9_])MORDECAI_ENTRY(?![A-Za-z0-9_])/.test(code), true);
+  }
+  const adr = fs.readdirSync(path.join(APP, "docs/adr")).find((f) => f.startsWith("0016"));
+  same("ADR 0016 lists MORDECAI_ENTRY", /MORDECAI_ENTRY/.test(fs.readFileSync(path.join(APP, "docs/adr", adr), "utf8")), true);
 
   rerunFailures.fixtures = fixtures;
   return failures;

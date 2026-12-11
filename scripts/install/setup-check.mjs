@@ -1771,9 +1771,36 @@ export const REGISTER_NOTHING = Object.freeze({
   },
 });
 
+// ---- The sign-in stop (spec #281, ticket #294) ----
+
+/** The clause the shells hold for the sign-in step when the Module cannot run, and the first sentence of a sign-in stop that keeps a lead after it. */
+export const SIGN_IN_FALLBACK = "Sign-in didn't finish.";
+
+/**
+ * The sign-in stop's table (the rows after the tool's own readings), first match wins, on the reason as REGISTER_TABLE's. Each row: its
+ * cause word, the pattern, the stop sentence and the guide key. A Microsoft error code is the only row; package 8 adds its time-limit row
+ * ahead of it. The several-accounts text never comes from `auth login` (it is a register stop), so the sign-in step never reads it.
+ */
+export const SIGN_IN_TABLE = Object.freeze([
+  {
+    cause: "aadsts",
+    pattern: /AADSTS\d+/i,
+    key: "Sign-in didn't finish: Microsoft refused it",
+    sentence:
+      "Sign-in didn't finish: Microsoft refused it. Check that you signed in with your Microsoft 365 work or school account. If you did, this is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs.",
+  },
+]);
+
+/** The stop for a sign-in refusal the table cannot place: today's sentence, the fallback of a working path, and its guide key. */
+export const SIGN_IN_NOTHING = Object.freeze({
+  key: "If your account was refused",
+  sentence: "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.",
+});
+
 /**
  * The stop after a failed setup tool call, picked from what the tool printed on its error stream (`text`, colour codes and all): { cause,
- * sentence, line }, or null for a step this Module doesn't read (only "register" so far). `withId`: whether an environment ID was given.
+ * sentence, line }, or null for a step this Module doesn't read ("register" and "sign-in"). `withId`: whether an environment ID was given
+ * (the register step's path; the sign-in step has none).
  * `fallback`: the shell's clause, the first sentence of a stop that keeps the tool's lead after it. `platform`: windows or mac (the Git
  * Credential Manager stop is the platform's). `env` and `reading`: the run's variables and the computer's proxy settings, as toolLead takes them.
  * The first row is the readings of the packages before this one, called as they are (their words and retry rule stay theirs): the tool
@@ -1781,16 +1808,21 @@ export const REGISTER_NOTHING = Object.freeze({
  * on the reason, then "nothing" (a refusal setup cannot place). `line` is the "Microsoft said:" line (errorLine), "" when the tool said
  * nothing a person can use.
  */
-export function msStop(step, text, { withId = false, fallback = REGISTER_FALLBACK, platform = "windows", env = {}, reading = NO_PROXY_SETTING } = {}) {
-  if (step !== "register") return null;
+export function msStop(step, text, { withId = false, fallback, platform = "windows", env = {}, reading = NO_PROXY_SETTING } = {}) {
+  if (step !== "register" && step !== "sign-in") return null;
+  fallback ??= step === "register" ? REGISTER_FALLBACK : SIGN_IN_FALLBACK;
   const all = String(text ?? "");
   const line = errorLine(all);
   const gcm = gcmSaid(all, platform);
   if (gcm) return { cause: "gcm", sentence: gcm, line };
   const lead = toolLead(line, { env, reading });
   if (lead) return { cause: "tool", sentence: toolStop(fallback, "", line, { env, reading }), line };
-  const path = withId ? "with-id" : "no-id";
   const reason = errorReason(all);
+  if (step === "sign-in") {
+    const signIn = SIGN_IN_TABLE.find((r) => r.pattern.test(reason));
+    return signIn ? { cause: signIn.cause, sentence: signIn.sentence, line } : { cause: "nothing", sentence: SIGN_IN_NOTHING.sentence, line };
+  }
+  const path = withId ? "with-id" : "no-id";
   const row = REGISTER_TABLE.find((r) => r.sentences[path] !== undefined && r.pattern.test(reason));
   if (row) return { cause: row.cause, sentence: row.sentences[path], line };
   return { cause: "nothing", sentence: REGISTER_NOTHING[path].sentence, line };
@@ -2446,7 +2478,7 @@ export const NPM_RERUN_LINE = "npm stopped. Setup is running it once more to rea
 /**
  * For each cause of NPM_CAUSES (and "unknown"), the one phrase of its stop's first paragraph that tells it apart from the others.
  * INSTALL.md keys a troubleshooting row on each; the gate fails a cause with no row that holds its phrase. "files" is the Windows
- * stop's (the Mac's own words are another ticket's); "network" is the company package source's (the public source keeps today's
+ * stop's (the Mac's own words are NPM_MAC_PHRASES); "network" is the company package source's (the public source keeps today's
  * words, which have their row); "held-back" is the company source's.
  */
 export const NPM_PHRASES = Object.freeze({
@@ -2462,6 +2494,16 @@ export const NPM_PHRASES = Object.freeze({
   "source-error": "answered with an error",
   integrity: "a file arrived changed",
   unknown: "npm reported an error that setup can't explain",
+});
+
+/**
+ * The two stops only the Mac makes (#333), each by the one phrase of its first paragraph that tells it apart: npm refused a file on this
+ * Mac (a folder the account doesn't own, or security software), and npm's cache folder belongs to another account (the root-owned note
+ * npm prints on a Mac or Linux). INSTALL.md keys a row on each; the gate fails a phrase with no row.
+ */
+export const NPM_MAC_PHRASES = Object.freeze({
+  files: "this Mac wouldn't let npm change a file it needs",
+  "cache-owner": "belongs to another account, so npm can't change it",
 });
 
 const PUBLIC_SOURCE = "registry.npmjs.org";
@@ -2534,13 +2576,13 @@ export function npmStop(route, kind, { spec = "", folder = "", errors = "", entr
       case "files":
         if (route === "mac" && said.cacheOwner) {
           return [
-            `Couldn't install ${what}: npm's cache folder on this Mac belongs to another account, so npm can't change it.`,
+            `Couldn't install ${what}: npm's cache folder on this Mac ${NPM_MAC_PHRASES["cache-owner"]}.`,
             `This is for your IT admin: show them ${detail}; npm names the folder and the command that fixes it.`,
           ];
         }
         return route === "mac"
           ? [
-              `Couldn't install ${what}: this Mac wouldn't let npm change a file it needs. A folder your account doesn't own, or security software, is the usual cause.`,
+              `Couldn't install ${what}: ${NPM_MAC_PHRASES.files}. A folder your account doesn't own, or security software, is the usual cause.`,
               `Close any program that has files in ${where} open. If it stops here again, show your IT admin ${detail}.`,
             ]
           : [
@@ -2958,9 +3000,11 @@ function main([command, ...args]) {
   if (command === "ms-stop") {
     // ms-stop register with-id|no-id [windows|mac [<fallback clause>]], the tool's error text on standard input. An unknown step or path is
     // usage, exit 2. Any other error is exit 1 with nothing printed: the shell keeps its fallback clause and the "Microsoft said:" line.
-    const [step, path, platform = "windows", fallback = REGISTER_FALLBACK] = args;
-    if (step !== "register" || !["with-id", "no-id"].includes(path)) {
-      console.log("Usage: node setup-check.mjs ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream)");
+    // ms-stop sign-in [windows|mac [<fallback clause>]]: the sign-in step has no path word.
+    const [step, ...rest] = args;
+    const [path, platform = "windows", fallback] = step === "register" ? rest : [null, ...rest];
+    if (!["register", "sign-in"].includes(step) || (step === "register" && !["with-id", "no-id"].includes(path)) || !["windows", "mac"].includes(platform)) {
+      console.log("Usage: node setup-check.mjs ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream)");
       return 2;
     }
     try {
@@ -3090,7 +3134,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | earlier-publish <setup folder> <app folder> <original app id> <ps|node|mac> | npm-rerun-line | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | earlier-publish <setup folder> <app folder> <original app id> <ps|node|mac> | npm-rerun-line | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }

@@ -55,7 +55,7 @@ import process from "node:process";
 import tls from "node:tls";
 import {
   MOVED_FOLDER, NODE_MODES, prepareDownloads, resolveAppFolder, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems,
-  writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
+  writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msCallProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   HELD_PROXY, PROXY_ENV_NAMES, callRoute, canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun, withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
@@ -242,7 +242,8 @@ expect("xcodeSelect and xcodeInstallCalls are phase keys", PHASE_KEYS.includes("
   const sentences = working.phases[0].lastSaw.join("\n");
   expect("tools-install-window states today's two sentences and the added one", /A window to install them should be open now; click Install there/.test(sentences) && /double-click Install-Mordecai again/.test(sentences) && /If Apple's window says it can't install them, close it and ask your IT admin to install them/.test(sentences));
   // The installer (install-mac.sh) holds every sentence of tools-install-window, and the two stops' words exactly as the spec has them.
-  const today = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8").replace(/\s+/g, " ");
+  // The way-in phrase (#314) is a call in the installer; with no marker it is today's words, which is what these scenarios (entry package) show.
+  const today = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8").replaceAll("$(rerun_copy)", "double-click Install-Mordecai again").replaceAll("$(rerun_first)", "Double-click Install-Mordecai again").replace(/\s+/g, " ");
   const missing = working.phases[0].lastSaw.filter((re) => !new RegExp(re).test(today));
   expect("the installer holds every sentence of tools-install-window", missing.length === 0);
   const stopWords = ["git-licence-window", "tools-refused"].map((n) => TOOLS_SCENARIOS[n].phases[0].expectStop.replace(/\\(.)/g, "$1").replace(/ (Git|Apple) said: [\s\S]*$/, ""));
@@ -718,6 +719,17 @@ expect("one app deploy, as the phase names, passes", msCallCountProblems({ "^app
 expect("two app deploys (an update that ran twice) are red, naming the count", /asked 2 time\(s\) for \/\^app deploy\$\/, not 1/.test(msCallCountProblems({ "^app deploy$": 1 }, [deploy, play, deploy]).join()));
 expect("no app deploy is red too", msCallCountProblems({ "^app deploy$": 1 }, [play]).length === 1);
 expect("a phase with no msCallCounts is held to none", msCallCountProblems(undefined, [deploy, deploy]).length === 0);
+
+// ---- msCalls: the setup-tool calls a run must have made (#293) ----
+
+const initWithId = { argv: ["app", "init", "--display-name", "Mordecai", "--repo", "native", "--environment-id", "11111111-2222-4333-8444-555555555555"] };
+expect("a call the phase names, made once, passes", msCallProblems(["^app init --display-name Mordecai --repo native --environment-id 11111111-2222-4333-8444-555555555555$"], [initWithId, play]).length === 0);
+expect("a call the phase names that was not made is reported, naming it", /never asked for \/\^app init --display-name Mordecai --repo native --environment-id 99999999\$\//.test(msCallProblems(["^app init --display-name Mordecai --repo native --environment-id 99999999$"], [initWithId, play]).join()));
+expect("an init that carried no ID does not stand for one that did", msCallProblems(["--environment-id"], [{ argv: ["app", "init", "--display-name", "Mordecai", "--repo", "native"] }]).length === 1);
+expect("every pattern the phase names is checked", msCallProblems(["^app deploy$", "^app play"], [deploy]).length === 1);
+expect("a call made twice still passes (msCalls is presence only; msCallCounts counts)", msCallProblems(["^app deploy$"], [deploy, deploy]).length === 0);
+expect("a phase with no msCalls is held to none", msCallProblems(undefined, [deploy]).length === 0);
+expect("msCalls is a phase key", PHASE_KEYS.includes("msCalls"));
 expect(
   "every phase that runs the Update icon to the end is held to one app deploy",
   Object.values(SCENARIOS).every((s) => s.phases.every((p) => p.entry !== "update-icon" || p.expectStop || p.msCallCounts?.["^app deploy$"] === 1)),
@@ -809,7 +821,11 @@ function ciGroupProblems(groups, scenarios, ciText, windowsText) {
       const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const twins = [...windowsText.matchAll(new RegExp(`^${escape(g.windows.helper)} ${escape(g.windows.list)} '([^']+)'`, "gm"))].map((m) => m[1]);
       for (const n of Object.keys(g.scenarios)) if (!g.windows.macOnly.includes(n) && !twins.includes(n)) problems.push(`Mac scenario ${n} has no Windows twin (${g.windows.helper})`);
-      for (const t of twins) if (!(t in g.scenarios)) problems.push(`Windows scenario ${t} (${g.windows.helper}) has no Mac twin in '${g.step}'`);
+      for (const t of twins) if (!(t in g.scenarios) && !(g.windows.windowsOnly ?? []).includes(t)) problems.push(`Windows scenario ${t} (${g.windows.helper}) has no Mac twin in '${g.step}'`);
+      for (const w of g.windows.windowsOnly ?? []) {
+        if (!twins.includes(w)) problems.push(`windows-only name ${w} is no Windows scenario of '${g.step}'`);
+        if (w in g.scenarios) problems.push(`windows-only name ${w} has a Mac scenario in '${g.step}': take it off the list`);
+      }
       if (!twins.length) problems.push(`the scan finds no Windows twin of '${g.step}' (${g.windows.helper})`);
     }
   }
@@ -827,12 +843,12 @@ const [dropped] = Object.keys(firstGroup.scenarios);
 expect("a scenario left off its CI step is reported, naming it", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText.replace(new RegExp(`^\\s*run_one ${dropped} \\d+\\n`, "m"), ""), windowsScenarios).some((p) => p.includes(dropped)));
 expect("a CI step that loops over names instead of run_one lines is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText.replace(new RegExp(`^(\\s*)run_one ${dropped} \\d+$`, "m"), `$1for s in ${dropped}; do node tests/installer/mac-run.mjs --scenario "$s"; done`), windowsScenarios).some((p) => /other than through its one run_one/.test(p)));
 expect("a scenario in no group is reported", ciGroupProblems(CI_GROUPS, { ...SCENARIOS, "left-out": { expect: "green" } }, ciText, windowsScenarios).some((p) => /left-out is in 0 groups/.test(p)));
+expect("a Windows-only twin that has a Mac scenario is reported (#333)", ciGroupProblems(CI_GROUPS.map((g) => (g.step.includes("(#333)") ? { ...g, windows: { ...g.windows, windowsOnly: ["npm-app-control", "npm-network"] } } : g)), SCENARIOS, ciText, windowsScenarios).some((p) => /npm-network has a Mac scenario/.test(p)));
+expect("a Windows twin with no Mac one, and not on the windows-only list, is reported (#333)", ciGroupProblems(CI_GROUPS.map((g) => (g.step.includes("(#333)") ? { ...g, windows: { ...g.windows, windowsOnly: [] } } : g)), SCENARIOS, ciText, windowsScenarios).some((p) => /npm-app-control/.test(p)));
 expect("a Windows twin with no Mac one is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText, `${windowsScenarios}\nAdd-UploadScenario $Upload 'upload-new-one' 'x' @()\n`).some((p) => /upload-new-one/.test(p)));
 // Every Windows register and sign-in fault scenario has its Mac twin in FAULT_SCENARIOS (#284), or is on this commented waiting list until the ticket that
 // gives the Mac its twin lands. A Windows name is the scenario's key or the name a route helper is given, its route suffix (-ps, -node) dropped.
-const FAULT_WAITING = [
-  "fault-register-env-id", // #293 (the Mac's msCalls option and the typed-ID twin) clears this
-];
+const FAULT_WAITING = [];
 function faultTwinProblems(macFaults, windowsText, waiting) {
   const problems = [];
   const names = new Set(

@@ -464,32 +464,47 @@ export function npmStopProblems(rel, text) {
 }
 
 /**
- * The Windows installers' npm helper (#331, the twenty-fifth rule's extension): it runs npm at most twice, the first run as today's
- * call, the second through the relay (tee-errors), which keeps npm's error text; it never deletes that text on a failure (the one
- * failure exit does, after the stop is made); and the app's install is one helper call. The Mac's helper joins in the Mac ticket.
+ * The installers' npm helper (#331 for the two Windows routes, #333 for the Mac, the twenty-fifth rule's extension): it runs npm at most
+ * twice, the first run as today's call, the second through the relay (the Windows routes' tee-errors, the Mac's own tee), which keeps
+ * npm's error text; it never deletes that text on a failure (the one failure exit does, after the stop is made); and the app's install
+ * is one helper call.
  */
 export const WINDOWS_NPM_FILES = /^scripts\/install\/install-windows\.(ps1|mjs)$/;
+export const MAC_NPM_FILE = /^scripts\/install\/install-mac\.sh$/;
 const NPM_FIRST_RUN = /(^|[\s&;(|])npm(\.cmd)?\s+@|\bnpm\(\s*args\b/;
 const NPM_RELAY_RUN = /\btee-errors\b/;
 const ERRORS_DELETE = /(Remove-Item[^\n]*\$NpmErrors|rmSync\(\s*errorsFile|unlinkSync\(\s*errorsFile)/;
+// The Mac's helper is bash: npm "$@" is the first run, the same call with its error stream through tee "$NPM_ERRORS" the relay.
+const MAC_NPM_FIRST_RUN = /(^|[\s&;({])npm\s+"\$@"/;
+const MAC_NPM_RELAY_RUN = /\|\s*tee\s+"\$NPM_ERRORS"/;
+const MAC_ERRORS_DELETE = /\brm\s+(-\w+\s+)*"?\$\{?NPM_ERRORS\}?"?/;
 export function npmRunProblems(rel, text, helper) {
-  if (!WINDOWS_NPM_FILES.test(rel)) return [];
+  const mac = MAC_NPM_FILE.test(rel);
+  if (!WINDOWS_NPM_FILES.test(rel) && !mac) return [];
   const inside = insideFunctions(text, [helper]);
   const code = codeLinesOf(rel, text).filter(({ n }) => inside.has(n));
   const problems = [];
-  const first = code.filter(({ line }) => NPM_FIRST_RUN.test(line) && !NPM_RELAY_RUN.test(line));
-  const relay = code.filter(({ line }) => NPM_RELAY_RUN.test(line));
+  const isRelay = (line) => (mac ? MAC_NPM_RELAY_RUN : NPM_RELAY_RUN).test(line);
+  const first = code.filter(({ line }) => (mac ? MAC_NPM_FIRST_RUN : NPM_FIRST_RUN).test(line) && !isRelay(line));
+  const relay = code.filter(({ line }) => isRelay(line));
   if (first.length !== 1) problems.push(`${rel}: ${helper} runs npm itself ${first.length} times; it runs it once, as the call always did (the twenty-fifth rule, #331).`);
   if (relay.length !== 1) problems.push(`${rel}: ${helper} runs npm through the relay ${relay.length} times; it runs it once more, through the relay, never a third time (the twenty-fifth rule, #331).`);
   // A delete of npm's error text is allowed before the first run (a clean start) or in the branch where the call finished.
   code.forEach(({ line, n }, at) => {
-    if (!ERRORS_DELETE.test(line)) return;
+    if (!(mac ? MAC_ERRORS_DELETE : ERRORS_DELETE).test(line)) return;
     const before = first.length ? first[0].n : Infinity;
     if (n < before) return;
+    if (mac) {
+      // A one-line delete that runs only when the call finished ([ "$status" -ne 0 ] || rm -f ...), or one inside an if that tests it finished.
+      const guard = code.slice(0, at).reverse().find(({ line: other }) => /^\s*(if|elif|else)\b/.test(other));
+      if (/\[\s*"\$status"\s+-ne\s+0\s*\]\s*\|\|/.test(line) || (guard && /"\$status"\s+-eq\s+0/.test(guard.line) && !/^\s*else\b/.test(guard.line))) return;
+      problems.push(`${rel}:${n}: ${helper} deletes npm's error text where the call may have failed; only the stop's exit does that, after the stop is made (the twenty-fifth rule, #333).`);
+      return;
+    }
     const guard = code.slice(0, at).reverse().find(({ line: other }) => /^\s*(if|else|\}\s*else)\b|^\s*\}\s*else\b/.test(other));
     if (!guard || !/(\$code\s+-eq\s+0|\bif\s*\(\s*ok\s*\))/.test(guard.line)) problems.push(`${rel}:${n}: ${helper} deletes npm's error text where the call may have failed; only the stop's exit does that, after the stop is made (the twenty-fifth rule, #331).`);
   });
-  const calls = codeLinesOf(rel, text).filter(({ line, n }) => !inside.has(n) && /\b(Invoke-Npm\s+app|npmCall\(\s*["']app["'])/.test(line));
+  const calls = codeLinesOf(rel, text).filter(({ line, n }) => !inside.has(n) && /\b(Invoke-Npm\s+app|npmCall\(\s*["']app["']|npm_call\s+app\b)/.test(line));
   if (calls.length !== 1) problems.push(`${rel}: runs the app's npm install through ${helper} ${calls.length} times; it is one call, with one failure exit (the twenty-fifth rule, #331).`);
   return problems;
 }
@@ -508,18 +523,26 @@ export function relayKeepsTextProblems(rel, text) {
     .map(({ n }) => `${rel}:${n}: the relay deletes a file; npm's error text stays until the stop's exit removes it (#331).`);
 }
 
-/** The words the Windows installers used to hold for npm's stops: the Module makes them now, so neither installer carries them. */
+/** The words the installers used to hold for npm's stops: the Module makes them now, so no installer carries them. */
 export const OLD_NPM_WORDS = [
   /Check your internet connection, or ask your IT admin whether a proxy is in the way/,
   /Such sources often hold new versions back/,
   /Couldn't download (Microsoft's setup tool|the parts the app is built from)/,
   /Get-Mordecai\.cmd and run it again/,
 ];
+/** The three copies of the host-based npm wording (#329) are gone for good: their names appear in no installer file, comments included. */
+export const OLD_NPM_NAMES = /\b(Get-NpmTrouble|npmTrouble|npm_trouble)\b/;
 export function oldNpmWordsProblems(rel, text) {
-  if (!WINDOWS_NPM_FILES.test(rel)) return [];
-  return codeLinesOf(rel, text)
-    .filter(({ line }) => OLD_NPM_WORDS.some((words) => words.test(line)))
-    .map(({ n }) => `${rel}:${n}: holds npm stop wording; the setup Module's npmStop makes the stop's words, and the installer's own fallback names no cause (#331).`);
+  if (!WINDOWS_NPM_FILES.test(rel) && !MAC_NPM_FILE.test(rel)) return [];
+  const names = String(text)
+    .split(/\r?\n/)
+    .flatMap((line, i) => (OLD_NPM_NAMES.test(line) ? [`${rel}:${i + 1}: names ${OLD_NPM_NAMES.exec(line)[0]}, the host-based npm wording that is gone: the setup Module's npmStop makes the stop's words (#329).`] : []));
+  return [
+    ...names,
+    ...codeLinesOf(rel, text)
+      .filter(({ line }) => OLD_NPM_WORDS.some((words) => words.test(line)))
+      .map(({ n }) => `${rel}:${n}: holds npm stop wording; the setup Module's npmStop makes the stop's words, and the installer's own fallback names no cause (#331).`),
+  ];
 }
 
 // ---- Twenty-sixth rule: the pinned download (#326, docs/adr/0021) ----
@@ -2453,14 +2476,46 @@ export function networkFailures(app, files, harness) {
   expect("the Node.js helper: one run, one relay run, the delete on success", npmRunProblems(WINMJS, goodMjs, "npmCall"), 0);
   expect("the Node.js helper: the error text deleted after any call", npmRunProblems(WINMJS, goodMjs.replace("  if (ok) {\n    fs.rmSync(errorsFile, { force: true });\n  }", "  fs.rmSync(errorsFile, { force: true });"), "npmCall"), 1);
   expect("the Node.js helper: a third run", npmRunProblems(WINMJS, goodMjs.replace("  if (ok) {", "  ok = npm(args).ok;\n  if (ok) {"), "npmCall"), 1);
-  expect("the Mac's helper is read in the Mac ticket", npmRunProblems("scripts/install/install-mac.sh", "npm_call() {\n  npm \"$@\"\n}\n", "npm_call"), 0);
+  // #333: the Mac's helper is read the same way: the first run as today's call, one more through tee "$NPM_ERRORS", the delete only where the call finished.
+  const MACSH = "scripts/install/install-mac.sh";
+  const goodSh = [
+    "npm_call() {",
+    '  local kind="$1" status',
+    '  rm -f "$NPM_ERRORS"',
+    '  npm "$@"',
+    "  status=$?",
+    '  if [ "$status" -ne 0 ]; then',
+    '    { npm "$@" 2>&1 1>&3 3>&- | tee "$NPM_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1',
+    "  fi",
+    '  [ "$status" -ne 0 ] || rm -f "$NPM_ERRORS"',
+    '  return "$status"',
+    "}",
+    'npm_call app install --no-fund --no-audit || stop "$NPM_STOP"',
+    "",
+  ].join("\n");
+  expect("the Mac helper: one run, one relay run, the delete on success", npmRunProblems(MACSH, goodSh, "npm_call"), 0);
+  expect("the Mac helper: a third run", npmRunProblems(MACSH, goodSh.replace("  fi\n", '  fi\n  npm "$@"\n'), "npm_call"), 1);
+  expect("the Mac helper: a second relay run", npmRunProblems(MACSH, goodSh.replace("  fi\n", '  fi\n  { npm "$@" 2>&1 | tee "$NPM_ERRORS" >&2; } 3>&1\n'), "npm_call"), 1);
+  expect("the Mac helper: no relay run", npmRunProblems(MACSH, goodSh.replace(/^ {4}\{ npm .*\n/m, "    :\n"), "npm_call"), 1);
+  expect("the Mac helper: the error text deleted after any call", npmRunProblems(MACSH, goodSh.replace('  [ "$status" -ne 0 ] || rm -f "$NPM_ERRORS"\n', '  rm -f "$NPM_ERRORS"\n'), "npm_call"), 1);
+  expect("the Mac helper: a delete planted in the failure branch", npmRunProblems(MACSH, goodSh.replace("3>&1\n", '3>&1\n    rm -f "$NPM_ERRORS"\n'), "npm_call"), 1);
+  expect("the Mac helper: the delete inside an if that tests the call finished", npmRunProblems(MACSH, goodSh.replace('  [ "$status" -ne 0 ] || rm -f "$NPM_ERRORS"\n', '  if [ "$status" -eq 0 ]; then\n    rm -f "$NPM_ERRORS"\n  fi\n'), "npm_call"), 0);
+  expect("the Mac helper: the app's install twice", npmRunProblems(MACSH, `${goodSh}npm_call app install --no-fund\n`, "npm_call"), 1);
+  expect("the Mac helper: a comment that names npm does not count", npmRunProblems(MACSH, goodSh.replace("  status=$?\n", '  status=$?\n  # npm "$@" once more, through tee "$NPM_ERRORS"\n'), "npm_call"), 0);
   const relayText = "function teeErrors([file]) {\n  const out = fs.openSync(file, \"w\");\n  process.exit(0);\n}\n";
   expect("the relay keeps the file", relayKeepsTextProblems("scripts/install/setup-check.mjs", relayText), 0);
   expect("the relay deletes the file", relayKeepsTextProblems("scripts/install/setup-check.mjs", relayText.replace("  process.exit(0);", "  fs.rmSync(file, { force: true });\n  process.exit(0);")), 1);
   expect("old npm wording in the PowerShell installer", oldNpmWordsProblems(WIN, 'Stop-Setup "Couldn\'t download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way."\n'), 1);
   expect("old npm wording in the Node.js installer", oldNpmWordsProblems(WINMJS, 'return "Such sources often hold new versions back for about a week.";\n'), 1);
   expect("the Node.js download's own words are not npm wording", oldNpmWordsProblems(WIN, 'Stop-Setup "Couldn\'t download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again."\n'), 0);
-  expect("old npm wording read only in the Windows installers", oldNpmWordsProblems("scripts/install/install-mac.sh", "echo \"Such sources often hold new versions back\"\n"), 0);
+  expect("old npm wording in the Mac installer (#333)", oldNpmWordsProblems(MACSH, 'echo "Such sources often hold new versions back"\n'), 1);
+  expect("the Mac installer's old public words as its fallback", oldNpmWordsProblems(MACSH, 'NPM_STOP="Couldn\'t download $x. Check your internet connection, or ask your IT admin whether a proxy is in the way."\n'), 1);
+  expect("the Mac's own fixed sentence names no cause", oldNpmWordsProblems(MACSH, 'NPM_STOP="Couldn\'t install $x. The lines starting with \\"npm error\\" in the Terminal window say what went wrong."\n'), 0);
+  expect("npm_trouble named in the Mac installer", oldNpmWordsProblems(MACSH, "npm_trouble() {\n  :\n}\n"), 1);
+  expect("npm_trouble named in a comment", oldNpmWordsProblems(MACSH, "# npm_trouble is gone\n"), 1);
+  expect("Get-NpmTrouble named in the PowerShell installer", oldNpmWordsProblems(WIN, "function Get-NpmTrouble {\n}\n"), 1);
+  expect("npmTrouble named in the Node.js installer", oldNpmWordsProblems(WINMJS, "function npmTrouble() {}\n"), 1);
+  expect("old npm wording is read in the installers only", oldNpmWordsProblems("scripts/install/uninstall-mac.sh", 'echo "Such sources often hold new versions back"\n'), 0);
   expect("a bare npm install outside npm_call", npmHelperProblems("x.sh", `${helperSh}npm install --no-fund --no-audit || stop "x"\n`, "npm_call"), 1);
   expect("a bare npm ci outside npm_call", npmHelperProblems("x.sh", `${helperSh}  3) npm ci --prefix "$TOOLS" --no-fund ;;\n`, "npm_call"), 1);
 
