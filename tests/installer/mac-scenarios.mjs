@@ -21,7 +21,8 @@
 //               sandbox copy of the Mac uninstaller inside the unzipped release (entry package), read back first (a mark the file will
 //               not give back stops the run), and on any Uninstall Mordecai icon already on the Desktop. macOS only: the Docker bash 3.2
 //               job has no extended attributes
-//   check       fresh | update | resume | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled);
+//   check       fresh | update | update-connect | resume | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled);
+//               update-connect is an update that may connect a connector once more (testInstall's addsAllowed);
 //               resume is a first install run again after it stopped, so it registers and connects nothing again. A phase with
 //               expectStop names none
 //   expectStop  a regex: this run must stop, and the "Setup stopped." dialog must say this; the next phase then runs
@@ -49,6 +50,8 @@
 //               to null, which unsets them
 //   msCallCounts  a map from a call pattern (a regex on the call's arguments joined by spaces) to the exact number of setup-tool
 //               calls this run must have made that match it, as { "^app deploy$": 1 }; a different count fails, naming it
+//   fileCounts  a map from a file of the app folder to a map from a regex to the number of times it must match the file's text after the run,
+//               as { "ms.config.json": { "apis/shared_office365\"": 1 } }
 //   npmLogs     sandbox: npm's debug logs go to a folder of the run's own (npm_config_logs_dir), as a certificate scenario needs
 //   npmInstalls "plain" or "trust" for each npm install and npm ci of the run, in order (trust: NODE_OPTIONS held the trust option)
 //   trustStays  true: every npm and ms call from the first one with the trust option on carries it too (the rest of the run)
@@ -112,11 +115,11 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall"];
 export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable", "quarantined"];
-export const CHECKS = ["fresh", "update", "resume", "uninstalled"];
+export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
-  "keeps", "noMsCalls", "msCallCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload",
+  "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -463,6 +466,73 @@ export const CONNECTOR_ACTION_SCENARIOS = {
     phases: [{ entry: "package", env: { FAKE_MS_SKIP: "office365:SharedMailboxSendEmailV2" }, notSaw: ["Setup stopped", "data policy blocks"], sawInWindow: [SKIPPED_LINE], lastNotSaw: ["data policy blocks"], check: "fresh" }],
   },
 };
+
+// An update connects a connector once more when a data policy left an action out of it (#334). Phase one is a first install with the action
+// dropped (one add for office365, no second connection); phase two is the update (update-connect: the check that lets a data source be added).
+// The calls are counted per connector (msCallCounts), and the files are read back (fileCounts: the method, one registration reference) or held
+// byte for byte (keeps). The Windows twins are scenarios.ps1's <name>-ps and <name>-node.
+const ADD_OFFICE365 = "^app add data-source --connector shared_office365 ";
+const OUTLOOK_FILE = "generated/services/Office365OutlookService.ts";
+const SEND_EMAIL_METHOD = "public static async SendEmailV2\\(";
+const OFFICE365_REFERENCE = 'apis/shared_office365"';
+const CONNECTING_AGAIN = words("Connecting office365 again");
+const CONNECT_AGAIN_SENTENCE = words("Setup connects office365 again, in case your IT admin has allowed the blocked action since. If it asks which connection to use, choose the one you chose before.");
+const CONNECT_AGAIN_FAILED = words("Setup couldn't connect office365 again, so that part stays as it was.");
+const FIRST_SKIPPED = {
+  entry: "package", env: { FAKE_MS_SKIP: "office365:SendEmailV2" }, notSaw: ["Setup stopped", "Connecting office365 again"], msCallCounts: { [ADD_OFFICE365]: 1 },
+  fileCounts: { [OUTLOOK_FILE]: { [SEND_EMAIL_METHOD]: 0 } }, check: "fresh",
+};
+const UPDATE_AGAIN = { entry: "package", saw: UPDATE_WORDS, notSaw: [...NO_FIRST_INSTALL_WORDS, "Setup stopped"], check: "update-connect" };
+Object.assign(CONNECTOR_ACTION_SCENARIOS, {
+  "connector-action-allowed-again": {
+    description: "A first install where the data policy leaves Send an email (V2) out (FAKE_MS_SKIP), then IT allows it and the update runs (no skip): office365 is connected exactly once more, the step line and the sentence show in the Terminal, setup does not stop, the service file holds SendEmailV2 again, and the registration holds one office365 reference.",
+    expect: "green",
+    pristine: true,
+    phases: [
+      FIRST_SKIPPED,
+      {
+        ...UPDATE_AGAIN, sawInWindow: [CONNECTING_AGAIN, CONNECT_AGAIN_SENTENCE], msCallCounts: { [ADD_OFFICE365]: 1 },
+        fileCounts: { [OUTLOOK_FILE]: { [SEND_EMAIL_METHOD]: 1 }, "ms.config.json": { [OFFICE365_REFERENCE]: 1 } },
+      },
+    ],
+  },
+  "connector-action-still-blocked": {
+    description: "The same first install, then an update where the action is still blocked (FAKE_MS_SKIP still on): one second connection of office365, no loop, no stop, and the service file is still without the method.",
+    expect: "green",
+    pristine: true,
+    phases: [
+      FIRST_SKIPPED,
+      {
+        ...UPDATE_AGAIN, env: { FAKE_MS_SKIP: "office365:SendEmailV2" }, sawInWindow: [CONNECTING_AGAIN, CONNECT_AGAIN_SENTENCE], msCallCounts: { [ADD_OFFICE365]: 1 },
+        fileCounts: { [OUTLOOK_FILE]: { [SEND_EMAIL_METHOD]: 0 }, "ms.config.json": { [OFFICE365_REFERENCE]: 1 } },
+      },
+    ],
+  },
+  "connector-action-resume": {
+    description: "A first install with the action dropped that stops at the build (FAKE_NPM_FAIL=build), then runs again as a first install: no second connection (no add of office365 at all) and none of the connect-again words, as the policy has not changed since the run before.",
+    expect: "green",
+    pristine: true,
+    phases: [
+      { entry: "package", env: { FAKE_MS_SKIP: "office365:SendEmailV2", FAKE_NPM_FAIL: "build" }, expectStop: "The app didn't build\\.", msCallCounts: { [ADD_OFFICE365]: 1 } },
+      {
+        entry: "package", saw: ["Who else should be able to open it"], notSaw: ["Setup stopped", "Connecting office365 again", "connects office365 again", "connect office365 again", "Everyone who uses it gets this version"],
+        msCallCounts: { [ADD_OFFICE365]: 0 }, check: "resume",
+      },
+    ],
+  },
+  "connector-action-reconnect-failed": {
+    description: "An update where the second connection fails late (FAKE_MS_FAIL=data-source-late:office365: a half-written service file and registration, then the failure): the update finishes, says the tool could not connect office365 again, and the service file and ms.config.json equal their state before the update, byte for byte.",
+    expect: "green",
+    pristine: true,
+    phases: [
+      FIRST_SKIPPED,
+      {
+        ...UPDATE_AGAIN, env: { FAKE_MS_FAIL: "data-source-late:office365" }, sawInWindow: [CONNECTING_AGAIN, CONNECT_AGAIN_SENTENCE, CONNECT_AGAIN_FAILED], msCallCounts: { [ADD_OFFICE365]: 1 },
+        keeps: [OUTLOOK_FILE, "ms.config.json"],
+      },
+    ],
+  },
+});
 Object.assign(SCENARIOS, CONNECTOR_ACTION_SCENARIOS);
 
 // ---- The Git step (spec #361): Apple's Git that won't run, and Apple's request to install the command line tools ----

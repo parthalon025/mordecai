@@ -931,6 +931,18 @@ fs.writeFileSync(path.join(foreign.copy, OUTLOOK_FILE), committedOutlook.replace
 msAdd(foreign, "office365", { FAKE_MS_PRISTINE: pristine });
 expect("a file the stand-in never trimmed is never touched by the pristine folder (only its import is rewritten, as before)", outlookNow(foreign) === committedOutlook && !fs.existsSync(path.join(foreign.state, "fake-ms-trimmed.json")));
 
+// data-source-late:<connector>: the add fails after it has changed files, so a rollback is shown against real damage (spec #317, #334).
+const configNow = (c) => fs.readFileSync(path.join(c.copy, "ms.config.json"), "utf8");
+const late = msCopy("ms-late");
+msAdd(late, "office365");
+const lateBefore = { file: outlookNow(late), config: configNow(late) };
+const lateRun = msAdd(late, "office365", { FAKE_MS_FAIL: "data-source-late:office365" });
+expect("data-source-late fails as data-source does: exit 1 and the policy message on the error stream", lateRun.status === 1 && /blocked by your organization's data loss prevention/.test(lateRun.stderr));
+expect("and it leaves a half-changed service file and a changed registration behind", outlookNow(late) !== lateBefore.file && outlookNow(late).length > 0 && configNow(late) !== lateBefore.config);
+const lateOther = msCopy("ms-late-other");
+const lateOtherRun = msAdd(lateOther, "office365", { FAKE_MS_FAIL: "data-source-late:sharepointonline" });
+expect("data-source-late for another connector changes nothing: the add goes through", lateOtherRun.status === 0 && registered(lateOther) === 1 && outlookNow(lateOther) === committedOutlook);
+
 for (const [what, entry] of [["a connector with no service file", "nosuchconnector:SendEmailV2"], ["a method the file does not hold", "office365:NoSuchMethod"]]) {
   const bad = msCopy(`ms-refused-${entry.split(":")[0]}`);
   const refused = msAdd(bad, "office365", { FAKE_MS_SKIP: entry });

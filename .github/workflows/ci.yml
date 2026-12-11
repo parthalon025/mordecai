@@ -480,6 +480,10 @@ jobs:
           }
           run_one connector-action-skipped 1
           run_one connector-action-unused-skipped 0
+          run_one connector-action-allowed-again 0
+          run_one connector-action-still-blocked 0
+          run_one connector-action-resume 0
+          run_one connector-action-reconnect-failed 0
           exit $status
 
       # The scenarios with a stand-in Git (spec #320; a phase's git in mac-scenarios.mjs).
