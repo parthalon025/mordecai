@@ -44,7 +44,6 @@ import {
   numberedQuestion,
   prepareSdk,
   prepareTool,
-  regExe,
   REGISTER_FALLBACK,
   RETRY_NAMES,
   rerunWords,
@@ -64,6 +63,7 @@ import {
   uploadStop,
   updatesWords,
   uploadWords,
+  windowsIconFolders,
   withoutColour,
 } from "./setup-check.mjs";
 
@@ -468,8 +468,7 @@ let secondApp = false;
     console.log(done.line);
     isUpdate = updateRule();
   } else if (act !== "go-on") {
-    console.log("\nSetup cancelled. Nothing more was changed.");
-    process.exit(0);
+    cancelSetup();
   }
   secondApp = Boolean(question) && act === "go-on";
 }
@@ -582,10 +581,13 @@ if (!fs.existsSync(".git")) {
     stopSetup("Couldn't prepare this folder with Git.");
   }
 }
-if (!git(["config", "user.email"], "capture").out.trim()) {
+// Setup's commits need a name: a folder whose Git settings have none gets setup's own (this folder's settings, never the computer's).
+function setGitIdentity() {
+  if (git(["config", "user.email"], "capture").out.trim()) return;
   git(["config", "user.name", "Mordecai setup"]);
   git(["config", "user.email", "mordecai-setup@users.noreply.localhost"]);
 }
+setGitIdentity();
 // Saves everything in the folder to Git. A failed add or commit stops here, in plain words with the first line git said
 // (which names the file it couldn't write, as with a leftover .git/index.lock): nothing goes on to the upload or the publish.
 function commitAll(message) {
@@ -642,24 +644,14 @@ if (!fs.existsSync("ms.config.json")) {
           ? ms("app", "clone", "--app", pickedId, "--environment-id", envId, download)
           : ms("app", "clone", "--app", pickedId, download);
         if (!clone.ok) {
-          let stop = "";
-          try {
-            stop = downloadStop(pickedName, "node", clone.said);
-          } catch {
-            stop = "";
-          }
           fs.rmSync(download, { recursive: true, force: true });
-          if (stop) stopSetup(stop, { freshStart: true });
-          stopSetup(`Couldn't download ${pickedName} from Microsoft.`, { said: clone.said });
+          stopSetup(downloadStop(pickedName, "node", clone.said), { freshStart: true });
         }
         // adopt removes the download folder on every outcome; a stop is the not-a-copy stop or the couldn't-write stop.
         const adopted = adopt({ download, appFolder: appDir, name: pickedName, route: "node" });
         if (adopted.stop) stopSetup(adopted.stop, { freshStart: true });
-        // The download's Git history came with it, without this folder's own Git settings: setup's commits still need a name.
-        if (!git(["config", "user.email"], "capture").out.trim()) {
-          git(["config", "user.name", "Mordecai setup"]);
-          git(["config", "user.email", "mordecai-setup@users.noreply.localhost"]);
-        }
+        // The download's Git history came without this folder's Git settings: setup's commits still need a name.
+        setGitIdentity();
         isUpdate = true;
       }
     }
@@ -889,16 +881,6 @@ function writeIfChanged(file, text) {
   fs.writeFileSync(file, text);
 }
 
-// The Desktop folder, wherever Windows keeps it (often inside OneDrive). reg.exe runs by its full path in the system folder: a bare
-// name would find a reg.exe in the current folder or earlier on PATH first (#377).
-function desktopFolder() {
-  const key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
-  const result = spawnSync(regExe(env), ["query", key, "/v", "Desktop"], { encoding: "utf8" });
-  const value = /Desktop\s+REG_(?:EXPAND_)?SZ\s+(.+)/.exec(result.stdout ?? "")?.[1]?.trim();
-  if (!value) return path.join(env.USERPROFILE || "", "Desktop");
-  return value.replace(/%([^%]+)%/g, (whole, name) => env[name] ?? whole);
-}
-
 step("Setting up updates");
 // Each part runs on its own, so a refusal in one never skips another: the setup folder's own files, then the Desktop copies, then the
 // Start menu copies. `updates` holds what each made (made, denied, missing or failed) and the one line Windows said; every word about it
@@ -927,12 +909,9 @@ try {
   failPart("files", error);
 }
 if (updates.files === "made") {
-  // The desktop and the Start menu. MORDECAI_SHORTCUT_DIR stands in for both (the installer harness, tests/installer).
-  const shortcuts = env.MORDECAI_SHORTCUT_DIR;
-  const folders = {
-    desktop: shortcuts ? path.join(shortcuts, "Desktop") : desktopFolder(),
-    programs: shortcuts ? path.join(shortcuts, "Programs") : path.join(env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs"),
-  };
+  // The desktop and the Start menu (MORDECAI_SHORTCUT_DIR stands in for both: the installer harness, tests/installer), where the
+  // earlier-publish question looks for them too (setup-check.mjs windowsIconFolders).
+  const folders = windowsIconFolders(env);
   for (const [part, folder] of Object.entries(folders)) {
     if (!folder || !fs.existsSync(folder)) {
       updates[part] = "missing";

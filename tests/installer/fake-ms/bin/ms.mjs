@@ -110,7 +110,7 @@
 //                       empty as the real tool does, clones the app's repository from the stand-in Git host with the stand-in credential helper
 //                       (a made-up app's is one file, ANOTHER-APP.md, not a copy of Mordecai), then writes that helper into the clone's own Git settings
 //                       after an empty entry, exactly as "app init" does. FAKE_MS_FAIL words: list fails the list; list-hang logs the call and
-//                       waits 90 seconds, past setup's limit (LIST_WAIT_SECONDS), then lists a made-up app; clone fails the download.
+//                       waits LIST_WAIT_SECONDS plus 30 seconds, past setup's limit, then lists a made-up app; clone fails the download.
 //   FAKE_MS_SKIP        a comma list of <connector id>:<method> (office365:SendEmailV2): what a data policy does. An "app add data-source" for
 //                       a listed connector leaves each listed method (its comment and its body) out of that connector's client file in
 //                       generated/services, prints "Skipped <n> of <m> actions due to your organization's connector policy." (m is the
@@ -714,8 +714,10 @@ function madeUpApps() {
   });
 }
 
-// What a wait past the list's time limit is (setup-check.mjs LIST_WAIT_SECONDS is 60): long enough that only setup's limit ends it.
-const LIST_HANG_SECONDS = 90;
+// What a wait past the list's time limit is: long enough that only setup's limit ends it. The stand-in is packed and installed on its own,
+// so it can't import the Module: LIST_WAIT_SECONDS is setup-check.mjs's, which the installer lint holds this copy to.
+const LIST_WAIT_SECONDS = 60;
+const LIST_HANG_SECONDS = LIST_WAIT_SECONDS + 30;
 
 if (verb === "app list") {
   needToken();

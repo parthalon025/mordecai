@@ -91,7 +91,7 @@ if defined APP_OK (set "L=  - the app folder: %APPDIR%" & call :say)
 if defined SETUP_OK (set "L=  - the setup folder: %TOOLS%" & call :say)
 set "L=" & call :say
 set "L=It never touches your data: the Team Strengths Tracker folder in your OneDrive stays." & call :say
-set "L=Mordecai also stays published in Microsoft 365, so the people you shared it with can still open it. If you install Mordecai again later, setup offers to update it, or publishes a new copy instead." & call :say
+set "L=Mordecai also stays published in Microsoft 365, so the people you shared it with can still open it. If you install Mordecai again later, setup offers to update it, or makes a new app, with a new link." & call :say
 
 set "ANSWER="
 if "%PS_OK%"=="ok" call :popup YesNo Warning Button2

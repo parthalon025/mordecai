@@ -945,24 +945,28 @@ if ($gcmKind -and $gcmKind -ne 'ready') {
 
 # This computer already published Mordecai (setup-check.mjs earlier-publish; spec #344, #347): a run about to register, where the setup
 # folder records an earlier publish, asks first, before the setup tool is fetched, so stopping changes nothing here or in Microsoft 365.
-# The Module gives the answers (a line each), a blank line, then the text; this dialog acts on the chosen answer's position: only the
-# one that goes on (the last) goes on, and Cancel or a closed dialog stops. With put-back (#348: this folder's own ms.config.json is in its
-# Git history) the first answer puts that file back (setup-check.mjs put-back), and the run reads the update rule again and goes on as an
-# update. No question, or a check that couldn't run, goes on as today. $SecondApp: the Manager chose to make a second app, so the new
-# computer's list below is never read (#349).
+# The Module gives each answer as "<act><tab><answer>" a line each (its earlierPublishAct: put-back, stop or go-on), a blank line, then the
+# text; this dialog shows the answers and acts on the chosen line's act, so the rule stays in the Module: go-on goes on, and stop, Cancel or
+# a closed dialog stops. With put-back (#348: this folder's own ms.config.json is in its Git history) that answer puts the file back
+# (setup-check.mjs put-back), and the run reads the update rule again and goes on as an update. No question, or a check that couldn't run,
+# goes on as today. $SecondApp: the Manager chose to make a second app, so the new computer's list below is never read (#349).
 $SecondApp = $false
 $earlier = Read-SetupCheck earlier-publish $Tools $AppDir $OriginalAppId ps
 if ($LASTEXITCODE -eq 0 -and $earlier) {
   $earlierParts = $earlier -split '\r?\n\r?\n', 2
-  $earlierAnswers = @($earlierParts[0] -split '\r?\n')
+  $earlierLines = @($earlierParts[0] -split '\r?\n')
+  $earlierActs = @($earlierLines | ForEach-Object { ($_ -split "`t", 2)[0] })
+  $earlierAnswers = @($earlierLines | ForEach-Object { ($_ -split "`t", 2)[-1] })
   $chosen = Read-Choice ($earlierParts[1] -replace '\r?\n', "`r`n") $earlierAnswers
   $at = if ($null -eq $chosen) { -1 } else { [array]::IndexOf($earlierAnswers, $chosen) }
-  if ($at -eq 0 -and $earlierAnswers.Count -gt 2) {
+  $act = if ($at -ge 0) { $earlierActs[$at] } else { 'stop' }
+  if ($act -eq 'put-back') {
+    # Node.js ran the question a moment ago, so put-back prints its own stop; the fallback is only for a run that printed nothing.
     $putBack = "$(Read-SetupCheck put-back $AppDir $OriginalAppId)".Trim()
     if ($LASTEXITCODE -ne 0 -or -not $putBack) { Stop-Setup $(if ($putBack) { $putBack } else { "Setup couldn't put back this folder's own ms.config.json." }) }
     Write-Host $putBack
     $Update = Test-Update
-  } elseif ($at -ne $earlierAnswers.Count - 1) { Stop-Cancelled }
+  } elseif ($act -ne 'go-on') { Stop-Cancelled }
   else { $SecondApp = $true }
 }
 
@@ -1087,10 +1091,14 @@ if (-not (Test-Path '.git')) {
     Stop-Setup "Couldn't prepare this folder with Git."
   }
 }
-if (-not (& git config user.email)) {
-  & git config user.name 'Mordecai setup'
-  & git config user.email 'mordecai-setup@users.noreply.localhost'
+# Setup's commits need a name: a folder whose Git settings have none gets setup's own (this folder's settings, never the computer's).
+function Set-GitIdentity {
+  if (-not (& git config user.email)) {
+    & git config user.name 'Mordecai setup'
+    & git config user.email 'mordecai-setup@users.noreply.localhost'
+  }
 }
+Set-GitIdentity
 Save-ToGit 'Mordecai as downloaded'
 
 if (-not (Test-Path 'ms.config.json')) {
@@ -1136,6 +1144,7 @@ if (-not (Test-Path 'ms.config.json')) {
             Remove-Item -LiteralPath $saidFile -Force -ErrorAction SilentlyContinue
             Remove-Item -LiteralPath $Download -Recurse -Force -ErrorAction SilentlyContinue
             if ($stopCode -eq 0 -and $downloadStop) { Stop-Setup -FreshStart ($downloadStop -replace '\r?\n', "`r`n") }
+            # Only when Node.js printed nothing: the Module's first sentence, and this route's re-run line (the Mac's fallback ends the same way).
             Stop-Setup "Couldn't download $pickedName from Microsoft." -Said $MsSaid
           }
           # Exit 0: adopted. Exit 3: the Module's stop (not a copy of Mordecai, or a file it couldn't write). The download folder goes either way.
@@ -1143,12 +1152,9 @@ if (-not (Test-Path 'ms.config.json')) {
           $adoptCode = $LASTEXITCODE
           Remove-Item -LiteralPath $Download -Recurse -Force -ErrorAction SilentlyContinue
           if ($adoptCode -eq 3 -and $adoptStop) { Stop-Setup -FreshStart ($adoptStop -replace '\r?\n', "`r`n") }
-          if ($adoptCode -ne 0) { Stop-Setup "Setup couldn't put $pickedName's files into this folder. Please open an issue on Mordecai's GitHub page with the text in the black window." }
-          # The download's Git history came with it, without this folder's own Git settings: setup's commits still need a name.
-          if (-not (& git config user.email)) {
-            & git config user.name 'Mordecai setup'
-            & git config user.email 'mordecai-setup@users.noreply.localhost'
-          }
+          if ($adoptCode -ne 0) { Stop-Setup "Setup couldn't put $pickedName's files into this folder." }
+          # The download's Git history came without this folder's Git settings: setup's commits still need a name.
+          Set-GitIdentity
           $Update = $true
         }
       }

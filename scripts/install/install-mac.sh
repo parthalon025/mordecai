@@ -718,31 +718,43 @@ esac
 
 # This computer already published Mordecai (setup-check.mjs earlier-publish; spec #344, #347): a run about to register, where the setup
 # folder records an earlier publish, asks first, before the setup tool is fetched, so stopping changes nothing here or in Microsoft 365.
-# The Module gives the answers (a line each), a blank line, then the text; the choice list acts on the chosen answer's position: only
-# the last answer goes on, and Cancel stops. With put-back (#348: this folder's own ms.config.json is in its Git history) the first
-# answer puts that file back (setup-check.mjs put-back), and the run reads the update rule again and goes on as an update. No question,
-# or a check that couldn't run, goes on as today.
+# The Module gives each answer as "<act><tab><answer>" a line each (its earlierPublishAct: put-back, stop or go-on), a blank line, then
+# the text; the choice list shows the answers and this script acts on the chosen line's act, so the rule stays in the Module: go-on goes
+# on, and stop or Cancel stops. With put-back (#348: this folder's own ms.config.json is in its Git history) that answer puts the file
+# back (setup-check.mjs put-back), and the run reads the update rule again and goes on as an update. No question, or a check that
+# couldn't run, goes on as today.
 # SECOND_APP: the Manager chose to make a second app, so the new computer's list below is never read (#351).
 SECOND_APP=no
 if EARLIER="$(node "$SETUP_CHECK" earlier-publish "$TOOLS" "$APP_DIR" "$ORIGINAL_APP_ID" mac 2>/dev/null)" && [ -n "$EARLIER" ]; then
+  TAB="$(printf '\t')"
+  EARLIER_ACTS=()
   EARLIER_ANSWERS=()
   while IFS= read -r EARLIER_LINE; do
     [ -n "$EARLIER_LINE" ] || break
-    EARLIER_ANSWERS+=("$EARLIER_LINE")
+    EARLIER_ACTS+=("${EARLIER_LINE%%$TAB*}")
+    EARLIER_ANSWERS+=("${EARLIER_LINE#*$TAB}")
   done <<EOF_EARLIER
 $EARLIER
 EOF_EARLIER
   if [ "${#EARLIER_ANSWERS[@]}" -gt 1 ]; then
     EARLIER_TEXT="$(printf '%s\n' "$EARLIER" | awk 'after { print; next } /^$/ { after = 1 }')"
     EARLIER_CHOSEN="$(choose "$EARLIER_TEXT" "${EARLIER_ANSWERS[@]}")" || cancelled
-    if [ "${#EARLIER_ANSWERS[@]}" -gt 2 ] && [ "$EARLIER_CHOSEN" = "${EARLIER_ANSWERS[0]}" ]; then
-      PUT_BACK="$(node "$SETUP_CHECK" put-back "$APP_DIR" "$ORIGINAL_APP_ID")" || stop "${PUT_BACK:-Setup couldn't put back this folder's own ms.config.json.}"
-      printf '%s\n' "$PUT_BACK"
-      update_rule
-    else
-      [ "$EARLIER_CHOSEN" = "${EARLIER_ANSWERS[${#EARLIER_ANSWERS[@]}-1]}" ] || cancelled
-      SECOND_APP=yes
-    fi
+    EARLIER_ACT=stop
+    EARLIER_AT=0
+    while [ "$EARLIER_AT" -lt "${#EARLIER_ANSWERS[@]}" ]; do
+      if [ "${EARLIER_ANSWERS[$EARLIER_AT]}" = "$EARLIER_CHOSEN" ]; then EARLIER_ACT="${EARLIER_ACTS[$EARLIER_AT]}"; break; fi
+      EARLIER_AT=$((EARLIER_AT + 1))
+    done
+    case "$EARLIER_ACT" in
+      put-back)
+        # Node.js ran the question a moment ago, so put-back prints its own stop; the fallback is only for a run that printed nothing.
+        PUT_BACK="$(node "$SETUP_CHECK" put-back "$APP_DIR" "$ORIGINAL_APP_ID")" || stop "${PUT_BACK:-Setup couldn't put back this folder's own ms.config.json.}"
+        printf '%s\n' "$PUT_BACK"
+        update_rule
+        ;;
+      go-on) SECOND_APP=yes ;;
+      *) cancelled ;;
+    esac
   fi
 fi
 
@@ -859,10 +871,14 @@ if [ ! -d .git ]; then
     stop "Couldn't prepare this folder with Git."
   fi
 fi
-if [ -z "$(git config user.email)" ]; then
-  git config user.name "Mordecai setup"
-  git config user.email "mordecai-setup@users.noreply.localhost"
-fi
+# Setup's commits need a name: a folder whose Git settings have none gets setup's own (this folder's settings, never the computer's).
+set_git_identity() {
+  if [ -z "$(git config user.email)" ]; then
+    git config user.name "Mordecai setup"
+    git config user.email "mordecai-setup@users.noreply.localhost"
+  fi
+}
+set_git_identity
 save_to_git "Mordecai as downloaded"
 
 if [ ! -f ms.config.json ]; then
@@ -922,7 +938,7 @@ EOF_LISTED
               info "$WORDS_BEFORE"
             fi
             step "Downloading $PICKED_NAME from Microsoft"
-            DOWNLOAD="$(mktemp -d "${TMPDIR:-/tmp}/mordecai-download-XXXXXX")" || stop "Couldn't download $PICKED_NAME from Microsoft: setup couldn't make a folder for it in the temporary folder."
+            DOWNLOAD="$(mktemp -d "${TMPDIR:-/tmp}/mordecai-download-XXXXXX")" || stop "Couldn't download $PICKED_NAME from Microsoft."
             if [ -n "$ENV_ID" ]; then
               ms_with_retry app clone --app "$PICKED_ID" --environment-id "$ENV_ID" "$DOWNLOAD"
             else
@@ -933,19 +949,17 @@ EOF_LISTED
               DOWNLOAD_STOP="$(node "$SETUP_CHECK" download-stop mac "$PICKED_NAME" "$DOWNLOAD" 2>/dev/null < "$MS_ERRORS")" || DOWNLOAD_STOP=""
               rm -rf "$DOWNLOAD"
               [ -z "$DOWNLOAD_STOP" ] || stop "$DOWNLOAD_STOP" fresh
-              stop "Couldn't download $PICKED_NAME from Microsoft.$(ms_said)" fresh
+              # Only when Node.js printed nothing: the Module's first sentence, and this route's re-run line (as on both Windows routes).
+              stop "Couldn't download $PICKED_NAME from Microsoft.$(ms_said)"
             fi
             # Exit 0: adopted. Exit 3: the Module's stop (not a copy of Mordecai, or a file it couldn't write). The download folder goes either way.
             ADOPT_STOP="$(node "$SETUP_CHECK" adopt mac "$DOWNLOAD" "$APP_DIR" "$PICKED_NAME")"
             ADOPT_CODE=$?
             rm -rf "$DOWNLOAD"
             [ "$ADOPT_CODE" -ne 3 ] || [ -z "$ADOPT_STOP" ] || stop "$ADOPT_STOP" fresh
-            [ "$ADOPT_CODE" -eq 0 ] || stop "Setup couldn't put $PICKED_NAME's files into this folder. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
-            # The download's Git history came with it, without this folder's own Git settings: setup's commits still need a name.
-            if [ -z "$(git config user.email)" ]; then
-              git config user.name "Mordecai setup"
-              git config user.email "mordecai-setup@users.noreply.localhost"
-            fi
+            [ "$ADOPT_CODE" -eq 0 ] || stop "Setup couldn't put $PICKED_NAME's files into this folder."
+            # The download's Git history came without this folder's Git settings: setup's commits still need a name.
+            set_git_identity
             UPDATE=yes
           fi
         fi

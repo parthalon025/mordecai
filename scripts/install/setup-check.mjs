@@ -170,12 +170,18 @@
 //        listed app (by the position of its answer after the first), a blank line, then its text
 //     1  no app to list: nothing is printed       3  the read failed or ran out of time: the list-failed line (and "Microsoft said:")
 //     2  usage. Setup goes on registering on every exit but 0.
+//   node scripts/install/setup-check.mjs earlier-publish <setup folder> <app folder> <original app id> <ps|node|mac>   (spec #344, ticket #347)
+//     The earlier-publish question (earlierPublish): exit 0 with its answers a line each, as "<act><tab><answer>" (earlierPublishAct:
+//     put-back, stop or go-on; the shells show the answer and act on the chosen line's act), a blank line, then its text; 1 with nothing
+//     when there is no question or the check fails (the run goes on as today); 2 usage.
+//   node scripts/install/setup-check.mjs put-back <app folder> <original app id>   (ticket #348)
+//     putBack: exit 0 with PUT_BACK_LINE; 1 with the stop's words; 2 usage.
 //   node scripts/install/setup-check.mjs download-words <ps|node|mac> <name> [<account>]
 //     Prints the words before the download (downloadWords): Git Credential Manager's sign-in in the upload's words. Exit 0; 2 usage.
 //   <what the download printed on its error stream> | node scripts/install/setup-check.mjs download-stop <ps|node|mac> <name> [<download folder>]
 //     Prints the download stop (downloadStop), with "Microsoft said:" and the tool's line, and removes the download folder. Exit 0; 2 usage.
 //   node scripts/install/setup-check.mjs adopt <ps|node|mac> <download folder> <app folder> <name>
-//     Checks the download is a copy of Mordecai (copyCheck, APP_FOLDER_MARKS) and lays this release over it (adopt, KEPT_ON_UPDATE),
+//     Checks the download is a published copy of Mordecai (copyCheck: APP_FOLDER_MARKS and its ms.config.json) and lays this release over it (adopt, KEPT_ON_UPDATE),
 //     ms.config.json last; the download folder is removed either way. 0 adopted, nothing printed; 3 the stop is printed; 2 usage.
 //   node scripts/install/setup-check.mjs npm-rerun-line
 //     Prints the line the window shows before the one more run that reads what npm says (NPM_RERUN_LINE). Exit 0.
@@ -2663,11 +2669,9 @@ export const ROUTE_WORDS = Object.freeze({ ps: "the black window", node: "this w
 
 /**
  * The earlier-publish question's answers, in order: the first, the default, stops (as Cancel, a closed dialog or Enter do); the
- * second goes on exactly as today. A shell acts on the chosen answer's position, never on its text.
+ * second goes on exactly as today. What each answer does is earlierPublishAct's alone; a shell acts on the chosen answer's act.
  */
 export const EARLIER_PUBLISH_ANSWERS = Object.freeze(["Stop here", "Make a second app, with a new link"]);
-/** The position (from 0) of the answer that goes on and registers a second app; every other answer stops. */
-export const EARLIER_PUBLISH_GO_ON = 1;
 /**
  * With put-back (variant 4, this folder's own ms.config.json found in its Git history; ticket #348): the first answer, the default, puts
  * that file back and goes on as an update; then the two usual answers. The answer that goes on is always the last one.
@@ -2749,13 +2753,17 @@ export function aboutToRegister(appFolder, originalAppId) {
   return Boolean(originalAppId) && fs.readFileSync(file, "utf8").includes(originalAppId);
 }
 
-/** The Windows Desktop folder: the harness's stand-in (MORDECAI_SHORTCUT_DIR), else where Windows keeps it (often inside OneDrive). */
-function windowsDesktop(env) {
-  if (env.MORDECAI_SHORTCUT_DIR) return path.join(env.MORDECAI_SHORTCUT_DIR, "Desktop");
+/**
+ * Where the Windows installers write the Update and Uninstall icons, and where the earlier-publish question looks for them: { desktop,
+ * programs }. MORDECAI_SHORTCUT_DIR stands in for both (the installer harness, tests/installer). Else the Desktop is where Windows keeps
+ * it (often inside OneDrive; reg.exe by its full path, regExe, #377) and the Start menu's Programs folder is under APPDATA.
+ */
+export function windowsIconFolders(env = process.env) {
+  if (env.MORDECAI_SHORTCUT_DIR) return { desktop: path.join(env.MORDECAI_SHORTCUT_DIR, "Desktop"), programs: path.join(env.MORDECAI_SHORTCUT_DIR, "Programs") };
   const key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
   const value = /Desktop\s+REG_(?:EXPAND_)?SZ\s+(.+)/.exec(execText(regExe(env), ["query", key, "/v", "Desktop"]))?.[1]?.trim();
-  if (!value) return path.join(env.USERPROFILE || "", "Desktop");
-  return value.replace(/%([^%]+)%/g, (whole, name) => env[name] ?? whole);
+  const desktop = value ? value.replace(/%([^%]+)%/g, (whole, name) => env[name] ?? whole) : path.join(env.USERPROFILE || "", "Desktop");
+  return { desktop, programs: path.join(env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs") };
 }
 
 /**
@@ -2766,8 +2774,8 @@ export function iconStates(platform, env = process.env) {
   const has = (folder) => Boolean(folder) && UPDATE_ICON_FILES[platform].some((name) => fs.existsSync(path.join(folder, name)));
   const state = (folder) => (has(folder) ? "made" : "missing");
   if (platform === "mac") return { desktop: state(env.HOME ? path.join(env.HOME, "Desktop") : "") };
-  const programs = env.MORDECAI_SHORTCUT_DIR ? path.join(env.MORDECAI_SHORTCUT_DIR, "Programs") : path.join(env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs");
-  return { desktop: state(windowsDesktop(env)), programs: state(programs) };
+  const { desktop, programs } = windowsIconFolders(env);
+  return { desktop: state(desktop), programs: state(programs) };
 }
 
 /**
@@ -2836,7 +2844,7 @@ export function numberedQuestion({ text, answers }) {
 // ---- A new computer or a second publisher (spec #344, ticket #346) ----
 // On a first install with no earlier publish recorded, setup asks Microsoft which apps this account can update (app list), and when the
 // Manager picks one, downloads it (app clone), checks the download is a copy of Mordecai and lays this release over it with the update's
-// own copy rule (adopt), so the run goes on as an update of that app. Gate-only groundwork: the shells call these entries in later tickets.
+// own copy rule (adopt), so the run goes on as an update of that app. The three routes call these entries (#349 Windows, #351 Mac).
 
 /**
  * The app's own parts an update keeps (every getter's update copy leaves them out, with node_modules and dist; the installer lint holds
@@ -2951,10 +2959,13 @@ function isMordecaiCopy(folder) {
   return Object.values(APP_FOLDER_MARKS).some((marks) => marks.every((rel) => fs.existsSync(path.join(folder, rel))));
 }
 
-/** "" when the download is a copy of Mordecai, else the not-a-copy stop (the Manager's move). */
+/**
+ * "" when the download is a published copy of Mordecai (its marks, and its ms.config.json, the file that says which app it is: without
+ * it, adopt would leave the folder with none and the run would go on as an update of no app), else the not-a-copy stop (the Manager's move).
+ */
 export function copyCheck(folder, name, route) {
   routeWindow(route);
-  if (isMordecaiCopy(folder)) return "";
+  if (isMordecaiCopy(folder) && fs.existsSync(path.join(folder, "ms.config.json"))) return "";
   return `${name} isn't a copy of Mordecai, so setup left it as it is and published nothing. Run setup again and choose the Mordecai you published, or ${NEW_APP_ANSWER}.`;
 }
 
@@ -3842,8 +3853,9 @@ function main([command, ...args]) {
     return 3;
   }
   if (command === "earlier-publish") {
-    // The earlier-publish question (earlierPublish): exit 0 with its answers, a line each, a blank line, then its text; exit 1 with
-    // nothing when there is no question, or when anything goes wrong (the run then goes on as today); usage is exit 2.
+    // The earlier-publish question (earlierPublish): exit 0 with its answers, a line each as "<act><tab><answer>" (earlierPublishAct:
+    // put-back, stop or go-on, so the shells keep no rule of their own), a blank line, then its text; exit 1 with nothing when there is
+    // no question, or when anything goes wrong (the run then goes on as today); usage is exit 2.
     const [setupFolder, appFolder, originalAppId, route] = args;
     if (args.length !== 4 || !setupFolder || !appFolder || !Object.hasOwn(EARLIER_PUBLISH_PLATFORM, route)) {
       console.log("Usage: node setup-check.mjs earlier-publish <setup folder> <app folder> <original app id> <ps|node|mac>");
@@ -3852,7 +3864,8 @@ function main([command, ...args]) {
     try {
       const question = earlierPublish({ setupFolder, appFolder, originalAppId, route });
       if (!question) return 1;
-      console.log(`${question.answers.join("\n")}\n\n${question.text}`);
+      const lines = question.answers.map((answer, i) => `${earlierPublishAct(question.answers, i)}\t${answer}`);
+      console.log(`${lines.join("\n")}\n\n${question.text}`);
       return 0;
     } catch {
       return 1;

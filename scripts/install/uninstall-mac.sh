@@ -110,7 +110,7 @@ say "This removes:"
 [ -n "$SETUP" ] && say "  - the setup folder: $SETUP"
 say ""
 say "It never touches your data: the Team Strengths Tracker folder in your OneDrive stays."
-say "Mordecai also stays published in Microsoft 365, so the people you shared it with can still open it. If you install Mordecai again later, setup offers to update it, or publishes a new copy instead."
+say "Mordecai also stays published in Microsoft 365, so the people you shared it with can still open it. If you install Mordecai again later, setup offers to update it, or makes a new app, with a new link."
 if ! popup ask; then
   printf '\nUninstall cancelled. Nothing was removed.\n'
   exit 0

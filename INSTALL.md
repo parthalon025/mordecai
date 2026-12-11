@@ -579,8 +579,8 @@ the same link:
    puts this version over it and publishes it as an update: its link stays the same, and everyone who
    uses it gets this version.
 
-Choose **Make a new app, with a new link** instead to publish a separate copy. If setup can't list
-your apps, it says so and publishes a new copy.
+Choose **Make a new app, with a new link** instead to publish a separate app with its own link. If
+setup can't list your apps, it says so and makes a new app, with a new link.
 
 ## Uninstalling Mordecai
 
@@ -608,7 +608,7 @@ What stays:
 - **Your data.** The *Team Strengths Tracker* folder in your OneDrive isn't touched.
 - **The published app.** Mordecai stays published in Microsoft 365, and the people you shared it
   with can still open it. If you install Mordecai again later, setup offers to update it (see
-  [Moving to a new computer](#moving-to-a-new-computer)), or publishes a new copy instead.
+  [Moving to a new computer](#moving-to-a-new-computer)), or makes a new app, with a new link.
 - **The setup tool's own sign-in.** Microsoft's setup tool keeps its sign-in on this computer, outside
   the folders this removes. Installing Mordecai again shows that account and offers "Use a different
   account", so you can sign in with another one.

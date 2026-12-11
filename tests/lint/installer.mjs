@@ -190,13 +190,6 @@ import {
   GETTER_PROXY_WORDS,
   UPDATE_ICON_WORDS,
   iconWhere,
-  iconStates,
-  earlierPublish,
-  EARLIER_PUBLISH_ANSWERS,
-  EARLIER_PUBLISH_GO_ON,
-  earlierPublishAct,
-  putBack,
-  numberedQuestion,
   IT_ADMIN_HEAD,
   joinSentences,
   MAC_LINE_KINDS,
@@ -241,7 +234,7 @@ import { FALLBACK_SHELLS, GCM_SETUP_NAMES, bashFunctionRanges, harnessFiles, MAC
 import { npmFailures } from "./installer-npm.mjs";
 import { rerunFailures, rerunMacFailures, rerunShellFailures } from "./installer-rerun.mjs";
 import { accountTailFailures, signInFailures } from "./installer-signin.mjs";
-import { newComputerFailures } from "./installer-new-computer.mjs";
+import { earlierPublishFailures, newComputerFailures } from "./installer-new-computer.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
@@ -590,7 +583,8 @@ export const FROZEN_ENV = {
     "scripts/install/install-windows.ps1",
     "scripts/install/uninstall-mac.sh",
   ],
-  MORDECAI_SHORTCUT_DIR: ["Uninstall-Mordecai.cmd", "scripts/install/install-windows.mjs", "scripts/install/install-windows.ps1"],
+  // The Node.js route reads it through the Module's windowsIconFolders, which the earlier-publish question reads too (#344).
+  MORDECAI_SHORTCUT_DIR: ["Uninstall-Mordecai.cmd", "scripts/install/install-windows.ps1", "scripts/install/setup-check.mjs"],
   MORDECAI_TASK_NAME: ["Uninstall-Mordecai.cmd", "scripts/install/install-windows.ps1"],
 };
 // The Windows shells that ask whether PowerShell may run scripts before they pick a route.
@@ -1809,6 +1803,7 @@ export function iconParityProblems(texts) {
 // Get-Mordecai.cmd, the Mac getter and the Update icon both Windows installers write each stop with the same three lines when the folder
 // setup recorded is gone, before downloading anything (the rule and the words stay in the shells: Node.js may not exist yet). The icon
 // texts are read with updateIconText, as UPDATE_ICON_WRITERS names them.
+// The legacy get-mordecai.ps1 (pre-1.13.1 icons) is left as it is: spec #344, Out of Scope.
 export const GETTER_STOP_FILES = { cmd: "Get-Mordecai.cmd", mac: "scripts/install/get-mordecai.sh" };
 const GETTER_STOP_START = "Setup stopped: Mordecai isn't in ";
 // The Update icon's own stop when the folder is there but its Get-Mordecai.cmd can't be copied: one line, never the folder-gone words.
@@ -1840,7 +1835,7 @@ export function getterStopProblems(texts) {
   const read = Object.fromEntries(Object.entries(texts).map(([shell, text]) => [shell, text === null ? null : stopLines(text, GETTER_STOP_START, 3)]));
   const [first, ...rest] = Object.keys(read);
   for (const [shell, lines] of Object.entries(read)) {
-    if (lines === null) problems.push(`The getter stop: ${shell} writes no line that starts "${GETTER_STOP_START}" (or writes it more than once); every getter and both Update icons stop with the same three lines when the recorded app folder is gone (#345).`);
+    if (lines === null) problems.push(`The getter stop: ${shell} writes no line that starts "${GETTER_STOP_START}" (or writes it more than once); Get-Mordecai.cmd, the Mac getter and both Update icons stop with the same three lines when the recorded app folder is gone (#345).`);
   }
   if (read[first] === null) return problems;
   for (const shell of rest) {
@@ -3394,236 +3389,6 @@ function lint() {
     }
     const unknown = check(["upload-words", "later", "the black window"]);
     if (unknown.status !== 2) failures.push(`self-test: setup-check.mjs upload-words later gave exit ${unknown.status}, not 2 (usage)`);
-  }
-  // The earlier-publish question (setup-check.mjs earlierPublish, earlier-publish; spec #344, ticket #347): on a run about to register,
-  // when the setup folder records an earlier publish. Made-up folders under a scratch folder; the icon place from the icon files that
-  // exist (the harness's MORDECAI_SHORTCUT_DIR on Windows, HOME's Desktop on the Mac); folders compared by real path, without case.
-  {
-    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-earlier-publish-"));
-    const ORIGINAL = "00000000-0000-4000-8000-0000000000aa";
-    try {
-      const made = (...parts) => {
-        const dir = path.join(scratch, ...parts);
-        fs.mkdirSync(dir, { recursive: true });
-        return dir;
-      };
-      const write = (file, text) => {
-        fs.mkdirSync(path.dirname(file), { recursive: true });
-        fs.writeFileSync(file, text);
-      };
-      let n = 0;
-      // A case of its own: a setup folder, the folder published from (recorded in app-dir unless `record` says otherwise), this app folder
-      // (with the release's ms.config.json, carrying the original app id, unless `config` says otherwise) and the icon stand-ins.
-      const setUp = ({ record = "published", installed = true, config = "original", winIcons = [], macIcons = false } = {}) => {
-        n += 1;
-        const base = made(`case ${n}`);
-        const setup = made(`case ${n}`, "Setup");
-        const published = made(`case ${n}`, "Zo\u00eb (published)", "Mordecai");
-        const app = made(`case ${n}`, "Downloads", "Mordecai second copy");
-        if (installed) write(path.join(setup, "installed-version"), "1.15.4");
-        const recorded = record === "published" ? published : record === "gone" ? path.join(base, "moved away", "Mordecai") : record === "this" ? app : typeof record === "string" ? record : "";
-        if (recorded) write(path.join(setup, "app-dir"), recorded);
-        if (config === "original") write(path.join(app, "ms.config.json"), `{ "appId": "${ORIGINAL}" }\n`);
-        if (config === "own") write(path.join(app, "ms.config.json"), '{ "appId": "11111111-2222-4333-8444-555555555555" }\n');
-        const shortcuts = made(`case ${n}`, "shortcuts");
-        for (const place of winIcons) write(path.join(shortcuts, place === "desktop" ? "Desktop" : "Programs", "Update Mordecai.lnk"), "");
-        const home = made(`case ${n}`, "home");
-        if (macIcons) write(path.join(home, "Desktop", "Update Mordecai.command"), "");
-        return { setup, published, app, recorded, env: { MORDECAI_SHORTCUT_DIR: shortcuts, HOME: home } };
-      };
-      const ask = (c, route) => earlierPublish({ setupFolder: c.setup, appFolder: c.app, originalAppId: ORIGINAL, route, env: c.env });
-      const eqText = (what, got, want) => {
-        if (got !== want) failures.push(`self-test: earlierPublish, ${what}: got ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
-      };
-      const SECOND = "Going on makes a second app, with a new link, and the people who use the first one won't get this version.";
-      const stillThere = (c, update) =>
-        `This computer already published Mordecai, from the folder ${c.recorded}. ${SECOND}\n\n` +
-        `To update the Mordecai you already published, choose Stop here, then double-click ${update}` +
-        `${update.includes("\n") ? "\n" : ". "}Or copy everything in this folder into ${c.recorded} except ms.config.json, the generated folder and gestalt.config.json, then double-click Install-Mordecai there.`;
-      const folderGone = (c) =>
-        `This computer already published Mordecai, from the folder ${c.recorded}, which isn't there any more. ${SECOND}\n\n` +
-        "If you moved that folder, choose Stop here, then double-click Install-Mordecai in the folder you moved it to: it updates the app you already published.\n\n" +
-        "If you deleted it, choose Stop here, double-click Uninstall Mordecai, then install Mordecai the way you did the first time. If setup then lists an app you published before, choose it to keep its link.";
-      const noFolder =
-        `This computer already published Mordecai. ${SECOND}\n\n` +
-        "To update the Mordecai you already published, choose Stop here, then copy everything in this folder into the folder you published from, except ms.config.json, the generated folder and gestalt.config.json, and double-click Install-Mordecai there.";
-      const thisFolder =
-        `This computer already published Mordecai from this folder, but its ms.config.json, the file that says which app it is, was replaced or removed. ${SECOND}\n\n` +
-        "If you have a copy of that file, choose Stop here, put it back in this folder, then double-click Install-Mordecai again.";
-
-      // No record, or a run that isn't about to register: no question.
-      for (const route of ["ps", "node", "mac"]) {
-        if (ask(setUp({ record: "", installed: false }), route) !== null) failures.push(`self-test: earlierPublish (${route}) asked though the setup folder records no earlier publish`);
-        if (ask(setUp({ config: "own" }), route) !== null) failures.push(`self-test: earlierPublish (${route}) asked though this folder has its own ms.config.json (an update, or a run that already registered)`);
-      }
-      // Variant 1, the folder still there: where Update Mordecai is, from the icon files that exist (four Windows states, two Mac states).
-      const WIN_PLACES = [
-        [[], null],
-        [["desktop"], "the Update Mordecai icon on your desktop"],
-        [["programs"], "the Update Mordecai icon in the Start menu"],
-        [["desktop", "programs"], "the Update Mordecai icon on your desktop or in the Start menu"],
-      ];
-      for (const [winIcons, update] of WIN_PLACES) {
-        for (const route of ["ps", "node"]) {
-          const c = setUp({ winIcons });
-          const want = stillThere(c, update ?? `Update Mordecai in this folder:\n${c.setup}`);
-          const got = ask(c, route);
-          eqText(`the folder still there, ${route}, Windows icons [${winIcons.join(", ")}]`, got?.text, want);
-          if (JSON.stringify(got?.answers) !== JSON.stringify(["Stop here", "Make a second app, with a new link"])) failures.push(`self-test: earlierPublish's answers are ${JSON.stringify(got?.answers)}`);
-        }
-      }
-      for (const macIcons of [true, false]) {
-        const c = setUp({ macIcons, winIcons: ["desktop", "programs"] });
-        eqText(`the folder still there, mac, desktop icon ${macIcons}`, ask(c, "mac")?.text, stillThere(c, macIcons ? "the Update Mordecai icon on your desktop" : `Update Mordecai in this folder:\n${c.setup}`));
-      }
-      // Variants 2 to 4, with Windows and Mac words (the same sentences: no icon place in them, Install-Mordecai on both).
-      for (const route of ["ps", "node", "mac"]) {
-        const gone = setUp({ record: "gone" });
-        eqText(`the folder gone, ${route}`, ask(gone, route)?.text, folderGone(gone));
-        eqText(`no folder recorded, ${route}`, ask(setUp({ record: "" }), route)?.text, noFolder);
-        eqText(`the recorded folder is this one, its ms.config.json absent, ${route}`, ask(setUp({ record: "this", config: "none" }), route)?.text, thisFolder);
-        eqText(`the recorded folder is this one, its ms.config.json the original author's, ${route}`, ask(setUp({ record: "this" }), route)?.text, thisFolder);
-      }
-      // Variant 4's way to run setup again is rerunWords', for the way the Manager came in (MORDECAI_ENTRY): the Mac's Terminal line here.
-      const lineCase = setUp({ record: "this" });
-      eqText(
-        "the recorded folder is this one, from the Mac's Terminal line",
-        earlierPublish({ setupFolder: lineCase.setup, appFolder: lineCase.app, originalAppId: ORIGINAL, route: "mac", env: { ...lineCase.env, MORDECAI_ENTRY: "terminal-line" } })?.text,
-        thisFolder.replace("then double-click Install-Mordecai again.", `then paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("${lineCase.app}").`),
-      );
-      // app-dir alone records a publish too, and installed-version alone gives the no-folder variant.
-      const appDirOnly = setUp({ installed: false, record: "gone" });
-      eqText("app-dir with no installed-version", ask(appDirOnly, "ps")?.text, folderGone(appDirOnly));
-      // Folders that differ only in case, or through a link, count as this folder (where the file system ignores case, as NTFS and APFS do by default).
-      const caseCase = setUp({ record: "this" });
-      const flipped = caseCase.app.replace(/[A-Za-z]/g, (ch) => (ch === ch.toUpperCase() ? ch.toLowerCase() : ch.toUpperCase()));
-      if (fs.existsSync(flipped)) {
-        fs.writeFileSync(path.join(caseCase.setup, "app-dir"), flipped);
-        for (const route of ["ps", "mac"]) eqText(`the recorded folder this one in other letter case, ${route}`, ask(caseCase, route)?.text, thisFolder);
-      }
-      const linked = setUp({ record: "" });
-      const link = path.join(scratch, `case ${n}`, "link to this folder");
-      fs.symlinkSync(linked.app, link, process.platform === "win32" ? "junction" : "dir");
-      fs.writeFileSync(path.join(linked.setup, "app-dir"), link);
-      for (const route of ["ps", "mac"]) eqText(`the recorded folder this one through a link, ${route}`, ask(linked, route)?.text, thisFolder);
-      // A route the Module doesn't know is an error, never a question in another route's words.
-      let refused = false;
-      try {
-        ask(setUp(), "windows");
-      } catch {
-        refused = true;
-      }
-      if (!refused) failures.push("self-test: earlierPublish took a route that is none of ps, node and mac");
-      // The answers and the one that goes on, and the black window's numbered form.
-      if (EARLIER_PUBLISH_ANSWERS[EARLIER_PUBLISH_GO_ON] !== "Make a second app, with a new link" || EARLIER_PUBLISH_ANSWERS[0] !== "Stop here") failures.push("self-test: the first answer stops and the second goes on");
-      eqText("numberedQuestion, two answers", numberedQuestion({ text: "Q?", answers: ["A", "B"] }), "Q?\n\n  1  A\n  2  B\nType 1 or 2");
-      eqText("numberedQuestion, three answers", numberedQuestion({ text: "Q?", answers: ["A", "B", "C"] }), "Q?\n\n  1  A\n  2  B\n  3  C\nType 1, 2 or 3");
-      // iconStates reads the files the installers write: a shortcut or a copy on Windows, the .command on the Mac.
-      const icons = setUp();
-      write(path.join(icons.env.MORDECAI_SHORTCUT_DIR, "Programs", "Update Mordecai.cmd"), "");
-      if (JSON.stringify(iconStates("windows", icons.env)) !== JSON.stringify({ desktop: "missing", programs: "made" })) failures.push(`self-test: iconStates on Windows read ${JSON.stringify(iconStates("windows", icons.env))}`);
-      // The command the PowerShell route and the Mac call: answers, a blank line, the text; exit 1 with nothing when there is no question; usage 2.
-      const cli = (...args) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "earlier-publish", ...args], { encoding: "utf8", env: { ...process.env, ...icons.env } });
-      const asked = cli(icons.setup, icons.app, ORIGINAL, "ps");
-      const wantCli = `Stop here\nMake a second app, with a new link\n\n${stillThere(icons, "the Update Mordecai icon in the Start menu")}\n`;
-      if (asked.status !== 0 || asked.stdout.replace(/\r\n/g, "\n") !== wantCli) failures.push(`self-test: setup-check.mjs earlier-publish gave exit ${asked.status} and ${JSON.stringify(asked.stdout)}`);
-      const none = setUp({ config: "own" });
-      const quiet = cli(none.setup, none.app, ORIGINAL, "mac");
-      if (quiet.status !== 1 || quiet.stdout !== "") failures.push(`self-test: setup-check.mjs earlier-publish with no question gave exit ${quiet.status} and ${JSON.stringify(quiet.stdout)}`);
-      if (cli(icons.setup, icons.app, ORIGINAL, "windows").status !== 2 || cli(icons.setup).status !== 2) failures.push("self-test: setup-check.mjs earlier-publish with a wrong route or too few arguments isn't usage (exit 2)");
-
-      // Put-back (spec #344, ticket #348): variant 4, with this folder's own ms.config.json in its Git history (a temporary fixture
-      // history: the newest committed file that doesn't carry the original app id), offers to put it back; with none, variant 4 stands.
-      const git = (dir, ...args) => {
-        // None of the gate's GIT_ variables, so a run from the Git hook never touches the repository GIT_DIR names (#400).
-        const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k)));
-        const run = spawnSync("git", ["-c", "user.name=Fixture", "-c", "user.email=fixture@contoso.example", "-C", dir, ...args], { encoding: "utf8", env });
-        if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
-      };
-      const commitConfig = (dir, text, message) => {
-        if (text === null) fs.rmSync(path.join(dir, "ms.config.json"), { force: true });
-        else write(path.join(dir, "ms.config.json"), text);
-        git(dir, "add", "-A");
-        git(dir, "commit", "-q", "--allow-empty", "-m", message);
-      };
-      const OWN_OLD = '{ "appId": "22222222-2222-4222-8222-222222222222" }\n';
-      const OWN = '{ "appId": "33333333-3333-4333-8333-333333333333" }\n';
-      const ORIGINAL_TEXT = `{ "appId": "${ORIGINAL}" }\n`;
-      // `history` is the ms.config.json of each commit, oldest first (null: a commit that deleted it); `now` what the folder holds now.
-      const withHistory = (history, now = ORIGINAL_TEXT) => {
-        const c = setUp({ record: "this", config: "none" });
-        git(c.app, "init", "-q");
-        git(c.app, "config", "core.autocrlf", "false");
-        write(path.join(c.app, "package.json"), "{}\n");
-        commitConfig(c.app, null, "as downloaded");
-        for (const text of history) commitConfig(c.app, text, text === null ? "deleted" : "next");
-        if (now === null) fs.rmSync(path.join(c.app, "ms.config.json"), { force: true });
-        else write(path.join(c.app, "ms.config.json"), now);
-        return c;
-      };
-      const putBackText =
-        "This computer already published Mordecai from this folder, but its ms.config.json, the file that says which app it is, was replaced or removed. Setup can put back this folder's own copy of that file and update the app you already published.\n\n" +
-        `Going on without it makes a second app, with a new link, and the people who use the first one won't get this version.`;
-      const PUT_BACK_ANSWERS = ["Put back the file and update", "Stop here", "Make a second app, with a new link"];
-      const PUT_BACK_LINE = "Setup put back this folder's own ms.config.json.";
-      const readConfig = (c) => fs.readFileSync(path.join(c.app, "ms.config.json"), "utf8");
-      const putBackCases = [
-        ["an own file in the last commit", [ORIGINAL_TEXT, OWN], ORIGINAL_TEXT, OWN],
-        ["an own file only in an earlier commit, after a commit that deleted it", [OWN_OLD, OWN, null, ORIGINAL_TEXT], null, OWN],
-        ["no own file", [ORIGINAL_TEXT], ORIGINAL_TEXT, null],
-        ["no own file, only a commit that deleted the original", [ORIGINAL_TEXT, null], null, null],
-      ];
-      for (const [what, history, now, own] of putBackCases) {
-        for (const route of ["ps", "node", "mac"]) {
-          const c = withHistory(history, now);
-          const got = ask(c, route);
-          eqText(`put-back, ${what}, ${route}`, got?.text, own ? putBackText : thisFolder);
-          const wantAnswers = own ? PUT_BACK_ANSWERS : ["Stop here", "Make a second app, with a new link"];
-          if (JSON.stringify(got?.answers) !== JSON.stringify(wantAnswers)) failures.push(`self-test: earlierPublish, put-back, ${what}, ${route}: answers ${JSON.stringify(got?.answers)}`);
-          // Each answer's act, by its position: put back (only when offered), stop, or go on and register a second app.
-          const acts = wantAnswers.map((_, i) => earlierPublishAct(got?.answers ?? [], i));
-          const wantActs = own ? ["put-back", "stop", "go-on"] : ["stop", "go-on"];
-          if (JSON.stringify(acts) !== JSON.stringify(wantActs)) failures.push(`self-test: earlierPublishAct, ${what}, ${route}: ${JSON.stringify(acts)}`);
-        }
-        const c = withHistory(history, now);
-        const done = putBack({ appFolder: c.app, originalAppId: ORIGINAL });
-        if (own) {
-          if (done.line !== PUT_BACK_LINE || done.stop) failures.push(`self-test: putBack, ${what}: ${JSON.stringify(done)}`);
-          else eqText(`putBack wrote, ${what}`, readConfig(c), own);
-          if (ask(c, "ps") !== null) failures.push(`self-test: earlierPublish still asks after putBack, ${what}: the run is an update now`);
-        } else if (!done.stop || done.line) failures.push(`self-test: putBack with no own file in the history, ${what}: ${JSON.stringify(done)}`);
-      }
-      // A folder with no Git history of its own (inside another one's, even) offers no put-back.
-      const outer = setUp({ record: "this", config: "original" });
-      git(outer.app, "init", "-q");
-      const inner = path.join(outer.app, "inner");
-      write(path.join(inner, "ms.config.json"), ORIGINAL_TEXT);
-      commitConfig(outer.app, OWN, "outer's own");
-      fs.writeFileSync(path.join(outer.setup, "app-dir"), inner);
-      eqText("put-back, a folder with no Git history of its own", ask({ ...outer, app: inner }, "ps")?.text, thisFolder);
-      // A write that fails is reported: the stop's words, and the file left as it was.
-      const stuck = withHistory([ORIGINAL_TEXT, OWN], null);
-      fs.mkdirSync(path.join(stuck.app, "ms.config.json"));
-      const failed = putBack({ appFolder: stuck.app, originalAppId: ORIGINAL });
-      eqText(
-        "putBack, a write that fails",
-        failed.stop,
-        "Setup couldn't put back this folder's own ms.config.json: the file couldn't be changed. Close any program that has it open.",
-      );
-      if (failed.line) failures.push(`self-test: putBack reported a write that failed as done: ${JSON.stringify(failed)}`);
-      // The command the PowerShell route and the Mac call: the three answers, then the text; put-back prints its line (exit 0) or its stop (exit 1).
-      const cliBack = withHistory([ORIGINAL_TEXT, OWN]);
-      const offered = cli(cliBack.setup, cliBack.app, ORIGINAL, "mac");
-      if (offered.status !== 0 || offered.stdout.replace(/\r\n/g, "\n") !== `${PUT_BACK_ANSWERS.join("\n")}\n\n${putBackText}\n`) failures.push(`self-test: setup-check.mjs earlier-publish with put-back gave exit ${offered.status} and ${JSON.stringify(offered.stdout)}`);
-      const putCli = (...args) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "put-back", ...args], { encoding: "utf8" });
-      const wrote = putCli(cliBack.app, ORIGINAL);
-      if (wrote.status !== 0 || wrote.stdout.replace(/\r\n/g, "\n") !== `${PUT_BACK_LINE}\n` || readConfig(cliBack) !== OWN) failures.push(`self-test: setup-check.mjs put-back gave exit ${wrote.status} and ${JSON.stringify(wrote.stdout)}`);
-      const notWrote = putCli(stuck.app, ORIGINAL);
-      if (notWrote.status !== 1 || !notWrote.stdout.startsWith("Setup couldn't put back this folder's own ms.config.json")) failures.push(`self-test: setup-check.mjs put-back on a write that fails gave exit ${notWrote.status} and ${JSON.stringify(notWrote.stdout)}`);
-      if (putCli(cliBack.app).status !== 2) failures.push("self-test: setup-check.mjs put-back with too few arguments isn't usage (exit 2)");
-    } finally {
-      fs.rmSync(scratch, { recursive: true, force: true });
-    }
   }
   // The last step's words (setup-check.mjs updatesWords, iconWhere): what a Manager reads after the icons, the weekly question and the
   // weekly task, built from what each part made (#280). Every state combination on both platforms is run; the literals are today's text.
@@ -5894,11 +5659,11 @@ function lint() {
     failures.push(...iconStartStopProblems({ [UPDATE_ICON_WRITERS.ps]: texts.ps, [UPDATE_ICON_WRITERS.node]: texts.node }));
 
     // ---- The uninstallers' "What stays" sentence (#351): the same words in both uninstallers ----
-    const stays = "Mordecai also stays published in Microsoft 365, so the people you shared it with can still open it. If you install Mordecai again later, setup offers to update it, or publishes a new copy instead.";
+    const stays = "Mordecai also stays published in Microsoft 365, so the people you shared it with can still open it. If you install Mordecai again later, setup offers to update it, or makes a new app, with a new link.";
     const cmdStays = `rem Mordecai also stays published in Microsoft 365 (a remark, not said)\r\nset "L=${stays}" & call :say\r\n`;
     const macStays = `# Mordecai also stays published in Microsoft 365 (a remark)\nsay "${stays}"\n`;
     expectProblems("the What stays sentence the same in both uninstallers", staysSentenceProblems({ cmd: cmdStays, mac: macStays }), 0);
-    expectProblems("the What stays sentence of the Mac uninstaller still the old one", staysSentenceProblems({ cmd: cmdStays, mac: macStays.replace("If you install Mordecai again later, setup offers to update it, or publishes a new copy instead.", "But this computer can't update it any more: installing Mordecai again later publishes a new copy instead.") }), 1);
+    expectProblems("the What stays sentence of the Mac uninstaller still the old one", staysSentenceProblems({ cmd: cmdStays, mac: macStays.replace("If you install Mordecai again later, setup offers to update it, or makes a new app, with a new link.", "But this computer can't update it any more: installing Mordecai again later publishes a new copy instead.") }), 1);
     expectProblems("the What stays sentence missing from the Mac uninstaller", staysSentenceProblems({ cmd: cmdStays, mac: "say \"Mordecai is uninstalled.\"\n" }), 1);
     expectProblems("the What stays sentence said twice in the Windows uninstaller", staysSentenceProblems({ cmd: `${cmdStays}${cmdStays}`, mac: macStays }), 1);
     failures.push(...staysSentenceProblems(Object.fromEntries(Object.values(STAYS_FILES).map((rel) => [rel, readApp(rel)]))));
@@ -6576,6 +6341,7 @@ function lint() {
   // A new computer (spec #344, ticket #346): the list reader, its time-limited read, the copy check, adopt and their words, and the keep-list
   // and app-folder-marks rules, in tests/lint/installer-new-computer.mjs.
   failures.push(...newComputerFailures());
+  failures.push(...earlierPublishFailures());
   // The account sentences of the register, sign-in and connector stops (spec #354, ticket #359): in tests/lint/installer-signin.mjs too.
   failures.push(...accountTailFailures());
   // The shells' half of the re-run rule on the black-window route (spec #305, ticket #312): Get-Mordecai's marker, the batch file's copy of the phrases, the Node.js script's reading.
