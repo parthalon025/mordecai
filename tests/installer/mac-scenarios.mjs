@@ -186,6 +186,16 @@ const MISREAD_WORDS = ["syntax error", "unexpected EOF", "command not found"];
 // The Update icon's closing line: the icon read its own text to the end.
 const ICON_CLOSES = "Press Return to close this window\\.";
 const NO_COPILOT_STUDIO_WORDS = ["Copilot Studio", "Gestalt"];
+// What a Mac whose Git already uses Git Credential Manager (the default gcm set-up) never shows on fresh and update (spec #369, #374):
+// no line or question about Git Credential Manager and no downloads list read. The upload's "small window named Git Credential
+// Manager" words are not here: they belong to the upload, not to this check.
+export const NO_GCM_WORDS = [
+  "Git Credential Manager is on this Mac",
+  "Using Git Credential Manager",
+  "Microsoft's setup tool needs Git Credential Manager",
+  "==== Downloading Git Credential Manager",
+  "Setup is using the downloads list named by MORDECAI_DOWNLOADS",
+];
 
 // What the closing message says about who can open the link, by the state of the run (spec #295; the words are setup-check.mjs
 // shareClosing's, the Windows harness's $ClosingJustMe and its twins): a first install that chose "Just me", one that shared with the two
@@ -200,17 +210,17 @@ export const SCENARIOS = {
     description: "First install with the Terminal line (get-mordecai.sh to bash -c), the release zip of this working tree, the real npm install and build on this Mac.",
     expect: "green",
     realBuild: true,
-    phases: [{ entry: "get-mordecai", notSaw: NO_COPILOT_STUDIO_WORDS, lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, check: "fresh" }],
+    phases: [{ entry: "get-mordecai", notSaw: [...NO_COPILOT_STUDIO_WORDS, ...NO_GCM_WORDS], lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, check: "fresh" }],
   },
   update: {
     description: "fresh with the fake build, then the Update Mordecai icon (Update Mordecai.command, which fetches the getter through the curl stand-in): an update that keeps the registered app.",
     expect: "green",
     phases: [
-      { entry: "get-mordecai", check: "fresh" },
+      { entry: "get-mordecai", notSaw: NO_GCM_WORDS, check: "fresh" },
       {
         entry: "update-icon",
         saw: UPDATE_WORDS,
-        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION],
+        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, ...NO_GCM_WORDS],
         keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"],
         noMsCalls: ["app init", "app add data-source"],
         msCallCounts: { "^app deploy$": 1 },
@@ -229,7 +239,7 @@ export const SCENARIOS = {
         entry: "update-icon",
         before: "older-update-icon",
         saw: UPDATE_WORDS,
-        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, ...MISREAD_WORDS],
+        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, ...MISREAD_WORDS, ...NO_GCM_WORDS],
         sawInWindow: [ICON_CLOSES],
         msCallCounts: { "^app deploy$": 1 },
         check: "update",
@@ -501,7 +511,7 @@ const NOTHING_AFTER_REGISTER = ["app add data-source", "app deploy", "app play",
 const gcmStop = (description, stop, phase, said = []) => ({
   description,
   expect: "green",
-  phases: [{ entry: "package", expectStop: stop, lastSaw: said, lastNotSaw: ["Copilot Managed Runtime"], noMsCalls: NOTHING_AFTER_REGISTER, ...phase }],
+  phases: [{ entry: "package", expectStop: stop, lastSaw: said, lastNotSaw: ["Copilot Managed Runtime"], noMsCalls: NOTHING_AFTER_REGISTER, globalUnchanged: true, gcmStep: true, noPrivateText: true, ...phase }],
 });
 
 // The check before the sign-in (#374): a Mac where it won't start stops before any setup-tool call, with no question and nothing
@@ -546,7 +556,6 @@ const GCM_USING = `Using Git Credential Manager ${GCM_VERSION} ${words("from the
 // The names setup keeps in its folder for its own copy: the mark (written before the download), the program's folder, the unpack folder, the file.
 const GCM_SETUP_NAMES = ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz"];
 const GCM_FINISHED = { setupHas: ["gcm/git-credential-manager", "gcm-version"], setupLacks: ["gcm-unpack", "gcm-download.tar.gz"], setupGcm: "listed" };
-// What the code before #375 showed: the missing stop, before any question.
 // A phase on a Mac with no Git Credential Manager: the sandbox's Git settings file stays absent, and nothing shows the home folder or a helper value.
 const gcmNonePhase = (more) => ({ entry: "package", gcm: "none", globalUnchanged: true, gcmStep: true, ...more });
 const GCM_DOWNLOADED = gcmNonePhase({
@@ -1297,6 +1306,21 @@ const SHARE_PEOPLE_DIALOGS = [
 const SHARE_PEOPLE_CALL = "^app share ana@example\\.com,ben@example\\.com$";
 const ASKED_WHO_ELSE = "Who else should be able to open it";
 const NOTHING_SHARED = ["app share", "app share link create"];
+// The organization link (the Windows share-link-* twins, #302 turns them green): a link counts as made only when the call exited 0 and
+// printed an address that is not the app's own; when not, one dialog says so, repeats Microsoft's line (only when the call failed) and ends
+// with the offer "Share it with specific people instead?" (buttons Cancel and "Share with people").
+const CLOSING_PEOPLE = "Its link is copied\\. Only you and the people you shared it with \\(ana@example\\.com,ben@example\\.com\\) can open it:";
+const SHARE_LINK_DIALOG = { match: "^Mordecai is published\\. Who else", choose: "Anyone in my organization who has the link", click: "OK" };
+const LINK_STOP_DECLINE = { match: "^Microsoft didn't make a link for your whole organization", click: "Cancel" };
+const LINK_STOP_ACCEPT = { match: "^Microsoft didn't make a link for your whole organization", click: "Share with people" };
+const STOP_LINK = "Microsoft didn't make a link for your whole organization\\.";
+const OFFER_WORDS = "Share it with specific people instead\\?";
+const SAID_LINK = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_FAIL=link\\)\\.";
+const SAID_LINK_URL_FAIL = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_FAIL=link-url-fail\\)\\.";
+const SHARE_ADDRESS = "apps\\.fake-ms\\.invalid/share/";
+const LINK_CALL = "^app share link create$";
+// Recorded red on the Mac installer, which takes any address as a link and shows no link stop: the first thing a Manager should read is missing.
+const NO_LINK_STOP = "^check failed: the Manager was never shown: Microsoft didn't make a link for your whole organization";
 // A refused share with named people (the Windows share-people-fail's twin, #302 turns it green): the stop names the addresses and repeats
 // Microsoft's line, gives no command, and the closing words say only the Manager can open the link because sharing didn't work.
 const PEOPLE_STOP_DIALOG = { match: "^Sharing with ana@example\\.com,ben@example\\.com didn't work", click: "OK" };
@@ -1356,6 +1380,85 @@ export const SHARE_SCENARIOS = {
         clipboard: "/play/",
         shareLater: "yes",
         check: "update",
+      },
+    ],
+  },
+  "share-link-fail": {
+    description: "The link for the whole organization is refused (FAKE_MS_FAIL=link) and the offer is declined: the dialog says Microsoft made no link, repeats Microsoft's line, says where the details are and ends with the offer; the last message says only the Manager can open the link because sharing didn't work, with no paste sentence; no share call is made; the setting is left on; the app's own link is copied. Recorded red on the Mac installer, which shows no stop; #302 turns it green.",
+    expect: "red",
+    expectSymptom: NO_LINK_STOP,
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_DECLINE],
+        msCallCounts: { [LINK_CALL]: 1 },
+        noMsCalls: ["app share"],
+        saw: [STOP_LINK, SAID_LINK, TERMINAL_DETAILS, OFFER_WORDS],
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-link-url-fail": {
+    description: "The link call prints a share address and exits 1 (FAKE_MS_FAIL=link-url-fail), the offer is declined: the exit code is read, so the address is not taken as a share link. The same words as share-link-fail, the last message does not hold the address and the app's own link is copied. Recorded red on the Mac installer, which copies the address; #302 turns it green.",
+    expect: "red",
+    expectSymptom: NO_LINK_STOP,
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link-url-fail" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_DECLINE],
+        msCallCounts: { [LINK_CALL]: 1 },
+        noMsCalls: ["app share"],
+        saw: [STOP_LINK, SAID_LINK_URL_FAIL, TERMINAL_DETAILS, OFFER_WORDS],
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: [...NO_PASTE_WORDS, SHARE_ADDRESS],
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-link-no-url": {
+    description: "The link call exits 0 and prints no address (FAKE_MS_FAIL=link-no-url), and the offer is accepted with two addresses: the dialog has the same first sentence and no \"Microsoft said:\" (the call did not fail), the one share call carries the cleaned addresses, the last message is the people words, the setting is gone and the app's own link is copied. Recorded red on the Mac installer, which shows no stop; #302 turns it green.",
+    expect: "red",
+    expectSymptom: NO_LINK_STOP,
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link-no-url" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_ACCEPT, SHARE_PEOPLE_DIALOGS[1]],
+        msCallCounts: { [LINK_CALL]: 1, [SHARE_PEOPLE_CALL]: 1 },
+        saw: [STOP_LINK, OFFER_WORDS, "Share link created for"],
+        notSaw: ["Microsoft said:"],
+        lastSaw: [CLOSING_PEOPLE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-link-and-people-fail": {
+    description: "Both shares are refused (FAKE_MS_FAIL=link,share) and the offer is accepted: the link stop and then the people stop, in that order; the last message is the failed words and the setting is left on. Recorded red on the Mac installer, which shows no link stop; #302 turns it green.",
+    expect: "red",
+    expectSymptom: NO_LINK_STOP,
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link,share" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_ACCEPT, SHARE_PEOPLE_DIALOGS[1], PEOPLE_STOP_DIALOG],
+        msCallCounts: { [LINK_CALL]: 1, [SHARE_PEOPLE_CALL]: 1 },
+        saw: [`${STOP_LINK}[\\s\\S]*${STOP_PEOPLE}`, SAID_LINK, SAID_SHARE],
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
       },
     ],
   },

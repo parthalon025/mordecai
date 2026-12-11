@@ -51,7 +51,7 @@ import process from "node:process";
 import tls from "node:tls";
 import {
   NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
-  DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
+  writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   PROXY_ENV_NAMES, callRoute, canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
@@ -820,6 +820,27 @@ expect("a sign-in through the default launcher is not one through the found one"
 expect("a sign-in through setup's own copy in the setup folder passes", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ownCopy}/git-credential-manager'\\'' get'`, ownCopy).length === 0);
 expect("a sign-in through the found launcher is not one through setup's own copy", ranThrough(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' get'`, ownCopy).length === 1);
 expect("a run with no Git trace file is no sign-in, naming the folder", /"gcm launcher"/.test(launcherRanProblems({ gitTrace: path.join(traceDir, "none.txt") }, ranIn).join()));
+
+// ---- gcm-helper, run by Git (spec #369 seam 3): a plain path, one with a space, one with a '. For each, the stand-in launcher sits
+// there, setup-check.mjs gcm-helper makes the helper value, and Git runs it for a sign-in (get): Git's trace names the launcher, and
+// the launcher itself answered (its fake-gcm.jsonl, in a state folder of its own, records the get). A helper without the quotes is red.
+const helperRun = (folder, value = null) => {
+  const dir = fresh(path.join("gcm-helper", folder)).replaceAll("\\", "/");
+  const launcher = writeGcmLauncher(dir).replaceAll("\\", "/");
+  const helper = value ?? spawnSync(process.execPath, [path.join(REPO_ROOT, "scripts/install/setup-check.mjs"), "gcm-helper", launcher], { encoding: "utf8" }).stdout.trim();
+  const state = fresh(path.join("gcm-helper-state", folder));
+  const trace = path.join(state, "trace.txt");
+  const env = { ...process.env, GIT_TRACE: trace, GIT_TERMINAL_PROMPT: "0", GCM_INTERACTIVE: "never", GIT_CONFIG_NOSYSTEM: "1", FAKE_MS_STATE: state };
+  spawnSync("git", ["-c", "credential.helper=", "-c", `credential.helper=${typeof helper === "function" ? helper(launcher) : helper}`, "credential", "fill"], { input: "protocol=https\nhost=example.invalid\n\n", encoding: "utf8", env, timeout: 30000 });
+  const log = path.join(state, "fake-gcm.jsonl");
+  const answered = fs.existsSync(log) && fs.readFileSync(log, "utf8").split(/\r?\n/).filter(Boolean).some((l) => JSON.parse(l).action === "get");
+  return { helper: typeof helper === "function" ? helper(launcher) : helper, ran: launcherRanProblems({ gitTrace: trace }, dir).length === 0 && answered };
+};
+for (const folder of ["gcm", "gcm launcher", "it's gcm"]) {
+  const r = helperRun(folder);
+  expect(`gcm-helper: Git runs the helper value for a launcher in the folder "${folder}" (${r.helper})`, /^!'/.test(r.helper) && r.ran);
+}
+expect("gcm-helper: a helper value without the quotes, for a folder whose name has a space, never reaches the launcher", !helperRun("bare launcher", (launcher) => `!${launcher}`).ran);
 
 // ---- The Mac installer's reader of gcm-state (gcm_state): only exit 0 with a known word is acted on ----
 

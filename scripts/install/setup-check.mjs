@@ -1090,9 +1090,9 @@ export function blockedToolStop(text, folderShown) {
 const GCM_NAMES = ["git-credential-manager", "git-credential-manager-core"];
 // A helper entry that names the program by file name (after the start or a slash; with or without .exe; then a quote, a space or the
 // end), or is exactly manager or manager-core.
-const GCM_HELPER = /(?:^|[\\/])git-credential-manager(?:-core)?(?:\.exe)?(?:["']|\s|$)/i;
+const GCM_HELPER_ENTRY = /(?:^|[\\/])git-credential-manager(?:-core)?(?:\.exe)?(?:["']|\s|$)/i;
 const GCM_BARE_HELPER = /^(?:manager|manager-core)$/i;
-const GCM_WORDS = ["ready", "missing", "wont-start"];
+const GCM_STATE_WORDS = ["ready", "missing", "wont-start"];
 
 /** One start of a program with --version, its output ignored: { success } or { success: false, error }. */
 function startVersion(file) {
@@ -1160,7 +1160,7 @@ export function gcmState({ platform = process.platform, start = startVersion, gi
     return [first, found].every((r) => notFound(r.error)) ? "missing" : "wont-start";
   }
   const helpers = git(["config", "--get-all", "credential.helper"]);
-  const setUp = helpers.success && helpers.stdout.split(/\r?\n/).some((line) => GCM_HELPER.test(line.trim()) || GCM_BARE_HELPER.test(line.trim()));
+  const setUp = helpers.success && helpers.stdout.split(/\r?\n/).some((line) => GCM_HELPER_ENTRY.test(line.trim()) || GCM_BARE_HELPER.test(line.trim()));
   if (setUp) return "ready";
   return `not-set-up ${gcmHelper(found.file || programOnPath(found.name, platform, env, isExecutable))}`;
 }
@@ -1195,7 +1195,7 @@ export function gcmStateAnswer(options) {
 export function gcmReading(status, text) {
   if (status !== 0) return null;
   const answer = String(text ?? "").replace(/\r?\n$/, "");
-  if (GCM_WORDS.includes(answer)) return { kind: answer, helper: "" };
+  if (GCM_STATE_WORDS.includes(answer)) return { kind: answer, helper: "" };
   const unset = /^not-set-up (!'.+)$/.exec(answer);
   return unset ? { kind: "not-set-up", helper: unset[1] } : null;
 }
@@ -1712,6 +1712,28 @@ export const GETTER_PROXY_WORDS = Object.freeze({
   connectionIt: "If websites open in your browser but this still stops, a company proxy or filter may be in the way. This is for your IT admin: tell them curl ended with code <N>.",
 });
 
+/**
+ * The Node.js download's words on a network that needs a proxy (#377, #384), on both Windows routes: its retry line, and its stop's
+ * lead, site, detail (what to show IT, by route: ps or node) and last sentence (<floor>: the Node.js floor). install-windows.cmd and
+ * install-windows.ps1 download Node.js before it exists, so each holds its own copy of nodeDownloadStop's rendering (<floor> written
+ * %NODE_FLOOR% or $NodeFloor), which the installer lint holds to it. The proxy add-on after the certificate retry line is
+ * PROXY_ADD_ON. Plain ASCII.
+ */
+export const NODE_DOWNLOAD_PROXY_WORDS = Object.freeze({
+  retry: "Windows couldn't connect to nodejs.org directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run.",
+  lead: "Couldn't download Node.js from nodejs.org.",
+  site: "nodejs.org",
+  detail: Object.freeze({ node: "the curl line above", ps: "the curl line in the window behind this message" }),
+  also: "They can also install Node.js <floor> or newer (an LTS version) on this computer.",
+});
+
+/** The Node.js download's stop for the stop choice `choice` (proxy or script) on `route` (ps or node), the floor written `floor`. */
+export function nodeDownloadStop(choice, route, floor = "<floor>") {
+  const w = NODE_DOWNLOAD_PROXY_WORDS;
+  const sentence = choice === "proxy" ? proxySentence(w.site, w.detail[route]) : scriptSentence(w.detail[route]);
+  return `${w.lead} ${sentence} ${w.also.replace("<floor>", floor)}`;
+}
+
 /** The reader's answer on one line, as the print command shows it: "none", "script", or "proxy <address>[ <list,to,leave,out>]". */
 export const proxyLine = (reading) => [reading.kind, reading.address, reading.leaveOut.join(",")].filter(Boolean).join(" ");
 
@@ -2218,7 +2240,7 @@ function main([command, ...args]) {
   if (command === "gcm-macos") {
     const stop = gcmMacosStop(args[0]);
     if (stop) console.log(stop);
-    process.exit(stop ? 0 : 1);
+    return stop ? 0 : 1;
   }
   if (command === "gcm-ask") {
     const ask = gcmAsk(args[0], args[1]);
