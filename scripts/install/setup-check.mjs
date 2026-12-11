@@ -76,6 +76,14 @@
 //     Asked only after `git init -q -b main` failed.
 //     0  Git is older than GIT_FLOOR: the stop that names both versions is printed (gitFloorStop below)
 //     1  it isn't, or the text names no version: nothing is printed, and the stop keeps its own words
+//   node scripts/install/setup-check.mjs gcm-stop <windows|mac> <missing|not-set-up|wont-start>
+//     0  the Git Credential Manager stop for that platform and kind is printed (gcmStop below); it ends at whose move it is
+//     1  a platform or kind it doesn't know: nothing is printed
+//   <what ms printed on its error stream> | node scripts/install/setup-check.mjs gcm-said <windows|mac>
+//     Asked only after `app init` failed.
+//     0  the tool refused with one of its five Git Credential Manager sentences: the stop that replaces the Copilot Managed Runtime
+//        sentence is printed (gcmSaid below)
+//     1  it didn't, or anything went wrong: nothing is printed, and the stop keeps its own words
 //   node scripts/install/setup-check.mjs npm-log <since> <command word> <setup folder>
 //     After an npm call failed: finds npm's debug log of the call that started at <since> (ms since 1970) with that command word
 //     ("ci", "install") in npm's log folder (logs-dir, else _logs in its cache; it asks npm), keeps the log's error lines in
@@ -629,6 +637,26 @@ function colouredPrints(text) {
   return prints;
 }
 
+// errorLine's first rule: the message of the last run of red prints ("" when that run holds only session lines), or null when the
+// text has no red print at all.
+function redMessage(all) {
+  const runs = [];
+  let run = null;
+  for (const p of colouredPrints(all)) {
+    if (p.red) {
+      if (!run) runs.push((run = []));
+      run.push(p.text);
+    } else if (p.text.trim()) run = null;
+  }
+  if (!runs.length) return null;
+  const prints = runs[runs.length - 1].map(linesOf).filter((lines) => lines.length);
+  const at = prints.findIndex((lines) => !SESSION_LINE.test(lines[0]));
+  if (at < 0) return "";
+  const details = prints[at + 1];
+  const said = details && /^Details:/i.test(details[0]) ? `${prints[at][0]} ${details.join(" ")}` : prints[at][0];
+  return plainLine(said);
+}
+
 /**
  * The one line a stop adds after "Microsoft said:", out of what Microsoft's setup tool printed on its error stream (the
  * installers run it with FORCE_COLOR=1, so its errors stay red when the stream is a file or a pipe). "" when it said
@@ -642,22 +670,8 @@ function colouredPrints(text) {
  */
 export function errorLine(text) {
   const all = String(text ?? "");
-  const runs = [];
-  let run = null;
-  for (const p of colouredPrints(all)) {
-    if (p.red) {
-      if (!run) runs.push((run = []));
-      run.push(p.text);
-    } else if (p.text.trim()) run = null;
-  }
-  if (runs.length) {
-    const prints = runs[runs.length - 1].map(linesOf).filter((lines) => lines.length);
-    const at = prints.findIndex((lines) => !SESSION_LINE.test(lines[0]));
-    if (at < 0) return "";
-    const details = prints[at + 1];
-    const said = details && /^Details:/i.test(details[0]) ? `${prints[at][0]} ${details.join(" ")}` : prints[at][0];
-    return plainLine(said);
-  }
+  const red = redMessage(all);
+  if (red !== null) return red;
   const lines = linesOf(all).filter((line) => !SESSION_LINE.test(line) && !CMD_REFUSAL.test(line));
   return lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
 }
@@ -877,6 +891,57 @@ export function gitFloorStop(text) {
   if (have > major || (have === major && haveMinor >= minor)) return "";
   const version = found.slice(1).filter((part) => part !== undefined).join(".");
   return `Couldn't prepare this folder with Git. Mordecai needs Git ${GIT_FLOOR} or newer, and this computer has Git ${version}. Update Git (git-scm.com has the newest), or ask your IT admin to update it, then run setup again.`;
+}
+
+// ---- Git Credential Manager (spec #369): the stops that name it ----
+// Microsoft's setup tool won't register an app with its own Git storage (app init --repo native) unless Git Credential Manager is
+// installed and set up as Git's credential helper. Each stop ends at whose move it is; the shell's tail says how to run setup again.
+const GCM_NEEDS = "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and";
+const GCM_YOURSELF =
+  "install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.";
+const GCM_WINDOWS_MISSING = `${GCM_NEEDS} the Git on this computer doesn't use it. Install Git for Windows from git-scm.com and keep its default choices, which include Git Credential Manager, or ask your IT admin to.`;
+const GCM_STOPS = {
+  windows: {
+    // Yours, or your IT admin's. Windows never sets a helper, so not set up reads as missing.
+    missing: GCM_WINDOWS_MISSING,
+    "not-set-up": GCM_WINDOWS_MISSING,
+    // Your IT admin's.
+    "wont-start": `${GCM_NEEDS} Windows wouldn't start the one on this computer. Ask your IT admin whether security software blocks it.`,
+  },
+  mac: {
+    // Yours, then your IT admin's.
+    missing: `${GCM_NEEDS} this Mac doesn't have it. To go on, ${GCM_YOURSELF}`,
+    "not-set-up": `${GCM_NEEDS} Git on this Mac isn't set to use it. To go on, open Terminal, type git-credential-manager configure and press Return, or ask your IT admin to set it up.`,
+    // Your IT admin's.
+    "wont-start": `${GCM_NEEDS} this Mac wouldn't start the one it has. Ask your IT admin whether security software blocks it or whether it was built for another kind of Mac.`,
+  },
+};
+
+/** The Git Credential Manager stop for a platform (windows, mac) and a kind (missing, not-set-up, wont-start); "" for any other. */
+export function gcmStop(platform, kind) {
+  const stops = Object.hasOwn(GCM_STOPS, platform) ? GCM_STOPS[platform] : {};
+  return Object.hasOwn(stops, kind) ? stops[kind] : "";
+}
+
+// The pinned tool's five Git Credential Manager sentences (cmr-cli 1.1.0), each by its first sentence, and the kind of stop it gives.
+const GCM_SAID = [
+  [/^Git Credential Manager is required for the native app flow but was not found\./, "missing"],
+  [/^Git Credential Manager is installed but not configured as a Git credential helper\./, "not-set-up"],
+  [/^Git Credential Manager is installed but is not permitted to run\./, "wont-start"],
+  [/^Git Credential Manager is installed but is incompatible with this Mac\./, "wont-start"],
+  [/^Git Credential Manager was found but could not be started\./, "wont-start"],
+];
+
+/**
+ * The registration stop's first sentence when a failed `app init` was the tool refusing for Git Credential Manager: `text` is what
+ * the tool printed on its error stream (red, as errorLine reads it), `platform` windows or mac. "" when its red message is not one
+ * of the five sentences (another refusal, no red at all), so the installer keeps its own sentence. The "Microsoft said:" line
+ * (errorLine) still follows the stop.
+ */
+export function gcmSaid(text, platform) {
+  const message = redMessage(String(text ?? ""));
+  const hit = message ? GCM_SAID.find(([sentence]) => sentence.test(message)) : undefined;
+  return hit ? gcmStop(platform, hit[1]) : "";
 }
 
 /** The five states a part comes back in, and the parts. A part not given is not attempted (files, when absent, was made). */
@@ -1283,6 +1348,21 @@ function main([command, ...args]) {
     if (stop) console.log(stop);
     return stop ? 0 : 1;
   }
+  if (command === "gcm-stop") {
+    const stop = gcmStop(args[0], args[1]);
+    if (stop) console.log(stop);
+    return stop ? 0 : 1;
+  }
+  if (command === "gcm-said") {
+    // Any error is 1 with nothing printed, never a sentence: the installer keeps its own.
+    try {
+      const stop = gcmSaid(readStdin(), args[0]);
+      if (stop) console.log(stop);
+      return stop ? 0 : 1;
+    } catch {
+      return 1;
+    }
+  }
   if (command === "upload-stop") {
     const [account = ""] = args;
     console.log(uploadStop(readStdin(), account));
@@ -1326,7 +1406,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl>",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-said <windows|mac> (reads what ms printed on its error stream) | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl>",
   );
   return 2;
 }
