@@ -52,8 +52,8 @@ that blocks it stops setup at the upload with an `AADSTS` code (such as `AADSTS5
 sign-in logs show under that application. A Conditional Access policy that needs a compliant or joined
 device covers the first sign-in too, which happens in the computer's default browser: Microsoft Edge
 signed in to the work profile passes it, and so does Chrome with the Microsoft Single Sign On
-extension. Another browser gets a Microsoft page such as "You can't get there from here" and never
-comes back to setup, which ends that sign-in after 10 minutes and says what to do.
+extension. A browser that doesn't pass it shows a Microsoft page such as "You can't get there from
+here"; when a sign-in hasn't come back to setup after 10 minutes, setup ends it and says what to do.
 
 **For your IT admin: networks that check secure connections.** npm and Microsoft's setup tool run on
 Node.js, which by default trusts only its own list of certificates, not the computer's. If an npm
