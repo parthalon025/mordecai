@@ -2,7 +2,8 @@
 // reader (tests/lint/installer-network.mjs), the installer harness's settings files (run.ps1 writes them for MORDECAI_PROXY_SETTINGS)
 // and its self-test (selftest.ps1). Each sample is the text of the two queries the reader makes (the current user's internet
 // settings key, then the policy value ProxySettingsPerUser), with what the reader must answer. Every host is made up or 127.0.0.1.
-//   node tests/installer/proxy-samples.mjs write <folder> [<port>]   writes each sample to <folder>/<name>.txt, {port} filled in
+//   node tests/installer/proxy-samples.mjs write <folder> [<port>] [<stand-in port>]   writes each sample to <folder>/<name>.txt,
+//     {port} and {standin} filled in
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -66,25 +67,31 @@ export const WINDOWS_PROXY_SAMPLES = {
 /**
  * The harness's settings files, each written at run time with the port it names ({port}: a closed port the harness holds, or the
  * stand-in's): every scheme names 127.0.0.1. `none` is every phase's default; `manual` a proxy set in Windows' internet settings;
- * `manual-source` the same with a made-up company package source left out of the proxy; `script` a proxy script.
+ * `manual-source` the same with a made-up company package source left out of the proxy; `script` a proxy script. The getter's
+ * (#380) name the stand-in Git host's port ({standin}), so its retry through the computer's proxy reaches the stand-in: `stand-in`
+ * a plain address, `stand-in-scheme` a per-scheme list naming it for every scheme, `stand-in-http-only` a list with only http=
+ * (Windows sends secure connections direct then, so the reader answers none).
  */
 export const HARNESS_PROXY_SETTINGS = {
   none: regText({ ProxyEnable: 0 }),
   manual: regText({ ProxyEnable: 1, ProxyServer: "127.0.0.1:{port}", ProxyOverride: "<local>" }),
   "manual-source": regText({ ProxyEnable: 1, ProxyServer: "127.0.0.1:{port}", ProxyOverride: "<local>;packages.contoso.invalid" }),
   script: regText({ ProxyEnable: 0, AutoConfigURL: "http://127.0.0.1:{port}/proxy.pac" }),
+  "stand-in": regText({ ProxyEnable: 1, ProxyServer: "127.0.0.1:{standin}", ProxyOverride: "<local>" }),
+  "stand-in-scheme": regText({ ProxyEnable: 1, ProxyServer: "http=127.0.0.1:{standin};https=127.0.0.1:{standin};socks=127.0.0.1:{standin}" }),
+  "stand-in-http-only": regText({ ProxyEnable: 1, ProxyServer: "http=127.0.0.1:{standin}" }),
 };
 /** The made-up company package source `manual-source` leaves out of the proxy (the stand-in npm's offline-source mode waits for it). */
 export const HARNESS_SOURCE_HOST = "packages.contoso.invalid";
 
-function main([command, folder, port = "9"]) {
-  if (command !== "write" || !folder || !/^\d+$/.test(port)) {
-    console.error("Usage: node tests/installer/proxy-samples.mjs write <folder> [<port>]");
+function main([command, folder, port = "9", standin = port]) {
+  if (command !== "write" || !folder || !/^\d+$/.test(port) || !/^\d+$/.test(standin)) {
+    console.error("Usage: node tests/installer/proxy-samples.mjs write <folder> [<port>] [<stand-in port>]");
     return 2;
   }
   fs.mkdirSync(folder, { recursive: true });
   for (const [name, { text }] of Object.entries(WINDOWS_PROXY_SAMPLES)) fs.writeFileSync(path.join(folder, `${name}.txt`), text);
-  for (const [name, text] of Object.entries(HARNESS_PROXY_SETTINGS)) fs.writeFileSync(path.join(folder, `harness-${name}.txt`), text.replaceAll("{port}", port));
+  for (const [name, text] of Object.entries(HARNESS_PROXY_SETTINGS)) fs.writeFileSync(path.join(folder, `harness-${name}.txt`), text.replaceAll("{port}", port).replaceAll("{standin}", standin));
   return 0;
 }
 

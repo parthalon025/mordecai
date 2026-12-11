@@ -174,6 +174,7 @@ import {
   gestaltNamed,
   gitFloorStop,
   gitSaid,
+  GETTER_PROXY_WORDS,
   iconWhere,
   IT_ADMIN_HEAD,
   joinSentences,
@@ -1421,6 +1422,10 @@ export function findGuideRow(guide, predicate) {
 export const PROXY_GUIDE_HEAD = "For your IT admin: networks that need a proxy.";
 const leadOf = (sentence) => sentence.slice(0, sentence.indexOf(". "));
 export const PROXY_GUIDE_ROWS = [leadOf(proxySentence("", "")), leadOf(scriptSentence(""))];
+// The getter's rows (#380): its stop line, then the first sentence of its proxy, script or connection words (GETTER_PROXY_WORDS), as
+// the row for its certificate stop opens. They share the script sentence's lead, so the rows above leave them out.
+export const GETTER_GUIDE_STOP = `"${GETTER_PROXY_WORDS.stopped}" then "`;
+export const GETTER_GUIDE_ROWS = [GETTER_PROXY_WORDS.proxy, GETTER_PROXY_WORDS.script, GETTER_PROXY_WORDS.connection].map((s) => `${GETTER_GUIDE_STOP}${s.slice(0, s.indexOf("."))}"`);
 export const PROXY_GUIDE_CLAUSES = [
   "connects the way it always has first",
   "after a connection fails",
@@ -1443,11 +1448,19 @@ export const PROXY_GUIDE_CLAUSES = [
 export function proxyGuideProblems(guide) {
   const problems = [];
   for (const lead of PROXY_GUIDE_ROWS) {
-    const rows = guide.rows.filter((row) => row.first.includes(lead));
+    const rows = guide.rows.filter((row) => row.first.includes(lead) && !row.first.startsWith(GETTER_GUIDE_STOP));
     if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${lead}", expected one.`);
     for (const row of rows) {
       if (!row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for "${lead}" doesn't say whose move it is ("Your IT admin's").`);
       if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for "${lead}" says "team": the guide says "Manager".`);
+    }
+  }
+  for (const lead of GETTER_GUIDE_ROWS) {
+    const rows = guide.rows.filter((row) => row.first.startsWith(lead));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell opens ${lead}, expected one (the getter's stops, #380).`);
+    for (const row of rows) {
+      if (!/\b(Your IT admin's|Yours first)\b/.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} doesn't say whose move it is ("Your IT admin's" or "Yours first").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} says "team": the guide says "Manager".`);
     }
   }
   const paragraphs = findGuideRow(guide, { paragraphStart: PROXY_GUIDE_HEAD });
@@ -4237,6 +4250,9 @@ function lint() {
     expectProblems("a paragraph that says team", proxyGuideProblems(readGuide(real.replace("the Manager's account", "the team's account"))), 2);
     expectProblems("no row for the script sentence", proxyGuideProblems(readGuide(real.replace(`"... ${PROXY_GUIDE_ROWS[1]}`, `"... A proxy script`))), 1);
     expectProblems("two rows for the proxy sentence", proxyGuideProblems(readGuide(real.replace(`| "... ${PROXY_GUIDE_ROWS[0]}`, `| "... ${PROXY_GUIDE_ROWS[0]}" | Your IT admin's. |\n| "... ${PROXY_GUIDE_ROWS[0]}`))), 1);
+    expectProblems("no row for the getter's connection stop", proxyGuideProblems(readGuide(real.replace(GETTER_GUIDE_ROWS[2], `${GETTER_GUIDE_STOP}Check your network"`))), 1);
+    expectProblems("two rows for the getter's proxy stop", proxyGuideProblems(readGuide(real.replace(`| ${GETTER_GUIDE_ROWS[0]}`, `| ${GETTER_GUIDE_ROWS[0]} | Your IT admin's. |\n| ${GETTER_GUIDE_ROWS[0]}`))), 1);
+    expectProblems("a getter row that says no one's move", proxyGuideProblems(readGuide(real.replace("Your IT admin's. Get-Mordecai.cmd (or the **Update Mordecai** icon) couldn't connect to GitHub directly, and", "Get-Mordecai.cmd (or the **Update Mordecai** icon) couldn't connect to GitHub directly, and"))), 1);
     failures.push(...proxyGuideProblems(readGuide()));
   }
 

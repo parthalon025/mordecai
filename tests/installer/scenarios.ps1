@@ -59,6 +59,12 @@
 #               NO_PROXY, ALL_PROXY and CURL_HOME are absent (harness.psm1 Get-ProxyGuardRisk, Get-GetterArchiveRisk); a yes to
 #               "Download it now?" with no MORDECAI_DOWNLOAD_DIR, or Download, is allowed only under that guard (#343)
 #   Connects    how many CONNECT requests the stand-in proxy answered in this run
+#   ConnectTo   the host:port every CONNECT of the run names (#380: github.com:443)
+#   ProxyAnswer refuse (403) | sign-in (407, Negotiate and NTLM): how the stand-in proxy answers each CONNECT; not with Proxy (#380)
+#   FirstTry    held (getter entries only, #380): no MORDECAI_ARCHIVE, and the first try goes to a closed port the phase holds, through
+#               the sandbox home's .curlrc (proxy = that port) so the run has no HTTPS_PROXY, or through HTTPS_PROXY with RunProxy canary.
+#               The run is refused unless NO_PROXY, ALL_PROXY, CURL_HOME and XDG_CONFIG_HOME are absent and curl is shown to read the
+#               .curlrc (harness.psm1 Get-HeldPortGuardRisk, Test-CurlSettingsRead)
 #   Archive     broken: the getter's MORDECAI_ARCHIVE is a file that isn't a zip (tar fails)
 #   SetupHas/SetupLacks  names in the setup folder that must (not) be there afterwards ('node\node.exe', 'node-download.zip')
 #   NoLocalPath  $true: the black window and the dialogs never show the sandbox's local app-data path
@@ -109,10 +115,12 @@
 #   GlobalUnchanged  $true: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, read only; the
 #               sandbox home's .npmrc and .gitconfig), and (#377) a SHA-256 of each current-user internet settings value and of each
 #               User and Machine proxy variable
-#   ProxySettings  none (default) | manual | manual-source | script: the settings fixture every installer of the phase reads as this
+#   ProxySettings  none (default) | manual | manual-source | script | stand-in | stand-in-scheme | stand-in-http-only (the last three
+#               name the stand-in Git host, #380): the settings fixture every installer of the phase reads as this
 #               computer's proxy (MORDECAI_PROXY_SETTINGS; tests/installer/proxy-samples.mjs), its proxy a closed port on 127.0.0.1 the
 #               harness holds for the phase. A phase whose fixture or HTTPS_PROXY/HTTP_PROXY names anything but 127.0.0.1 is refused.
-#   RunProxy    fixture: the run's own HTTPS_PROXY and HTTP_PROXY are the fixture's proxy
+#   RunProxy    fixture: the run's own HTTPS_PROXY and HTTP_PROXY are the fixture's proxy; canary (with FirstTry held): the run's
+#               HTTPS_PROXY is the held port with a user name holding & and echo (it must never run as a command or show)
 #   HandOn      $true: the run starts with the getter's hand-on (HTTPS_PROXY, HTTP_PROXY, NO_PROXY with loopback, NODE_USE_ENV_PROXY=1)
 #   NpmProxied  'direct'/'proxy' for each npm install and npm ci of the run, in order (proxy: through the fixture's proxy, loopback
 #               left out, NODE_USE_ENV_PROXY=1)
@@ -1718,6 +1726,55 @@ $Scenarios['get-mordecai-broken-archive'] = @{
   Expect = 'green'
   Phases = @(Join-Phase $GetterProxyPhase @{ Archive = 'broken'; Connects = 0; ExpectStop = $GetterTodayStop; SawInWindow = @("\r?\n$GetterTodayStop"); NotSaw = @($GetterRetryLine) })
 }
+# On a network that needs a proxy (#377, #380): the getter with no archive, its first try at a closed port the phase holds (FirstTry =
+# held: through the sandbox's curl settings, so the run has no HTTPS_PROXY, or the canary's own HTTPS_PROXY), so it fails at once
+# with curl exit 7 and reaches nothing. The computer's proxy comes from a settings fixture: stand-in (a plain address), stand-in-scheme
+# (a per-scheme list) or stand-in-http-only (only http=, which Windows doesn't use for secure connections) name the stand-in Git host,
+# which answers each CONNECT with refuse (403) or sign-in (407, Negotiate and NTLM) and counts it; script and none as for npm. When
+# the computer's proxy differs from the run's, the getter says so in one line and tries the lookup and the download once more
+# through it, then stops: the proxy stop after a retry, the script stop, or the connection stop with curl's code. Each scenario has a
+# twin where PowerShell is blocked (-node). Nothing is copied or installed, and nothing outside the run changes.
+$GetterStopHead = "Setup stopped: couldn't download Mordecai\."
+$GetterProxyRetry = [regex]::Escape("Windows couldn't connect to GitHub directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it.")
+$GetterProxyStop = [regex]::Escape("This computer is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.")
+$GetterScriptStop = [regex]::Escape("This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your Windows account.")
+$GetterConnectionStop = [regex]::Escape("Check your internet connection and try again.") + '\r?\n' +
+  [regex]::Escape("If websites open in your browser but this still stops, a company proxy or filter may be in the way. This is for your IT admin: tell them curl ended with code ")
+# The retry line, the retry's own curl line (-S, from the download), a blank line and the proxy stop that sends IT to it.
+$GetterProxyStopped = "$GetterProxyRetry\r?\ncurl: \(\d+\) [^\r\n]*\r?\n\r?\n$GetterStopHead\r?\n$GetterProxyStop\r?\nShow them the curl line above\.\r?\n"
+$GetterHeldPhase = @{ Entry = 'get-mordecai'; Route = 'none'; FirstTry = 'held'; NoMsCalls = $EveryMsVerb; NoNpmCalls = $true; GlobalUnchanged = $true; Check = $null }
+$GetterThroughProxy = @{ ProxySettings = 'stand-in'; ProxyAnswer = 'refuse'; Connects = 2; ConnectTo = 'github.com:443'; ExpectStop = "$GetterStopHead\r?\n$GetterProxyStop"
+  SawInWindow = @($GetterProxyStopped); NotSaw = @("Windows didn't accept the certificate") }
+$GetterNoRetry = @{ Connects = 0; NotSaw = @($GetterProxyRetry, "Windows didn't accept the certificate") }
+$GetterProxyNet = [ordered]@{
+  'get-proxy' = @('Get-Mordecai.cmd on a computer set to use a proxy in Windows'' internet settings (a plain address naming the stand-in, which refuses with 403): the first try fails, the getter says in one line that it tries once more through that proxy, the lookup and the download each send one CONNECT for github.com:443, and the proxy stop ends "Show them the curl line above." under curl''s own line. Nothing copied or installed.',
+    (Join-Phase $GetterHeldPhase $GetterThroughProxy))
+  'get-proxy-scheme' = @('get-proxy where the setting is a per-scheme list (http=, https= and socks= each naming the stand-in): the same retry through its https= address and the same stop.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterThroughProxy @{ ProxySettings = 'stand-in-scheme' })))
+  'get-proxy-http-only' = @('get-proxy where the setting names only an http= proxy, which Windows doesn''t use for secure connections: no retry, no CONNECT, and the connection stop with curl''s code 7.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterNoRetry @{ ProxySettings = 'stand-in-http-only'; ProxyAnswer = 'refuse'; ExpectStop = "$GetterStopHead\r?\n$GetterConnectionStop"
+        SawInWindow = @("\r?\n$GetterStopHead\r?\n${GetterConnectionStop}7\.\r?\n") })))
+  'get-proxy-sign-in' = @('get-proxy where the proxy asks for a sign-in (407, Negotiate and NTLM): the retry through it, then the proxy stop; curl''s line names 407.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterThroughProxy @{ ProxyAnswer = 'sign-in'; SawInWindow = @($GetterProxyStopped, 'curl: \(\d+\) [^\r\n]*407') })))
+  'get-proxy-script' = @('Get-Mordecai.cmd on a computer that finds its proxy through a proxy script: no retry line, no CONNECT, and the script stop, "Tell them curl ended with code 7."',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterNoRetry @{ ProxySettings = 'script'; ExpectStop = "$GetterStopHead\r?\n$GetterScriptStop"
+        SawInWindow = @("\r?\n$GetterStopHead\r?\n$GetterScriptStop\r?\nTell them curl ended with code 7\.\r?\n") })))
+  'get-proxy-none' = @('Get-Mordecai.cmd on a computer with no proxy setting: today''s two lines, then the line for IT with curl''s code 7. No retry, no CONNECT.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterNoRetry @{ ExpectStop = "$GetterStopHead\r?\n$GetterConnectionStop"
+        SawInWindow = @("\r?\n$GetterStopHead\r?\n${GetterConnectionStop}7\.\r?\n") })))
+  'get-proxy-canary' = @('get-proxy where the run''s own HTTPS_PROXY is the held closed port behind a user name and a password that would run as a command if cmd expanded it (http://user:secret&echo&CANARY@127.0.0.1:<port>): the retry goes through the computer''s proxy, and neither CANARY nor the password appears in the window.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterThroughProxy @{ RunProxy = 'canary'; NotSaw = @('CANARY', 'secret', "Windows didn't accept the certificate") })))
+  'update-icon-proxy' = @('get-proxy through the Update icon after a first install: the same retry and the same proxy stop, and nothing is published.',
+    @{ Entry = 'package'; Check = 'fresh' }, (Join-Phase $GetterHeldPhase (Join-Phase $GetterThroughProxy @{ Entry = 'update-icon' })))
+}
+foreach ($name in $GetterProxyNet.Keys) {
+  $description = $GetterProxyNet[$name][0]
+  $phases = @($GetterProxyNet[$name] | Select-Object -Skip 1)
+  $Scenarios[$name] = @{ Description = $description; Expect = 'green'; Phases = $phases }
+  $Scenarios["$name-node"] = @{ Description = "$name where PowerShell is blocked."; Expect = 'green'
+    Phases = @(@($phases | Select-Object -SkipLast 1) + @(Join-Phase $phases[-1] @{ PowerShell = 'blocked' })) }
+}
+
 # The Node.js download behind the proxy in cert mode, with no download folder (the answer guard allows the yes only under the proxy guard):
 # the download fails with exit 60, the retry line, the retry fails, and the Node.js certificate stop; nothing is kept.
 $NodeCertStop = "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate this network showed for the download. On a company network, this is for your IT admin: show them the curl line above. On any other network, don't download Node.js over it. They can also install Node.js 24 or newer (an LTS version) on this computer."

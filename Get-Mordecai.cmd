@@ -127,49 +127,205 @@ goto done
 :download_failed
 rem The step's exit code, kept first: in a .cmd file set resets it, but the value is read before that.
 set "DOWNLOAD_CODE=%errorlevel%"
-rem One more try, once a run, only for a download (no MORDECAI_ARCHIVE) that ended with curl's certificate exit codes, 35 or
-rem 60. This line is the one rule that sends the getter there (tests/lint/installer-network.mjs holds it). Every other way in
-rem (a missing zip, tar failing, no source folder) keeps the stop below.
-if not defined MORDECAI_ARCHIVE if not defined GETTER_CERTIFICATE_RETRY for %%c in (35 60) do if "%DOWNLOAD_CODE%"=="%%c" goto certificate_retry
+set "PROXY_KIND=none"
+set "PROXY_DIFFERS="
+rem One more try, once a run, only for a download (no MORDECAI_ARCHIVE): one that ended with curl's certificate exit codes, 35 or 60,
+rem or one that couldn't connect (curl's connection codes, 5 6 7 28 56: CURL_NETWORK_CODES in scripts/install/setup-check.mjs) on
+rem a computer set to use a proxy the failed try didn't use. Either reads that proxy first (:proxy_reader), so the one retry turns on
+rem all it can. The two lines that go to the retry are the one rule that sends the getter there (tests/lint/installer-network.mjs
+rem holds it). Every other way in (a missing zip, tar failing, no source folder) keeps today's stop.
+if defined MORDECAI_ARCHIVE goto download_stop
+if defined GETTER_RETRY goto download_stop
+for %%c in (35 60) do if "%DOWNLOAD_CODE%"=="%%c" call :proxy_reader
+for %%c in (5 6 7 28 56) do if "%DOWNLOAD_CODE%"=="%%c" call :proxy_reader
+if "%PROXY_KIND%"=="proxy" call :proxy_differs
+for %%c in (35 60) do if "%DOWNLOAD_CODE%"=="%%c" goto download_retry
+if defined PROXY_DIFFERS for %%c in (5 6 7 28 56) do if "%DOWNLOAD_CODE%"=="%%c" goto download_retry
+:download_stop
+set "STOP_CODE=%DOWNLOAD_CODE%"
+:download_stop_code
 rd /s /q "%WORK%" 2>nul
 echo.
 echo Setup stopped: couldn't download Mordecai.
+rem The stops in the setup Module's order (stopChoice): a download that couldn't connect is the proxy stop when the run had a proxy
+rem of its own and no retry went through the computer's, the script stop when the computer finds its proxy through a script, and the
+rem connection stop otherwise. Every other code keeps today's two lines. The run's proxy is only asked about with "if defined".
+set "STOP_NETWORK="
+for %%c in (5 6 7 28 56) do if "%STOP_CODE%"=="%%c" set "STOP_NETWORK=1"
+if not defined STOP_NETWORK goto today_stop
+if not defined GETTER_RETRY if defined HTTPS_PROXY goto proxy_stop_code
+if not defined GETTER_RETRY if defined ALL_PROXY goto proxy_stop_code
+if "%PROXY_KIND%"=="script" goto script_stop
+echo Check your internet connection and try again.
+echo If websites open in your browser but this still stops, a company proxy or filter may be in the way. This is for your IT admin: tell them curl ended with code %STOP_CODE%.
+goto done
+:today_stop
 echo Check your internet connection and try again.
 goto done
+:proxy_stop_code
+echo This computer is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.
+echo Tell them curl ended with code %STOP_CODE%.
+goto done
+:script_stop
+echo This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your Windows account.
+echo Tell them curl ended with code %STOP_CODE%.
+goto done
 
-rem Windows' curl refuses a certificate whose list of withdrawn certificates it can't reach, as an inspecting device's often is
-rem on a company network. The second try accepts that, as the browser does, and still refuses a withdrawn certificate
-rem (--ssl-revoke-best-effort, only here; never --ssl-no-revoke or -k). The lookup is tried again too when it found no tag.
-:certificate_retry
-set "GETTER_CERTIFICATE_RETRY=%DOWNLOAD_CODE%"
-echo Windows didn't accept the certificate for this download. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused.
-if defined TAG goto certificate_retry_download
-if defined MORDECAI_BRANCH goto certificate_retry_download
+rem The one more try. Windows' curl refuses a certificate whose list of withdrawn certificates it can't reach, as an inspecting
+rem device's often is on a company network; and curl never reads the proxy in Windows' internet settings. The second try turns on
+rem both: curl's best-effort revocation check, which accepts such a certificate, as the browser does, and still refuses a withdrawn
+rem one (--ssl-revoke-best-effort, only here; never --ssl-no-revoke, -k or a proxy sign-in), and, when the computer is set to use a
+rem proxy the first try didn't, that proxy (-x with the reader's address). The lookup is tried again too when it found no tag. Each
+rem call waits RETRY_CONNECT_WAIT seconds at most to connect.
+:download_retry
+set "GETTER_RETRY=%DOWNLOAD_CODE%"
+set "RETRY_CONNECT_WAIT=30"
+set "RETRY_CERTIFICATE="
+for %%c in (35 60) do if "%DOWNLOAD_CODE%"=="%%c" set "RETRY_CERTIFICATE=1"
+if defined RETRY_CERTIFICATE echo Windows didn't accept the certificate for this download. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused.
+if defined RETRY_CERTIFICATE if defined PROXY_DIFFERS echo It also goes through the proxy this computer is set to use, as your browser does.
+if not defined RETRY_CERTIFICATE echo Windows couldn't connect to GitHub directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it.
+if defined TAG goto download_retry_download
+if defined MORDECAI_BRANCH goto download_retry_download
 set "LATEST="
-for /f "delims=" %%u in ('%SystemRoot%\System32\curl.exe -fsSLI --ssl-revoke-best-effort -m 30 -o nul -w "%%{url_effective}" "https://github.com/%REPO%/releases/latest" 2^>nul') do set "LATEST=%%u"
+if defined PROXY_DIFFERS goto download_retry_lookup_proxy
+for /f "delims=" %%u in ('%SystemRoot%\System32\curl.exe -fsSLI --ssl-revoke-best-effort --connect-timeout %RETRY_CONNECT_WAIT% -m 30 -o nul -w "%%{url_effective}" "https://github.com/%REPO%/releases/latest" 2^>nul') do set "LATEST=%%u"
+goto download_retry_tag
+rem Through the computer's proxy the address curl lands on goes to a file, so its exit code can be read: curl older than 7.70 refuses
+rem --ssl-revoke-best-effort (2) before it connects, and then the same lookup runs without it.
+:download_retry_lookup_proxy
+"%SystemRoot%\System32\curl.exe" -fsSLI -x "http://%PROXY_ADDRESS%" --ssl-revoke-best-effort --connect-timeout %RETRY_CONNECT_WAIT% -m 30 -o nul -w "%%{url_effective}" "https://github.com/%REPO%/releases/latest" >"%WORK%\latest.txt" 2>nul
+if errorlevel 2 if not errorlevel 3 "%SystemRoot%\System32\curl.exe" -fsSLI -x "http://%PROXY_ADDRESS%" --connect-timeout %RETRY_CONNECT_WAIT% -m 30 -o nul -w "%%{url_effective}" "https://github.com/%REPO%/releases/latest" >"%WORK%\latest.txt" 2>nul
+if exist "%WORK%\latest.txt" set /p LATEST=<"%WORK%\latest.txt"
+:download_retry_tag
 if defined LATEST set "TAG=%LATEST:*/releases/tag/=%"
 if defined TAG echo("%TAG%"| findstr /r /x /c:"\"v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\"" >nul || set "TAG="
 if defined TAG (set "URL=https://github.com/%REPO%/archive/refs/tags/%TAG%.zip") else (set "URL=https://github.com/%REPO%/archive/refs/heads/%BRANCH%.zip")
-:certificate_retry_download
+:download_retry_download
 rem curl names its error (-S) into a file in the work folder, shown below.
-"%SystemRoot%\System32\curl.exe" -fsSL --ssl-revoke-best-effort -o "%WORK%\mordecai.zip" "%URL%" 2>"%WORK%\curl-error.txt"
+if defined PROXY_DIFFERS goto download_retry_through_proxy
+"%SystemRoot%\System32\curl.exe" -fsSL --ssl-revoke-best-effort --connect-timeout %RETRY_CONNECT_WAIT% -o "%WORK%\mordecai.zip" "%URL%" 2>"%WORK%\curl-error.txt"
 set "RETRY_CODE=%errorlevel%"
+goto download_retry_said
+:download_retry_through_proxy
+"%SystemRoot%\System32\curl.exe" -fsSL -x "http://%PROXY_ADDRESS%" --ssl-revoke-best-effort --connect-timeout %RETRY_CONNECT_WAIT% -o "%WORK%\mordecai.zip" "%URL%" 2>"%WORK%\curl-error.txt"
+set "RETRY_CODE=%errorlevel%"
+rem curl older than 7.70 refuses --ssl-revoke-best-effort (2) before it connects: through the proxy, the same call runs without it.
+if not "%RETRY_CODE%"=="2" goto download_retry_said
+"%SystemRoot%\System32\curl.exe" -fsSL -x "http://%PROXY_ADDRESS%" --connect-timeout %RETRY_CONNECT_WAIT% -o "%WORK%\mordecai.zip" "%URL%" 2>"%WORK%\curl-error.txt"
+set "RETRY_CODE=%errorlevel%"
+:download_retry_said
 if exist "%WORK%\curl-error.txt" type "%WORK%\curl-error.txt"
+if "%RETRY_CODE%"=="0" if defined PROXY_DIFFERS goto proxy_hand_on
 if "%RETRY_CODE%"=="0" goto downloaded
 rem The certificate stop: the retry ended with 60; or with 35 and curl's line names a certificate; or curl is older than 7.70
-rem and refused the option (2) after a first try that ended with 60. Anything else (a 35 that names no certificate: a firewall
-rem or proxy that resets the handshake) is today's stop.
+rem and refused the option (2) after a first try that ended with 60. Then the proxy stop, when the retry went through the computer's
+rem proxy and still couldn't get through: the proxy refused or asked for a sign-in (curl 8 with --fail ends that with 22, "The
+rem requested URL returned error: 403" or 407; older curl with 56), or couldn't be reached. Anything else (a 35 that names no
+rem certificate: a firewall or proxy that resets the handshake) is a stop below, chosen by the retry's code.
 set "CERTIFICATE_STOP="
 if "%RETRY_CODE%"=="60" set "CERTIFICATE_STOP=1"
-if "%RETRY_CODE%"=="2" if "%GETTER_CERTIFICATE_RETRY%"=="60" set "CERTIFICATE_STOP=1"
+if "%RETRY_CODE%"=="2" if "%GETTER_RETRY%"=="60" set "CERTIFICATE_STOP=1"
 if "%RETRY_CODE%"=="35" findstr /i /c:"CRYPT_E_" /c:"SEC_E_UNTRUSTED_ROOT" /c:"SEC_E_CERT" /c:"CERT_E_" /c:"certificate" "%WORK%\curl-error.txt" >nul 2>&1 && set "CERTIFICATE_STOP=1"
-if not defined CERTIFICATE_STOP goto download_failed
+if defined CERTIFICATE_STOP goto certificate_stop
+set "STOP_CODE=%RETRY_CODE%"
+if not defined PROXY_DIFFERS goto download_stop_code
+for %%c in (5 6 7 22 28 35 52 56) do if "%RETRY_CODE%"=="%%c" goto proxy_stop_retried
+goto download_stop_code
+:proxy_stop_retried
+rd /s /q "%WORK%" 2>nul
+echo.
+echo Setup stopped: couldn't download Mordecai.
+echo This computer is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.
+echo Show them the curl line above.
+goto done
+:certificate_stop
 rd /s /q "%WORK%" 2>nul
 echo.
 echo Setup stopped: couldn't download Mordecai.
 echo Windows didn't accept the certificate this network showed for the download. On a company network, this is for your IT admin: show them the curl line above. On any other network, don't download Mordecai over it.
 echo Until then, you can download https://github.com/%REPO%/releases/latest/download/Mordecai.zip in your browser and do what INSTALL.md says for this message (under If something goes wrong). If your browser warns that the connection isn't private, stop there and don't go past the warning.
 goto done
+
+rem The hand-on: the retry through the computer's proxy worked, so the installer this getter starts (and npm, Microsoft's setup tool
+rem and Git under it) uses that proxy from its first try: HTTPS_PROXY and HTTP_PROXY, NO_PROXY (the run's own value, read through
+rem for /f and never expanded, with loopback added; loopback alone when the run has none) and NODE_USE_ENV_PROXY. Only this window
+rem has them (setlocal above), and only after a retry through the proxy worked; nothing is saved. The trust option is never handed on.
+:proxy_hand_on
+set "HTTPS_PROXY=http://%PROXY_ADDRESS%"
+set "HTTP_PROXY=http://%PROXY_ADDRESS%"
+set "HAND_ON_KEPT="
+for /f "tokens=1* delims==" %%a in ('set NO_PROXY 2^>nul') do if /i "%%a"=="NO_PROXY" (set "NO_PROXY=%%b,localhost,127.0.0.1,::1" & set "HAND_ON_KEPT=1")
+if not defined HAND_ON_KEPT set "NO_PROXY=localhost,127.0.0.1,::1"
+set "NODE_USE_ENV_PROXY=1"
+goto downloaded
+
+rem Whether the computer's proxy (PROXY_ADDRESS) differs from the one the failed try used: curl uses HTTPS_PROXY, or else ALL_PROXY.
+rem The run's value is compared without being read or expanded (set <name>, then findstr against the checked address); one with a
+rem user name never matches, so the retry goes through the computer's proxy with no password. No space before the pipe: cmd would
+rem keep it, and "set <name> " lists nothing.
+:proxy_differs
+set "PROXY_DIFFERS=1"
+if not defined HTTPS_PROXY goto proxy_differs_all
+set HTTPS_PROXY 2>nul| findstr /i /x /c:"HTTPS_PROXY=%PROXY_ADDRESS%" /c:"HTTPS_PROXY=http://%PROXY_ADDRESS%" /c:"HTTPS_PROXY=http://%PROXY_ADDRESS%/" >nul && set "PROXY_DIFFERS="
+exit /b
+:proxy_differs_all
+if not defined ALL_PROXY exit /b
+set ALL_PROXY 2>nul| findstr /i /x /c:"ALL_PROXY=%PROXY_ADDRESS%" /c:"ALL_PROXY=http://%PROXY_ADDRESS%" /c:"ALL_PROXY=http://%PROXY_ADDRESS%/" >nul && set "PROXY_DIFFERS="
+exit /b
+
+rem ---- The proxy reader (#377): the proxy this computer is set to use, read only after a failed download ----
+rem It sets PROXY_KIND (proxy, script or none) and PROXY_ADDRESS (<host>:<port>, with proxy only), and leaves nothing else, by the
+rem setup Module's rules (parseWindowsProxy in scripts/install/setup-check.mjs; the harness's self-test holds it to them on the same
+rem fixtures). It asks reg.exe, by its full path, for the current user's internet settings and the policy value ProxySettingsPerUser,
+rem or reads the file MORDECAI_PROXY_SETTINGS names instead (the installer harness's, never a Manager's). ProxySettingsPerUser 0 is
+rem none (policy sets one proxy for the whole computer, which this reader doesn't read). ProxyEnable 1 with a ProxyServer is proxy:
+rem a plain address for every scheme, or a per-scheme list's https= entry (a list without one reads on). An AutoConfigURL is script.
+rem A raw value lives only in a for /f variable and is copied with set "...=%%c"; it is expanded only after findstr has checked it
+rem (letters, digits, dots, hyphens, colons, semicolons, equals signs, slashes and spaces), and an address is used only as
+rem <host>:<port> (letters, digits, dots and hyphens; then digits). Anything else is none.
+:proxy_reader
+set "PROXY_KIND=none"
+set "PROXY_ADDRESS="
+for %%v in (ENABLE SERVER SCRIPT PER_USER TARGET) do set "PROXY_READ_%%v="
+if defined MORDECAI_PROXY_SETTINGS goto proxy_reader_file
+for /f "tokens=1,2,*" %%a in ('%SystemRoot%\System32\reg.exe query "HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings" 2^>nul ^& %SystemRoot%\System32\reg.exe query "HKLM\SOFTWARE\Policies\Microsoft\Windows\CurrentVersion\Internet Settings" /v ProxySettingsPerUser 2^>nul') do (
+  if /i "%%a"=="ProxyEnable" if not defined PROXY_READ_ENABLE set "PROXY_READ_ENABLE=%%c"
+  if /i "%%a"=="ProxyServer" if not defined PROXY_READ_SERVER set "PROXY_READ_SERVER=%%c"
+  if /i "%%a"=="AutoConfigURL" if not defined PROXY_READ_SCRIPT set "PROXY_READ_SCRIPT=%%c"
+  if /i "%%a"=="ProxySettingsPerUser" if not defined PROXY_READ_PER_USER set "PROXY_READ_PER_USER=%%c"
+)
+goto proxy_reader_values
+:proxy_reader_file
+for /f "usebackq tokens=1,2,*" %%a in ("%MORDECAI_PROXY_SETTINGS%") do (
+  if /i "%%a"=="ProxyEnable" if not defined PROXY_READ_ENABLE set "PROXY_READ_ENABLE=%%c"
+  if /i "%%a"=="ProxyServer" if not defined PROXY_READ_SERVER set "PROXY_READ_SERVER=%%c"
+  if /i "%%a"=="AutoConfigURL" if not defined PROXY_READ_SCRIPT set "PROXY_READ_SCRIPT=%%c"
+  if /i "%%a"=="ProxySettingsPerUser" if not defined PROXY_READ_PER_USER set "PROXY_READ_PER_USER=%%c"
+)
+:proxy_reader_values
+set PROXY_READ_PER_USER 2>nul| findstr /r /x /c:"PROXY_READ_PER_USER=0x00*" >nul && goto proxy_reader_done
+set PROXY_READ_ENABLE 2>nul| findstr /r /x /c:"PROXY_READ_ENABLE=0x0*1" >nul || goto proxy_reader_script
+if not defined PROXY_READ_SERVER goto proxy_reader_script
+set PROXY_READ_SERVER 2>nul| findstr /r /x /c:"PROXY_READ_SERVER=[-abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.:;=/ ]*" >nul || goto proxy_reader_done
+set "PROXY_READ_TARGET=%PROXY_READ_SERVER%"
+set PROXY_READ_SERVER 2>nul| findstr /r /x /c:"PROXY_READ_SERVER=.*=.*" >nul || goto proxy_reader_target
+set "PROXY_READ_TARGET="
+for %%p in ("%PROXY_READ_SERVER:;=" "%") do for /f "tokens=1* delims== " %%s in ("%%~p") do if /i "%%s"=="https" if not defined PROXY_READ_TARGET set "PROXY_READ_TARGET=%%t"
+if not defined PROXY_READ_TARGET goto proxy_reader_script
+:proxy_reader_target
+set PROXY_READ_TARGET 2>nul| findstr /r /x /i /c:"PROXY_READ_TARGET=[-abcdefghijklmnopqrstuvwxyz0123456789.][-abcdefghijklmnopqrstuvwxyz0123456789.]*:[0123456789][0123456789]*" /c:"PROXY_READ_TARGET=[-abcdefghijklmnopqrstuvwxyz0123456789.][-abcdefghijklmnopqrstuvwxyz0123456789.]*:[0123456789][0123456789]*/" /c:"PROXY_READ_TARGET=http://[-abcdefghijklmnopqrstuvwxyz0123456789.][-abcdefghijklmnopqrstuvwxyz0123456789.]*:[0123456789][0123456789]*" /c:"PROXY_READ_TARGET=http://[-abcdefghijklmnopqrstuvwxyz0123456789.][-abcdefghijklmnopqrstuvwxyz0123456789.]*:[0123456789][0123456789]*/" >nul || goto proxy_reader_done
+set PROXY_READ_TARGET 2>nul| findstr /r /c:":[0123456789][0123456789][0123456789][0123456789][0123456789][0123456789]" >nul && goto proxy_reader_done
+set "PROXY_ADDRESS=%PROXY_READ_TARGET:http://=%"
+if "%PROXY_ADDRESS:~-1%"=="/" set "PROXY_ADDRESS=%PROXY_ADDRESS:~0,-1%"
+set "PROXY_KIND=proxy"
+goto proxy_reader_done
+:proxy_reader_script
+if defined PROXY_READ_SCRIPT set "PROXY_KIND=script"
+:proxy_reader_done
+for %%v in (ENABLE SERVER SCRIPT PER_USER TARGET) do set "PROXY_READ_%%v="
+exit /b
+rem ---- The proxy reader ends ----
 
 :copy_failed
 rd /s /q "%WORK%" 2>nul
