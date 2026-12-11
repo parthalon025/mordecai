@@ -1076,10 +1076,13 @@ write_setup_files() {
           *) printf '%s%s\n' "$name" "${value:+=$value}" ;;
         esac
       done <<< "$answer"
-      if [ -n "${HTTPS_PROXY:-}" ] && script="$(curl -fsSL -x "$HTTPS_PROXY" "$url")"; then
-        fetched=yes
-      else
-        code=$?
+      # Only a retried fetch replaces the first fetch's exit code: with no proxy to retry through, the stop reads curl's own.
+      if [ -n "${HTTPS_PROXY:-}" ]; then
+        if script="$(curl -fsSL -x "$HTTPS_PROXY" "$url")"; then
+          fetched=yes
+        else
+          code=$?
+        fi
       fi
     fi
     [ "$fetched" = yes ] || said="$("$node" "$module" curl-stop update-icon "$code" 2>/dev/null)" || said=""
