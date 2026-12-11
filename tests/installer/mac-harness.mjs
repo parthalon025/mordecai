@@ -456,7 +456,9 @@ export function prepareGcm(sandbox, mode = "set-up") {
  */
 export function launcherRanProblems(sandbox, launcherDir) {
   const launcher = `${launcherDir}/git-credential-manager`; // the Mac's path, also where the self-test runs on Windows
-  const ran = (read(sandbox.gitTrace) ?? "").split(/\r?\n/).some((line) => /\brun_command:/.test(line) && line.includes(launcher) && /\sget'?\s*$/.test(line));
+  // A path with a ' comes back quoted twice: the helper value's '\'' and the trace's own quoting of that.
+  const requoted = `'${launcher.replaceAll("'", "'\\''")}'`.replaceAll("'", "'\\''");
+  const ran = (read(sandbox.gitTrace) ?? "").split(/\r?\n/).some((line) => /\brun_command:/.test(line) && (line.includes(launcher) || line.includes(requoted)) && /\sget'?\s*$/.test(line));
   return ran ? [] : [`Git's trace shows no sign-in through the launcher in the folder "${path.basename(launcherDir)}"`];
 }
 

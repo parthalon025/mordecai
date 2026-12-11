@@ -215,7 +215,7 @@ import {
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
 import { proxyOf } from "../installer/fake-npm.mjs";
-import { FALLBACK_SHELLS, harnessFiles, MAC_INSTALLER, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
+import { FALLBACK_SHELLS, GCM_SETUP_NAMES, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
@@ -763,9 +763,10 @@ export function macAnnouncementProblems(rel, text) {
 // The Mac uninstaller's lists (#375, docs/adr/0016's amendment): what it removes from the setup folder (SETUP_FILES) and what makes it
 // count the folder as Mordecai's (SETUP_MARKS) include setup's own Git Credential Manager: the four names, and the mark and the program; and
 // setup's own Node.js (#367): the four names, and the mark alone (a folder named node is not a mark: the Manager's own folder of that
-// name must not make a folder count as Mordecai's, and the mark is written before any node folder exists).
+// name must not make a folder count as Mordecai's, and the mark is written before any node folder exists). SETUP_FILES is the
+// twenty-seventh rule's GCM_SETUP_NAMES and NODE_SETUP_NAMES, the names the fetch calls use, so the lists can't drift apart.
 export const MAC_UNINSTALL_NAMES = {
-  SETUP_FILES: ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz", "node-version", "node", "node-unpack", "node-download.tar.gz"],
+  SETUP_FILES: [...GCM_SETUP_NAMES, ...NODE_SETUP_NAMES],
   SETUP_MARKS: ["gcm-version", "gcm/git-credential-manager", "node-version"],
 };
 // What the Mac uninstaller never counts as a mark: the Node.js program or its folder.

@@ -262,6 +262,9 @@ $GestaltFileNamedNotSaw = @('put your agent in gestalt\.config\.json')
 $NoCopilotStudioWords = @('Copilot Studio', 'Gestalt')
 # A run that blocks nothing says nothing of a data policy (#336): the check of the connector code prints nothing when every action is there.
 $NoDataPolicyWords = @('data policy blocks')
+# A computer whose Git already uses Git Credential Manager (the default) never shows a line or question about it on fresh and update
+# (spec #369, #374), and reads no downloads list. The upload's "small window named Git Credential Manager" words are the upload's, not here.
+$NoGcmWords = @("Microsoft's setup tool needs Git Credential Manager", 'Git Credential Manager is on this', 'Using Git Credential Manager', '==== Downloading Git Credential Manager', 'Setup is using the downloads list named by MORDECAI_DOWNLOADS')
 # An organization's own Gestalt, named in the copy's gestalt.config.json (the release's own file names none).
 $OwnGestaltSettings = {
   param($Sandbox, $AppDir)
@@ -943,6 +946,10 @@ $Scenarios = @{
 # A run that blocks nothing says nothing of a data policy (#336): the plain installs, their updates and every Gestalt scenario never show the warning.
 foreach ($name in @('fresh-ps', 'fresh-node', 'update-ps', 'update-node') + @($Scenarios.Keys | Where-Object { $_ -like 'gestalt-*' -or $_ -like 'update-keeps-gestalt-*' })) {
   foreach ($ph in $Scenarios[$name].Phases) { $ph.NotSaw = @($ph.NotSaw | Where-Object { $_ }) + $NoDataPolicyWords }
+}
+# fresh and update on each route show no Git Credential Manager line (spec #369, #374's criterion).
+foreach ($name in @('fresh-ps', 'fresh-node', 'update-ps', 'update-node', 'update-icon')) {
+  foreach ($ph in $Scenarios[$name].Phases) { $ph.NotSaw = @($ph.NotSaw | Where-Object { $_ }) + $NoGcmWords }
 }
 
 # ---- Setup's upload (#214): the stand-in Git host and Git Credential Manager (fake-git.mjs) fail it the ways the platform does ----
