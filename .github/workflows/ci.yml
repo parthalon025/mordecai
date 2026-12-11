@@ -398,10 +398,11 @@ jobs:
       fail-fast: false
       matrix:
         machine: ${{ fromJSON(needs.windows-plan.outputs.machines) }}
-    # The harness ends a stuck installer run itself (3 minutes idle, 15 a run; 15 and 60 with the real build). The share step
-    # carries its own limit, so a share that runs out counts as a failure and the logs are still uploaded; the job's limit is above
-    # it (the Mac job's pattern).
-    timeout-minutes: 140
+    # Measured on hosted machines (#396): 25 s a scenario on average, at most 107 s (the real builds), so a share of 18 or 19 takes
+    # 7 to 9 minutes. The harness ends a stuck installer run itself (3 minutes idle, 15 a run; 15 and 60 with the real build). The
+    # share step's 60 minutes cover a share with three runs stuck until the idle limit of a real build; one that runs out counts as
+    # a failure and the logs are still uploaded, because the job's limit is above it (the Mac job's pattern).
+    timeout-minutes: 75
     steps:
       # Full history and tags: the scenarios that install an older release (Release = '<tag>') read its tag.
       - uses: actions/checkout@v7
@@ -439,7 +440,7 @@ jobs:
       # fails after the tally. The harness's temporary folder is the runner's, so its logs (mordecai-harness/<scenario>-<n>.log)
       # land where the upload step reads them.
       - name: This machine's share of the scenarios
-        timeout-minutes: 120
+        timeout-minutes: 60
         shell: pwsh
         env:
           TEMP: ${{ runner.temp }}
