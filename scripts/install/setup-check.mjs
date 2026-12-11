@@ -2371,7 +2371,7 @@ export const NPM_RERUN_LINE = "npm stopped. Setup is running it once more to rea
 /**
  * For each cause of NPM_CAUSES (and "unknown"), the one phrase of its stop's first paragraph that tells it apart from the others.
  * INSTALL.md keys a troubleshooting row on each; the gate fails a cause with no row that holds its phrase. "files" is the Windows
- * stop's (the Mac's own words are another ticket's); "network" is the company package source's (the public source keeps today's
+ * stop's (the Mac's own words are NPM_MAC_PHRASES); "network" is the company package source's (the public source keeps today's
  * words, which have their row); "held-back" is the company source's.
  */
 export const NPM_PHRASES = Object.freeze({
@@ -2387,6 +2387,16 @@ export const NPM_PHRASES = Object.freeze({
   "source-error": "answered with an error",
   integrity: "a file arrived changed",
   unknown: "npm reported an error that setup can't explain",
+});
+
+/**
+ * The two stops only the Mac makes (#333), each by the one phrase of its first paragraph that tells it apart: npm refused a file on this
+ * Mac (a folder the account doesn't own, or security software), and npm's cache folder belongs to another account (the root-owned note
+ * npm prints on a Mac or Linux). INSTALL.md keys a row on each; the gate fails a phrase with no row.
+ */
+export const NPM_MAC_PHRASES = Object.freeze({
+  files: "this Mac wouldn't let npm change a file it needs",
+  "cache-owner": "belongs to another account, so npm can't change it",
 });
 
 const PUBLIC_SOURCE = "registry.npmjs.org";
@@ -2459,13 +2469,13 @@ export function npmStop(route, kind, { spec = "", folder = "", errors = "", entr
       case "files":
         if (route === "mac" && said.cacheOwner) {
           return [
-            `Couldn't install ${what}: npm's cache folder on this Mac belongs to another account, so npm can't change it.`,
+            `Couldn't install ${what}: npm's cache folder on this Mac ${NPM_MAC_PHRASES["cache-owner"]}.`,
             `This is for your IT admin: show them ${detail}; npm names the folder and the command that fixes it.`,
           ];
         }
         return route === "mac"
           ? [
-              `Couldn't install ${what}: this Mac wouldn't let npm change a file it needs. A folder your account doesn't own, or security software, is the usual cause.`,
+              `Couldn't install ${what}: ${NPM_MAC_PHRASES.files}. A folder your account doesn't own, or security software, is the usual cause.`,
               `Close any program that has files in ${where} open. If it stops here again, show your IT admin ${detail}.`,
             ]
           : [

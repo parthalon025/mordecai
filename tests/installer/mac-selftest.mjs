@@ -803,7 +803,11 @@ function ciGroupProblems(groups, scenarios, ciText, windowsText) {
       const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const twins = [...windowsText.matchAll(new RegExp(`^${escape(g.windows.helper)} ${escape(g.windows.list)} '([^']+)'`, "gm"))].map((m) => m[1]);
       for (const n of Object.keys(g.scenarios)) if (!g.windows.macOnly.includes(n) && !twins.includes(n)) problems.push(`Mac scenario ${n} has no Windows twin (${g.windows.helper})`);
-      for (const t of twins) if (!(t in g.scenarios)) problems.push(`Windows scenario ${t} (${g.windows.helper}) has no Mac twin in '${g.step}'`);
+      for (const t of twins) if (!(t in g.scenarios) && !(g.windows.windowsOnly ?? []).includes(t)) problems.push(`Windows scenario ${t} (${g.windows.helper}) has no Mac twin in '${g.step}'`);
+      for (const w of g.windows.windowsOnly ?? []) {
+        if (!twins.includes(w)) problems.push(`windows-only name ${w} is no Windows scenario of '${g.step}'`);
+        if (w in g.scenarios) problems.push(`windows-only name ${w} has a Mac scenario in '${g.step}': take it off the list`);
+      }
       if (!twins.length) problems.push(`the scan finds no Windows twin of '${g.step}' (${g.windows.helper})`);
     }
   }
@@ -821,6 +825,8 @@ const [dropped] = Object.keys(firstGroup.scenarios);
 expect("a scenario left off its CI step is reported, naming it", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText.replace(new RegExp(`^\\s*run_one ${dropped} \\d+\\n`, "m"), ""), windowsScenarios).some((p) => p.includes(dropped)));
 expect("a CI step that loops over names instead of run_one lines is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText.replace(new RegExp(`^(\\s*)run_one ${dropped} \\d+$`, "m"), `$1for s in ${dropped}; do node tests/installer/mac-run.mjs --scenario "$s"; done`), windowsScenarios).some((p) => /other than through its one run_one/.test(p)));
 expect("a scenario in no group is reported", ciGroupProblems(CI_GROUPS, { ...SCENARIOS, "left-out": { expect: "green" } }, ciText, windowsScenarios).some((p) => /left-out is in 0 groups/.test(p)));
+expect("a Windows-only twin that has a Mac scenario is reported (#333)", ciGroupProblems(CI_GROUPS.map((g) => (g.step.includes("(#333)") ? { ...g, windows: { ...g.windows, windowsOnly: ["npm-app-control", "npm-network"] } } : g)), SCENARIOS, ciText, windowsScenarios).some((p) => /npm-network has a Mac scenario/.test(p)));
+expect("a Windows twin with no Mac one, and not on the windows-only list, is reported (#333)", ciGroupProblems(CI_GROUPS.map((g) => (g.step.includes("(#333)") ? { ...g, windows: { ...g.windows, windowsOnly: [] } } : g)), SCENARIOS, ciText, windowsScenarios).some((p) => /npm-app-control/.test(p)));
 expect("a Windows twin with no Mac one is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText, `${windowsScenarios}\nAdd-UploadScenario $Upload 'upload-new-one' 'x' @()\n`).some((p) => /upload-new-one/.test(p)));
 // Every Windows register and sign-in fault scenario has its Mac twin in FAULT_SCENARIOS (#284), or is on this commented waiting list until the ticket that
 // gives the Mac its twin lands. A Windows name is the scenario's key or the name a route helper is given, its route suffix (-ps, -node) dropped.

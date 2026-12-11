@@ -216,6 +216,7 @@ import {
   uploadWords,
   wantedTool,
   writeFileWhole,
+  NPM_MAC_PHRASES,
   NPM_PHRASES,
 } from "../../scripts/install/setup-check.mjs";
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
@@ -2048,16 +2049,22 @@ export function macLineProblems(files = {}) {
  * rows are the proxy guide check's), keyed on the stop's own phrase (NPM_PHRASES), and the rows that are IT's move say so.
  */
 export const NPM_GUIDE_CAUSES = ["held-back", "network", "sign-in", "refused", "files", "blocked", "disk", "source-error", "integrity", "unknown"];
-export const NPM_GUIDE_IT = ["sign-in", "refused", "blocked"];
+/** The eighth rule, for one installer file: it hands the tool's lock folder to setup-check.mjs tool and installs the tool from it with npm ci --prefix ... --ignore-scripts (the route's helper call form `ci`). */
+export function toolInstallProblems(file, text, lockDir, ci, rel) {
+  return lockDir.test(text) && ci.test(text) ? [] : [`${file}: must hand ${rel} to setup-check.mjs tool and install the setup tool from it with npm ci --prefix ... --ignore-scripts, as the company-feed job and the contract maker do (the eighth rule).`];
+}
+export const NPM_GUIDE_IT = ["sign-in", "refused", "blocked", "cache-owner"];
+// The two stops only the Mac makes (#333, NPM_MAC_PHRASES): a row each, keyed on the stop's own phrase like the causes above.
+export const NPM_GUIDE_MAC_CAUSES = ["files", "cache-owner"];
 export function npmGuideProblems(guide) {
   const problems = [];
-  for (const cause of NPM_GUIDE_CAUSES) {
-    const phrase = NPM_PHRASES[cause];
+  const stops = [...NPM_GUIDE_CAUSES.map((cause) => [cause, NPM_PHRASES[cause], `the ${cause} stop`]), ...NPM_GUIDE_MAC_CAUSES.map((cause) => [cause, NPM_MAC_PHRASES[cause], `the Mac's ${cause} stop`])];
+  for (const [cause, phrase, name] of stops) {
     const rows = findGuideRow(guide, { contains: phrase }).filter((row) => row.first.includes(phrase));
-    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${phrase}" (the ${cause} stop), expected one (#331).`);
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${phrase}" (${name}), expected one (#331, #333).`);
     for (const row of rows) {
-      if (NPM_GUIDE_IT.includes(cause) && !row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for the ${cause} stop doesn't say whose move it is ("Your IT admin's").`);
-      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for the ${cause} stop says "team": the guide says "Manager".`);
+      if (NPM_GUIDE_IT.includes(cause) && !row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} doesn't say whose move it is ("Your IT admin's").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} says "team": the guide says "Manager".`);
     }
   }
   return problems;
@@ -4435,9 +4442,19 @@ function lint() {
       ["scripts/install/install-windows.mjs", /path\.join\(here, "cli"\)/, /npmCall\("tool", \["ci", "--prefix", tools\b[^\]]*"--ignore-scripts"/],
       ["scripts/install/install-mac.sh", /"\$APP_DIR\/scripts\/install\/cli"/, /npm_call tool ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/],
     ]) {
-      const text = fs.readFileSync(path.join(APP, file), "utf8");
-      if (!lockDir.test(text) || !ci.test(text)) failures.push(`${file}: must hand ${rel} to setup-check.mjs tool and install the setup tool from it with npm ci --prefix ... --ignore-scripts, as the company-feed job and the contract maker do (the eighth rule).`);
+      failures.push(...toolInstallProblems(file, fs.readFileSync(path.join(APP, file), "utf8"), lockDir, ci, rel));
     }
+    // The rule shown red on made-up installer text (#333): the Mac's relay form (npm_call tool ci --prefix "$TOOLS" ...) holds --ignore-scripts.
+    const eighth = (what, got, want) => {
+      if (got.length !== want) failures.push(`self-test: ${what}: expected ${want} problem(s), got ${got.length}`);
+    };
+    const handsOver = /"\$APP_DIR\/scripts\/install\/cli"/;
+    const macCi = /npm_call tool ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/;
+    const macText = '  SETUP_LOCK="$APP_DIR/scripts/install/cli"\n  3) npm_call tool ci --prefix "$TOOLS" --no-fund --no-audit --ignore-scripts || stop "$NPM_STOP" ;;\n';
+    eighth("the eighth rule: the Mac's relay form with --ignore-scripts", toolInstallProblems("x.sh", macText, handsOver, macCi, rel), 0);
+    eighth("the eighth rule: the Mac's relay form without --ignore-scripts", toolInstallProblems("x.sh", macText.replace(" --ignore-scripts", ""), handsOver, macCi, rel), 1);
+    eighth("the eighth rule: a bare npm ci on the Mac is not the relay form", toolInstallProblems("x.sh", macText.replace("npm_call tool ci", "npm ci"), handsOver, macCi, rel), 1);
+    eighth("the eighth rule: the lock not handed over", toolInstallProblems("x.sh", macText.replace("$APP_DIR/scripts/install/cli", "$APP_DIR"), handsOver, macCi, rel), 1);
   }
 
   // ---- Ninth rule: every call to Microsoft's setup tool goes through its helper, written out, and fits the contract ----
@@ -5244,6 +5261,10 @@ function lint() {
     expectProblems("the guide's npm rows as they are", npmGuideProblems(readGuide(real)), 0);
     expectProblems("no row for the sign-in stop", npmGuideProblems(readGuide(real.replace(NPM_PHRASES["sign-in"], "refused the login"))), 1);
     expectProblems("no row for the files stop", npmGuideProblems(readGuide(real.replace(NPM_PHRASES.files, "holding a thing"))), 1);
+    expectProblems("no row for the Mac's files stop", npmGuideProblems(readGuide(real.replace(NPM_MAC_PHRASES.files, "wouldn't let a thing change"))), 1);
+    expectProblems("no row for the Mac's root-owned cache stop", npmGuideProblems(readGuide(real.replace(NPM_MAC_PHRASES["cache-owner"], "belongs to someone"))), 1);
+    expectProblems("the cache row that says no one's move", npmGuideProblems(readGuide(real.replace("Your IT admin's. An earlier `sudo npm`", "An earlier `sudo npm`"))), 1);
+    expectProblems("the Windows files row, which no longer holds the Mac's phrase, is not the Mac's row", npmGuideProblems(readGuide(real.replace(`"... ${NPM_MAC_PHRASES.files}" (on a Mac)`, `"... a program on this computer is ${NPM_PHRASES.files}"`))), 2);
     expectProblems("a sign-in row that says no one's move", npmGuideProblems(readGuide(real.replace("Your IT admin's. The package source wants a sign-in", "The package source wants a sign-in"))), 1);
     expectProblems("two rows for the disk stop", npmGuideProblems(readGuide(real.replace(`| "... this computer's ${NPM_PHRASES.disk}"`, `| "... this computer's ${NPM_PHRASES.disk}" | x |\n| "... this computer's ${NPM_PHRASES.disk}"`))), 1);
     failures.push(...npmGuideProblems(readGuide()));

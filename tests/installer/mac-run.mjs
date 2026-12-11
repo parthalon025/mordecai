@@ -215,6 +215,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         more.npm_config_logs_dir = path.join(sandbox.dir, "npm-logs");
         fs.mkdirSync(more.npm_config_logs_dir, { recursive: true });
       }
+      // FAKE_NPM_STATE: a folder of the phase's own (not made until used) for the stand-in npm's :once markers (FAKE_NPM_FAIL=install:EBUSY:once, #333).
+      more.FAKE_NPM_STATE = path.join(sandbox.dir, `npm-state-${i + 1}`);
       Object.assign(more, proxied.extra);
       const extra = phaseExtra({ sandbox, phase: ph, zip, more });
       // proxyAnswer: how the stand-in Git host's inspecting proxy answers each CONNECT of this run (#382).

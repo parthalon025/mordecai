@@ -127,8 +127,8 @@ export function macStopProblems(text) {
   if (!/AGAIN=" You can fix the problem and \$\(rerun_words\): it picks up where it stopped\."/.test(code)) {
     problems.push("scripts/install/install-mac.sh: stop() doesn't end with ' You can fix the problem and $(rerun_words): it picks up where it stopped.'");
   }
-  if (!/npm-stop mac "\$kind" "\$TOOLS" "\$CLI_PACKAGE" "" "\$\{MORDECAI_ENTRY:-\}"/.test(code)) {
-    problems.push('scripts/install/install-mac.sh: the npm stop isn\'t given the entry (npm-stop mac <kind> <setup folder> <spec> "" "${MORDECAI_ENTRY:-}"), so its newest words can\'t come from the entry\'s row');
+  if (!/npm-stop mac "\$kind" "\$TOOLS" "\$CLI_PACKAGE" "\$folder" "\$\{MORDECAI_ENTRY:-\}"/.test(code)) {
+    problems.push('scripts/install/install-mac.sh: the npm stop isn\'t given the entry (npm-stop mac <kind> <setup folder> <spec> <folder> "${MORDECAI_ENTRY:-}"), so its newest words can\'t come from the entry\'s row');
   }
   return problems;
 }
@@ -338,7 +338,7 @@ export function rerunFailures() {
   same("the Mac installer's stop, rerun_words and npm stop are as the rule needs", macStopProblems(MAC_INSTALLER_TEXT), []);
   same("the Mac stop: today's tail is caught", macStopProblems(MAC_INSTALLER_TEXT.replace("fix the problem and $(rerun_words)", "fix the problem and double-click Install-Mordecai again")).length, 1);
   same("the Mac stop: a rerun_words that skips the Module is caught", macStopProblems(MAC_INSTALLER_TEXT.replace('rerun-words mac "${MORDECAI_ENTRY:-}"', "rerun-words mac terminal-line")).length, 1);
-  same("the Mac stop: an npm stop with no entry is caught", macStopProblems(MAC_INSTALLER_TEXT.replace(' "" "${MORDECAI_ENTRY:-}"', "")).length, 1);
+  same("the Mac stop: an npm stop with no entry is caught", macStopProblems(MAC_INSTALLER_TEXT.replace(' "${MORDECAI_ENTRY:-}" 2>/dev/null)', ' 2>/dev/null)')).length, 1);
   // The getter.
   same("the Mac getter infers the entry and passes it on", macGetterProblems(GETTER_TEXT), []);
   same("the Mac getter: an inference from MORDECAI_DIR alone is caught", macGetterProblems(GETTER_TEXT.replace(/ && \[ -n "\$\{MORDECAI_SETUP_DIR:-\}" \] && \[ -n "\$\{MORDECAI_REPO:-\}" \]/, "")).length > 0, true);
