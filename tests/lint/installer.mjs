@@ -142,6 +142,8 @@ import {
   clearTool,
   errorLine,
   foreignSdkImports,
+  gcmSaid,
+  gcmStop,
   GIT_FLOOR,
   gestaltNamed,
   gitFloorStop,
@@ -517,6 +519,25 @@ export function fixedIconPlaceProblems(rel, text) {
   return codeLines(rel, text)
     .filter(({ line }) => FIXED_ICON_PLACE.test(line))
     .map(({ n }) => `${rel}:${n}: holds a fixed icon place ("on your desktop ..."). Take where Update Mordecai is from the Module (setup-check.mjs updatesWords or iconWhere), so the words name only what was made.`);
+}
+
+// The Git Credential Manager words rule (spec #369): its stop sentences are the Module's (setup-check.mjs gcmStop, the commands gcm-stop
+// and gcm-said), so every route says the same words and one edit changes them. The pieces only those sentences hold: the lead every one
+// shares, and each one's own words. Comments are exempt, and so is the Module itself.
+const GCM_WORDS = [
+  /the program Git signs in to Microsoft with/,
+  /the Git on this computer doesn't use it/,
+  /wouldn't start the one (?:on this computer|it has)/,
+  /this Mac doesn't have it/,
+  /Git on this Mac isn't set to use it/,
+  /download the \.pkg file for your Mac/,
+];
+/** The code lines of an installer file (not the Module) that hold a Git Credential Manager stop's words, as one problem each. */
+export function gcmLiteralProblems(rel, text) {
+  if (rel === "scripts/install/setup-check.mjs") return [];
+  return codeLines(rel, text)
+    .filter(({ line }) => GCM_WORDS.some((re) => re.test(line)))
+    .map(({ n }) => `${rel}:${n}: holds a Git Credential Manager stop's words. Take them from the Module (setup-check.mjs gcm-stop or gcm-said; install-windows.mjs imports gcmStop and gcmSaid), so every route says the same.`);
 }
 
 /** The frozen files that `listing(folder)` (the names in a folder, "." for the top) doesn't list, by exact name: a case-only rename counts. */
@@ -1263,6 +1284,38 @@ export function floorLiteralProblems(rel, text, floor) {
       .filter((v) => v !== floor)
       .map((v) => `${rel}:${n}: names Node.js ${v} or newer, but the Windows shells' floor is ${floor}. Build the number from the floor's name, or write the floor.`),
   );
+}
+
+// ---- The harness's slot rule (#390): how many installer runs go at once ----
+
+/**
+ * What keeps tests/installer/run.ps1's slot count from drifting from the guide (tests/README.md, the installer harness): the script
+ * reads MORDECAI_HARNESS_SLOTS once, with a default of 2; it checks the value is a whole number from 1 to 8 and stops with the
+ * harness-error code (2) before any scenario runs, so a typo never means "no limit"; the semaphore's count is that number; the
+ * waiting line names it. Reads the script's text without its comments, so the help block's words count for nothing.
+ */
+export function harnessSlotsProblems(rel, text) {
+  const code = text
+    .replace(/<#[\s\S]*?#>/g, "")
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*#/.test(line))
+    .join("\n");
+  const problems = [];
+  const read = code.search(/\$env:MORDECAI_HARNESS_SLOTS\b/);
+  const make = code.search(/\[(?:System\.)?Threading\.Semaphore\]::new\(/);
+  if (read < 0) problems.push(`${rel}: never reads $env:MORDECAI_HARNESS_SLOTS, so a computer with more cores can't run more than the default at once.`);
+  if (!/\$slots\s*=\s*2\b/.test(code)) problems.push(`${rel}: has no default of 2 runs at once ($slots = 2), which a computer busy with other work needs when the variable isn't set.`);
+  const between = read >= 0 && make > read ? code.slice(read, make) : "";
+  if (!/-lt\s+1\b/.test(between) || !/-gt\s+8\b/.test(between)) {
+    problems.push(`${rel}: doesn't check the number is from 1 to 8 (-lt 1, -gt 8), so a typo could mean no limit.`);
+  }
+  if (read >= 0 && make > read && !/\bexit 2\b/.test(between)) {
+    problems.push(`${rel}: a value outside 1 to 8 must stop with exit 2 (the harness-error code) before the semaphore is made, naming what is allowed.`);
+  }
+  if (make < 0 || !/Semaphore\]::new\(\$slots,\s*\$slots,/.test(code)) problems.push(`${rel}: the semaphore's count must be $slots (Semaphore]::new($slots, $slots, $name)), not a number written out.`);
+  else if (read > make) problems.push(`${rel}: reads MORDECAI_HARNESS_SLOTS after it makes the semaphore; the number must be read first.`);
+  if (!/Waiting for a free slot[^\n]*\$slots/.test(code)) problems.push(`${rel}: the waiting line must name the number of runs at once ($slots), so a waiter knows why it waits.`);
+  return problems;
 }
 
 // ---- The nineteenth rule: the Mac Update icon is written by a move ----
@@ -2048,6 +2101,93 @@ function lint() {
       if (!ok) failures.push(`self-test: setup-check.mjs git-floor (${JSON.stringify(text)}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
     }
   }
+  // The registration stop names Git Credential Manager (setup-check.mjs gcmSaid, gcm-said; spec #369, #372): what the setup tool printed
+  // on its error stream after a failed `app init` gives the platform's stop when its red message is one of the tool's five Git Credential
+  // Manager sentences, and "" (exit 1) for anything else, so the installer keeps today's sentence. The stops (gcmStop, gcm-stop) are
+  // written out here in full, as the spec has them: a change to the words is a change to these fixtures too.
+  {
+    const NEEDS = "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and";
+    const STOPS = {
+      windows: {
+        missing: `${NEEDS} the Git on this computer doesn't use it. Install Git for Windows from git-scm.com and keep its default choices, which include Git Credential Manager, or ask your IT admin to.`,
+        "wont-start": `${NEEDS} Windows wouldn't start the one on this computer. Ask your IT admin whether security software blocks it.`,
+      },
+      mac: {
+        missing: `${NEEDS} this Mac doesn't have it. To go on, install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.`,
+        "not-set-up": `${NEEDS} Git on this Mac isn't set to use it. To go on, open Terminal, type git-credential-manager configure and press Return, or ask your IT admin to set it up.`,
+        "wont-start": `${NEEDS} this Mac wouldn't start the one it has. Ask your IT admin whether security software blocks it or whether it was built for another kind of Mac.`,
+      },
+    };
+    // gcm-stop: each platform's kinds, Windows' not set up the same as its missing; anything else is nothing.
+    const STOP_TESTS = [
+      [["windows", "missing"], STOPS.windows.missing],
+      [["windows", "not-set-up"], STOPS.windows.missing],
+      [["windows", "wont-start"], STOPS.windows["wont-start"]],
+      [["mac", "missing"], STOPS.mac.missing],
+      [["mac", "not-set-up"], STOPS.mac["not-set-up"]],
+      [["mac", "wont-start"], STOPS.mac["wont-start"]],
+      [["mac", "ready"], ""],
+      [["linux", "missing"], ""],
+      [["windows", "constructor"], ""],
+      [["toString", "missing"], ""],
+    ];
+    for (const [args, want] of STOP_TESTS) {
+      const got = gcmStop(...args);
+      if (got !== want) failures.push(`self-test: gcmStop(${args.map((a) => JSON.stringify(a)).join(", ")}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      // None ends with a way to run setup again: the shell's tail carries it.
+      if (/double-click|run setup again/i.test(got)) failures.push(`self-test: gcmStop(${args.join(", ")}) names a way in; the shell's tail carries it`);
+    }
+    // The tool's five sentences, as the pinned tool (cmr-cli 1.1.0) prints them: red, then a Session ID line.
+    const SAID = {
+      missing: "Git Credential Manager is required for the native app flow but was not found. Install Git Credential Manager, then run `git-credential-manager configure` and retry.",
+      notConfigured: "Git Credential Manager is installed but not configured as a Git credential helper. Run `git-credential-manager configure` and retry.",
+      notPermitted: "Git Credential Manager is installed but is not permitted to run. Check its executable permissions and your endpoint security policy, then retry.",
+      badArch: "Git Credential Manager is installed but is incompatible with this Mac. Install a build for this Mac's architecture, then retry.",
+      noStart: "Git Credential Manager was found but could not be started. Check its installation and your endpoint security policy, then retry.",
+    };
+    const SAID_TESTS = [
+      ["not found", red(SAID.missing) + SESSION, { windows: STOPS.windows.missing, mac: STOPS.mac.missing }],
+      ["not configured", red(SAID.notConfigured) + SESSION, { windows: STOPS.windows.missing, mac: STOPS.mac["not-set-up"] }],
+      ["not permitted to run", red(SAID.notPermitted) + SESSION, { windows: STOPS.windows["wont-start"], mac: STOPS.mac["wont-start"] }],
+      ["incompatible with this Mac", red(SAID.badArch) + SESSION, { windows: STOPS.windows["wont-start"], mac: STOPS.mac["wont-start"] }],
+      ["could not be started", red(SAID.noStart) + SESSION, { windows: STOPS.windows["wont-start"], mac: STOPS.mac["wont-start"] }],
+      ["the CRLF a Windows file keeps", (red(SAID.missing) + SESSION).replace(/\n/g, "\r\n"), { windows: STOPS.windows.missing, mac: STOPS.mac.missing }],
+      // The tool's other refusals keep today's sentence.
+      ["Copilot Managed Runtime off", red("Copilot Managed Runtime is not enabled for this tenant (fake).") + SESSION, { windows: "", mac: "" }],
+      ["an AADSTS code", red("AADSTS53003: Access has been blocked by Conditional Access policies (fake).") + SESSION, { windows: "", mac: "" }],
+      // Text with no red: not the tool's message, even with the sentence's words.
+      ["the sentence with no red", `${SAID.missing}\nSession ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b\n`, { windows: "", mac: "" }],
+      ["only a Session ID", SESSION, { windows: "", mac: "" }],
+      ["nothing", "", { windows: "", mac: "" }],
+    ];
+    for (const [what, text, wants] of SAID_TESTS) {
+      for (const [platform, want] of Object.entries(wants)) {
+        const got = gcmSaid(text, platform);
+        if (got !== want) failures.push(`self-test: gcmSaid (${what}, ${platform}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+        const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-said", platform], { input: text, encoding: "utf8" });
+        const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
+        if (!ok) failures.push(`self-test: setup-check.mjs gcm-said ${platform} (${what}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+      }
+    }
+    if (gcmSaid(red(SAID.missing) + SESSION, "linux") !== "") failures.push("self-test: gcmSaid for a platform it doesn't know gave a sentence");
+    for (const [args, want] of [[["windows", "wont-start"], STOPS.windows["wont-start"]], [["mac", "not-set-up"], STOPS.mac["not-set-up"]], [["mac", "ready"], ""]]) {
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-stop", ...args], { encoding: "utf8" });
+      const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
+      if (!ok) failures.push(`self-test: setup-check.mjs gcm-stop ${args.join(" ")} gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    }
+    // The Git Credential Manager words rule: red on a fixture of each kind, then the installers on the repository.
+    const literal = (what, rel, text, count) => {
+      const got = gcmLiteralProblems(rel, text);
+      if (got.length !== count) failures.push(`self-test: Git Credential Manager words rule, ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
+    };
+    literal("a PowerShell stop that holds the Windows sentence", "scripts/install/install-windows.ps1", `Stop-Setup "${STOPS.windows.missing}"\n`, 1);
+    literal("a Mac stop that holds the won't-start sentence", "scripts/install/install-mac.sh", `stop "${STOPS.mac["wont-start"]}"\n`, 1);
+    literal("a Node.js stop that holds the tail alone", "scripts/install/install-windows.mjs", 'stopSetup("To go on, download the .pkg file for your Mac and open it.");\n', 1);
+    literal("a stop that takes the sentence from the Module", "scripts/install/install-mac.sh", 'gcm="$(node "$SETUP_CHECK" gcm-said mac < "$MS_ERRORS")"\n', 0);
+    literal("a comment that names the sentence", "scripts/install/install-mac.sh", `# the stop says "${STOPS.mac.missing}"\n`, 0);
+    literal("the Module itself", "scripts/install/setup-check.mjs", `const S = "${STOPS.windows.missing}";\n`, 0);
+    for (const rel of files) failures.push(...gcmLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
+  }
   // The relay the Windows installers run every setup tool call through: the program's error stream on this window as it comes
   // and whole in the file, its exit code ours; a program that can't start gives exit 1 and the file its error.
   if (process.platform === "win32") {
@@ -2493,7 +2633,7 @@ function lint() {
       // The Windows installers run it through their npm helper (Invoke-Npm, npmCall: the twenty-fifth rule).
       ["scripts/install/install-windows.ps1", /Join-Path \$PSScriptRoot 'cli'/, /Invoke-Npm tool ci --prefix \$Tools\b[^\n]*--ignore-scripts/],
       ["scripts/install/install-windows.mjs", /path\.join\(here, "cli"\)/, /npmCall\("tool", \["ci", "--prefix", tools\b[^\]]*"--ignore-scripts"/],
-      ["scripts/install/install-mac.sh", /"\$APP_DIR\/scripts\/install\/cli"/, /npm ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/],
+      ["scripts/install/install-mac.sh", /"\$APP_DIR\/scripts\/install\/cli"/, /npm_call tool ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/],
     ]) {
       const text = fs.readFileSync(path.join(APP, file), "utf8");
       if (!lockDir.test(text) || !ci.test(text)) failures.push(`${file}: must hand ${rel} to setup-check.mjs tool and install the setup tool from it with npm ci --prefix ... --ignore-scripts, as the company-feed job and the contract maker do (the eighth rule).`);
@@ -3232,6 +3372,34 @@ function lint() {
     for (const rel of macFiles) failures.push(...macIconWriteProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8"), { moves: rel === "scripts/install/install-mac.sh" }));
   }
 
+  // ---- The harness's slot rule (#390): MORDECAI_HARNESS_SLOTS, default 2, 1 to 8, the semaphore's count ----
+  {
+    const slotsOk = [
+      "<# Help: at most MORDECAI_HARNESS_SLOTS runs (2 by default) $env:MORDECAI_HARNESS_SLOTS #>",
+      "$slots = 2",
+      "$want = $env:MORDECAI_HARNESS_SLOTS",
+      "if ($want) {",
+      "  if ($want -notmatch '^\\d{1,3}$' -or [int]$want -lt 1 -or [int]$want -gt 8) { Write-Host 'VERDICT: error: MORDECAI_HARNESS_SLOTS must be a whole number from 1 to 8'; exit 2 }",
+      "  $slots = [int]$want",
+      "}",
+      "$slot = [Threading.Semaphore]::new($slots, $slots, $name)",
+      "Write-Host \"Waiting for a free slot ($slots installer runs at a time)...\"",
+      "",
+    ].join("\n");
+    const without = (re, to = "") => slotsOk.replace(re, to);
+    expectProblems("a run.ps1 with the whole slot rule", harnessSlotsProblems("x.ps1", slotsOk), 0);
+    expectProblems("a run.ps1 that never reads the variable", harnessSlotsProblems("x.ps1", without(/\$env:MORDECAI_HARNESS_SLOTS\n/, "$env:SLOTS\n")), 2);
+    expectProblems("a run.ps1 that only names the variable in its help", harnessSlotsProblems("x.ps1", slotsOk.replace(/\n\$want = [^\n]*/, "\n$want = $null")), 2);
+    expectProblems("a run.ps1 with another default", harnessSlotsProblems("x.ps1", without(/\$slots = 2\b/, "$slots = 3")), 1);
+    expectProblems("a run.ps1 without the range check", harnessSlotsProblems("x.ps1", without(/ -or \[int\]\$want -lt 1 -or \[int\]\$want -gt 8/)), 1);
+    expectProblems("a run.ps1 that checks only the top of the range", harnessSlotsProblems("x.ps1", without(/ -or \[int\]\$want -lt 1/)), 1);
+    expectProblems("a run.ps1 whose bad value doesn't stop with 2", harnessSlotsProblems("x.ps1", without(/; exit 2/, "; exit 1")), 1);
+    expectProblems("a run.ps1 whose semaphore count is a number written out", harnessSlotsProblems("x.ps1", without(/new\(\$slots, \$slots,/, "new(2, 2,")), 1);
+    expectProblems("a run.ps1 that makes the semaphore before it reads the variable", harnessSlotsProblems("x.ps1", slotsOk.split("\n").filter((l) => /Semaphore/.test(l)).concat(slotsOk.split("\n").filter((l) => !/Semaphore/.test(l))).join("\n")), 2);
+    expectProblems("a run.ps1 whose waiting line names no number", harnessSlotsProblems("x.ps1", without(/\(\$slots installer runs at a time\)/, "(two installer runs at a time)")), 1);
+    failures.push(...harnessSlotsProblems("tests/installer/run.ps1", readApp("tests/installer/run.ps1") ?? ""));
+    if (!/MORDECAI_HARNESS_SLOTS/.test(readApp("tests/README.md") ?? "")) failures.push("tests/README.md: the installer harness section must name MORDECAI_HARNESS_SLOTS, its default and the rule about the first run.");
+  }
   failures.push(...networkFailures(APP, files, harnessFiles(APP)));
 
   for (const h of foreignSdkImports(APP)) {

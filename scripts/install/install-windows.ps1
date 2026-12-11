@@ -187,9 +187,11 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 # (-Read has cmd write it to the file, and shows it after the call). When the call failed, $MsSaid is the line a stop adds after
 # "Microsoft said:" (setup-check.mjs error-line), or '' when the tool said nothing a person can use. FORCE_COLOR=1 keeps
 # the tool's errors red in the file, which is how that line is found. -Read also returns what the tool printed, without
-# colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's.
+# colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's. $MsErrorText keeps what a failed call
+# printed on its error stream, colour codes and all, for the registration stop (Get-GcmSaid).
 $MsErrors = Join-Path $Tools 'ms-error.txt'
 $MsSaid = ''
+$MsErrorText = ''
 function Invoke-Ms {
   param([switch]$Read)
   $words = @($Ms) + @($args) | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }
@@ -213,6 +215,7 @@ function Invoke-Ms {
   }
   $script:MsSaid = ''
   $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }
+  $script:MsErrorText = if ($code -ne 0) { $errors } else { '' }
   if ($Read -and $errors.Trim()) { Write-Host (Remove-Ansi $errors).TrimEnd() }
   if ($code -ne 0 -and $errors.Trim()) {
     # Through files, so the line keeps every character (PowerShell 5.1 pipes text to a program in ASCII).
@@ -226,6 +229,23 @@ function Invoke-Ms {
   Remove-Item -LiteralPath $MsErrors -Force -ErrorAction SilentlyContinue
   $global:LASTEXITCODE = $code
   if ($Read) { return (Remove-Ansi $out) }
+}
+
+# The registration stop's first sentence after a failed app init: the Git Credential Manager stop (setup-check.mjs gcm-said) when
+# the tool refused with one of its Git Credential Manager sentences, else -Today, the sentence setup has always said (a failed or
+# crashed check keeps it too). Through files, so the text keeps every character, as for error-line.
+function Get-RegisterStop([string]$Today) {
+  if (-not $MsErrorText.Trim()) { return $Today }
+  $inFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" gcm-said windows <"' + $inFile + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() } else { '' }
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+  if ($stop) { return $stop }
+  return $Today
 }
 
 function Get-FirstUrl([string]$text) {
@@ -504,10 +524,10 @@ if (-not (Test-Path 'ms.config.json')) {
   Write-Step "Registering $name in your Microsoft 365"
   if ($envId) {
     Invoke-Ms app init --display-name "$name" --repo native --environment-id "$envId"
-    if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment." -Said $MsSaid }
+    if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.") -Said $MsSaid }
   } else {
     Invoke-Ms app init --display-name "$name" --repo native
-    if ($LASTEXITCODE -ne 0) { Stop-Setup "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you." -Said $MsSaid }
+    if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you.") -Said $MsSaid }
   }
 }
 

@@ -5,7 +5,7 @@
 //     form). This is the one rule for it: a later ticket adds its own forms to GLOBAL_CHANGES and writes no second rule.
 //   Twenty-fifth rule, retry only: the trust option (--use-system-ca) is written only in the setup Module's constant (TRUST_OPTION in
 //     scripts/install/setup-check.mjs); each installer sets NODE_OPTIONS only inside its route's retrying helpers (RETRY_HELPERS);
-//     and every npm install and npm ci in the Windows installers runs through the route's npm helper (Invoke-Npm, npmCall).
+//     and every npm install and npm ci in the installers runs through the route's npm helper (Invoke-Npm, npmCall, npm_call).
 // It also proves the setup Module's npm pieces on fixtures every run: reading npm's debug log (the samples are the harness's own,
 // tests/installer/npm-samples.mjs), the trust option, retry-env, the words and npm-stop. Each rule is red on its fixture every run.
 import { spawnSync } from "node:child_process";
@@ -98,8 +98,9 @@ export const GLOBAL_CHANGES = [
   ["networksetup", /\bnetworksetup\b/],
   ["scutil other than /usr/sbin/scutil --proxy", { test: (line) => /\bscutil\b/.test(line.replaceAll("/usr/sbin/scutil --proxy", "")) }],
   ["a write to a shell profile", new RegExp(String.raw`(>>?|\btee\b(\s+-a)?)\s*["']?[^\s"'|;&]*${SHELL_PROFILES}|\b(Add-Content|Set-Content|Out-File)\b[^\n]*\$PROFILE\b|>>?\s*["']?\$PROFILE\b`, "i")],
-  // A command, not words that name it in backticks (the setup tool's own sentences, which its stand-in quotes).
-  ["git-credential-manager configure", /(?<!`)\bgit-credential-manager(\.exe)?\s+configure\b/i],
+  // A command, not words that name it in backticks (the setup tool's own sentences, which its stand-in quotes) or after "type" (the
+  // Mac stop that asks the Manager to type it in Terminal, setup-check.mjs gcmStop).
+  ["git-credential-manager configure", /(?<!`|\btype )\bgit-credential-manager(\.exe)?\s+configure\b/i],
 ];
 
 /** The lines of one installer or harness file that write a setting outside the run. */
@@ -124,20 +125,22 @@ export function trustOptionProblems(rel, text) {
     .map(({ n }) => `${rel}:${n}: writes ${TRUST_OPTION} outside the setup Module's TRUST_OPTION. The trust option comes only from retry-env, after a certificate failure (the twenty-fifth rule).`);
 }
 
-/** Each installer's retrying helpers, the only places that set NODE_OPTIONS (the Mac's join with #341). */
+/** Each installer's retrying helpers, the only places that set NODE_OPTIONS (the Mac's setup tool helper, ms_with_retry, joins with its ticket). */
 export const RETRY_HELPERS = {
   "scripts/install/install-windows.ps1": ["Invoke-Npm", "Invoke-Ms"],
   "scripts/install/install-windows.mjs": ["npmCall", "ms"],
+  "scripts/install/install-mac.sh": ["npm_call"],
 };
-/** Each Windows installer's npm helper, which every npm install and npm ci runs through. */
-export const NPM_HELPERS = { "scripts/install/install-windows.ps1": "Invoke-Npm", "scripts/install/install-windows.mjs": "npmCall" };
+/** Each installer's npm helper, which every npm install and npm ci runs through. */
+export const NPM_HELPERS = { "scripts/install/install-windows.ps1": "Invoke-Npm", "scripts/install/install-windows.mjs": "npmCall", "scripts/install/install-mac.sh": "npm_call" };
 
-// The line numbers inside each top-level function a file names (from its "function <name>" line to the next "}" at the start of a line).
+// The line numbers inside each top-level function a file names (from its "function <name>" line, or a bash script's "<name>() {",
+// to the next "}" at the start of a line).
 function insideFunctions(text, names) {
   const inside = new Set();
   const lines = String(text).split(/\r?\n/);
   lines.forEach((line, i) => {
-    if (!names.some((name) => new RegExp(String.raw`^function\s+${name}\b`).test(line))) return;
+    if (!names.some((name) => new RegExp(String.raw`^(function\s+${name}\b|${name}\s*\(\)\s*\{)`).test(line))) return;
     for (let j = i; j < lines.length; j++) {
       inside.add(j + 1);
       if (j > i && /^}/.test(lines[j])) break;
@@ -157,10 +160,10 @@ export function nodeOptionsProblems(rel, text, helpers = []) {
     .map(({ n }) => `${rel}:${n}: sets NODE_OPTIONS outside the retrying helpers (${helpers.join(", ") || "none"}). Only a retry after a certificate failure sets it, for the rest of the run (the twenty-fifth rule).`);
 }
 
-// An npm install or npm ci a Windows installer runs itself.
+// An npm install or npm ci an installer runs itself.
 const RUNS_NPM_INSTALL = /(^|[\s&;(|])npm(\.cmd)?\s+(install|i|ci)\b|\bnpm\(\s*\[\s*["'](install|i|ci)["']|\brun\(\s*["']npm["']\s*,\s*\[\s*["'](install|i|ci)["']/;
 
-/** The lines of a Windows installer that run npm install or npm ci outside its npm helper. */
+/** The lines of an installer that run npm install or npm ci outside its npm helper. */
 export function npmHelperProblems(rel, text, helper) {
   const inside = insideFunctions(text, [helper]);
   return codeLinesOf(rel, text)
@@ -302,12 +305,22 @@ export function networkFailures(app, files, harness) {
     `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\r\n\r\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in the black window.`);
   same("npm-stop node, npm's own registry", npmStop("node", "app", { ask: () => "https://registry.npmjs.org/" }),
     `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in this window say what went wrong.`);
+  // The Mac route (install-mac.sh npm_call): the Terminal window's words, byte for byte as the Mac said them before; its feed names
+  // the host without the port, as its sed did.
+  same("npm-stop mac, certificate, company source", npmStop("mac", "tool", { spec: "@microsoft/cmr-cli@1.1.0", errors: certText, ask: feed }),
+    `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)`);
+  same("npm-stop mac, a dropped connection", npmStop("mac", "app", { errors: npmErrorText(NPM_SAMPLES.ECONNRESET), ask: () => "https://registry.npmjs.org/" }),
+    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.`);
+  same("npm-stop mac, E404 from a company source", npmStop("mac", "tool", { spec: "x@1.0.0", errors: npmErrorText(NPM_SAMPLES.E404), ask: () => "https://npm.fabrikam.example:8443/feed/" }),
+    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nRun the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.`);
   // The command: the kept text from the setup folder, the PowerShell route's paragraph break as it is.
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-npm-stop-"));
   try {
     fs.writeFileSync(path.join(folder, NPM_ERRORS), certText);
     const stop = command(["npm-stop", "ps", "tool", folder, "@microsoft/cmr-cli@1.1.0"]);
     same("setup-check.mjs npm-stop ps tool", [stop.status, stop.stdout], [0, `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\r\n\r\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)\n`]);
+    const mac = command(["npm-stop", "mac", "tool", folder, "@microsoft/cmr-cli@1.1.0"]);
+    same("setup-check.mjs npm-stop mac tool", [mac.status, mac.stdout], [0, `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)\n`]);
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
   }
@@ -376,6 +389,7 @@ export function networkFailures(app, files, harness) {
     ["x.ps1", "& git config user.email 'mordecai-setup@users.noreply.localhost'"],
     ["x.ps1", "$env:NODE_OPTIONS = $value"],
     ["x.mjs", "const said = \"Run `git-credential-manager configure` and retry.\";"],
+    ["x.mjs", "const stop = \"To go on, open Terminal, type git-credential-manager configure and press Return.\";"],
   ]) {
     expect(`no global change, allowed: ${line}`, globalChangeProblems(rel, `${line}\n`), 0);
   }
@@ -397,6 +411,14 @@ export function networkFailures(app, files, harness) {
   expect("a bare npm ci outside Invoke-Npm", npmHelperProblems("x.ps1", `${helperPs}& npm ci --prefix $Tools --no-fund\n`, "Invoke-Npm"), 1);
   expect("a bare npm install outside npmCall", npmHelperProblems("x.mjs", 'function npmCall(kind, args) {\n  return npm(args);\n}\nnpm(["install", "--no-fund"]);\n', "npmCall"), 1);
   expect("npm config get is not an install", npmHelperProblems("x.ps1", "& npm config get registry\n", "Invoke-Npm"), 0);
+  // The same rules in a made-up Mac script: its helper is a bash function (npm_call() { ... }).
+  const helperSh = ["npm_call() {", "  export \"$line\"", "  export NODE_OPTIONS=\"$value\"", "  npm \"$@\"", "}", ""].join("\n");
+  expect("NODE_OPTIONS exported inside npm_call", nodeOptionsProblems("x.sh", helperSh, ["npm_call"]), 0);
+  expect("an export NODE_OPTIONS= outside npm_call", nodeOptionsProblems("x.sh", `${helperSh}export NODE_OPTIONS="--max-old-space-size=4096"\n`, ["npm_call"]), 1);
+  expect("an export NODE_OPTIONS= in another function", nodeOptionsProblems("x.sh", `${helperSh}ms_call() {\n  export NODE_OPTIONS="$x"\n}\n`, ["npm_call"]), 1);
+  expect("npm install through npm_call", npmHelperProblems("x.sh", `${helperSh}npm_call app install --no-fund --no-audit || stop "$NPM_STOP"\n`, "npm_call"), 0);
+  expect("a bare npm install outside npm_call", npmHelperProblems("x.sh", `${helperSh}npm install --no-fund --no-audit || stop "x"\n`, "npm_call"), 1);
+  expect("a bare npm ci outside npm_call", npmHelperProblems("x.sh", `${helperSh}  3) npm ci --prefix "$TOOLS" --no-fund ;;\n`, "npm_call"), 1);
 
   // The rules on this repository.
   const read = (rel) => fs.readFileSync(path.join(app, rel), "utf8");

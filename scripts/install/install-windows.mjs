@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import {
   activeAccount,
   errorLine,
+  gcmSaid,
   gestaltNamed,
   gitFloorStop,
   keepNpmLog,
@@ -97,7 +98,7 @@ function run(program, args, mode = "show") {
  * the call failed, said is the line a stop adds after "Microsoft said:" (errorLine in setup-check.mjs), or "" when the tool
  * said nothing a person can use. FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found.
  * ms.read(...) also returns what the tool printed, without colour codes (whether anyone is signed in, the app's link, a
- * share link).
+ * share link). errors is what a failed call printed on its error stream, colour codes and all (registerStop reads it).
  */
 function msCall(read, args) {
   const errorsFile = path.join(tools, "ms-error.txt");
@@ -125,10 +126,21 @@ function msCall(read, args) {
     fs.rmSync(errorsFile, { force: true });
   }
   const ok = result.status === 0;
-  return { ok, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors) };
+  return { ok, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors), errors: ok ? "" : errors };
 }
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
+
+// The registration stop's first sentence after a failed app init: the Git Credential Manager stop (gcmSaid) when the tool refused with
+// one of its Git Credential Manager sentences, else today, the sentence setup has always said (a check that throws keeps it too).
+function registerStop(init, today) {
+  try {
+    return gcmSaid(init.errors, "windows") || today;
+  } catch {
+    return today;
+  }
+}
+
 const git = (args, mode) => run("git", args, mode);
 const npm = (args, mode) => run("npm", args, mode);
 
@@ -360,14 +372,14 @@ if (!fs.existsSync("ms.config.json")) {
     const init = ms("app", "init", "--display-name", name, "--repo", "native", "--environment-id", envId);
     if (!init.ok) {
       stopSetup(
-        "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.",
+        registerStop(init, "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."),
         { said: init.said },
       );
     }
   } else {
     const init = ms("app", "init", "--display-name", name, "--repo", "native");
     if (!init.ok) {
-      stopSetup("Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you.", { said: init.said });
+      stopSetup(registerStop(init, "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you."), { said: init.said });
     }
   }
 }
