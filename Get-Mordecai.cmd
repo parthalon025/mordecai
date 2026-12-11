@@ -103,6 +103,9 @@ if not exist "%DEST%\scripts\install\install-windows.cmd" goto copy_failed
 rd /s /q "%WORK%" 2>nul
 
 rem How this run started, for the stops that tell the Manager to run setup again (MORDECAI_ENTRY; the setup Module's table names the words). Kept when set already.
+rem A first install until a finished one wrote installed-version in the setup folder (the test the installers use for an update), so a first install that
+rem stopped and is run again still names no Update Mordecai icon: it isn't made until an install finishes.
+if not exist "%TOOLS%\installed-version" set "GET_FIRST_INSTALL=1"
 set "MORDECAI_REPO=%REPO%"
 set "MORDECAI_BRANCH=%BRANCH%"
 if not defined MORDECAI_ENTRY if defined GET_FIRST_INSTALL (set "MORDECAI_ENTRY=get-mordecai") else (set "MORDECAI_ENTRY=get-mordecai-update")

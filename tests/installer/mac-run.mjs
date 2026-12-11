@@ -20,7 +20,7 @@ import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, childrenEndedProblems, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msCallProblems, msOrderProblems, appBuildProblems, lockKeptProblems, msVerb, newSandbox, pinnedCli,
   clipboardProblems, shareLaterProblems, downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
-  canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
+  canaryProblems, curlProxiedProblems, envProxyProblems, msSameEnvProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
   LINE_ROUTES, LINE_SHELLS, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, noNodeProblem, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
@@ -365,6 +365,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...trustRetryProblems({ npmCalls, msCalls: calls, phase: ph }),
           // npmProxied, proxyStays: the proxy retry, from the same logs (#379); noCanary: no value setup handed on ran as a command.
           ...npmProxyProblems({ npmCalls, msCalls: calls, phase: ph, proxy: proxied.proxy }),
+          // msSameEnv (#357): the sign-in, through the Module's runner, got the same proxy and trust settings as registering.
+          ...msSameEnvProblems(calls, ph),
           // pushProxied, connects, connectTo: the upload through a proxy (#382), from Git's event trace and the stand-in host's log.
           ...pushProxyProblems({ pushes, hostCalls, phase: ph }),
           ...(ph.noCanary ? canaryProblems(sandbox.dir) : []),

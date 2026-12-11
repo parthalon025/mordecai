@@ -103,9 +103,10 @@
 //        puts that path on its own line)
 //     1  there are none: no failure to warn about, or no weekly question to ask (the setup folder's files failed)
 //     2  the arguments or a part state are not ones this knows
-//   <git --version> | node scripts/install/setup-check.mjs git-floor
+//   <git --version> | node scripts/install/setup-check.mjs git-floor [<windows|mac> <entry> <folder>]
 //     Asked only after `git init -q -b main` failed.
-//     0  Git is older than GIT_FLOOR: the stop that names both versions is printed (gitFloorStop below)
+//     0  Git is older than GIT_FLOOR: the stop that names both versions is printed (gitFloorStop below); it ends with the entry's way
+//        in (the re-run table) when <entry> names one, else "then run setup again."
 //     1  it isn't, or the text names no version: nothing is printed, and the stop keeps its own words
 //   node scripts/install/setup-check.mjs gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>]
 //     0  the Git Credential Manager stop for that platform and kind is printed (gcmStop below); it ends at whose move it is. The last
@@ -211,8 +212,8 @@
 //     0  the path is fine: the words file is empty
 //     3  setup stops: the words file holds the stop (folderStop below). A route stops only on exit 3 with a words file that isn't empty;
 //        any other result (a crash, 1, 2, a missing file or argument) goes on in silence, so a broken check never blocks an install.
-//   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
-//     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
+//   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows; the Mac's sign-in, #357)
+//     Runs the program through cmd.exe (elsewhere: the program itself, with no shell) with this window's input and output, and shows what it prints on its error stream on
 //     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
 //     program's. When the two words right after the program are exactly auth and login, the call runs under the sign-in's time
 //     limit (runWithLimit, #355): when the limit (SIGN_IN_LIMIT_SECONDS; MORDECAI_SIGN_IN_SECONDS may shorten it) is up, the call
@@ -1164,15 +1165,18 @@ const GIT_VERSION = /(?:^|\bgit version\s+)(\d+)\.(\d+)(?:\.(\d+))?/im;
 /**
  * The stop for a Git older than GIT_FLOOR, from what `git --version` said, or "" when Git meets the floor or the text names no
  * version. Setup asks only after `git init -b main` failed, so a working Git never meets it; "" keeps that stop's own words.
+ * It ends "then run setup again." unless `entry` (how the Manager came in, MORDECAI_ENTRY) is a row of RERUN_TABLE for `platform`:
+ * then it ends with that row's words (rerunWords, with `folder` shown), so each route and each platform gets one rule.
  */
-export function gitFloorStop(text) {
+export function gitFloorStop(text, { platform, entry, folder } = {}) {
   const found = GIT_VERSION.exec(withoutColour(text).trim());
   if (!found) return "";
   const [major, minor] = GIT_FLOOR.split(".").map(Number);
   const [have, haveMinor] = [Number(found[1]), Number(found[2])];
   if (have > major || (have === major && haveMinor >= minor)) return "";
   const version = found.slice(1).filter((part) => part !== undefined).join(".");
-  return `Couldn't prepare this folder with Git. Mordecai needs Git ${GIT_FLOOR} or newer, and this computer has Git ${version}. Update Git (git-scm.com has the newest), or ask your IT admin to update it, then run setup again.`;
+  const again = platform && Object.hasOwn(RERUN_TABLE, platform) && rerunNamesEntry(platform, entry) ? rerunWords(platform, entry, folder) : "run setup again";
+  return `Couldn't prepare this folder with Git. Mordecai needs Git ${GIT_FLOOR} or newer, and this computer has Git ${version}. Update Git (git-scm.com has the newest), or ask your IT admin to update it, then ${again}.`;
 }
 
 // ---- Git Credential Manager (spec #369): the stops that name it ----
@@ -1965,15 +1969,26 @@ function programsUnder(pid, pgrep = (id) => spawnSync(PGREP, ["-P", String(id)],
   return found;
 }
 
+/** Whether a process id still runs (signal 0 asks without signalling; EPERM: it runs, as someone else). */
+function stillRuns(pid) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return error.code === "EPERM";
+  }
+}
+
 /**
- * Ends a call and every program it started: on Windows %SystemRoot%\System32\taskkill.exe /T /F /PID <pid> (it collects the tree, then ends
- * it); elsewhere every program under the call is collected first (pgrep -P, followed down), then each and the call get a polite signal and,
- * after KILL_GRACE_SECONDS, a forced one, through Node.js's own process.kill, never a kill command.
+ * Ends a call and every program it started, and resolves when that is done: on Windows %SystemRoot%\System32\taskkill.exe /T /F /PID <pid>
+ * (it collects the tree, then ends it); elsewhere every program under the call is collected first (pgrep -P, followed down), then each and
+ * the call get a polite signal and, when any still runs after KILL_GRACE_SECONDS, a forced one, through Node.js's own process.kill, never a
+ * kill command. It resolves once all are gone or the forced signal went, so a program that ignores the polite one never outlives setup (#357).
  */
 function endTree(pid, { platform = process.platform, env = process.env } = {}) {
   if (platform === "win32") {
     spawnSync(taskkillExe(env), ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
-    return;
+    return Promise.resolve();
   }
   const all = [...programsUnder(pid), pid];
   const signal = (name) => {
@@ -1986,7 +2001,18 @@ function endTree(pid, { platform = process.platform, env = process.env } = {}) {
     }
   };
   signal("SIGTERM");
-  setTimeout(() => signal("SIGKILL"), KILL_GRACE_SECONDS * 1000).unref();
+  const forcedAt = Date.now() + KILL_GRACE_SECONDS * 1000;
+  return new Promise((resolve) => {
+    const look = () => {
+      if (!all.some(stillRuns)) return resolve();
+      if (Date.now() >= forcedAt) {
+        signal("SIGKILL");
+        return resolve();
+      }
+      setTimeout(look, 100);
+    };
+    look();
+  });
 }
 
 /**
@@ -2004,6 +2030,7 @@ export function runWithLimit(file, args, { seconds = signInSeconds(), options = 
     let out = "";
     let exited = false;
     let timedOut = false;
+    let ended = Promise.resolve();
     if (capture) {
       child.stdout.setEncoding("utf8");
       child.stdout.on("data", (chunk) => (out += chunk));
@@ -2012,18 +2039,19 @@ export function runWithLimit(file, args, { seconds = signInSeconds(), options = 
     const timer = setTimeout(() => {
       if (exited || child.exitCode !== null || child.signalCode !== null) return;
       timedOut = true;
-      endTree(child.pid, { platform, env });
+      ended = endTree(child.pid, { platform, env });
       if (marker) marker(`${SIGN_IN_MARKER}\n`);
     }, seconds * 1000);
     child.on("error", (error) => {
       clearTimeout(timer);
       reject(error);
     });
-    // A program the call started that escaped the tree may still hold its streams open: after a time-limit end the call's own exit is enough.
+    // A program the call started that escaped the tree may still hold its streams open: after a time-limit end the call's own exit, and the
+    // end of the programs found under it (endTree), is enough.
     child.on("exit", () => {
       exited = true;
       clearTimeout(timer);
-      if (timedOut) resolve({ code: SIGN_IN_TIMED_OUT, timedOut, stdout: out });
+      if (timedOut) ended.then(() => resolve({ code: SIGN_IN_TIMED_OUT, timedOut, stdout: out }));
     });
     child.on("close", (code) => {
       clearTimeout(timer);
@@ -2323,11 +2351,12 @@ export const GETTER_PROXY_WORDS = Object.freeze({
  *
  * Each line holds its download in a variable and runs it only when curl succeeded (`|| s=""`: a download that dropped part-way, or
  * a curl that failed after printing something, runs nothing) and the text starts with `#!`. It asks the raw address first and the same
- * script as a release download on github.com only when that gave no script (#316), so a filter that blocks the raw host but lets release
- * downloads through no longer stops the Manager; when both give none, the stop shows after both curl error lines. Anything else prints the stop and sets the
- * status to 1 with `(exit 1)`: the line never calls `exit` itself, which would close the Terminal window. A `!` appears only inside
- * single quotes (the shell a paste reaches expands history). The text works in zsh and in the bash 3.2 macOS ships. On success it
- * fetches the same script from the same address and runs it with `/bin/bash -c`, the Terminal as its input, as the line always did.
+ * script as a release download on github.com only when that gave no script (#316), so a filter that blocks the raw host but lets
+ * release downloads through no longer stops the Manager. On success it runs the script it downloaded (from whichever address gave
+ * it) with `/bin/bash -c "$s"`, the Terminal as its input, as the line always did. Otherwise it prints the stop (after the curl error
+ * lines of both addresses) and sets the status to 1 with `(exit 1)`: the line never calls `exit` itself, which would close the
+ * Terminal window. A `!` appears only inside single quotes (the shell a paste reaches expands history). The text works in zsh and in
+ * the bash 3.2 macOS ships.
  */
 export const MAC_LINE_KINDS = Object.freeze(["install", "gestalt", "uninstall"]);
 export function macLine({ repo, kind }) {
@@ -2588,6 +2617,9 @@ function rerunRow(platform, entry) {
   const key = String(entry ?? "").trim().toLowerCase();
   return Object.hasOwn(entries, key) ? entries[key] : fallback;
 }
+
+/** Whether `entry` is a row of its own in the platform's table (not the default): a way in the Manager named. */
+const rerunNamesEntry = (platform, entry) => Object.hasOwn(RERUN_TABLE[platform].entries, String(entry ?? "").trim().toLowerCase());
 
 /**
  * The words that tell a Manager how to run setup again: the phrase of this platform ("windows" or "mac") and entry, with `folder`
@@ -2933,7 +2965,8 @@ function readStdin() {
  * are exactly auth and login, the call runs under the sign-in's time limit (runWithLimit, #355): the marker goes to the errors file
  * only, and the exit code is SIGN_IN_TIMED_OUT. Every other call, Git's upload among them, runs as it always did.
  */
-function teeErrors([file, ...words]) {
+function teeErrors([file, program, ...rest]) {
+  const words = [program, ...rest];
   const line = words.map((word) => `"${String(word).replace(/"/g, "")}"`).join(" ");
   const out = fs.openSync(file, "w");
   let pending = "";
@@ -2955,10 +2988,12 @@ function teeErrors([file, ...words]) {
       }
     });
   };
-  // cmd /s /c "<line>" runs the line as written (Node's own quoting would double the quotes around every word).
-  const shell = process.env.ComSpec || "cmd.exe";
-  const shellArgs = ["/d", "/s", "/c", `"${line}"`];
-  const options = { stdio: ["inherit", "inherit", "pipe"], windowsVerbatimArguments: true };
+  // Windows: cmd /s /c "<line>" runs the line as written (Node's own quoting would double the quotes around every word). Elsewhere (the
+  // Mac's sign-in, #357) the program starts itself with its words as they are, with no shell, so no word is ever read as shell code.
+  const direct = process.platform !== "win32";
+  const shell = direct ? program : process.env.ComSpec || "cmd.exe";
+  const shellArgs = direct ? rest : ["/d", "/s", "/c", `"${line}"`];
+  const options = direct ? { stdio: ["inherit", "inherit", "pipe"] } : { stdio: ["inherit", "inherit", "pipe"], windowsVerbatimArguments: true };
   if (words[1] === "auth" && words[2] === "login") {
     runWithLimit(shell, shellArgs, { options, started: relay, marker: (text) => fs.writeSync(out, text) }).then(
       ({ code }) => finish(code),
@@ -3240,7 +3275,8 @@ function main([command, ...args]) {
     return retry ? 0 : 1;
   }
   if (command === "git-floor") {
-    const stop = gitFloorStop(readStdin());
+    // Optional <windows|mac> <entry> <folder>: the entry's way in ends the sentence (gitFloorStop); with none it ends "run setup again."
+    const stop = gitFloorStop(readStdin(), ["windows", "mac"].includes(args[0]) ? { platform: args[0], entry: args[1], folder: args[2] } : {});
     if (stop) console.log(stop);
     return stop ? 0 : 1;
   }
@@ -3442,7 +3478,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | account-words <named|unnamed|several|logout-failed> [<account>] | account-tail connect [<account>] | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] [--account <account>] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | npm-rerun-line | app-skip <ps|node|mac> <npm error file> | build-report <checked|skipped> | publish-stop <reported|unreported> <ps|node|mac> (reads the deploy's Microsoft said line) | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | account-words <named|unnamed|several|logout-failed> [<account>] | account-tail connect [<account>] | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor [<windows|mac> <entry> <folder>] (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] [--account <account>] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | npm-rerun-line | app-skip <ps|node|mac> <npm error file> | build-report <checked|skipped> | publish-stop <reported|unreported> <ps|node|mac> (reads the deploy's Microsoft said line) | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }
