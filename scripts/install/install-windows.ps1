@@ -604,14 +604,27 @@ function Set-Updates {
     Write-Setting 'repo' $Repo
     Write-Setting 'branch' $Branch
 
-    # Runs a copy of the app's own Get-Mordecai.cmd, the same updater install-windows.mjs writes. Each
-    # update refreshes that file, and the copy means an update never rewrites the script it is running.
-    # It names no folder: Get-Mordecai.cmd reads app-dir from the setup folder.
+    # Runs a copy of the app's own Get-Mordecai.cmd, the same updater install-windows.mjs writes, byte for
+    # byte. It names no folder: Get-Mordecai.cmd reads app-dir from the setup folder. The update it starts
+    # writes this file again while it runs, and cmd reads on in a running batch file at its old byte count:
+    # older icons land in the colons and end the way their own text ended, and this one hands off in one
+    # parenthesised line, which cmd reads whole before it runs (the installer lint's twenty-second rule).
     $updater = Join-Path $Tools 'Update Mordecai.cmd'
     $lines = @(
       '@echo off',
       'rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.',
-      'rem It runs a copy of Get-Mordecai.cmd, so the update never changes a file while it runs.',
+      'rem The update writes this file again while it runs: older icons land in the colons below.',
+      'goto run',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      'if not defined RUN (echo. & pause & exit /b)',
+      'if not "%RUN:mordecai-update-=%"=="%RUN%" del "%RUN%" 2>nul',
+      'exit /b',
+      ':run',
       'setlocal',
       'rem app-dir is UTF-8: without this, a folder name with accents is read wrongly and the copy fails.',
       'chcp 65001 >nul',
@@ -620,9 +633,7 @@ function Set-Updates {
       'set "RUN=%TEMP%\mordecai-update-%RANDOM%.cmd"',
       'copy /y "%APPDIR%\Get-Mordecai.cmd" "%RUN%" >nul',
       'if errorlevel 1 goto missing',
-      'call "%RUN%"',
-      'del "%RUN%" 2>nul',
-      'exit /b',
+      '(call "%RUN%" & del "%RUN%" 2>nul & exit /b)',
       ':missing',
       'echo Mordecai isn''t in "%APPDIR%" any more. Download Get-Mordecai.cmd again: see INSTALL.md.',
       'pause')

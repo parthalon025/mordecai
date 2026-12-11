@@ -1,9 +1,9 @@
 // The installer lint's network rules (#339), run by tests/lint/installer.mjs in the gate. Setup may try a step once more on a
 // network that checks secure connections, and never weakens checking or changes a setting outside the run:
-//   Twenty-second rule, no weakening: no installer file turns certificate checking off (NO_WEAKENING lists every form).
-//   Twenty-third rule, no global change: no installer or harness file writes a setting outside the run (GLOBAL_CHANGES lists every
+//   Twenty-third rule, no weakening: no installer file turns certificate checking off (NO_WEAKENING lists every form).
+//   Twenty-fourth rule, no global change: no installer or harness file writes a setting outside the run (GLOBAL_CHANGES lists every
 //     form). This is the one rule for it: a later ticket adds its own forms to GLOBAL_CHANGES and writes no second rule.
-//   Twenty-fourth rule, retry only: the trust option (--use-system-ca) is written only in the setup Module's constant (TRUST_OPTION in
+//   Twenty-fifth rule, retry only: the trust option (--use-system-ca) is written only in the setup Module's constant (TRUST_OPTION in
 //     scripts/install/setup-check.mjs); each installer sets NODE_OPTIONS only inside its route's retrying helpers (RETRY_HELPERS);
 //     and every npm install and npm ci in the Windows installers runs through the route's npm helper (Invoke-Npm, npmCall).
 // It also proves the setup Module's npm pieces on fixtures every run: reading npm's debug log (the samples are the harness's own,
@@ -48,7 +48,7 @@ const codeLinesOf = (rel, text) => {
   return code;
 };
 
-// ---- Twenty-second rule: no weakening ----
+// ---- Twenty-third rule: no weakening ----
 
 /** Every form that turns certificate checking off, by name. */
 export const NO_WEAKENING = [
@@ -73,12 +73,12 @@ export function weakeningProblems(rel, text) {
   const problems = [];
   for (const { line, n } of codeLinesOf(rel, text)) {
     const hit = NO_WEAKENING.find(([, re]) => re.test(line));
-    if (hit) problems.push(`${rel}:${n}: turns certificate checking off (${hit[0]}). Setup never weakens checking: on a network that checks secure connections it tries once more with the computer's own certificates (the twenty-second rule).`);
+    if (hit) problems.push(`${rel}:${n}: turns certificate checking off (${hit[0]}). Setup never weakens checking: on a network that checks secure connections it tries once more with the computer's own certificates (the twenty-third rule).`);
   }
   return problems;
 }
 
-// ---- Twenty-third rule: no global change ----
+// ---- Twenty-fourth rule: no global change ----
 
 // The certificate and proxy variables no installer sets for the user or the computer.
 const NETWORK_VARIABLES = String.raw`NODE_OPTIONS|NODE_EXTRA_CA_CERTS|NODE_USE_SYSTEM_CA|NODE_TLS_REJECT_UNAUTHORIZED|SSL_CERT_FILE|NODE_USE_ENV_PROXY|(?:HTTPS?|ALL|NO|FTP)_PROXY|npm_config_(?:https_)?proxy`;
@@ -107,12 +107,12 @@ export function globalChangeProblems(rel, text) {
   const problems = [];
   for (const { line, n } of codeLinesOf(rel, text)) {
     const hit = GLOBAL_CHANGES.find(([, re]) => re.test(line));
-    if (hit) problems.push(`${rel}:${n}: changes a setting outside the run (${hit[0]}). Setup changes nothing on the computer: what a retry needs it sets for the run only (the twenty-third rule).`);
+    if (hit) problems.push(`${rel}:${n}: changes a setting outside the run (${hit[0]}). Setup changes nothing on the computer: what a retry needs it sets for the run only (the twenty-fourth rule).`);
   }
   return problems;
 }
 
-// ---- Twenty-fourth rule: retry only ----
+// ---- Twenty-fifth rule: retry only ----
 
 /** Where the trust option may be written: the setup Module's constant, and nowhere else in the installers. */
 export const TRUST_CONSTANT = { rel: "scripts/install/setup-check.mjs", line: `export const TRUST_OPTION = "${TRUST_OPTION}";` };
@@ -121,7 +121,7 @@ export const TRUST_CONSTANT = { rel: "scripts/install/setup-check.mjs", line: `e
 export function trustOptionProblems(rel, text) {
   return codeLinesOf(rel, text)
     .filter(({ line }) => line.includes(TRUST_OPTION) && !(rel === TRUST_CONSTANT.rel && line.trim() === TRUST_CONSTANT.line))
-    .map(({ n }) => `${rel}:${n}: writes ${TRUST_OPTION} outside the setup Module's TRUST_OPTION. The trust option comes only from retry-env, after a certificate failure (the twenty-fourth rule).`);
+    .map(({ n }) => `${rel}:${n}: writes ${TRUST_OPTION} outside the setup Module's TRUST_OPTION. The trust option comes only from retry-env, after a certificate failure (the twenty-fifth rule).`);
 }
 
 /** Each installer's retrying helpers, the only places that set NODE_OPTIONS (the Mac's join with #341). */
@@ -154,7 +154,7 @@ export function nodeOptionsProblems(rel, text, helpers = []) {
   const inside = insideFunctions(text, helpers);
   return codeLinesOf(rel, text)
     .filter(({ line, n }) => SETS_NODE_OPTIONS.test(line) && !inside.has(n))
-    .map(({ n }) => `${rel}:${n}: sets NODE_OPTIONS outside the retrying helpers (${helpers.join(", ") || "none"}). Only a retry after a certificate failure sets it, for the rest of the run (the twenty-fourth rule).`);
+    .map(({ n }) => `${rel}:${n}: sets NODE_OPTIONS outside the retrying helpers (${helpers.join(", ") || "none"}). Only a retry after a certificate failure sets it, for the rest of the run (the twenty-fifth rule).`);
 }
 
 // An npm install or npm ci a Windows installer runs itself.
@@ -165,7 +165,7 @@ export function npmHelperProblems(rel, text, helper) {
   const inside = insideFunctions(text, [helper]);
   return codeLinesOf(rel, text)
     .filter(({ line, n }) => RUNS_NPM_INSTALL.test(line) && !inside.has(n))
-    .map(({ n }) => `${rel}:${n}: runs npm install or npm ci outside ${helper}. Every npm install goes through the route's npm helper, which tries once more after a certificate failure (the twenty-fourth rule).`);
+    .map(({ n }) => `${rel}:${n}: runs npm install or npm ci outside ${helper}. Every npm install goes through the route's npm helper, which tries once more after a certificate failure (the twenty-fifth rule).`);
 }
 
 // ---- The rules, and the setup Module's npm pieces, proven every run ----
@@ -312,7 +312,7 @@ export function networkFailures(app, files, harness) {
     fs.rmSync(folder, { recursive: true, force: true });
   }
 
-  // Twenty-second rule: each form red in a made-up installer file.
+  // Twenty-third rule: each form red in a made-up installer file.
   for (const [rel, line] of [
     ["x.ps1", "$env:NODE_TLS_REJECT_UNAUTHORIZED = '0'"],
     ["x.cmd", "npm config set strict-ssl false"],
@@ -343,7 +343,7 @@ export function networkFailures(app, files, harness) {
     expect(`no weakening, allowed: ${line}`, weakeningProblems(rel, `${line}\n`), 0);
   }
 
-  // Twenty-third rule: each form red in a made-up installer file.
+  // Twenty-fourth rule: each form red in a made-up installer file.
   for (const [rel, line] of [
     ["x.cmd", 'setx NODE_OPTIONS "--use-system-ca"'],
     ["x.ps1", "[Environment]::SetEnvironmentVariable('NODE_OPTIONS', $value, 'User')"],
@@ -380,7 +380,7 @@ export function networkFailures(app, files, harness) {
     expect(`no global change, allowed: ${line}`, globalChangeProblems(rel, `${line}\n`), 0);
   }
 
-  // Twenty-fourth rule: the trust option only in the Module's constant; NODE_OPTIONS only in the retrying helpers; npm installs only
+  // Twenty-fifth rule: the trust option only in the Module's constant; NODE_OPTIONS only in the retrying helpers; npm installs only
   // through the npm helper.
   expect("the trust option in the Module's constant", trustOptionProblems(TRUST_CONSTANT.rel, `${TRUST_CONSTANT.line}\n`), 0);
   expect("the trust option in an installer", trustOptionProblems("scripts/install/install-windows.ps1", `$env:NODE_OPTIONS = '${TRUST_OPTION}'\n`), 1);
@@ -409,13 +409,13 @@ export function networkFailures(app, files, harness) {
   for (const [rel, helper] of Object.entries(NPM_HELPERS)) {
     const text = read(rel);
     failures.push(...npmHelperProblems(rel, text, helper));
-    if (!insideFunctions(text, [helper]).size) failures.push(`${rel}: has no ${helper}, the npm helper every npm install goes through (the twenty-fourth rule).`);
+    if (!insideFunctions(text, [helper]).size) failures.push(`${rel}: has no ${helper}, the npm helper every npm install goes through (the twenty-fifth rule).`);
   }
   if (!read(TRUST_CONSTANT.rel).split(/\r?\n/).some((line) => line.trim() === TRUST_CONSTANT.line)) failures.push(`${TRUST_CONSTANT.rel}: the trust option's constant must read ${TRUST_CONSTANT.line}`);
   return failures;
 }
 
-/** The harness's files the twenty-third rule reads, relative to `app`: everything in tests/installer but its logs. */
+/** The harness's files the twenty-fourth rule reads, relative to `app`: everything in tests/installer but its logs. */
 export function harnessFiles(app) {
   const walk = (rel) =>
     fs.readdirSync(path.join(app, rel), { withFileTypes: true }).flatMap((e) => {

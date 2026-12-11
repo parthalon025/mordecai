@@ -466,12 +466,26 @@ let url = firstUrl(ms.read("app", "play", "--no-browser").out);
 // ---- 7. Updates ----
 
 // The Update Mordecai icon runs a copy of the app's own Get-Mordecai.cmd, which finds PowerShell
-// blocked, or unwilling to run the setup script, and updates without it. It never changes, so an
-// update never rewrites it while it runs.
+// blocked, or unwilling to run the setup script, and updates without it. It is the text
+// install-windows.ps1 writes, byte for byte. The update it starts writes this file again while it
+// runs, and cmd reads on in a running batch file at its old byte count: older icons land in the
+// colons and end the way their own text ended, and this one hands off in one parenthesised line,
+// which cmd reads whole before it runs (the installer lint's twenty-second rule).
 const updater = [
   "@echo off",
   "rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.",
-  "rem It runs a copy of Get-Mordecai.cmd, so the update never changes a file while it runs.",
+  "rem The update writes this file again while it runs: older icons land in the colons below.",
+  "goto run",
+  "::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::",
+  "::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::",
+  "::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::",
+  "::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::",
+  "::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::",
+  "::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::",
+  "if not defined RUN (echo. & pause & exit /b)",
+  'if not "%RUN:mordecai-update-=%"=="%RUN%" del "%RUN%" 2>nul',
+  "exit /b",
+  ":run",
   "setlocal",
   "rem app-dir is UTF-8: without this, a folder name with accents is read wrongly and the copy fails.",
   "chcp 65001 >nul",
@@ -480,9 +494,7 @@ const updater = [
   'set "RUN=%TEMP%\\mordecai-update-%RANDOM%.cmd"',
   'copy /y "%APPDIR%\\Get-Mordecai.cmd" "%RUN%" >nul',
   "if errorlevel 1 goto missing",
-  'call "%RUN%"',
-  'del "%RUN%" 2>nul',
-  "exit /b",
+  '(call "%RUN%" & del "%RUN%" 2>nul & exit /b)',
   ":missing",
   'echo Mordecai isn\'t in "%APPDIR%" any more. Download Get-Mordecai.cmd again: see INSTALL.md.',
   "pause",
