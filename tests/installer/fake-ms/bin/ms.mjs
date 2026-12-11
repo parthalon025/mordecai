@@ -71,6 +71,8 @@
 //                       AADSTS53003 Conditional Access sentence (made-up trace and correlation ids and a timestamp), one red print and the session
 //                       line. init-accounts fails "app init", with or without an ID, as the tool does when more than one account is cached and none
 //                       is chosen: two made-up addresses on indented lines, then the tool's "Run `ms auth switch` ..." line, in one red print.
+//                       login-plain (#294) fails "auth login" with a sentence that has no cause in it ("Sign-in failed (fake, FAKE_MS_FAIL=login-plain)."):
+//                       no Microsoft error code, so the sign-in stop keeps today's sentence. login keeps its AADSTS50020 text.
 //                       init-creation-off (#293) fails "app init" as the tool is assumed to when app creation with the command line is off
 //                       for the environment, only when an --environment-id is passed (with none the tool goes its own way and registers as
 //                       usual): one red print, "App creation with the command line interface is not allowed in the environment", marked as
@@ -508,6 +510,8 @@ if (verb === "auth login") {
   extra.stdout = stdoutIs();
   networkFails("login");
   if (fails.has("login")) fail("AADSTS50020: User account from identity provider does not exist in tenant (fake, FAKE_MS_FAIL=login).");
+  // A failure with no cause in it (#294): no AADSTS code, no certificate or network sentence.
+  if (fails.has("login-plain")) fail("Sign-in failed (fake, FAKE_MS_FAIL=login-plain).");
   signIn();
   finish(0, "Signed in as harness@contoso.example");
 }

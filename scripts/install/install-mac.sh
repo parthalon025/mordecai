@@ -16,7 +16,7 @@ SETUP_CHECK="$APP_DIR/scripts/install/setup-check.mjs"
 MS="$TOOLS/node_modules/.bin/ms"
 MS_ERRORS="$TOOLS/ms-error.txt"   # what the last ms call printed on its error stream (ms_call)
 GIT_ERRORS="$TOOLS/git-error.txt" # what the last upload printed on its error stream (git_call)
-NPM_ERRORS="$TOOLS/npm-error.txt" # the error text of an npm call's last run, for its stop (npm_call)
+NPM_ERRORS="$TOOLS/npm-error.txt" # the error text of an npm call's last run, for its stop (npm_call; stop deletes it)
 trap 'rm -f "$MS_ERRORS" "$GIT_ERRORS" "$NPM_ERRORS"' EXIT   # the setup folder keeps only the tool, as on Windows
 # Setup's commits are never signed: a computer whose Git signs every commit, with no signer that works here, would stop setup
 # at "Couldn't save your copy", and the setup tool's own commit (ms app init) with it. Every Git run from here inherits this.
@@ -120,6 +120,7 @@ stop() {
 $1
 
 The Terminal window shows the details.$AGAIN" "$TITLE" >/dev/null 2>&1
+  rm -f "$NPM_ERRORS"   # npm's error text, kept by npm_call for this stop, goes after the stop is made
   exit 1
 }
 
@@ -260,6 +261,15 @@ register_stop() {
   local words
   if words="$(node "$SETUP_CHECK" ms-stop register "$1" mac "Microsoft didn't register the app." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
   stop "Microsoft didn't register the app.$(ms_said)"
+}
+
+# sign_in_stop: the stop after a failed sign-in (spec #281, ticket #294): setup-check.mjs ms-stop reads ms-error.txt and gives the whole stop, the
+# sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the Module cannot run (the "Microsoft said:"
+# line follows it, as for any stop).
+sign_in_stop() {
+  local words
+  if words="$(node "$SETUP_CHECK" ms-stop sign-in mac "Sign-in didn't finish." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
+  stop "Sign-in didn't finish.$(ms_said)"
 }
 
 # gcm_state: what setup-check.mjs gcm-state says, read the way every route reads it (gcmReading). GCM_KIND is ready, missing, wont-start or
@@ -521,43 +531,48 @@ $words"
 }
 
 # Every npm install and npm ci goes through npm_call (tests/lint/installer-network.mjs holds the installer to it): npm_call <tool|app>
-# <npm's arguments>, tool for Microsoft's setup tool ($CLI_PACKAGE), app for the parts the app is built from. npm runs exactly as
+# <npm's arguments>, tool for Microsoft's setup tool ($CLI_PACKAGE), app for the parts the app is built from. npm runs first exactly as
 # written, its output on the Terminal window. When it fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause
 # (npm names each log by the time it started, so the time is noted first, in milliseconds as on Windows; whole seconds from date
 # only if node can't say). A certificate Node.js doesn't trust (a company network that checks secure connections), a connection that
 # failed, or a proxy that refused gets one more try when retry-env npm <cause> says one applies: it says what to export for the rest of
 # this run (the proxy this Mac is set to use, in both letter cases, the addresses to leave out of it, NODE_USE_ENV_PROXY, NODE_OPTIONS
 # with the trust option, so Node.js trusts the certificates this Mac trusts, as the browser does) and the lines to show
-# (use_retry_env), and the call runs again with its error stream through tee to npm-error.txt and on to the window as it comes.
-# Nothing is set outside this run. No retry applies to any other cause, or when nothing would go a different way. When the call still
-# fails, NPM_STOP holds the stop's whole words (setup-check.mjs npm-stop: the certificate stop, the proxy or script sentence, or
-# today's words; plain words of the same kind when it printed nothing). The exit code is npm's.
+# (use_retry_env). When no such retry applies, setup says so (setup-check.mjs npm-rerun-line) and runs the same call once more (#333,
+# spec #329). Either way that one more run is the call with its error stream through tee to npm-error.txt in the setup folder and on
+# to the window as it comes, so the stop can say what npm reported. Never a third run. Nothing is set outside this run. When the call
+# still fails, NPM_STOP holds the stop's whole words (setup-check.mjs npm-stop mac: the paragraphs a blank line apart; one fixed
+# sentence when the Module can't run). The exit code is npm's. npm_call deletes npm-error.txt only when the call finished: on a failure
+# the file stays for the one failure exit (stop, below, after the stop is made; package 17 reads it first, #385).
 NPM_STOP=""
 npm_call() {
-  local kind="$1" since status cause retry
+  local kind="$1" since status cause retry="" folder what
   shift
   NPM_STOP=""
+  rm -f "$NPM_ERRORS"
   since="$(node -e 'process.stdout.write(String(Date.now()))' 2>/dev/null)" || since="$(date +%s)000"
   npm "$@"
   status=$?
-  cause=""
-  [ "$status" -eq 0 ] || cause="$(node "$SETUP_CHECK" npm-log "$since" "$1" "$TOOLS" 2>/dev/null)"
-  case "$cause" in
-    certificate | network | proxy-refused)
-      if retry="$(node "$SETUP_CHECK" retry-env npm "$cause" 2>/dev/null)"; then
-        use_retry_env "$retry"
-        { npm "$@" 2>&1 1>&3 3>&- | tee "$NPM_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
-      fi
-      ;;
-  esac
   if [ "$status" -ne 0 ]; then
-    NPM_STOP="$(node "$SETUP_CHECK" npm-stop mac "$kind" "$TOOLS" "$CLI_PACKAGE")"
-    if [ -z "$NPM_STOP" ]; then
-      if [ "$kind" = tool ]; then NPM_STOP="Microsoft's setup tool ($CLI_PACKAGE)"; else NPM_STOP="the parts the app is built from"; fi
-      NPM_STOP="Couldn't download $NPM_STOP. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong."
-    fi
+    cause="$(node "$SETUP_CHECK" npm-log "$since" "$1" "$TOOLS" 2>/dev/null)"
+    case "$cause" in
+      certificate | network | proxy-refused) retry="$(node "$SETUP_CHECK" retry-env npm "$cause" 2>/dev/null)" || retry="" ;;
+    esac
+    if [ -n "$retry" ]; then use_retry_env "$retry"; else node "$SETUP_CHECK" npm-rerun-line 2>/dev/null; fi
+    { npm "$@" 2>&1 1>&3 3>&- | tee "$NPM_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
   fi
-  rm -f "$NPM_ERRORS"
+  if [ "$status" -ne 0 ]; then
+    if [ "$kind" = tool ]; then
+      folder="$TOOLS"
+      what="Microsoft's setup tool ($CLI_PACKAGE)"
+    else
+      folder="$APP_DIR"
+      what="the parts the app is built from"
+    fi
+    NPM_STOP="$(node "$SETUP_CHECK" npm-stop mac "$kind" "$TOOLS" "$CLI_PACKAGE" "$folder" 2>/dev/null)"
+    [ -n "$NPM_STOP" ] || NPM_STOP="Couldn't install $what. The lines starting with \"npm error\" in the Terminal window say what went wrong."
+  fi
+  [ "$status" -ne 0 ] || rm -f "$NPM_ERRORS"
   return "$status"
 }
 
@@ -682,7 +697,7 @@ if [ "$SIGNED_OUT" = no ]; then
 fi
 if [ "$SIGNED_OUT" = yes ]; then
   info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
-  ms_with_retry auth login || ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."
+  ms_with_retry auth login || sign_in_stop
   AUTH_TEXT="$(ms_read auth status --json)"
 fi
 # The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active

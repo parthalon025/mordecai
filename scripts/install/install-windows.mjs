@@ -210,6 +210,15 @@ function registerStop(init, withId) {
   }
 }
 
+// The sign-in stop (spec #281, ticket #294): the same Module, the step sign-in. The shell holds only the fallback clause, used when the check throws.
+function signInStop(login) {
+  try {
+    return msStopText(msStop("sign-in", login.errors, { platform: "windows", fallback: "Sign-in didn't finish.", ...toolRun() }));
+  } catch {
+    return "";
+  }
+}
+
 const git = (args, mode) => run("git", args, mode);
 const npm = (args, mode) => run("npm", args, mode);
 
@@ -452,10 +461,9 @@ if (!authStatus.ok || signedOut(authStatus.out)) {
   pressEnter("Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.");
   const login = ms("auth", "login");
   if (!login.ok) {
-    stopSetup(
-      toolStop("Sign-in didn't finish.", "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.", login.said, toolRun()),
-      { said: login.said },
-    );
+    const stop = signInStop(login);
+    if (stop) stopSetup(stop);
+    stopSetup("Sign-in didn't finish.", { said: login.said });
   }
   authStatus = ms.read("auth", "status", "--json");
 }
