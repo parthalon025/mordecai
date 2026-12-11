@@ -3489,6 +3489,9 @@ function lint() {
     ["signed out", statusOf([], null), { state: "signed-out", account: "" }, 1, ""],
     ["a name that isn't a plain account name", statusOf(['x" & del %TEMP%'], 'x" & del %TEMP%'), { state: "unnamed", account: "" }, 1, ""],
     ["signed in, no account listed", '{"success":true,"signedIn":true,"activeAccount":null,"accounts":[]}', { state: "unnamed", account: "" }, 1, ""],
+    // One account held but none marked active: no account is named (spec #354: named is the active account's plain name), so the account
+    // command, the upload words and the stops name the same account on all three routes (none here).
+    ["one account held, none active", statusOf(["ana@contoso.example"], null), { state: "unnamed", account: "" }, 1, ""],
     ["nothing", "", { state: "signed-out", account: "" }, 1, ""],
   ];
   for (const [what, text, want, exit, stdout] of STATE_TESTS) {
@@ -3496,6 +3499,16 @@ function lint() {
     if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: accountState (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
     const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "account"], { input: text, encoding: "utf8" });
     if (run.status !== exit || run.stdout !== stdout) failures.push(`self-test: setup-check.mjs account (${what}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}, expected ${exit} and ${JSON.stringify(stdout)}`);
+  }
+  // One account reading for every route: activeAccount (#214's name) is accountState's account for every status above, and the
+  // no-PowerShell route reads the account it names in the upload words and the stops only through accountState, as the account command
+  // the PowerShell and Mac routes call does.
+  for (const text of [...ACCOUNT_TESTS.map(([t]) => t), ...STATE_TESTS.map(([, t]) => t)]) {
+    if (activeAccount(text) !== accountState(text).account) failures.push(`self-test: activeAccount gave ${JSON.stringify(activeAccount(text))} but accountState named ${JSON.stringify(accountState(text).account)}, for: ${JSON.stringify(text)}`);
+  }
+  {
+    const route = fs.readFileSync(path.join(APP, "scripts/install/install-windows.mjs"), "utf8");
+    if (/\bactiveAccount\(/.test(route)) failures.push("scripts/install/install-windows.mjs: read the account with accountState(...).account, as the account command does, not activeAccount");
   }
   // The question's words (accountWords, account-words): the paragraphs, then the options; the command prints the paragraphs one a line,
   // an empty line, then the options one a line. A named question with no plain name gives the unnamed words; an unknown kind exits 2.

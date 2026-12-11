@@ -51,7 +51,7 @@
 //     0  the line a stop adds after "Microsoft said:" is printed (errorLine below)
 //     1  the text holds no such line: nothing is printed, and the stop says only its own words
 //   <ms auth status --json> | node scripts/install/setup-check.mjs account
-//     0  the account the tool says is signed in is printed (activeAccount below), for the words before the upload
+//     0  the account accountState names (the active one) is printed, for the words before the upload and the stops' account sentences
 //     1  it names none: the words say "the same work or school account you used at the start"
 //     3  more than one account is held and none is chosen (accountState below: several)
 //   node scripts/install/setup-check.mjs account-words <named|unnamed|several|logout-failed> [<account>]
@@ -857,35 +857,12 @@ function errorReason(text) {
   return red ?? lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
 }
 
-/**
- * The account `ms auth status --json` reports as active: activeAccount.username, else the username of the account marked
- * isActive. "" when nobody is signed in, the text isn't that JSON, or the name isn't an account name (a work or school
- * account is name@domain; anything else could hold characters a shell or cmd.exe would read).
- */
-export function activeAccount(text) {
-  const all = String(text ?? "");
-  const tries = all.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.startsWith("{"));
-  if (all.includes("{")) tries.push(all.slice(all.indexOf("{"), all.lastIndexOf("}") + 1));
-  for (const json of tries) {
-    let status;
-    try {
-      status = JSON.parse(json);
-    } catch {
-      continue;
-    }
-    if (!status || typeof status !== "object" || status.signedIn === false) return "";
-    const name = status.activeAccount?.username ?? (Array.isArray(status.accounts) ? status.accounts.find((a) => a?.isActive)?.username : undefined);
-    return accountName(name);
-  }
-  return "";
-}
-
 const accountName = (name) => (typeof name === "string" && /^[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}$/.test(name) ? name : "");
 
 /**
  * Which accounts `ms auth status --json` says the setup tool holds (spec #354): { state, account }, the state one of
  *   signed-out  it says nobody is signed in, or the text isn't that JSON
- *   named       an account is active (or the only one held), and `account` is its plain name (accountName)
+ *   named       an account is active, and `account` is its plain name (accountName)
  *   unnamed     signed in, but with no name setup can use (a name a shell or cmd.exe could read, or none listed)
  *   several     more than one account is held and none is active: every call that needs a token fails then
  * The routes ask before registering only after the tool said someone is signed in, and ask the unnamed question for anything but
@@ -904,9 +881,11 @@ export function accountState(text) {
     }
     if (!status || typeof status !== "object" || status.signedIn === false) break;
     const held = Array.isArray(status.accounts) ? status.accounts.filter((a) => a && typeof a === "object") : [];
-    const active = status.activeAccount ?? held.find((a) => a.isActive) ?? (held.length === 1 ? held[0] : null);
-    if (active) {
-      const account = accountName(active.username);
+    // The active account: activeAccount, else the account marked isActive. One account held but none marked is not named (the tool
+    // hasn't said it is the one it uses).
+    const marked = held.find((a) => a.isActive);
+    if (status.activeAccount || marked) {
+      const account = accountName(status.activeAccount?.username ?? marked?.username);
       return { state: account ? "named" : "unnamed", account };
     }
     if (held.length > 1) return { state: "several", account: "" };
@@ -914,6 +893,13 @@ export function accountState(text) {
   }
   return { state: "signed-out", account: "" };
 }
+
+/**
+ * The account `ms auth status --json` reports as active, for #214's words before the upload: accountState's account, so every route
+ * names the same one. "" when nobody is signed in, the text isn't that JSON, or the name isn't an account name (a work or school
+ * account is name@domain; anything else could hold characters a shell or cmd.exe would read).
+ */
+export const activeAccount = (text) => accountState(text).account;
 
 /** The kinds of words accountWords gives (the account-words command's first word). */
 export const ACCOUNT_WORD_KINDS = ["named", "unnamed", "several", "logout-failed"];
@@ -1138,7 +1124,7 @@ export function uploadRetry(text, tried = []) {
  * The words setup shows before its upload, where Git Credential Manager may ask for a sign-in of its own, one paragraph an item:
  * on a first install ("first") the lead line and the advice (the window shows them as one line, a dialog as two paragraphs),
  * on an update ("update") one line. `window` names the window setup runs in, as the advice says it ("the black window", "the
- * Terminal window", "this window"); `account` is the account setup signed in with (activeAccount). With no account name, the
+ * Terminal window", "this window"); `account` is the account the `account` command printed (accountState). With no account name, the
  * words say to use the same work or school account as at the start.
  */
 export function uploadWords(kind, window, account = "") {
