@@ -84,6 +84,11 @@
 // The route check: the one PowerShell start a run on the blocked route may make is the three .cmd files' check of whether
 // PowerShell answers. The installer harness's recording PowerShell (tests/installer/recording-powershell.cs) fails a run for
 // any other start, comparing against RouteCheckArguments in tests/installer/harness.psm1; each .cmd's line must be that text.
+// Sixteenth rule: INSTALL.md does not recommend Documents, Desktop or OneDrive as the place to unzip (spec #304). On a Microsoft 365
+// computer Documents is usually inside "OneDrive - <organization>", where OneDrive syncs a build's tens of thousands of files and an
+// `&`, `^` or `;` in the path stops the build. A plain name match can't be the rule (the guide names those folders as the reasons),
+// so it fails on recommendation patterns over the whole file (GUIDE_RECOMMENDS). The rule is the first reader of INSTALL.md, and the
+// guide reader (readGuide) and its one row helper (findGuideRow) are written once here for every later check of the guide.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -611,6 +616,101 @@ function releasedGetterResumesFromTags() {
     if (at >= 0 && !crlf(text).split("\r\n").some((line) => RELAUNCH.test(line))) found.push({ tag, at });
   }
   return found;
+}
+
+// ---- The guide reader and the sixteenth rule: INSTALL.md ----
+const GUIDE_REL = "INSTALL.md";
+const GUIDE_TROUBLE = "If something goes wrong";
+
+// Splits a table line into its cells: the pipe inside backticks or written \| is text, not a cell edge.
+function tableCells(line) {
+  const cells = [];
+  let cell = "";
+  let code = false;
+  const body = line.trim().replace(/^\|/, "").replace(/\|$/, (m, at, all) => (all[at - 1] === "\\" ? m : ""));
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i];
+    if (ch === "\\" && body[i + 1] === "|") { cell += "|"; i++; continue; }
+    if (ch === "`") code = !code;
+    if (ch === "|" && !code) { cells.push(cell.trim()); cell = ""; continue; }
+    cell += ch;
+  }
+  cells.push(cell.trim());
+  return cells;
+}
+
+// The one reader of INSTALL.md. Returns { text, blocks, rows }: the file's text; its blocks (the chunks between blank lines, with
+// the line each starts on); and the rows of the "If something goes wrong" table, each { first, whole, line } (the first cell and
+// the whole row's text). Every check of the guide reads through this: write no second reader.
+export function readGuide(text = fs.readFileSync(path.join(APP, GUIDE_REL), "utf8")) {
+  const lines = text.replace(/\r\n/g, "\n").split("\n");
+  const blocks = [];
+  let start = -1;
+  const flush = (end) => {
+    if (start >= 0) blocks.push({ text: lines.slice(start, end).join("\n").trim(), line: start + 1 });
+    start = -1;
+  };
+  lines.forEach((line, at) => {
+    if (line.trim() === "") flush(at);
+    else if (start < 0) start = at;
+  });
+  flush(lines.length);
+  const rows = [];
+  let inSection = false;
+  let header = 0;
+  lines.forEach((line, at) => {
+    if (/^##\s/.test(line)) { inSection = line.replace(/^##\s+/, "").trim() === GUIDE_TROUBLE; header = 0; return; }
+    if (!inSection || !line.trim().startsWith("|")) return;
+    if (header++ < 2) return; // the column names and the |---| line
+    const cells = tableCells(line);
+    rows.push({ first: cells[0], whole: cells.join(" | "), line: at + 1 });
+  });
+  return { text, blocks, rows };
+}
+
+// The words a row or paragraph opens with, without the quotes, backticks and bold marks that dress them.
+const plainStart = (s) => s.replace(/^[\s"'`*_>(]+/, "").toLowerCase();
+
+// The one row helper for the guide's checks. The predicate is one of:
+//   { opens: words }       the rows whose first cell opens with the words
+//   { contains: phrase }   the rows whose whole text holds the phrase
+//   { perCause: [phrases] } one row per cause: a list of problems (empty when each phrase is in exactly one row and no row holds two)
+//   { paragraphStart: heading } the blocks that start with the heading constant (a bold lead counts), for "does the heading start a paragraph"
+// The first, second and fourth return the matches (rows, or blocks); the third returns the problems.
+export function findGuideRow(guide, predicate) {
+  if ("opens" in predicate) return guide.rows.filter((row) => plainStart(row.first).startsWith(plainStart(predicate.opens)));
+  if ("contains" in predicate) return guide.rows.filter((row) => row.whole.includes(predicate.contains));
+  if ("paragraphStart" in predicate) return guide.blocks.filter((block) => plainStart(block.text).startsWith(plainStart(predicate.paragraphStart)));
+  if ("perCause" in predicate) {
+    const problems = [];
+    const causes = predicate.perCause;
+    for (const cause of causes) {
+      const hits = guide.rows.filter((row) => row.whole.includes(cause));
+      if (hits.length === 0) problems.push(`${GUIDE_REL}: no row of "${GUIDE_TROUBLE}" holds "${cause}".`);
+      else if (hits.length > 1) problems.push(`${GUIDE_REL}: "${cause}" is in ${hits.length} rows of "${GUIDE_TROUBLE}" (lines ${hits.map((h) => h.line).join(", ")}); each cause has one row.`);
+    }
+    for (const row of guide.rows) {
+      const held = causes.filter((cause) => row.whole.includes(cause));
+      if (held.length > 1) problems.push(`${GUIDE_REL}: the row at line ${row.line} holds the phrases of ${held.length} causes (${held.map((c) => `"${c}"`).join(", ")}); each cause has its own row.`);
+    }
+    return problems;
+  }
+  throw new Error("findGuideRow: the predicate must have opens, contains, perCause or paragraphStart");
+}
+
+// The sixteenth rule's patterns: a sentence that recommends one of these folders as the place to unzip.
+export const GUIDE_RECOMMENDS = [
+  [/such as (your )?(Documents|Desktop|OneDrive)/i, "recommends Documents, Desktop or OneDrive with \"such as\""],
+  [/cd (~|%USERPROFILE%|\$HOME)[/\\](Documents|Desktop|OneDrive)/i, "sends the reader into a folder under Documents, Desktop or OneDrive with cd"],
+];
+export function guideFolderProblems(guide) {
+  const problems = [];
+  guide.text.replace(/\r\n/g, "\n").split("\n").forEach((line, at) => {
+    for (const [re, why] of GUIDE_RECOMMENDS) {
+      if (re.test(line)) problems.push(`${GUIDE_REL}:${at + 1}: ${why}; unzip into the user folder (C:\\Users\\<you>, or the folder with your name under Users on a Mac): Documents is usually inside OneDrive, which syncs the build.`);
+    }
+  });
+  return problems;
 }
 
 // The rules. Run only when the lint itself runs (the snapshot maker imports the extraction above).
@@ -1819,6 +1919,41 @@ function lint() {
     for (const { tag, at } of releasedGetterResumesFromTags()) {
       if (!listed.has(at)) failures.push(`Get-Mordecai.cmd: release ${tag}'s getter runs where it was double-clicked and reads on at byte ${at} after its copy step; RELEASED_GETTER_RESUMES in tests/lint/installer.mjs doesn't list that byte: add it.`);
     }
+  }
+
+  // ---- Sixteenth rule: the guide does not send people to Documents, Desktop or OneDrive to unzip ----
+  {
+    const guideText = readGuide().text;
+    const wording = (what, text, count) => expectProblems(what, guideFolderProblems(readGuide(text)), count);
+    const stepTwo = "2. Unzip it where you want Mordecai to live, such as your Documents folder. That makes a folder named for the version.";
+    wording("the easy way's step 2 saying such as your Documents folder", `${guideText}\n${stepTwo}\n`, 1);
+    wording("the manual example going into ~/Documents", `${guideText}\n   cd ~/Documents/Mordecai-1.13.0\n`, 1);
+    wording("the manual example going into $HOME\\Desktop", `${guideText}\n   cd $HOME\\Desktop\\Mordecai-1.13.0\n`, 1);
+    wording("such as OneDrive", `${guideText}\nUnzip it somewhere such as OneDrive.\n`, 1);
+    wording("a line that names Documents only as the reason", `${guideText}\nNot Documents: it is often kept in OneDrive.\n`, 0);
+    wording("a cd into the user folder", `${guideText}\n   cd ~/Mordecai-1.13.0\n`, 0);
+    failures.push(...guideFolderProblems(readGuide(guideText)));
+    // The reader and its row helper, proven on a small guide (every later check of INSTALL.md reads through them).
+    const sample = readGuide([
+      "# Guide", "", "**Where it lives.** It stays on the disk.", "", "## If something goes wrong", "",
+      "| What you see | What to do |", "|---|---|",
+      '| "Mordecai isn\'t unzipped yet" on Windows | Extract it. |',
+      "| `ms` isn't found | Open a new terminal; a pipe \\| or `a|b` in a cell stays in it. |",
+      "| Two causes | Holds alpha and beta. |", "| Only alpha | alpha again. |",
+      "", "## Next", "", "| Not | a troubleshooting row |",
+    ].join("\n"));
+    expectProblems("the reader's rows (a table in another section is not read)", sample.rows.length === 4 ? [] : [sample.rows.length], 0);
+    expectProblems("the reader's first cell and whole row", sample.rows[1].first === "`ms` isn't found" && sample.rows[1].whole.includes("a|b") ? [] : [sample.rows[1]], 0);
+    expectProblems("the reader's blocks", sample.blocks.some((b) => b.text === "**Where it lives.** It stays on the disk." && b.line === 3) ? [] : ["no block"], 0);
+    expectProblems("a row that opens with the words, past its quote", findGuideRow(sample, { opens: "Mordecai isn't unzipped yet" }), 1);
+    expectProblems("a row that opens with other words", findGuideRow(sample, { opens: "isn't unzipped" }), 0);
+    expectProblems("a row that contains the phrase", findGuideRow(sample, { contains: "Extract it" }), 1);
+    expectProblems("a heading constant that starts a paragraph (bold lead)", findGuideRow(sample, { paragraphStart: "Where it lives." }), 1);
+    expectProblems("a heading constant that is only inside a paragraph", findGuideRow(sample, { paragraphStart: "It stays" }), 0);
+    expectProblems("one row per cause, each in its own row", findGuideRow(sample, { perCause: ["Extract it", "Open a new terminal"] }), 0);
+    expectProblems("one row per cause, a cause with no row", findGuideRow(sample, { perCause: ["Extract it", "no such cause"] }), 1);
+    expectProblems("one row per cause, a phrase in two rows", findGuideRow(sample, { perCause: ["alpha"] }), 1);
+    expectProblems("one row per cause, two causes in one row", findGuideRow(sample, { perCause: ["alpha", "beta"] }), 2);
   }
 
   for (const h of foreignSdkImports(APP)) {

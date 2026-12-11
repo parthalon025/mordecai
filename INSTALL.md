@@ -32,6 +32,9 @@ has its own; see [Optional extras](#optional-extras).)
    lets an app reach only its own address: see Microsoft's
    [Configure Content Security Policy for Microsoft Copilot Managed Runtime apps](https://learn.microsoft.com/en-us/copilot/managed-runtime/developer/apps/content-security-policy).
 
+**Where the Mordecai folder lives.** It must be on the computer's own disk, not a network share, and
+its path must have no `&`, `^` or `;`.
+
 **For your IT admin: setup signs in twice.** Once for Microsoft's setup tool, and once more when Git
 uploads the app's code to Microsoft, through Git Credential Manager. That second sign-in is to the
 Microsoft application **Power Platform CLI - pac**, and Conditional Access applies to it too: a policy
@@ -66,8 +69,16 @@ Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
 
 1. Download [Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip).
    The link always gets the newest release.
-2. Unzip it where you want Mordecai to live, such as your Documents folder. That makes a folder named
-   for the version, such as `Mordecai-1.13.0`. Keep it: it is your app folder, and you update from it.
+2. Unzip it into your user folder: on Windows `C:\Users\<you>` (your own user name in place of
+   `<you>`), on a Mac the folder with your name under Users. That makes a folder named for the
+   version, such as `Mordecai-1.13.0`. Keep it: it is your app folder, and you update from it.
+
+   Not Documents: on a work computer it is usually kept inside a "OneDrive - your organization"
+   folder, and the same goes for Desktop. Three things go wrong in a folder like that. OneDrive (or
+   iCloud on a Mac) syncs the tens of thousands of files a build makes, which is slow and can lock
+   them. A network share can't run setup. And an `&`, `^` or `;` anywhere in the folder's path, which
+   a OneDrive folder's name often has, stops the build. [The quickest way](#the-quickest-way)
+   already puts Mordecai in your user folder.
 3. In that folder, double-click the installer for your computer:
    - **Windows:** `Install-Mordecai.cmd`. If Windows says "Windows protected your PC", click
      **More info**, then **Run anyway**.
@@ -152,12 +163,16 @@ again whenever the sign-in it saved has expired.
 
 1. Download [Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip),
    the newest release.
-2. Unzip it somewhere easy to find, such as your Documents folder.
+2. Unzip it into your user folder (`C:\Users\<you>` on Windows, the folder with your name under
+   Users on a Mac), not Documents, Desktop or OneDrive: see step 2 of
+   [the easy way](#the-easy-way-double-click-the-installer) for why.
 3. In the terminal, go into the unzipped folder. Its name ends in the version number. For example:
 
    ```bash
-   cd ~/Documents/Mordecai-1.13.0
+   cd ~/Mordecai-1.13.0
    ```
+
+   In Windows PowerShell, the same folder is `cd $HOME\Mordecai-1.13.0`.
 
 Download the ZIP rather than cloning or forking. Microsoft keeps its own copy of your app's code, and it
 can't link to a personal GitHub repository.
@@ -441,6 +456,7 @@ What stays:
 | A stop that ends with "Microsoft said: ..." | The sentence above it is Mordecai's. The line after "Microsoft said:" is what Microsoft's setup tool reported when its call failed, cut down to one line: no colour codes, spinner frames, build-log lines or session IDs. It tells a blocked connector (a data policy block: the stop names the connector, so ask IT to allow it) from a sign-in refusal (an error code such as `AADSTS...`), a registration the environment refused (a wrong environment ID, a missing licence, or Copilot Managed Runtime switched off) and a publish that didn't finish (with the server's details when Microsoft gave them). Show your IT admin the whole message. The black window (Terminal on a Mac) keeps everything the tool printed, session IDs included, for whoever supports you. A stop with no "Microsoft said:" line means the tool failed without saying why: the sentence alone is all there is. |
 | "Couldn't change the connector code in ..." | A program has a file in your Mordecai folder open (often a code editor, a terminal or File Explorer), so the installer couldn't rewrite it. Close that program and double-click Install-Mordecai (or Get-Mordecai) again: it finishes from where it stopped. |
 | "Mordecai isn't unzipped yet" on Windows | You double-clicked `Install-Mordecai.cmd` inside Mordecai.zip, so Windows ran it alone, without the rest of Mordecai. Right-click Mordecai.zip, choose **Extract All**, then double-click `Install-Mordecai.cmd` in the new folder. |
+| Setup stopped while building or saving, and a Manager's Mordecai folder is inside OneDrive | OneDrive syncs a build's tens of thousands of files, and an `&`, `^` or `;` in the OneDrive folder's name stops the build. Move the whole Mordecai folder to your user folder (`C:\Users\<you>` on Windows, the folder with your name under Users on a Mac), then double-click `Install-Mordecai` there: it finishes from where it stopped. |
 | "Access is denied" on Windows, then "Press any key to continue" | This is an older copy of Get-Mordecai.cmd or of the **Update Mordecai** icon: Microsoft Defender blocks the way they started PowerShell. Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it. It also replaces the **Update Mordecai** icon with one that works. If your organization blocks PowerShell, it installs without it; if Git or Node.js can't be installed either, ask IT to install them. |
 | "File ...install-windows.ps1 cannot be loaded ... is not digitally signed" on Windows, then "Press any key to continue" | Your organization lets PowerShell run only signed scripts, and this copy of Mordecai is from before setup checked for that. Download the newest [Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip) and extract it (right-click it, then Extract All), then double-click `Install-Mordecai.cmd` in the new folder, or download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it: setup then runs on Node.js in the black window (see [If your organization blocks PowerShell](#the-easy-way-double-click-the-installer)). If the **Update Mordecai** icon stops this way, double-click it once more: the run that stopped already brought in the newest copy. |
 | The app shows only the setup screen | It can't read the company file. Check the site link and path, and that you have Read access to it. |
