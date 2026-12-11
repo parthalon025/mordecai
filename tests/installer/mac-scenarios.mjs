@@ -1234,9 +1234,9 @@ export const CERT_SCENARIOS = {
     ],
   },
   "npm-network-unchanged": {
-    description: "A dropped connection while npm installs the app's parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry line, no certificate words, and no call with the trust option.",
+    description: "A dropped connection while npm installs the app's parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry line, no certificate words, and no call with the trust option; setup then skips its own check of the app (#388) and finishes.",
     expect: "green",
-    phases: [{ entry: "package", env: { FAKE_NPM_FAIL: "install" }, expectStop: "Couldn't download the parts the app is built from\\.", notSaw: [CERT_RETRY_LINE, wordsPattern(CERT_NPM_TEXT), "NODE_EXTRA_CA_CERTS"], noTrust: true }],
+    phases: [{ entry: "package", env: { FAKE_NPM_FAIL: "install" }, sawInWindow: ["skips\\s+its\\s+own\\s+check\\s+of\\s+the\\s+app"], notSaw: [CERT_RETRY_LINE, wordsPattern(CERT_NPM_TEXT), "NODE_EXTRA_CA_CERTS"], noTrust: true, check: "fresh" }],
   },
 };
 Object.assign(SCENARIOS, CERT_SCENARIOS);
@@ -1463,8 +1463,12 @@ Object.assign(SCENARIOS, PROXY_SCENARIOS);
 // Module's words, then npm's own paragraph. Each scenario names one step and one cause; the causes are proven in the gate
 // (tests/lint/installer-npm.mjs). The company-source ones set npm_config_registry as cert-always does, to a made-up source. The
 // application-control stop is Windows-only: a Mac failure with those words falls to its code (a gate fixture), so no Mac scenario.
-// #388 turns npm-network and npm-files (the app's step on the public source) into skip scenarios later.
+// On npm's public source the app's step no longer stops (#388): npm-network and npm-files end in the skip of setup's own check of the app,
+// whose words are these (the skip scenarios below read them too).
 const COMPANY_FEED = "https://packages.contoso.invalid/npm/";
+const SKIP_FIRST = wordsPattern("Setup couldn't download the parts the app is built from, so it skips its own check of the app and goes on. Microsoft builds the app itself when setup publishes it. You don't need to do anything.");
+const SKIP_WORDS = ["skips\\s+its\\s+own\\s+check\\s+of\\s+the\\s+app"];
+const SKIP_SAID = `${SKIP_FIRST}\\s+${wordsPattern("npm said: read ECONNRESET (ECONNRESET)")}`;
 const APP_PARTS = "the parts the app is built from";
 const NPM_NOT_THIS = ["Check your internet connection", "ask your IT admin whether a proxy", "[Ff]orc(e|ing)\\b", "[Rr]un setup again"];
 const NPM_NO_WEEK = ["[Ww]eek"];
@@ -1484,21 +1488,17 @@ export const NPM_SCENARIOS = {
           'Run the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.',
           "npm said: E404",
         ),
-        lastNotSaw: NPM_NOT_THIS.slice(0, 2), sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+E404`],
+        lastNotSaw: NPM_NOT_THIS.slice(0, 2), notSaw: SKIP_WORDS, sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+E404`],
       },
     ],
   },
   "npm-network": {
-    description: "The connection drops while npm gets the app's parts (FAKE_NPM_FAIL=install, ECONNRESET, the public source): today's connection words word for word, then \"npm said: read ECONNRESET (ECONNRESET)\"; the rerun line first, no npm-error.txt left.",
+    description: "The connection drops while npm gets the app's parts (FAKE_NPM_FAIL=install, ECONNRESET, the public source): setup skips its own check of the app (#388), one line with the skip's words and \"npm said: read ECONNRESET (ECONNRESET)\", the rerun line first, no npm run build, no npm-error.txt left, and it publishes.",
     expect: "green",
     phases: [
       {
-        entry: "package", env: { FAKE_NPM_FAIL: "install" }, ...NPM_STOPPED_AT_APP, expectStop: `Couldn't download ${APP_PARTS}\\.`,
-        ...npmStopDialog(
-          `Couldn't download ${APP_PARTS}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.`,
-          "npm said: read ECONNRESET (ECONNRESET)",
-        ),
-        lastNotSaw: NPM_NO_WEEK, sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+ECONNRESET`],
+        entry: "package", env: { FAKE_NPM_FAIL: "install" }, npmLogs: "sandbox", npmInstalls: ["plain", "plain", "plain"], setupLacks: ["npm-error.txt"],
+        sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+ECONNRESET[\\s\\S]*${SKIP_SAID}`], notSaw: ["Setup stopped", "Check your internet connection"], lockKept: true, check: "fresh",
       },
     ],
   },
@@ -1519,19 +1519,14 @@ export const NPM_SCENARIOS = {
     ],
   },
   "npm-files": {
-    description: "The npm cache folder belongs to another account (install:EACCES_CACHE: EACCES with npm's root-owned cache note, the public source): the stop says the cache folder belongs to another account and that it is the IT admin's move, never antivirus, then npm's own line; run again with the fault gone, setup finishes and registers once. (A Mac EACCES without the note reads the Mac's files words, a gate fixture.)",
+    description: "The npm cache folder belongs to another account (install:EACCES_CACHE: EACCES with npm's root-owned cache note, the public source): setup skips its own check of the app (#388), its \"npm said\" line after npm's own lines with the cache note, no npm run build, and it finishes in one run. (A Mac EACCES without the note reads the Mac's files words, a gate fixture.)",
     expect: "green",
     phases: [
       {
-        entry: "package", env: { FAKE_NPM_FAIL: "install:EACCES_CACHE" }, ...NPM_STOPPED_AT_APP, expectStop: `Couldn't install ${APP_PARTS}:`,
-        ...npmStopDialog(
-          `Couldn't install ${APP_PARTS}: npm's cache folder on this Mac belongs to another account, so npm can't change it.`,
-          'This is for your IT admin: show them the lines starting with "npm error" in the Terminal window; npm names the folder and the command that fixes it.',
-          "npm said: EACCES: permission denied, open '<user folder>' (EACCES)",
-        ),
-        lastNotSaw: ["[Aa]ntivirus", ...NPM_NOT_THIS, ...NPM_NO_WEEK], sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+EACCES[\\s\\S]*Your\\s+cache\\s+folder\\s+contains\\s+root-owned\\s+files`],
+        entry: "package", env: { FAKE_NPM_FAIL: "install:EACCES_CACHE" }, npmLogs: "sandbox", npmInstalls: ["plain", "plain", "plain"], setupLacks: ["npm-error.txt"],
+        sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+EACCES[\\s\\S]*Your\\s+cache\\s+folder\\s+contains\\s+root-owned\\s+files[\\s\\S]*${SKIP_FIRST}\\s+${wordsPattern("npm said: EACCES: permission denied, open '<user folder>' (EACCES)")}`],
+        notSaw: ["Setup stopped", "belongs to another account"], lockKept: true, check: "fresh",
       },
-      RESUME,
     ],
   },
   "npm-transient": {
@@ -1540,7 +1535,7 @@ export const NPM_SCENARIOS = {
     phases: [
       {
         entry: "package", env: { FAKE_NPM_FAIL: "install:EBUSY:once" }, npmLogs: "sandbox", npmInstalls: ["plain", "plain", "plain"], setupLacks: ["npm-error.txt"],
-        sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+EBUSY`], notSaw: ["Setup stopped"], check: "fresh",
+        sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+EBUSY`], notSaw: ["Setup stopped", ...SKIP_WORDS], check: "fresh",
       },
     ],
   },
@@ -2149,11 +2144,7 @@ Object.assign(SCENARIOS, ENTRY_SCENARIOS);
 // still stops. A publish that fails after a skip shows Microsoft's report (app build-status --show-log --non-interactive, through
 // ms_with_retry) and stops with the Module's words. The guard by the phase's last app install (mac-harness.mjs appBuildProblems) holds
 // every phase too: after a skip, no npm run build and the release's lock uploaded. Each was recorded red on the code before the Mac's
-// skip (the app's npm stop), but for app-parts-company-source-stops, green there: it holds the stop the skip must never route around.
-const APP_SKIP_RED = "^Setup stopped: Couldn't download the parts the app is built from\\.";
-const SKIP_FIRST = wordsPattern("Setup couldn't download the parts the app is built from, so it skips its own check of the app and goes on. Microsoft builds the app itself when setup publishes it. You don't need to do anything.");
-const SKIP_WORDS = ["skips\\s+its\\s+own\\s+check\\s+of\\s+the\\s+app"];
-const SKIP_SAID = `${SKIP_FIRST}\\s+${wordsPattern("npm said: read ECONNRESET (ECONNRESET)")}`;
+// skip (the app's npm stop: "Setup stopped: Couldn't download the parts the app is built from."), but for app-parts-company-source-stops, green there: it holds the stop the skip must never route around.
 const LOCK_STOP_FIRST = "Setup couldn't download the parts the app is built from. It could publish without them, but the list of those parts in this folder (package-lock.json) was changed on this computer, so setup won't publish it.";
 const LOCK_STOP_SECOND = 'This is for your IT admin: show them the lines starting with "npm error" in the Terminal window.';
 const REPORT_LINE = wordsPattern("Publishing stopped. Setup is asking Microsoft for its report on the app's build.");
@@ -2172,8 +2163,7 @@ const NO_REPORT_AFTER = ["app play", "app share", "app share link create"];
 export const APP_SKIP_SCENARIOS = {
   "app-parts-skipped": {
     description: "The app's parts can't be downloaded from npm's public source (FAKE_NPM_FAIL=install, ECONNRESET): one line with the skip's words and \"npm said: read ECONNRESET (ECONNRESET)\", no npm run build, a pushed commit published, the closing message and no stop; the uploaded package-lock.json is the release's.",
-    expect: "red",
-    expectSymptom: APP_SKIP_RED,
+    expect: "green",
     phases: [
       {
         entry: "package", env: { FAKE_NPM_FAIL: "install" }, npmLogs: "sandbox", sawInWindow: [SKIP_SAID], notSaw: ["Setup stopped"], lockKept: true,
@@ -2183,16 +2173,14 @@ export const APP_SKIP_SCENARIOS = {
   },
   "app-parts-skipped-lock": {
     description: "The app's failed install also rewrote package-lock.json without its download addresses (FAKE_NPM_FAIL=install-lock): setup puts the lock back from its last commit, skips its own check and publishes the release's lock, byte for byte.",
-    expect: "red",
-    expectSymptom: APP_SKIP_RED,
+    expect: "green",
     phases: [
       { entry: "package", env: { FAKE_NPM_FAIL: "install-lock" }, npmLogs: "sandbox", sawInWindow: [SKIP_SAID], notSaw: ["Setup stopped"], lockKept: true, msCallCounts: { "^app deploy$": 1 }, lastSaw: CLOSING_JUST_ME, check: "fresh" },
     ],
   },
   "app-parts-skipped-update": {
     description: "A first install, then an update whose app install fails (FAKE_NPM_FAIL=install): the update finishes as an update, with the skip's words and no npm run build.",
-    expect: "red",
-    expectSymptom: APP_SKIP_RED,
+    expect: "green",
     phases: [
       { entry: "package", check: "fresh" },
       { ...UPDATE_PHASE, entry: "package", env: { FAKE_NPM_FAIL: "install" }, npmLogs: "sandbox", sawInWindow: [SKIP_SAID], notSaw: [...UPDATE_PHASE.notSaw, "Setup stopped"], lockKept: true, lastSaw: [CLOSING_UPDATE] },
@@ -2200,8 +2188,7 @@ export const APP_SKIP_SCENARIOS = {
   },
   "app-parts-skipped-resume-lock": {
     description: "A first install whose app install rewrote the lock and whose build failed (rewrite-lock, build), run again with the app's parts out of reach (install): the folder's lock is not the release's, so setup stops with the lock stop, uploads nothing and publishes nothing.",
-    expect: "red",
-    expectSymptom: APP_SKIP_RED,
+    expect: "green",
     phases: [
       { entry: "package", env: { FAKE_NPM_FAIL: "rewrite-lock,build" }, expectStop: "The app didn't build\\." },
       {
@@ -2222,8 +2209,7 @@ export const APP_SKIP_SCENARIOS = {
   },
   "app-parts-skipped-publish-fails": {
     description: "Setup skipped its own check (install), then Microsoft's build fails while publishing (FAKE_MS_FAIL=deploy-build): the report line, one app build-status --show-log --non-interactive after the failed deploy, the report's log in the Terminal window, then the reported publish-after-skip stop, its paragraphs a blank line apart, ending with what Microsoft said; no app play.",
-    expect: "red",
-    expectSymptom: APP_SKIP_RED,
+    expect: "green",
     phases: [
       {
         entry: "package", env: { FAKE_NPM_FAIL: "install", FAKE_MS_FAIL: "deploy-build" }, npmLogs: "sandbox", expectStop: "Publishing didn't finish\\. Setup skipped its own check",
@@ -2235,8 +2221,7 @@ export const APP_SKIP_SCENARIOS = {
   },
   "app-parts-skipped-publish-unreported": {
     description: "Setup skipped its own check (install), publishing fails and Microsoft has no report on the build (FAKE_MS_FAIL=deploy,build-status): the unreported publish-after-skip stop with what Microsoft said about the deploy.",
-    expect: "red",
-    expectSymptom: APP_SKIP_RED,
+    expect: "green",
     phases: [
       {
         entry: "package", env: { FAKE_NPM_FAIL: "install", FAKE_MS_FAIL: "deploy,build-status" }, npmLogs: "sandbox", expectStop: "Publishing didn't finish\\. Setup skipped its own check",

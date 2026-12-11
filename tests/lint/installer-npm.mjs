@@ -79,9 +79,11 @@ const CAUSES = {
   none: ["unknown", ""],
 };
 
-// ---- The skip in the Windows installers (spec #385, ticket #387) ----
-// Each Windows installer's own forms of the calls the rules read: the skip decision, its app-parts stop (fix 9's), the step after the
-// build, the npm calls, the deploy and the report call.
+// ---- The skip in the installers (spec #385, tickets #387 for Windows, #388 for the Mac) ----
+// Each installer's own forms of the calls the rules read: the skip decision, its app-parts stop (fix 9's), the step after the build, the
+// npm calls, the deploy and the report call; the Mac's also the read of the deploy's line (error-line), which must come between the
+// deploy and the report call, before the report call's own error stream takes its place in ms-error.txt. `plants` are the installer's
+// own lines the rules are shown red with.
 export const SKIP_INSTALLERS = [
   {
     rel: "scripts/install/install-windows.ps1",
@@ -94,6 +96,14 @@ export const SKIP_INSTALLERS = [
     deploy: /^\s*Invoke-Ms app deploy\s*$/,
     report: /\bbuild-status\b/,
     reportCall: /^\s*Invoke-Ms app build-status --show-log --non-interactive\s*$/,
+    plants: {
+      noDecision: "$skipWords = ''",
+      stopFirst: "if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }",
+      npmCall: "  & npm install --no-fund",
+      registry: "  $env:npm_config_registry = 'https://npm.fabrikam.example/'",
+      reportFirst: "Invoke-Ms app build-status --show-log --non-interactive",
+      comment: "#",
+    },
   },
   {
     rel: "scripts/install/install-windows.mjs",
@@ -106,6 +116,35 @@ export const SKIP_INSTALLERS = [
     deploy: /\bms\("app", "deploy"\)/,
     report: /\bbuild-status\b/,
     reportCall: /\bms\("app", "build-status", "--show-log", "--non-interactive"\)/,
+    plants: {
+      noDecision: "const answer = { act: 'skip', words: [] };",
+      stopFirst: "if (appStop) stopSetup(appStop);",
+      npmCall: 'npm(["install", "--no-fund"]);',
+      registry: "env.npm_config_registry = 'https://npm.fabrikam.example/';",
+      reportFirst: 'ms("app", "build-status", "--show-log", "--non-interactive");',
+      comment: "//",
+    },
+  },
+  {
+    rel: "scripts/install/install-mac.sh",
+    appInstall: /\bnpm_call app install\b/,
+    decision: /\bnode "\$SETUP_CHECK" app-skip mac\b/,
+    appStop: /\bstop "\$NPM_STOP"/,
+    saving: /^step "Saving your copy"\s*$/,
+    npm: /(^|[\s;(|&!])(npm|npm_call)\s/,
+    build: /^\s*npm run build\b/,
+    deploy: /\bms_with_retry app deploy\b/,
+    report: /\bbuild-status\b/,
+    reportCall: /\bms_with_retry app build-status --show-log --non-interactive\b/,
+    deploySaid: /^\s*DEPLOY_SAID="\$\(node "\$SETUP_CHECK" error-line\b.*"\$MS_ERRORS"/,
+    plants: {
+      noDecision: 'SKIP_WORDS=""',
+      stopFirst: 'stop "$NPM_STOP"',
+      npmCall: "  npm install --no-fund",
+      registry: "  export npm_config_registry=https://npm.fabrikam.example/",
+      reportFirst: "ms_with_retry app build-status --show-log --non-interactive",
+      comment: "#",
+    },
   },
 ];
 // What names a package source: npm's own address, a --registry flag or npm's registry setting.
@@ -154,6 +193,7 @@ export function skipInstallerProblems(installer, text) {
   const deploy = at(installer.deploy)[0];
   if (reports.length !== 1 || calls.length !== 1) problems.push(`${installer.rel}: app build-status must appear once, only as the call with --show-log --non-interactive (it appears ${reports.length} times) (#387).`);
   else if (deploy === undefined || calls[0] < deploy) problems.push(`${installer.rel}: app build-status must come after the deploy call (#387).`);
+  else if (installer.deploySaid && !at(installer.deploySaid).some((i) => i > deploy && i < calls[0])) problems.push(`${installer.rel}: reads no deploy's line (error-line) between the deploy call and app build-status, whose own error stream then replaces it (#388).`);
   for (const sentence of SKIP_SENTENCES) if (text.includes(sentence)) problems.push(`${installer.rel}: holds "${sentence}": the skip's words live only in setup-check.mjs (#387).`);
   return problems;
 }
@@ -543,17 +583,18 @@ export function npmFailures() {
       return i < 0 ? text : [...lines.slice(0, i), ...change(lines[i]), ...lines.slice(i + 1)].join("\n");
     };
     const red = (what, planted) => same(`skip rules (${installer.rel}): ${what} is red`, skipInstallerProblems(installer, planted).length > 0, true);
-    const ps = installer.rel.endsWith(".ps1");
+    const p = installer.plants;
     red("a second skip decision", plant(installer.decision, (line) => [line, line]));
-    red("no skip decision", plant(installer.decision, () => [ps ? "$skipWords = ''" : "const answer = { act: 'skip', words: [] };"]));
-    red("the app-parts stop before the skip decision", plant(installer.decision, (line) => [ps ? "if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }" : "if (appStop) stopSetup(appStop);", line]));
-    red("an npm call between the decision and the save", plant(installer.build, (line) => [ps ? "  & npm install --no-fund" : "npm([\"install\", \"--no-fund\"]);", line]));
+    red("no skip decision", plant(installer.decision, () => [p.noDecision]));
+    red("the app-parts stop before the skip decision", plant(installer.decision, (line) => [p.stopFirst, line]));
+    red("an npm call between the decision and the save", plant(installer.build, (line) => [p.npmCall, line]));
     red("a second npm run build", plant(installer.build, (line) => [line, line]));
-    red("a package source named", plant(installer.build, (line) => [ps ? "  $env:npm_config_registry = 'https://npm.fabrikam.example/'" : "env.npm_config_registry = 'https://npm.fabrikam.example/';", line]));
-    red("the report call without --non-interactive", plant(installer.reportCall, (line) => [line.replace(ps ? " --non-interactive" : ', "--non-interactive"', "")]));
+    red("a package source named", plant(installer.build, (line) => [p.registry, line]));
+    red("the report call without --non-interactive", plant(installer.reportCall, (line) => [line.replace(/,? "?--non-interactive"?/, "")]));
     red("a second report call", plant(installer.reportCall, (line) => [line, line]));
-    red("the report call before the deploy", plant(installer.deploy, (line) => [ps ? "Invoke-Ms app build-status --show-log --non-interactive" : 'ms("app", "build-status", "--show-log", "--non-interactive");', line]));
-    for (const sentence of SKIP_SENTENCES) red(`the sentence "${sentence}"`, `${text}\n${ps ? "#" : "//"} ${sentence}\n`);
+    red("the report call before the deploy", plant(installer.deploy, (line) => [p.reportFirst, line]));
+    if (installer.deploySaid) red("the deploy's line read after the report call", plant(installer.deploySaid, () => []));
+    for (const sentence of SKIP_SENTENCES) red(`the sentence "${sentence}"`, `${text}\n${p.comment} ${sentence}\n`);
   }
 
   npmFailures.fixtures = fixtures;

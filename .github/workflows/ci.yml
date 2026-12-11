@@ -393,13 +393,13 @@ jobs:
               status=1
             fi
           }
-          run_one app-parts-skipped 1
-          run_one app-parts-skipped-lock 1
-          run_one app-parts-skipped-update 1
-          run_one app-parts-skipped-resume-lock 1
+          run_one app-parts-skipped 0
+          run_one app-parts-skipped-lock 0
+          run_one app-parts-skipped-update 0
+          run_one app-parts-skipped-resume-lock 0
           run_one app-parts-company-source-stops 0
-          run_one app-parts-skipped-publish-fails 1
-          run_one app-parts-skipped-publish-unreported 1
+          run_one app-parts-skipped-publish-fails 0
+          run_one app-parts-skipped-publish-unreported 0
           exit $status
 
       # The last scenario checks Apple's download mark on the Uninstall Mordecai icon (spec #280, #288, #289): the unzipped release's Mac

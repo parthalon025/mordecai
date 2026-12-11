@@ -1423,6 +1423,15 @@ expect("FAKE_MS_FAIL=link still prints no address and exits 1", linkFail.status 
   expect("lockKept: a lock that differs from the release's is red", /package-lock\.json/.test(lockKeptProblems({ appDir: native.copy, msCalls: deployed, release: `${releaseLock} ` }).join()));
   expect("lockKept: no uploaded commit is red", /no commit/.test(lockKeptProblems({ appDir: native.copy, msCalls: [], release: releaseLock }).join()));
   expect("lockKept is a phase key the runner knows", PHASE_KEYS.includes("lockKept"));
+  // The skip's half (#388, the Windows harness's Test-AppBuild -Window): a failed install and the skip's words in the Terminal; no build
+  // after it, and the release's lock uploaded, a publish that failed after the skip included (its push and deploy are not the stop half's).
+  const skipWindow = "npm said: read ECONNRESET\nSetup couldn't download the parts the app is built from, so it skips its own check of the app and goes on.";
+  const skipped = (more) => appBuildProblems({ npmCalls: [tool, installFailed], msCalls: deployed, pushes: 0, stopped: false, window: skipWindow, appDir: native.copy, release: releaseLock, ...more });
+  expect("guard: a skip with no build and the release's lock uploaded passes", skipped({}).length === 0);
+  expect("guard: a skip that failed to publish, pushed and deployed, passes", skipped({ msCalls: [...deployed, deployCall(1, 9)], pushes: 1, stopped: true }).length === 0);
+  expect("guard: a skip with a build after it is red", /skipped its own check, but 1 npm run build/.test(skipped({ npmCalls: [tool, installFailed, build(3)] }).join()));
+  expect("guard: a skip that uploaded another lock is red", /package-lock\.json/.test(skipped({ release: `${releaseLock} ` }).join()));
+  expect("guard: a failed install that stopped, then a build, is red", /stopped, but 1 npm run build/.test(appBuildProblems({ npmCalls: [installFailed, build(3)], msCalls: [], pushes: 0, stopped: true }).join()));
 }
 
 // ---- A run that waits for ever ends red, naming what it waited on ----

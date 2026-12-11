@@ -1389,23 +1389,30 @@ const isBuild = (call) => call.argv?.[0] === "run" && call.argv?.[1] === "build"
 
 /**
  * The guard by a phase's last app install (#386; the Windows harness's Test-AppBuild), which the stand-in setup tool's local-build refusal
- * was until a Git-backed deploy stopped needing a build folder: if that install exited 0, exactly one `npm run build` followed it; if
- * it failed and a stop ended the phase (`stopped`), no git push (`pushes`, this phase's count from Git's event trace) and no
- * `ms app deploy` ran after it. A phase with no app install has nothing to hold. The skip's half (a failed install, the skip words, no
- * build) arrives with the installer tickets.
+ * was until a Git-backed deploy stopped needing a build folder: if that install exited 0, exactly one `npm run build` followed it. If it
+ * failed, no `npm run build` followed it (#388), and: when the Terminal (`window`) shows the skip's words, setup skipped its own check, so
+ * the uploaded commit (`appDir`'s Git) carries the release's package-lock.json (`release`, lockKeptProblems), a publish that failed after
+ * the skip included; else, when a stop ended the phase (`stopped`), no git push (`pushes`, this phase's count from Git's event trace) and
+ * no `ms app deploy` ran after it. A phase with no app install has nothing to hold.
  */
-export function appBuildProblems({ npmCalls = [], msCalls = [], pushes = 0, stopped = false }) {
+export const SKIP_WORDS_PATTERN = /skips\s+its\s+own\s+check\s+of\s+the\s+app/;
+export function appBuildProblems({ npmCalls = [], msCalls = [], pushes = 0, stopped = false, window = "", appDir = "", release = "" }) {
   const at = npmCalls.findLastIndex(isAppInstall);
   if (at < 0) return [];
   const last = npmCalls[at];
-  if (last.exit === 0) {
-    const builds = npmCalls.slice(at + 1).filter(isBuild).length;
-    return builds === 1 ? [] : [`the app's install worked, but ${builds} npm run build followed it, not one`];
+  const builds = npmCalls.slice(at + 1).filter(isBuild).length;
+  if (last.exit === 0) return builds === 1 ? [] : [`the app's install worked, but ${builds} npm run build followed it, not one`];
+  if (SKIP_WORDS_PATTERN.test(window)) {
+    return [
+      ...(builds ? [`the app's install failed and setup skipped its own check, but ${builds} npm run build followed it`] : []),
+      ...(appDir ? lockKeptProblems({ appDir, msCalls, release }) : []),
+    ];
   }
   if (!stopped) return [];
   const since = Date.parse(last.at);
   const deploys = msCalls.filter((c) => msVerb(c) === "app deploy" && !(Date.parse(c.at) < since));
   return [
+    ...(builds ? [`the app's install failed and setup stopped, but ${builds} npm run build followed it`] : []),
     ...(pushes ? [`the app's install failed and setup stopped, but it uploaded the copy anyway (${pushes} git push)`] : []),
     ...(deploys.length ? ["the app's install failed and setup stopped, but 'ms app deploy' ran after it"] : []),
   ];

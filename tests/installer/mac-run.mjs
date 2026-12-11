@@ -351,8 +351,9 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...msCallCountProblems(ph.msCallCounts, calls),
           // childrenEnded (#355): no process the stand-in recorded for the sign-in still ran right after the stop.
           ...(ph.childrenEnded ? r.beforeCleanUp ?? [] : []),
-          // The guard by the phase's last app install (#386): one build after a good one; no upload or publish after a failed one that stopped.
-          ...appBuildProblems({ npmCalls, msCalls: calls, pushes: pushes.length, stopped: hasSymptom || !done }),
+          // The guard by the phase's last app install (#386): one build after a good one; none after a failed one; after a skip of setup's own
+          // check (#388, its words in the Terminal) the release's lock uploaded; no upload or publish after a failed one that stopped.
+          ...appBuildProblems({ npmCalls, msCalls: calls, pushes: pushes.length, stopped: hasSymptom || !done, window: r.transcript, appDir, release: fs.readFileSync(path.join(REPO_ROOT, "package-lock.json"), "utf8") }),
           // lockKept: the uploaded commit carries the release's package-lock.json.
           ...(ph.lockKept ? lockKeptProblems({ appDir, msCalls: calls, release: fs.readFileSync(path.join(REPO_ROOT, "package-lock.json"), "utf8") }) : []),
           // msCalls: each pattern matched at least one call (the call carried the typed environment ID).

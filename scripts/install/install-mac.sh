@@ -871,8 +871,28 @@ and the setup folder:
 $TOOLS
 
 Then run the Terminal line in INSTALL.md (The quickest way) again." fresh
-npm_call app install --no-fund --no-audit || stop "$NPM_STOP"
-npm run build || stop "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
+# A line break, for joining the Module's paragraphs: one space on the Terminal's one line, a blank line in a stop.
+NL='
+'
+# When the app's install still fails after every retry, setup may skip its own check of the app (spec #385, #388): nothing built here is
+# published, as Microsoft builds the uploaded commit. The lock goes back as it is in setup's last commit (a failure is ignored: the check
+# reads what is there), then setup-check.mjs app-skip decides from npm's kept error text, npm's registry and that lock: 0 skip (its
+# paragraphs, shown on one line, and no npm run build), 2 the lock stop (its paragraphs), anything else fix 9's stop ($NPM_STOP). Nothing
+# about the skip is written to disk: the next run tries the download again.
+SKIPPED=""
+if ! npm_call app install --no-fund --no-audit; then
+  git checkout -q HEAD -- package-lock.json 2>/dev/null
+  SKIP_WORDS="$(node "$SETUP_CHECK" app-skip mac "$NPM_ERRORS" 2>/dev/null)"
+  SKIP_EXIT=$?
+  [ "$SKIP_EXIT" -ne 2 ] || [ -z "$SKIP_WORDS" ] || stop "${SKIP_WORDS//$NL/$NL$NL}"
+  { [ "$SKIP_EXIT" -eq 0 ] && [ -n "$SKIP_WORDS" ]; } || stop "$NPM_STOP"
+  printf '%s\n' "${SKIP_WORDS//$NL/ }"
+  rm -f "$NPM_ERRORS"
+  SKIPPED=yes
+fi
+if [ -z "$SKIPPED" ]; then
+  npm run build || stop "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
+fi
 
 step "Saving your copy"
 save_to_git "Set up Mordecai"
@@ -883,8 +903,6 @@ REMOTE="$(upload_remote)"
 # are setup-check.mjs upload-words, one paragraph a line, the same on every route: one line in the Terminal, paragraphs in the dialog.
 if [ "$UPDATE" = yes ]; then UPLOAD_KIND=update; else UPLOAD_KIND=first; fi
 UPLOAD_WORDS="$(node "$SETUP_CHECK" upload-words "$UPLOAD_KIND" "the Terminal window" "$ACCOUNT")"
-NL='
-'
 printf '%s\n' "${UPLOAD_WORDS//$NL/ }"
 [ "$UPDATE" = yes ] || info "${UPLOAD_WORDS//$NL/$NL$NL}"
 # One more upload when what Git said calls for it: first the network step (upload_through_proxy: Git couldn't connect or a proxy refused,
@@ -913,7 +931,19 @@ until git_call push -u "$REMOTE" HEAD; do
 done
 
 step "Publishing"
-ms_with_retry app deploy || ms_stop "Publishing didn't finish." ""
+if ! ms_with_retry app deploy; then
+  [ -n "$SKIPPED" ] || ms_stop "Publishing didn't finish." ""
+  # After a skip, the build Microsoft made while publishing is this version's first: setup shows Microsoft's report on it (build-report's
+  # line, then the report call) and stops with setup-check.mjs publish-stop, reported when the report call exited 0. The deploy's line is
+  # read first, as the report call's own error stream takes its place in ms-error.txt; the stop's last paragraph carries it, cleaned. If
+  # the Module can't run, the stop is today's, with that line.
+  DEPLOY_SAID="$(node "$SETUP_CHECK" error-line 2>/dev/null < "$MS_ERRORS")" || DEPLOY_SAID=""
+  node "$SETUP_CHECK" build-report skipped 2>/dev/null
+  if ms_with_retry app build-status --show-log --non-interactive; then REPORT=reported; else REPORT=unreported; fi
+  PUBLISH_STOP="$(printf '%s\n' "$DEPLOY_SAID" | node "$SETUP_CHECK" publish-stop "$REPORT" mac 2>/dev/null)" || PUBLISH_STOP=""
+  [ -z "$PUBLISH_STOP" ] || stop "${PUBLISH_STOP//$NL/$NL$NL}"
+  stop "Publishing didn't finish.${DEPLOY_SAID:+$NL${NL}Microsoft said: $DEPLOY_SAID}"
+fi
 
 URL="$(ms_read app play --no-browser | first_url)"
 
