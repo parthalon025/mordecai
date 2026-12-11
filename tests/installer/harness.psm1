@@ -446,7 +446,7 @@ function Test-CallTrusts($Call) { return " $($Call.nodeOptions) " -match '\s--us
 #   NoTrust          no call trusts (a failure that isn't a certificate one never retries).
 #   MsTrust          @{ <regex> = 'plain'/'trust' for each ms call of that kind, in order }: '^auth login$' = @('plain', 'trust') is a
 #                    sign-in that failed on a certificate and was tried once more with the trust option.
-function Test-NpmTrust([object[]]$NpmCalls, [object[]]$MsCalls, $Phase) {
+function Test-TrustRetry([object[]]$NpmCalls, [object[]]$MsCalls, $Phase) {
   $f = [Collections.Generic.List[string]]::new()
   $installs = @($NpmCalls | Where-Object { $_.argv -and $_.argv[0] -in 'install', 'i', 'ci' })
   if ($null -ne $Phase.NpmInstalls) {

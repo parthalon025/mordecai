@@ -171,11 +171,12 @@ export function trustOptionProblems(rel, text) {
     .map(({ n }) => `${rel}:${n}: writes ${TRUST_OPTION} outside the setup Module's TRUST_OPTION. The trust option comes only from retry-env, after a certificate failure (the twenty-fifth rule).`);
 }
 
-/** Each installer's retrying helpers, the only places that set NODE_OPTIONS: its npm helper and its setup tool helper. */
+/** Each installer's retrying helpers, the only places that set NODE_OPTIONS: its npm helper, its setup tool helper, and the one reader
+ * of retry-env's output they share (a shell's; the Node.js route sets it in each helper). */
 export const RETRY_HELPERS = {
-  "scripts/install/install-windows.ps1": ["Invoke-Npm", "Invoke-Ms"],
+  "scripts/install/install-windows.ps1": ["Invoke-Npm", "Invoke-Ms", "Set-RunVariables"],
   "scripts/install/install-windows.mjs": ["npmCall", "msCall"],
-  "scripts/install/install-mac.sh": ["npm_call", "ms_with_retry"],
+  "scripts/install/install-mac.sh": ["npm_call", "ms_with_retry", "use_retry_env"],
 };
 /** Each installer's npm helper, which every npm install and npm ci runs through. */
 export const NPM_HELPERS = { "scripts/install/install-windows.ps1": "Invoke-Npm", "scripts/install/install-windows.mjs": "npmCall", "scripts/install/install-mac.sh": "npm_call" };

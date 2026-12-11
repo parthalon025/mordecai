@@ -131,6 +131,19 @@ ms_call() {
   return "$status"
 }
 
+# use_retry_env: what retry-env printed ($1), for the rest of this run: each NAME=value line is exported, and every other line is
+# shown on the Terminal window. The one reader of retry-env's output (ms_with_retry and npm_call call it). Call it in this shell,
+# never in a subshell (no $(...) and no pipe), so what it exports lasts.
+use_retry_env() {
+  local line
+  while IFS= read -r line; do
+    case "${line%%=*}" in
+      "$line" | '' | [0-9]* | *[!A-Za-z0-9_]*) [ -z "$line" ] || printf '%s\n' "$line" ;;
+      *) export "$line" ;;
+    esac
+  done <<< "$1"
+}
+
 # ms_with_retry: how every setup tool call that isn't read goes (ms_read reads): ms_call, and when the call failed on a certificate
 # Node.js doesn't trust (setup-check.mjs tool-cause reads the line error-line gives), one more try, as npm_call's: retry-env tool says
 # what to export for the rest of this run (NODE_OPTIONS with the trust option) and the lines to show, the sign-in line too before a
@@ -138,7 +151,7 @@ ms_call() {
 # when the run already trusts the computer's certificates. It runs in this shell (never in a subshell), so what it exports lasts.
 # The exit code is the tool's, from the last try.
 ms_with_retry() {
-  local status said retry line sign_in=""
+  local status said retry sign_in=""
   ms_call "$@"
   status=$?
   [ "$status" -ne 0 ] || return 0
@@ -147,13 +160,7 @@ ms_with_retry() {
   [ "$(printf '%s\n' "$said" | node "$SETUP_CHECK" tool-cause 2>/dev/null)" = certificate ] || return "$status"
   [ "${1:-} ${2:-}" != "auth login" ] || sign_in=sign-in
   retry="$(node "$SETUP_CHECK" retry-env tool ${sign_in:+"$sign_in"} 2>/dev/null)" || return "$status"
-  # retry-env prints NAME=value lines, then the lines to show.
-  while IFS= read -r line; do
-    case "${line%%=*}" in
-      "$line" | '' | [0-9]* | *[!A-Za-z0-9_]*) [ -z "$line" ] || printf '%s\n' "$line" ;;
-      *) export "$line" ;;
-    esac
-  done <<< "$retry"
+  use_retry_env "$retry"
   ms_call "$@"
 }
 

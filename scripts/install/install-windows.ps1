@@ -208,6 +208,15 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 $MsErrors = Join-Path $Tools 'ms-error.txt'
 $MsSaid = ''
 $MsErrorText = ''
+# What retry-env printed ($Retry), for the rest of this run: each NAME=value line sets that variable in this process, and every
+# other line is shown on the black window. The one reader of retry-env's output (Invoke-Ms and Invoke-Npm call it). Not named
+# for a retry: to the installer lint, a PowerShell function whose name holds retry is a curl retry.
+function Set-RunVariables([string]$Retry) {
+  foreach ($line in ($Retry -split "`r?`n")) {
+    if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] }
+    elseif ($line) { Write-Host $line }
+  }
+}
 function Invoke-Ms {
   param([switch]$Read)
   $callArgs = @($args)
@@ -251,10 +260,7 @@ function Invoke-Ms {
     if ((Read-ToolLine tool-cause $script:MsSaid) -ne 'certificate') { break }
     $retry = if ($verb -eq 'auth login') { Read-SetupCheck retry-env tool sign-in } else { Read-SetupCheck retry-env tool }
     if ($LASTEXITCODE -ne 0) { break }
-    foreach ($line in ($retry -split "`r?`n")) {
-      if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] }
-      elseif ($line) { Write-Host $line }
-    }
+    Set-RunVariables $retry
   }
   $global:LASTEXITCODE = $code
   if ($Read) { return (Remove-Ansi $out) }
@@ -363,10 +369,7 @@ function Invoke-Npm([string]$Kind) {
   if ($code -ne 0 -and (Read-SetupCheck npm-log "$since" $npmArgs[0] $Tools) -eq 'certificate') {
     $retry = Read-SetupCheck retry-env npm
     if ($LASTEXITCODE -eq 0) {
-      foreach ($line in ($retry -split "`r?`n")) {
-        if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] }
-        elseif ($line) { Write-Host $line }
-      }
+      Set-RunVariables $retry
       & node $SetupCheck tee-errors $NpmErrors npm @npmArgs
       $code = $LASTEXITCODE
     }

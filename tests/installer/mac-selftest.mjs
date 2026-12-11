@@ -43,7 +43,7 @@ import path from "node:path";
 import process from "node:process";
 import {
   NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
-  DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, npmTrustProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
+  DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
@@ -585,24 +585,24 @@ const retried = {
   ms: [msCall(4, ["--version"], "--use-system-ca"), msCall(5, ["app", "deploy"], "--use-system-ca")],
 };
 const retryPhase = { npmInstalls: ["plain", "trust", "trust"], trustStays: true };
-expect("a retry seen in the logs as the phase names it passes", npmTrustProblems({ npmCalls: retried.npm, msCalls: retried.ms, phase: retryPhase }).length === 0);
-expect("npm installs in another order are red, naming both", /\[plain,plain,trust\], not \[plain,trust,trust\]/.test(npmTrustProblems({ npmCalls: [npmCall(1, ciTool), npmCall(2, ciTool), npmCall(3, appInstall, "--use-system-ca")], msCalls: [], phase: retryPhase }).join()));
+expect("a retry seen in the logs as the phase names it passes", trustRetryProblems({ npmCalls: retried.npm, msCalls: retried.ms, phase: retryPhase }).length === 0);
+expect("npm installs in another order are red, naming both", /\[plain,plain,trust\], not \[plain,trust,trust\]/.test(trustRetryProblems({ npmCalls: [npmCall(1, ciTool), npmCall(2, ciTool), npmCall(3, appInstall, "--use-system-ca")], msCalls: [], phase: retryPhase }).join()));
 expect(
   "a call after the retry without the trust option is red, naming it",
-  /ms app deploy/.test(npmTrustProblems({ npmCalls: retried.npm, msCalls: [...retried.ms.slice(0, 1), msCall(5, ["app", "deploy"])], phase: retryPhase }).join()),
+  /ms app deploy/.test(trustRetryProblems({ npmCalls: retried.npm, msCalls: [...retried.ms.slice(0, 1), msCall(5, ["app", "deploy"])], phase: retryPhase }).join()),
 );
-expect("no trusting call at all is red where the trust must stay", npmTrustProblems({ npmCalls: [npmCall(1, ciTool)], msCalls: [], phase: { trustStays: true } }).length === 1);
+expect("no trusting call at all is red where the trust must stay", trustRetryProblems({ npmCalls: [npmCall(1, ciTool)], msCalls: [], phase: { trustStays: true } }).length === 1);
 expect(
   "a retry that dropped the Manager's own options is red",
-  /dropped NODE_OPTIONS' '--max-old-space-size=4096'/.test(npmTrustProblems({ npmCalls: [npmCall(1, ciTool, "--max-old-space-size=4096"), npmCall(2, ciTool, "--use-system-ca")], msCalls: [], phase: { nodeOptionsKept: "--max-old-space-size=4096" } }).join()),
+  /dropped NODE_OPTIONS' '--max-old-space-size=4096'/.test(trustRetryProblems({ npmCalls: [npmCall(1, ciTool, "--max-old-space-size=4096"), npmCall(2, ciTool, "--use-system-ca")], msCalls: [], phase: { nodeOptionsKept: "--max-old-space-size=4096" } }).join()),
 );
-expect("the Manager's own options kept beside the trust option pass", npmTrustProblems({ npmCalls: [npmCall(2, ciTool, "--max-old-space-size=4096 --use-system-ca")], msCalls: [], phase: { nodeOptionsKept: "--max-old-space-size=4096" } }).length === 0);
-expect("any trusting call where none may trust is red", npmTrustProblems({ npmCalls: [npmCall(1, appInstall)], msCalls: [msCall(2, ["app", "deploy"], "--use-system-ca")], phase: { noTrust: true } }).length === 1);
-expect("the trust option as a whole word only (a longer option is not it)", npmTrustProblems({ npmCalls: [npmCall(1, appInstall, "--use-system-ca-not")], msCalls: [], phase: { noTrust: true } }).length === 0);
+expect("the Manager's own options kept beside the trust option pass", trustRetryProblems({ npmCalls: [npmCall(2, ciTool, "--max-old-space-size=4096 --use-system-ca")], msCalls: [], phase: { nodeOptionsKept: "--max-old-space-size=4096" } }).length === 0);
+expect("any trusting call where none may trust is red", trustRetryProblems({ npmCalls: [npmCall(1, appInstall)], msCalls: [msCall(2, ["app", "deploy"], "--use-system-ca")], phase: { noTrust: true } }).length === 1);
+expect("the trust option as a whole word only (a longer option is not it)", trustRetryProblems({ npmCalls: [npmCall(1, appInstall, "--use-system-ca-not")], msCalls: [], phase: { noTrust: true } }).length === 0);
 const logins = [msCall(4, ["auth", "login"]), msCall(6, ["auth", "login"], "--use-system-ca")];
-expect("a sign-in tried once more with the trust option passes msTrust", npmTrustProblems({ msCalls: logins, phase: { msTrust: { "^auth login$": ["plain", "trust"] } } }).length === 0);
-expect("a second sign-in without the trust option is red, naming the kind", /auth login\$ ran as \[plain,plain\]/.test(npmTrustProblems({ msCalls: [logins[0], msCall(6, ["auth", "login"])], phase: { msTrust: { "^auth login$": ["plain", "trust"] } } }).join()));
-expect("a phase that names none of the keys is held to nothing", npmTrustProblems({ npmCalls: retried.npm, msCalls: retried.ms, phase: {} }).length === 0);
+expect("a sign-in tried once more with the trust option passes msTrust", trustRetryProblems({ msCalls: logins, phase: { msTrust: { "^auth login$": ["plain", "trust"] } } }).length === 0);
+expect("a second sign-in without the trust option is red, naming the kind", /auth login\$ ran as \[plain,plain\]/.test(trustRetryProblems({ msCalls: [logins[0], msCall(6, ["auth", "login"])], phase: { msTrust: { "^auth login$": ["plain", "trust"] } } }).join()));
+expect("a phase that names none of the keys is held to nothing", trustRetryProblems({ npmCalls: retried.npm, msCalls: retried.ms, phase: {} }).length === 0);
 
 // stopDialog: the stop dialog's own text, line breaks and all (lastSaw reads it flattened).
 const stopRecords = { dialogs: [{ text: "Next, a browser opens." }, { text: "Setup stopped.\n\nCouldn't download x. Words.\n\nnpm said: y (Z)\n\nThe Terminal window shows the details." }] };
