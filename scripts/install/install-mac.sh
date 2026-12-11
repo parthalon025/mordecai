@@ -169,21 +169,26 @@ use_retry_env() {
 }
 
 # ms_with_retry: how every setup tool call that isn't read goes (ms_read reads): ms_call, and when the call failed on a certificate
-# Node.js doesn't trust (setup-check.mjs tool-cause reads the line error-line gives), one more try, as npm_call's: retry-env tool says
-# what to export for the rest of this run (NODE_OPTIONS with the trust option) and the lines to show, the sign-in line too before a
-# repeated auth login. Registering is tried again only while this copy has no ms.config.json. No retry applies to any other line, or
-# when the run already trusts the computer's certificates. It runs in this shell (never in a subshell), so what it exports lasts.
-# The exit code is the tool's, from the last try.
+# Node.js doesn't trust or couldn't reach the service (setup-check.mjs tool-cause reads the line error-line gives: certificate, or
+# unreachable asked as the cause network), one more try, as npm_call's: retry-env tool <cause> says what to export for the rest of this
+# run (NODE_OPTIONS with the trust option; the Mac's proxy, or the run's own HTTPS_PROXY for the tool, with NO_PROXY and
+# NODE_USE_ENV_PROXY) and the lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while
+# this copy has no ms.config.json. No retry applies to any other line, or when retry-env finds nothing the run doesn't have yet. It
+# runs in this shell (never in a subshell), so what it exports lasts. The exit code is the tool's, from the last try.
 ms_with_retry() {
-  local status said retry sign_in=""
+  local status said cause retry sign_in=""
   ms_call "$@"
   status=$?
   [ "$status" -ne 0 ] || return 0
   [ "${1:-} ${2:-}" != "app init" ] || [ ! -f ms.config.json ] || return "$status"
   said="$(node "$SETUP_CHECK" error-line 2>/dev/null < "$MS_ERRORS")" || return "$status"
-  [ "$(printf '%s\n' "$said" | node "$SETUP_CHECK" tool-cause 2>/dev/null)" = certificate ] || return "$status"
+  case "$(printf '%s\n' "$said" | node "$SETUP_CHECK" tool-cause 2>/dev/null)" in
+    certificate) cause=certificate ;;
+    unreachable) cause=network ;;
+    *) return "$status" ;;
+  esac
   [ "${1:-} ${2:-}" != "auth login" ] || sign_in=sign-in
-  retry="$(node "$SETUP_CHECK" retry-env tool ${sign_in:+"$sign_in"} 2>/dev/null)" || return "$status"
+  retry="$(node "$SETUP_CHECK" retry-env tool "$cause" ${sign_in:+"$sign_in"} 2>/dev/null)" || return "$status"
   use_retry_env "$retry"
   ms_call "$@"
 }

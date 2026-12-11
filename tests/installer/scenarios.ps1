@@ -123,13 +123,16 @@
 #               name the stand-in Git host, #380): the settings fixture every installer of the phase reads as this
 #               computer's proxy (MORDECAI_PROXY_SETTINGS; tests/installer/proxy-samples.mjs), its proxy a closed port on 127.0.0.1 the
 #               harness holds for the phase. A phase whose fixture or HTTPS_PROXY/HTTP_PROXY names anything but 127.0.0.1 is refused.
-#   RunProxy    fixture: the run's own HTTPS_PROXY and HTTP_PROXY are the fixture's proxy; canary (with FirstTry held): the run's
-#               HTTPS_PROXY is the held port with a user name holding & and echo (it must never run as a command or show)
+#   RunProxy    fixture: the run's own HTTPS_PROXY and HTTP_PROXY are the fixture's proxy (the held port, with any ProxySettings);
+#               credential (#381): the same behind a made-up user:secret@; canary (with FirstTry held): the run's HTTPS_PROXY is the
+#               held port with a user name holding & and echo (it must never run as a command or show)
 #   HandOn      $true: the run starts with the getter's hand-on (HTTPS_PROXY, HTTP_PROXY, NO_PROXY with loopback, NODE_USE_ENV_PROXY=1)
 #   NpmProxied  'direct'/'proxy' for each npm install and npm ci of the run, in order (proxy: through the fixture's proxy, loopback
 #               left out, NODE_USE_ENV_PROXY=1)
 #   ProxyStays  $true: every npm and ms call from the first one through the proxy on goes through it too
 #   NoProxyHas  a host every npm install after the first holds in NO_PROXY
+#   MsProxied   @{ <regex> = 'direct'/'proxy' for each ms call of that kind, in order }, matched as MsCalls (#381; proxy as NpmProxied)
+#   NotLogged   text no harness log of the run holds, in any letter case: the stand-ins' logs, Git's trace, the run's log (#381)
 #   Gcm         this computer's Git Credential Manager in the phase (harness.psm1 Set-GcmPhase): set-up (default) the stand-in's
 #               launcher (gcm-standin.cs) on PATH and the sandbox's own Git settings set to use it; not-set-up the launcher on PATH
 #               and no helper setting; wont-run a git-credential-manager.exe and a -core.exe on PATH, ahead of Git's own folder,
@@ -1491,6 +1494,31 @@ Add-RouteScenario $ProxyNet 'proxy-handoff-source' 'As proxy-handoff, where the 
 Add-RouteScenario $ProxyNet 'proxy-cert' 'A network that checks secure connections (FAKE_NPM_FAIL=cert) on a computer set to use a proxy (manual): the certificate retry line plus the proxy add-on, and the one retry carries both the trust option and the proxy; it publishes.' @(
   @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); NpmProxied = @('direct', 'proxy', 'proxy'); ProxyStays = $true; TrustStays = $true
     SawInWindow = @("$CertRetryLine\s*$ProxyAddOn"); GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+# Microsoft's setup tool on such a network (#381): the stand-in tool fails the way the pinned tool does when it can't reach the service
+# ("Network request failed for ...") until the call runs with NODE_USE_ENV_PROXY=1 and an HTTPS_PROXY (offline-login, offline-init), or
+# always, with a line naming a made-up proxy address and user:secret@ (offline-init-always). Setup tries once more through the computer's
+# proxy, or tells the tool to use the run's own HTTPS_PROXY when it carries no user name; a stop names the proxy and quotes the tool's line
+# cleaned. MsProxied reads the stand-in tool's log; NotLogged holds every harness log to the made-up password. Recorded red on the code
+# before #381: proxy-login stopped at "Sign-in didn't finish." with one auth login, proxy-tool-env at "Microsoft didn't register the app."
+# with one app init, proxy-tool-env-credential with the unreachable lead ("Check your internet connection"), and proxy-init-fails with
+# one app init and the proxy's address in the dialog.
+$ToolProxyWords = Get-WordsPattern "This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block Microsoft's setup service. Show them the line below."
+$ToolEnvLine = Get-WordsPattern "Microsoft's setup tool doesn't use the proxy in the HTTPS_PROXY setting by itself, so setup tries once more and tells it to, for the rest of this run."
+$SaidOfflineProxy = 'Microsoft said: Network request failed for POST https://api\.fake-ms\.invalid/apps\. Proxy <address> refused the tunnel - connect ECONNREFUSED <address>\.'
+Add-RouteScenario $ProxyNet 'proxy-login' 'Microsoft''s setup tool can''t reach the service at sign-in until it goes through the proxy this computer is set to use (FAKE_MS_FAIL=offline-login, a manual proxy): setup says it tries once more through that proxy, that a browser opens again, signs in once more through it, keeps it for every later call, and publishes; nothing outside the run changed.' @(
+  @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_MS_FAIL = 'offline-login' }; SawInWindow = @("$ProxyRetried\s*$SignInAgain[\s\S]*\(fake ms: window check"); NotSaw = @("Sign-in didn't finish")
+    MsCallCounts = @{ '^auth login$' = 2; '^app deploy$' = 1 }; MsProxied = @{ '^auth login$' = @('direct', 'proxy') }; ProxyStays = $true; TrustStays = $true; GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-tool-env' 'The run''s own HTTPS_PROXY (a held closed port on 127.0.0.1) with no proxy in this computer''s settings, and Microsoft''s setup tool can''t reach the service while it ignores that setting (offline-init): setup says the tool doesn''t use HTTPS_PROXY by itself and tries once more telling it to; registering recovers, and the install publishes.' @(
+  @{ Entry = 'package'; RunProxy = 'fixture'; Env = @{ FAKE_MS_FAIL = 'offline-init' }; SawInWindow = @("$ToolEnvLine\s*$TrustAddOn"); NotSaw = @($ProxyRetryLine, "Microsoft didn't register the app")
+    MsCallCounts = @{ '^app init' = 2; '^app deploy$' = 1 }; MsProxied = @{ '^app init' = @('direct', 'proxy') }; ProxyStays = $true; GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-tool-env-credential' 'The run''s own HTTPS_PROXY carries a made-up user name and password (before a held 127.0.0.1 port), and the setup tool can''t reach the service (offline-init): no retry, so setup never makes the tool send a password; the stop names the proxy, and neither the user name nor the password shows in the window, the dialog or any harness log.' @(
+  @{ Entry = 'package'; RunProxy = 'credential'; Env = @{ FAKE_MS_FAIL = 'offline-init' }; ExpectStop = "Microsoft didn't register the app\. $ToolProxyWords"; LastSaw = @("$RegisterNot$ToolProxyWords\r?\n\r?\n$SaidOffline")
+    LastNotSaw = $NoCmr; NotSaw = @($ToolEnvLine, $ProxyRetryLine, 'secret', 'user:'); NotLogged = @('secret'); MsCallCounts = @{ '^app init' = 1; '^app add data-source' = 0 }; NoTrust = $true
+    NoMsCalls = $NothingAfterRegister; GlobalUnchanged = $true }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-init-fails' 'Registering fails even through the proxy this computer is set to use (offline-init-always, a manual proxy), with a line that names a made-up proxy address and user:secret@: one retry through the proxy, then "Microsoft didn''t register the app." with the proxy sentence and "Microsoft said:" with the line cleaned, never the address, the user name or the password; nothing is connected.' @(
+  @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_MS_FAIL = 'offline-init-always' }; ExpectStop = "Microsoft didn't register the app\. $ToolProxyWords"; LastSaw = @("$RegisterNot$ToolProxyWords\r?\n\r?\n$SaidOfflineProxy")
+    LastNotSaw = $NoCmr + @('secret', 'proxy\.fake-ms\.invalid', '10\.0\.0\.5'); SawInWindow = @($ProxyRetried); MsCallCounts = @{ '^app init' = 2; '^app add data-source' = 0 }
+    MsProxied = @{ '^app init' = @('direct', 'proxy') }; NoMsCalls = $NothingAfterRegister; GlobalUnchanged = $true }) -BarePs
 foreach ($k in $ProxyNet.Keys) { $Scenarios[$k] = $ProxyNet[$k] }
 
 # ---- A data policy that leaves one action out of a connector (spec #317) ----

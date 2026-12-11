@@ -607,6 +607,10 @@ jobs:
           run_one proxy-npm-script 0
           run_one proxy-npm-none 0
           run_one proxy-npm-canary 0
+          run_one proxy-login 0
+          run_one proxy-tool-env 0
+          run_one proxy-tool-env-credential 0
+          run_one proxy-init-fails 0
           exit $status
 
       # The Mac's pasted Terminal lines when their download fails (spec #305, ticket #315): the documented lines of INSTALL.md run in an

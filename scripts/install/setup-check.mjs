@@ -742,13 +742,16 @@ function redMessage(all) {
  *  - With no red: the first line that starts with "error:" or names an error ("TypeError: ..."), else the last line that
  *    isn't blank or a session line. cmd.exe's "... is not recognized as an internal or external command, operable program
  *    or batch file." or "The system cannot find the path specified." (the tool isn't there to start) is Windows' own text and gives no line.
+ *  - A line for a service the tool couldn't reach (toolCause "unreachable") goes through hidePrivate, so it names no proxy address,
+ *    user name or password (#381).
  */
 export function errorLine(text) {
   const all = String(text ?? "");
   const red = redMessage(all);
-  if (red !== null) return red;
   const lines = linesOf(all).filter((line) => !SESSION_LINE.test(line) && !CMD_REFUSAL.test(line));
-  return lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
+  const line = red ?? lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
+  // The tool's line for a service it couldn't reach can name a proxy's address and a user name: cleaned before any stop shows it (#381).
+  return toolCause(line) === "unreachable" ? hidePrivate(line) : line;
 }
 
 /**
@@ -814,19 +817,35 @@ const PUSH_REFUSED = /^! \[(?:rejected|remote rejected|remote failure)\] .*\(.+\
 const CLOSING = /failed to push some refs|^To \S+$/;
 const UNREACHABLE = /Could not resolve (?:host|proxy)|Failed to connect to|Could(?:n't| not) connect to server|Connection refused/i;
 
-// Private details out of one line of what Git said: trace and correlation ids dropped; in a Microsoft error sentence every
-// value in single quotes (account, identity provider, organization, application) hidden; then every web address, GUID-shaped
-// id, email address and path under a user folder hidden. The Microsoft error code and its wording stay.
-function cleanGitLine(line) {
-  let text = line.replace(/\s*\b(?:Trace|Correlation) ID: \S+/g, "");
-  if (MICROSOFT_CODE.test(text)) text = text.replace(/'[^']*'/g, "'<name>'");
-  text = text
-    .replace(/\b(?:https?|ssh|git):\/\/[^\s'"<>\])]+/gi, "<address>")
+/**
+ * The one cleaning of a line a stop quotes (#381): a web address that carries a user name or password (scheme://user:pass@...), all
+ * of it; every GUID-shaped id, email address and path under a user folder; and a host:port or IP:port after "connect", "proxy",
+ * "tunnel", ECONNREFUSED, ETIMEDOUT or ENOTFOUND (a proxy's address). Each is written <address>, <id>, <email> or <user folder>, so no
+ * stop dialog holds a proxy's address, a user name or a password. Any other web address stays: Git's line has cleanGitLine hide those.
+ */
+export function hidePrivate(line) {
+  return String(line ?? "")
+    .replace(/\b[a-z][a-z0-9+.-]*:\/\/[^\s/@'"<>]*@[^\s'"<>\])]*[^\s'"<>\]).,;:]/gi, "<address>")
     .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, "<id>")
     .replace(/[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g, "<email>")
     .replace(/(['"])(?:[A-Za-z]:[\\/]+(?:Users|Documents and Settings)[\\/]|\/(?:Users|home)\/)[^'"]*\1/gi, "$1<user folder>$1")
     .replace(/(?:[A-Za-z]:[\\/]+(?:Users|Documents and Settings)[\\/]|(?<![\w.])\/(?:Users|home)\/)\S*/gi, "<user folder>")
-    .replace(/(Could not resolve (?:host|proxy):|Failed to connect to) (?!<)\S+/gi, "$1 <address>");
+    .replace(
+      /\b(connect|proxy|tunnel|ECONNREFUSED|ETIMEDOUT|ENOTFOUND)\b((?:[^:\n]|:(?=\s))*?\s)(?:[a-z][a-z0-9+.-]*:\/\/)?(?:\[[0-9a-f:.]+\]|[A-Za-z0-9.-]+):\d+\b\/?/gi,
+      "$1$2<address>",
+    );
+}
+
+// Private details out of one line of what Git said: trace and correlation ids dropped; in a Microsoft error sentence every
+// value in single quotes (account, identity provider, organization, application) hidden; then every web address, and what
+// hidePrivate hides. The Microsoft error code and its wording stay.
+function cleanGitLine(line) {
+  let text = line.replace(/\s*\b(?:Trace|Correlation) ID: \S+/g, "");
+  if (MICROSOFT_CODE.test(text)) text = text.replace(/'[^']*'/g, "'<name>'");
+  text = hidePrivate(text.replace(/\b(?:https?|ssh|git):\/\/[^\s'"<>\])]+/gi, "<address>")).replace(
+    /(Could not resolve (?:host|proxy):|Failed to connect to) (?!<)\S+/gi,
+    "$1 <address>",
+  );
   return plainLine(text);
 }
 
@@ -1549,17 +1568,34 @@ export const TOOL_CERTIFICATE_LEAD =
 export const TOOL_UNREACHABLE_LEAD =
   "This computer couldn't reach Microsoft's setup service. Check your internet connection. If it stops here again, this is for your IT admin: a firewall or proxy on your company network may be in the way. Show them the line below.";
 
-/** The lead that replaces a stop's advice for the setup tool's line (a certificate or an unreachable one), or "" for any other. */
-export function toolLead(line) {
-  return { certificate: TOOL_CERTIFICATE_LEAD, unreachable: TOOL_UNREACHABLE_LEAD }[toolCause(line)] ?? "";
+/** What the setup tool's stops name as the site a proxy may block, and what to show IT (#377's table). */
+const TOOL_SITE = "Microsoft's setup service";
+const TOOL_DETAIL = "the line below";
+
+/**
+ * The lead that replaces a stop's advice for the setup tool's line, or "" for any other line. A certificate line gives the certificate
+ * lead. An unreachable line goes through the stop choice (stopChoice, as cause network, #381): the proxy sentence when the run has an
+ * HTTPS_PROXY (the tool went through it, or setup never told it to because it carries a user name, which setup never sends); the script
+ * sentence when it has none and the computer finds its proxy through a script (`reading`: readProxy's answer, or a function that reads it,
+ * called only then); else the unreachable lead. `env`: the run's variables after any retry.
+ */
+export function toolLead(line, { env = {}, reading = NO_PROXY_SETTING } = {}) {
+  const cause = toolCause(line);
+  if (cause === "certificate") return TOOL_CERTIFICATE_LEAD;
+  if (cause !== "unreachable") return "";
+  const choice = stopChoice("network", { used: usedProxy("npm", env), reading });
+  if (choice === "proxy") return proxySentence(TOOL_SITE, TOOL_DETAIL);
+  if (choice === "script") return scriptSentence(TOOL_DETAIL);
+  return TOOL_UNREACHABLE_LEAD;
 }
 
 /**
  * A stop after a failed setup tool call, without its "Microsoft said:" paragraph: its first sentence (what didn't happen), then the lead
- * for the tool's line (toolLead) in place of its advice; with no lead, the advice as it always was ("" for a stop that has none).
+ * for the tool's line (toolLead, with `run`'s env and reading) in place of its advice; with no lead, the advice as it always was ("" for
+ * a stop that has none).
  */
-export function toolStop(first, advice, line) {
-  return [first, toolLead(line) || advice].filter(Boolean).join(" ");
+export function toolStop(first, advice, line, run = {}) {
+  return [first, toolLead(line, run) || advice].filter(Boolean).join(" ");
 }
 
 // ---- Networks that need a proxy (#377) ----
@@ -2377,7 +2413,7 @@ function main([command, ...args]) {
   }
   if (command === "tool-cause" || command === "tool-lead") {
     const line = readStdin().trim();
-    const said = command === "tool-cause" ? toolCause(line) : toolLead(line);
+    const said = command === "tool-cause" ? toolCause(line) : toolLead(line, { env: process.env, reading: () => readProxy() });
     if (said) console.log(said);
     return said ? 0 : 1;
   }
