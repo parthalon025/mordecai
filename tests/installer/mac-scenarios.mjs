@@ -15,10 +15,14 @@
 //               expired-and-changed: both. second-remote: both, and a remote whose name sorts before origin, on the same host
 //               older-update-icon: the setup folder's Update Mordecai.command without its second line (the remark), as an older
 //               release's shorter icon text, which setup rewrites while it runs
+//               desktop-unwritable: the sandbox Desktop is read-only (its mode recorded; the sandbox's removal gives the write
+//               permission back before it deletes), as when a Manager answers Don't Allow to macOS's Desktop prompt
 //   check       fresh | update | resume | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled);
 //               resume is a first install run again after it stopped, so it registers and connects nothing again. A phase with
 //               expectStop names none
 //   expectStop  a regex: this run must stop, and the "Setup stopped." dialog must say this; the next phase then runs
+//   desktopRefused  true: the Desktop could not be written, so the install check accepts no Desktop icons and exactly one open,
+//               of the setup folder (without it, any open fails the check). Names the same fault as the desktop-unwritable set-up step
 //   gestalt     none (default) | added | failed | kept | remembered: what the run must have done about Copilot Studio
 //   saw/notSaw  regexes the dialogs and the Terminal of this run must (not) show (a dialog is shown as "dialog: <its text>")
 //   sawInWindow regexes the Terminal itself must show (not a dialog)
@@ -35,6 +39,8 @@
 //               as harness-failed, exit 2, naming it)
 //   msCallCounts  a map from a call pattern (a regex on the call's arguments joined by spaces) to the exact number of setup-tool
 //               calls this run must have made that match it, as { "^app deploy$": 1 }; a different count fails, naming it
+//   git         a stand-in git first on PATH (fake-git.mjs path-git, mac-harness.mjs writeStandins): old = Git 2.20.1, which refuses
+//               `git init -b`. Every call its mode doesn't answer runs this Mac's Git
 // A scenario with realBuild = true always runs the real npm install and vite build (--real-build runs any scenario that way).
 // expect is what the scenario says today: green, or red with the symptom (expectSymptom, a regex) a Manager sees.
 // Every phase is also held to testMsConsole: signing in, registering and adding a connector ran with standard output on the Terminal;
@@ -73,8 +79,15 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable"];
 export const CHECKS = ["fresh", "update", "resume", "uninstalled"];
+// Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
+export const PHASE_KEYS = [
+  "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
+  "keeps", "noMsCalls", "msCallCounts", "desktopRefused", "git", "gcm",
+];
+/** The keys of a phase that this runner does not know. */
+export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
 
 // What an update must show (install-mac.sh's dialog), and what it must never show: the first install's welcome and its sharing question
 // (the Windows harness's $NoFirstInstallWords), and the weekly question, which a Manager who said no is never asked again. Without these
@@ -138,6 +151,35 @@ export const SCENARIOS = {
     phases: [
       { entry: "get-mordecai", check: "fresh" },
       { entry: "uninstall", before: "weekly-check", check: "uninstalled" },
+    ],
+  },
+  "desktop-unwritable": {
+    description: "A first install on a Mac whose Desktop cannot be written (desktop-unwritable: macOS's Desktop prompt answered Don't Allow, or a profile that denies it): setup must warn that the icons are not on the desktop and open the setup folder, and neither the weekly question nor the closing dialog may say \"on your desktop\". Red until the Mac installer checks each Desktop copy (#287): today no warning shows, both dialogs promise an icon that is not there, and setup opens nothing.",
+    expect: "red",
+    expectSymptom: "^check failed: the Manager was never shown: dialog: Mordecai is published, but setup couldn't put .* \\(and 3 more",
+    phases: [
+      {
+        entry: "get-mordecai",
+        before: "desktop-unwritable",
+        desktopRefused: true,
+        saw: ["dialog: Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons on your desktop\\."],
+        notSaw: ["dialog: Check for new versions of Mordecai each week\\?[^\\n]*on your desktop"],
+        lastNotSaw: ["on your desktop"],
+        check: "fresh",
+      },
+    ],
+  },
+  "git-too-old": {
+    description: "Install-Mordecai.command on a Mac whose Git is 2.20.1 (the stand-in Git, old): git init -b main fails, and setup stops naming the Git found and the 2.28 Mordecai needs, and says to update Git or ask IT. Nothing is registered, connected or published.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package",
+        git: "old",
+        expectStop: "Couldn't prepare this folder with Git\\. Mordecai needs Git 2\\.28 or newer, and this computer has Git 2\\.20\\.1\\.",
+        lastSaw: ["Update Git \\(git-scm\\.com has the newest\\), or ask your IT admin to update it"],
+        noMsCalls: ["app init", "app add data-source", "app deploy"],
+      },
     ],
   },
   "fault-build": {
@@ -345,7 +387,8 @@ Object.assign(SCENARIOS, GCM_SCENARIOS);
 // a later ticket adds a group entry here, its step in ci.yml, and writes no check.
 const ciCodes = (names) => Object.fromEntries(names.map((n) => [n, SCENARIOS[n].expect === "red" ? 1 : 0]));
 export const CI_GROUPS = [
-  { step: "The six scenarios", scenarios: ciCodes(["fresh", "update", "update-icon-older", "gestalt-added", "uninstall", "fault-build"]), windows: null },
+  { step: "The seven scenarios", scenarios: ciCodes(["fresh", "update", "update-icon-older", "gestalt-added", "uninstall", "fault-build", "desktop-unwritable"]), windows: null },
   { step: "The upload scenarios (#214)", scenarios: ciCodes(Object.keys(UPLOAD_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$Upload", macOnly: [] } },
+  { step: "The Git scenarios (#320)", scenarios: ciCodes(Object.keys(SCENARIOS).filter((n) => SCENARIOS[n].phases.some((p) => p.git !== undefined))), windows: null },
   { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none"] } },
 ];

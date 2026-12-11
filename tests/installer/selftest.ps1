@@ -274,9 +274,53 @@ try {
   Expect 'Get-WingetRisk: a yes with the stand-in first is allowed' ($null -eq (Get-WingetRisk 'y' $standInFirst $standIn))
   Expect 'Get-WingetRisk: a no is allowed whatever is on PATH' ($null -eq (Get-WingetRisk 'N' $realFirst $standIn))
   Expect 'Get-WingetRisk: a yes in a run with no stand-in is refused even when a winget is first' ($null -ne (Get-WingetRisk 'Y' $standInFirst ''))
-  # A plan may not click Install in a dialog (the PowerShell route's "Install it now?"): refused before any click.
+  # The PowerShell route's "Install it now?" dialog: Install is clicked only while the stand-in winget is first on the run's
+  # PATH and has had no call yet in this run (Get-ClickRisk, which Invoke-DialogRule calls before any click).
+  Expect 'Install with the real winget first is refused' ($null -ne (Get-ClickRisk 'Install' $realFirst $standIn 0 ''))
+  Expect 'Install with no winget on PATH is refused' ($null -ne (Get-ClickRisk 'Install' $system $standIn 0 ''))
+  Expect 'Install in a run with no stand-in is refused' ($null -ne (Get-ClickRisk 'Install' $standInFirst '' 0 ''))
+  $second = Get-ClickRisk 'Install' $standInFirst $standIn 1 ''
+  Expect "Install on the stand-in's second call is refused (got: $second)" ($second -match 'second')
+  Expect "Install on the stand-in's first call, with the stand-in first, is allowed" ($null -eq (Get-ClickRisk 'Install' $standInFirst $standIn 0 ''))
+  Expect 'Open download page stays refused' ($null -ne (Get-ClickRisk 'Open download page' $standInFirst $standIn 0 ''))
+  Expect 'OK is allowed whatever is on PATH' ($null -eq (Get-ClickRisk 'OK' $realFirst $standIn 3 ''))
+  $clicked = try { Invoke-DialogRule $null @{ Click = 'Install' } @{ Path = $realFirst; StandInDir = $standIn; WingetCalls = 0 }; 'no error' } catch { $_.Exception.Message }
+  Expect "a dialog rule that clicks Install with the real winget first is refused before any click (got: $clicked)" ($clicked -match "may not click 'Install'")
   $clicked = try { Invoke-DialogRule $null @{ Click = 'Install' }; 'no error' } catch { $_.Exception.Message }
-  Expect "a dialog rule that clicks Install is refused (got: $clicked)" ($clicked -match "may not click 'Install'")
+  Expect "a dialog rule that clicks Install in a run with no stand-in is refused (got: $clicked)" ($clicked -match "may not click 'Install'")
+  $clicked = try { Invoke-DialogRule $null @{ Click = 'Open download page' }; 'no error' } catch { $_.Exception.Message }
+  Expect "a dialog rule that clicks Open download page is refused (got: $clicked)" ($clicked -match "may not click 'Open download page'")
+
+  # The PATH rebuild guard: install-windows.ps1 rebuilds PATH from this computer's saved PATH after a winget code that went in,
+  # which the harness can't sandbox. A PowerShell-route bare phase must answer every id the installer can ask for with a code
+  # that didn't go in, and the installer under test must read winget's code before it rebuilds PATH.
+  $failing = @{ 'Git.Git' = @{ Code = '0x8A15003A'; Says = 'Operation is blocked by Group Policy' }; 'OpenJS.NodeJS.LTS' = @{ Code = '0x8A15010C'; Says = 'You cancelled the installation' } }
+  $todayInstallProgram = @'
+function Install-Program([string]$name, [string]$wingetId, [string]$page) {
+  if (Test-Command 'winget') {
+    if (-not (Confirm-Step "Mordecai needs $name. Install it now?`r`n`r`nWindows may ask for permission; click Yes." 'Install')) { Stop-Cancelled }
+    Write-Step "Installing $name"
+    & winget install --id $wingetId -e --silent --accept-package-agreements --accept-source-agreements
+    Update-Path
+  } else {
+    exit 0
+  }
+}
+'@ -replace "`r`n", "`n"
+  $fixedInstallProgram = $todayInstallProgram.Replace("    Update-Path`n", "    `$code = `$LASTEXITCODE`n    if (`$code -eq 0 -or `$WingetWentIn -contains `$code) { Update-Path; `$script:WingetHex = ''; return }`n    `$script:WingetHex = '{0:X8}' -f `$code`n")
+  Expect 'the PATH rebuild guard allows every id failing with the fixed Install-Program' ($null -eq (Get-PathRebuildRisk $failing $fixedInstallProgram))
+  $exitZero = @{ 'Git.Git' = $failing['Git.Git']; 'OpenJS.NodeJS.LTS' = @{ Code = '0x00000000'; Says = 'Successfully installed' } }
+  Expect 'the PATH rebuild guard refuses an exit-0 answer' ($null -ne (Get-PathRebuildRisk $exitZero $fixedInstallProgram))
+  Expect 'the PATH rebuild guard refuses an id with no answer (the stand-in exits 0)' ($null -ne (Get-PathRebuildRisk @{ 'Git.Git' = $failing['Git.Git'] } $fixedInstallProgram))
+  $wentIn = @{ 'Git.Git' = @{ Code = '0x8a150061'; Says = 'Package is already installed' }; 'OpenJS.NodeJS.LTS' = $failing['OpenJS.NodeJS.LTS'] }
+  Expect 'the PATH rebuild guard refuses a went-in code' ($null -ne (Get-PathRebuildRisk $wentIn $fixedInstallProgram))
+  $userGit = @{ 'Git.Git' = @{ UserGit = $true }; 'OpenJS.NodeJS.LTS' = $failing['OpenJS.NodeJS.LTS'] }
+  Expect 'the PATH rebuild guard refuses a user-Git answer' ($null -ne (Get-PathRebuildRisk $userGit $fixedInstallProgram))
+  $todayRisk = Get-PathRebuildRisk $failing $todayInstallProgram
+  Expect "the PATH rebuild guard refuses today's Install-Program text (got: $todayRisk)" ($todayRisk -match 'Update-Path')
+  Expect 'the PATH rebuild guard refuses an installer with no Install-Program' ($null -ne (Get-PathRebuildRisk $failing 'Write-Host hi'))
+  # The harness's went-in codes are the installers' (the installer lint holds the two shells' lists equal).
+  Expect "the harness's went-in codes are install-windows.cmd's" ($cmdText.Contains("set `"WINGET_WENT_IN=$($WingetWentIn -join ' ')`""))
   # A bare computer has no npm shim (npm needs Node.js); the other runs do.
   $shimSandbox = [pscustomobject]@{ Harness = Join-Path $scratch 'shim-sandbox' }
   New-Item -ItemType Directory -Force -Path $shimSandbox.Harness | Out-Null
@@ -305,6 +349,17 @@ try {
   [IO.File]::WriteAllText((Join-Path $programFiles 'installed.txt'), 'x')
   Expect 'a sandbox Program Files folder that gained a file lists differently' (((Get-FolderListing $programFiles) -join "`n") -ne ($listing -join "`n"))
   Remove-Item -LiteralPath (Join-Path $programFiles 'installed.txt')
+  # Its answer per package id: the code and the line real winget prints; another id keeps today's answer.
+  $answers = Write-WingetAnswers (Join-Path $scratch 'answers') @{ 'Git.Git' = @{ Code = '0x8A15003A'; Says = 'Operation is blocked by Group Policy' } }
+  $env:HARNESS_WINGET_LOG = $built.Log
+  $env:HARNESS_WINGET_ANSWERS = $answers
+  try {
+    $blocked = Start-Process -FilePath $built.Exe -ArgumentList 'install --id Git.Git -e --silent' -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $scratch 'winget-blocked.txt')
+    $other = Start-Process -FilePath $built.Exe -ArgumentList 'install --id OpenJS.NodeJS.LTS -e --silent' -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $scratch 'winget-other.txt')
+  } finally { Remove-Item Env:HARNESS_WINGET_LOG, Env:HARNESS_WINGET_ANSWERS }
+  Expect "the stand-in winget answers Git.Git with 0x8A15003A (got: $('0x{0:X8}' -f $blocked.ExitCode))" (('{0:X8}' -f $blocked.ExitCode) -eq '8A15003A')
+  Expect 'the stand-in winget prints the answer''s line' ((Get-Content -Raw (Join-Path $scratch 'winget-blocked.txt')).Trim() -eq 'Operation is blocked by Group Policy')
+  Expect "the stand-in winget answers an id with no answer as today (got: $($other.ExitCode))" ($other.ExitCode -eq 0)
 
   # The checks after a bare run: one install request for the ids the scenario names, and Program Files as it was.
   $install = { param($id) [pscustomobject]@{ argv = @('install', '--id', $id, '-e', '--silent', '--accept-package-agreements', '--accept-source-agreements') } }

@@ -40,6 +40,13 @@
 //   node fake-git.mjs other-helpers <GIT_TRACE file> [<sandbox folder> ...]
 //     Prints every credential helper Git ran that isn't this stand-in, one per line; exit 1 when there is one, 0 when none. A launcher the
 //     harness wrote under a sandbox folder named here (git-credential-manager, tests/README.md) counts as the stand-in.
+//
+//   node fake-git.mjs path-git <mode> <real git> [<argument> ...]      (the harnesses' `git` first on PATH runs it)
+//     Git as the installer finds it on a computer where it differs from the runner's: a call the mode answers (pathGitAnswer, below)
+//     gets that answer, and every other call runs the real Git with the same arguments, input and output. A phase picks the mode
+//     (scenarios.ps1 Git, mac-scenarios.mjs git); each mode is one entry of PATH_GIT_MODES:
+//       old   Git 2.20.1 ("git version 2.20.1.windows.1" on Windows, "git version 2.20.1" on a Mac): `init` with a branch name
+//             (-b, --initial-branch) is refused with Git's usage text and exit 129, as every Git before 2.28 refuses it
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -339,16 +346,72 @@ function hostMain(harness) {
   });
 }
 
+// What Git 2.20 prints for an option of `git init` it doesn't know, on its error stream (exit 129).
+const OLD_INIT_USAGE = [
+  "usage: git init [-q | --quiet] [--bare] [--template=<template-directory>] [--shared[=<permissions>]] [<directory>]",
+  "",
+  "    --template <template-directory>",
+  "                          directory from which templates will be used",
+  "    --bare                create a bare repository",
+  "    --shared[=<permissions>]",
+  "                          specify that the git repository is to be shared amongst several users",
+  "    -q, --quiet           be quiet",
+  "    --separate-git-dir <gitdir>",
+  "                          separate git dir from working tree",
+  "",
+].join("\n");
+
+/** The stand-in Git's modes (path-git): each answers some calls and leaves the rest to the real Git. */
+export const PATH_GIT_MODES = {
+  old: (command, rest, platform) => {
+    if (command === "--version") return { exit: 0, stdout: `git version 2.20.1${platform === "win32" ? ".windows.1" : ""}\n`, stderr: "" };
+    const branch = rest.find((a) => a === "-b" || a === "--initial-branch" || a.startsWith("--initial-branch=") || /^-[a-z]*b/.test(a));
+    if (command === "init" && branch) {
+      const name = branch.startsWith("--") ? branch.slice(2).split("=")[0] : "b";
+      return { exit: 129, stdout: "", stderr: `error: unknown ${name.length > 1 ? "option" : "switch"} \`${name}'\n${OLD_INIT_USAGE}` };
+    }
+    return null;
+  },
+};
+
+/**
+ * The stand-in Git's answer to one call in a mode: { exit, stdout, stderr }, or null for a call the real Git runs. The command is the
+ * first argument after Git's own options (-C <folder>, -c <name=value>, --git-dir=...); --version counts as one.
+ */
+export function pathGitAnswer(mode, args, platform = process.platform) {
+  const answer = PATH_GIT_MODES[mode];
+  if (!answer) throw new Error(`fake-git.mjs path-git: no mode '${mode}' (${Object.keys(PATH_GIT_MODES).join(", ")})`);
+  let i = 0;
+  while (i < args.length && args[i].startsWith("-") && args[i] !== "--version") i += ["-C", "-c"].includes(args[i]) ? 2 : 1;
+  return answer(args[i] ?? "", args.slice(i + 1), platform);
+}
+
+function pathGit([mode, realGit, ...args]) {
+  const answer = pathGitAnswer(mode, args);
+  if (answer) {
+    process.stdout.write(answer.stdout);
+    process.stderr.write(answer.stderr);
+    process.exit(answer.exit);
+  }
+  const run = spawnSync(realGit, args, { stdio: "inherit" });
+  if (run.error) {
+    process.stderr.write(`fake-git.mjs path-git: the real Git (${realGit}) didn't start: ${run.error.message}\n`);
+    process.exit(2);
+  }
+  process.exit(run.status ?? 1);
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === FAKE_GIT) {
   const [command, arg] = process.argv.slice(2);
-  if (command === "credential") credential(arg);
+  if (command === "path-git" && process.argv.length >= 5) pathGit(process.argv.slice(3));
+  else if (command === "credential") credential(arg);
   else if (command === "host" && arg) hostMain(path.resolve(arg));
   else if (command === "other-helpers" && arg) {
     const found = otherHelpers(fs.existsSync(arg) ? fs.readFileSync(arg, "utf8") : "", process.argv.slice(4));
     for (const h of found) console.log(h);
     process.exit(found.length ? 1 : 0);
   } else {
-    console.log("Usage: node fake-git.mjs host <harness folder> | credential <get|store|erase> | other-helpers <GIT_TRACE file> [<sandbox folder> ...]");
+    console.log("Usage: node fake-git.mjs host <harness folder> | credential <get|store|erase> | other-helpers <GIT_TRACE file> [<sandbox folder> ...] | path-git <mode> <real git> [<argument> ...]");
     process.exit(2);
   }
 }
