@@ -357,11 +357,11 @@ jobs:
     runs-on: macos-15
     # The harness's own limits add up to 110 minutes in the worst case for the eight (40 for fresh with the real build, 10 for each of the
     # other seven). The scenarios step carries that limit, so one that runs out counts as a failure and the logs are still uploaded; the
-    # upload, Node.js, Git Credential Manager, certificate, sign-in and register fault, connector action, Git, Git and Apple tool and pin-check
+    # upload, Node.js, Git Credential Manager, certificate, sign-in and register fault, connector action, Git, Git and Apple tool, npm and pin-check
     # steps have limits of their own (each scenario takes well under a minute with the fake build). The job's own limit is above their sum
-    # (295 minutes), so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too. A ticket that
+    # (310 minutes), so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too. A ticket that
     # adds a step or raises a step's limit raises this one with it.
-    timeout-minutes: 300
+    timeout-minutes: 315
     steps:
       - uses: actions/checkout@v7
 
@@ -643,6 +643,33 @@ jobs:
           run_one update-icon-proxy-script 0
           run_one update-icon-proxy-none 0
           run_one update-icon-old-folder 0
+          exit $status
+
+      # What npm said (spec #329, ticket #333): the stand-in npm fails the app's install, or the setup tool's npm ci, with a sample of npm 11's
+      # own error; setup runs the call once more to read it, and the stop says the cause (held back, a dropped connection, a refused sign-in,
+      # a cache folder another account owns), whose move it is and what npm said. A first run that fails once and passes finishes with no stop.
+      - name: The npm scenarios (#333)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one npm-held-back 0
+          run_one npm-network 0
+          run_one npm-sign-in-tool 0
+          run_one npm-files 0
+          run_one npm-transient 0
           exit $status
 
       # The Mac's pasted Terminal lines when their download fails (spec #305, ticket #315): the documented lines of INSTALL.md run in an
