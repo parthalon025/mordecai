@@ -101,7 +101,9 @@ for u in https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/in
 ```
 
 Either one downloads the newest Mordecai release into a **Mordecai** folder in your user folder,
-then starts the installer, which asks its questions in pop-up windows (see the table below). At the
+then starts the installer, which asks its questions in pop-up windows (see the table below). When
+setup pauses or stops with a problem you can fix, the Terminal window and the pop-up window say how to
+start again in the way you started: paste the line again, or double-click Update Mordecai. At the
 end, it can also set up an **Update Mordecai** icon and a weekly check for new versions (see
 [Updating](#updating-to-a-newer-version)), and it puts an **Uninstall Mordecai** icon next to
 Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
