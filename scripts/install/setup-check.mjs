@@ -1487,13 +1487,36 @@ function askNpm(key) {
   return result.status === 0 ? result.stdout.trim() : "";
 }
 
-// What was piped in; nothing when there is no input to read.
+// The longest readStdin waits for a writer that hasn't written yet, in milliseconds.
+const STDIN_WAIT = 60_000;
+
+/**
+ * What was piped in, to its end; nothing when there is no input to read. On a Mac the reading end of a pipe can come non-blocking, and
+ * then a read before the program on the other end has written (a `git --version` that is itself a Node.js program still starting)
+ * says EAGAIN: that waits a moment and reads again, up to STDIN_WAIT, instead of reading as nothing (which dropped the Git-floor stop).
+ */
 function readStdin() {
-  try {
-    return fs.readFileSync(0, "utf8");
-  } catch {
-    return "";
+  const chunks = [];
+  const chunk = Buffer.alloc(65536);
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  let waited = 0;
+  for (;;) {
+    let n = 0;
+    try {
+      n = fs.readSync(0, chunk, 0, chunk.length, null);
+    } catch (error) {
+      if (error.code === "EAGAIN" && waited < STDIN_WAIT) {
+        Atomics.wait(pause, 0, 0, 20);
+        waited += 20;
+        continue;
+      }
+      // EOF: Windows' word for a pipe whose writer has closed it. Anything else (no input at all) keeps what was read.
+      break;
+    }
+    if (n === 0) break;
+    chunks.push(Buffer.from(chunk.subarray(0, n)));
   }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /**

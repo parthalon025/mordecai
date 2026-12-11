@@ -384,8 +384,10 @@ $WingetWentInAnswers = [ordered]@{
 # 32-bit Windows (#325): the chip the installer reads is the processor architecture (x86), unless Windows names a 64-bit one for a
 # 32-bit window (PROCESSOR_ARCHITEW6432, which Windows sets in a Window = 'wow64' phase). Node.js comes only for 64-bit Windows, so
 # setup stops there before any winget request.
+# The Node.js floor the stops name, read from install-windows.cmd (Get-NodePin), so a bump of NODE_FLOOR moves these words with it.
+$NodeFloor = (Get-NodePin).Floor
 $X86 = @{ PROCESSOR_ARCHITECTURE = 'x86'; PROCESSOR_ARCHITEW6432 = $null }
-$Stop32Bit = "Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node\.js 24, which Mordecai needs, comes only for 64-bit Windows\. Set Mordecai up on a 64-bit Windows computer or a Mac\."
+$Stop32Bit = "Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node\.js $NodeFloor, which Mordecai needs, comes only for 64-bit Windows\. Set Mordecai up on a 64-bit Windows computer or a Mac\."
 
 $Scenarios = @{
   'fresh-ps' = @{
@@ -780,12 +782,12 @@ $Scenarios = @{
   'git-too-old' = @{
     Description = 'fresh-ps on a computer whose Git is 2.20.1 (the stand-in Git, old): git init -b main fails, and setup stops naming the Git found and the 2.28 Mordecai needs, and says to update Git or ask IT. Git is on PATH, so winget is never asked. Nothing is registered, connected or published.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NoMsCalls = $NothingAfterAFailedSave })
+    Phases = @(@{ Entry = 'package'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NotSaw = $PicksUpWhereItStopped; NoMsCalls = $NothingAfterAFailedSave })
   }
   'git-too-old-node' = @{
     Description = 'git-too-old where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NoMsCalls = $NothingAfterAFailedSave })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NotSaw = $PicksUpWhereItStopped; NoMsCalls = $NothingAfterAFailedSave })
   }
   'cli-lock-missing' = @{
     Description = 'fresh-ps where the release''s setup tool lock (scripts\install\cli\package-lock.json) is missing: setup stops before installing anything, says which file, and says to get Mordecai again, not that running again picks up.'
@@ -1398,10 +1400,10 @@ $NodeQuestion = 'Setup can download Node\.js \d+\.\d+\.\d+ from nodejs\.org into
 $NodeWingetCause = "Windows couldn't install Node\.js \(winget ended with code 0x8A15010C\)\."
 $NodeLeftovers = @('node-download.zip', 'node-unpack')
 $NodeStops = @{
-  missing = "Couldn't download Node\.js from nodejs\.org\. Check your internet connection and double-click Install-Mordecai again\. If it stops here again, ask your IT admin whether nodejs\.org is blocked, or ask them to install Node\.js 24 or newer \(an LTS version\) on this computer\."
-  mismatch = "The Node\.js download didn't match the checksum nodejs\.org published, so setup deleted it without running it\. Double-click Install-Mordecai again to download it once more\. If it stops here again, something on your network changes downloads: ask your IT admin to install Node\.js 24 or newer \(an LTS version\) on this computer\."
-  unchecked = "Setup couldn't check the Node\.js download against the checksum nodejs\.org published, so it kept nothing and ran nothing\. Ask your IT admin to install Node\.js 24 or newer \(an LTS version\) on this computer, then double-click Install-Mordecai again\."
-  wontRun = "Node\.js was downloaded, but Windows wouldn't run it from your user folder\. Installing Node\.js for everyone on this computer needs an administrator: ask your IT admin to install Node\.js 24 or newer \(an LTS version\), then double-click Install-Mordecai again\."
+  missing = "Couldn't download Node\.js from nodejs\.org\. Check your internet connection and double-click Install-Mordecai again\. If it stops here again, ask your IT admin whether nodejs\.org is blocked, or ask them to install Node\.js $NodeFloor or newer \(an LTS version\) on this computer\."
+  mismatch = "The Node\.js download didn't match the checksum nodejs\.org published, so setup deleted it without running it\. Double-click Install-Mordecai again to download it once more\. If it stops here again, something on your network changes downloads: ask your IT admin to install Node\.js $NodeFloor or newer \(an LTS version\) on this computer\."
+  unchecked = "Setup couldn't check the Node\.js download against the checksum nodejs\.org published, so it kept nothing and ran nothing\. Ask your IT admin to install Node\.js $NodeFloor or newer \(an LTS version\) on this computer, then double-click Install-Mordecai again\."
+  wontRun = "Node\.js was downloaded, but Windows wouldn't run it from your user folder\. Installing Node\.js for everyone on this computer needs an administrator: ask your IT admin to install Node\.js $NodeFloor or newer \(an LTS version\), then double-click Install-Mordecai again\."
 }
 $NodeYes = @{ Prompt = 'Mordecai needs Node\.js[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' }
 $DownloadYes = @{ Prompt = 'Download it now\? Press Y to download or N to cancel: '; Send = 'Y' }
@@ -1449,7 +1451,7 @@ $Scenarios['node-fallback-older-node'] = @{
   Description = 'node-fallback-node where Node.js 22 is on PATH: the cause lines say "This computer has Node.js 22, and Mordecai needs 24 or newer." and that winget couldn''t install it; setup''s own Node.js is used for Mordecai and the install finishes.'
   Expect = 'green'
   Phases = @(Join-Phase $NodeFallbackPhase @{ OldNode = $true
-      Saw = @("This computer has Node\.js 22, and Mordecai needs 24 or newer\.[\s\S]*$NodeWingetCause[\s\S]*$NodeStepLines") })
+      Saw = @("This computer has Node\.js 22, and Mordecai needs $NodeFloor or newer\.[\s\S]*$NodeWingetCause[\s\S]*$NodeStepLines") })
 }
 $Scenarios['node-fallback-wow64-node'] = @{
   Description = 'node-fallback-node in a 32-bit window on 64-bit Windows (Window = wow64: x86, with PROCESSOR_ARCHITEW6432 = AMD64): no 32-bit stop, the win-x64 file is fetched (the list''s win-arm64 line has no file) and the install finishes.'
@@ -1542,7 +1544,7 @@ $Scenarios['node-fallback-older'] = @{
   Description = 'node-fallback where Node.js 22 is on PATH: the cause lines say "This computer has Node.js 22, and Mordecai needs 24 or newer." and that winget couldn''t install it; setup''s own Node.js is used for Mordecai and the install finishes.'
   Expect = 'green'
   Phases = @(Join-Phase $NodeFallbackPhasePs @{ OldNode = $true
-      Saw = @("This computer has Node\.js 22, and Mordecai needs 24 or newer\.[\s\S]*$NodeWingetCause[\s\S]*$NodeStepLines") })
+      Saw = @("This computer has Node\.js 22, and Mordecai needs $NodeFloor or newer\.[\s\S]*$NodeWingetCause[\s\S]*$NodeStepLines") })
 }
 $Scenarios['node-fallback-update'] = @{
   Description = 'node-fallback, then the Update Mordecai icon: no winget request, no download, the "Using Node.js" line and an update; then an update that replaces the setup tool keeps setup''s own Node.js; then the uninstaller leaves no setup folder.'

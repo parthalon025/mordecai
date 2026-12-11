@@ -417,9 +417,10 @@ if [ ! -d .git ]; then
   step "Preparing this folder"
   if ! git init -q -b main; then
     # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
-    # Anything else, a failure of that check included, keeps the plain words.
+    # Anything else, a failure of that check included, keeps the plain words. That stop already ends "then run setup again", so it
+    # takes no second re-run line (stop's second argument).
     TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor 2>/dev/null)" || TOO_OLD=""
-    [ -z "$TOO_OLD" ] || stop "$TOO_OLD"
+    [ -z "$TOO_OLD" ] || stop "$TOO_OLD" fresh
     stop "Couldn't prepare this folder with Git."
   fi
 fi
