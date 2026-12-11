@@ -15,7 +15,8 @@ CLI_PACKAGE="${MORDECAI_CLI_PACKAGE:-@microsoft/cmr-cli@1.1.0}"
 SETUP_CHECK="$APP_DIR/scripts/install/setup-check.mjs"
 MS="$TOOLS/node_modules/.bin/ms"
 MS_ERRORS="$TOOLS/ms-error.txt"   # what the last ms call printed on its error stream (ms_call)
-trap 'rm -f "$MS_ERRORS"' EXIT     # the setup folder keeps only the tool, as on Windows
+GIT_ERRORS="$TOOLS/git-error.txt" # what the last upload printed on its error stream (git_call)
+trap 'rm -f "$MS_ERRORS" "$GIT_ERRORS"' EXIT   # the setup folder keeps only the tool, as on Windows
 # Setup's commits are never signed: a computer whose Git signs every commit, with no signer that works here, would stop setup
 # at "Couldn't save your copy", and the setup tool's own commit (ms app init) with it. Every Git run from here inherits this.
 GIT_SETTINGS="${GIT_CONFIG_COUNT:-0}"
@@ -123,6 +124,27 @@ ms_call() {
 ms_read() {
   ms_call "$@" | sed $'s/\033\\[[0-9;?]*[ -/]*[@-~]//g'
   return "${PIPESTATUS[0]}"
+}
+
+# git_call: ms_call's twin for setup's upload (git push). Standard input and output stay on the Terminal window; Git's error
+# stream (Git Credential Manager's lines too) goes through tee to git-error.txt in the setup folder and on to the window as it
+# comes, so a stop can say why the upload failed (setup-check.mjs upload-stop). Git's own console question for a user name is
+# off (GIT_TERMINAL_PROMPT=0): no one can answer it for Microsoft's host, so a sign-in that didn't finish ends in a stop instead of
+# a wait. Credential Manager's sign-in window is not affected. The exit code is Git's.
+git_call() {
+  local status
+  { ( export GIT_TERMINAL_PROMPT=0; exec git "$@" ) 2>&1 1>&3 3>&- | tee "$GIT_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
+  return "$status"
+}
+
+# upload_remote: the remote setup uploads to: the one this copy's branch tracks, else origin (the name Microsoft's setup tool gives
+# the remote it links), else nothing. Never the first in Git's list, which Git sorts by name: a remote the person added could come first.
+upload_remote() {
+  local branch tracked=""
+  branch="$(git symbolic-ref --quiet --short HEAD 2>/dev/null)"
+  [ -z "$branch" ] || tracked="$(git config --get "branch.$branch.remote" 2>/dev/null)"
+  if [ -n "$tracked" ] && git remote | grep -Fxq -- "$tracked"; then printf '%s' "$tracked"
+  elif git remote | grep -Fxq origin; then printf origin; fi
 }
 
 # What a stop adds after its plain words when the ms call before it failed: "Microsoft said: <line>" after a blank line
@@ -247,7 +269,11 @@ fi
 if [ "$SIGNED_OUT" = yes ]; then
   info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
   ms_call auth login || stop "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.$(ms_said)"
+  AUTH_TEXT="$(ms_read auth status --json)"
 fi
+# The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
+# (setup-check.mjs account; read once more after a sign-in). Empty when it names none, and the words say which account to use.
+ACCOUNT="$(printf '%s\n' "$AUTH_TEXT" | node "$SETUP_CHECK" account 2>/dev/null)" || ACCOUNT=""
 
 # ---- 4. Register the app as yours ----
 
@@ -340,8 +366,35 @@ npm run build || stop "The app didn't build. Please open an issue on Mordecai's 
 
 step "Saving your copy"
 save_to_git "Set up Mordecai"
-[ -n "$(git remote)" ] || stop "Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
-git push -q 2>/dev/null || git push -u "$(git remote | head -1)" HEAD || stop "Couldn't upload your copy to Microsoft."
+REMOTE="$(upload_remote)"
+[ -n "$REMOTE" ] || stop "Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
+# Git may ask for a sign-in of its own here, in Git Credential Manager's small window, which nothing before has mentioned. Said first:
+# a dialog and the Terminal window on a first install, one line on an update (a sign-in Git saved may have expired since). The words
+# are setup-check.mjs upload-words, one paragraph a line, the same on every route: one line in the Terminal, paragraphs in the dialog.
+if [ "$UPDATE" = yes ]; then UPLOAD_KIND=update; else UPLOAD_KIND=first; fi
+UPLOAD_WORDS="$(node "$SETUP_CHECK" upload-words "$UPLOAD_KIND" "the Terminal window" "$ACCOUNT")"
+NL='
+'
+printf '%s\n' "${UPLOAD_WORDS//$NL/ }"
+[ "$UPDATE" = yes ] || info "${UPLOAD_WORDS//$NL/$NL$NL}"
+# One more upload when what Git said calls for it (setup-check.mjs git-retry, given the kinds already made: each once a run, never
+# after the sign-in window was closed). It prints the kind, the seconds to wait first and the line to show.
+RETRIED=""
+until git_call push -u "$REMOTE" HEAD; do
+  RETRY="$(node "$SETUP_CHECK" git-retry "$RETRIED" < "$GIT_ERRORS" 2>/dev/null)" || RETRY=""
+  if [ -z "$RETRY" ]; then
+    UPLOAD_STOP="$(node "$SETUP_CHECK" upload-stop "$ACCOUNT" < "$GIT_ERRORS" 2>/dev/null)" || UPLOAD_STOP=""
+    [ -n "$UPLOAD_STOP" ] || UPLOAD_STOP="Couldn't upload your copy to Microsoft."
+    stop "$UPLOAD_STOP"
+  fi
+  RETRY_KIND="${RETRY%% *}"
+  RETRY="${RETRY#* }"
+  RETRY_WAIT="${RETRY%% *}"
+  RETRY_SAYS="${RETRY#* }"
+  RETRIED="${RETRIED:+$RETRIED }$RETRY_KIND"
+  printf '%s\n' "$RETRY_SAYS"
+  sleep "$RETRY_WAIT"
+done
 
 step "Publishing"
 ms_call app deploy || stop "Publishing didn't finish.$(ms_said)"

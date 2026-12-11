@@ -47,6 +47,19 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.15.4",
+    date: "2026-12-10",
+    name: "Setup says why an upload stopped",
+    summary: "Before it uploads your copy, setup says Git may ask you to sign in once more; when the upload stops, setup says why.",
+    items: [
+      {
+        title: "Know what the upload asks, and why it stopped",
+        text: "Near the end of setup, Git uploads your copy and may ask you to sign in once more, in a small window named Git Credential Manager. Setup now says so first: which button to choose, which account to sign in as, and to leave the window open until the browser says the sign-in worked. When the upload stops, the message says why and whose move it is: the sign-in window was closed, your organization blocked the sign-in, the sign-in was refused, the checks where your app is published rejected the upload, or the network cut it off. It quotes the line Git gave, with addresses and ids hidden, so a screenshot of it is safe to send. Setup also uploads to the place your copy was linked to, tries once more by itself when a saved sign-in has expired, and never opens the sign-in window again after you closed it. Running setup again picks up where it stopped.",
+        to: "/handbook",
+      },
+    ],
+  },
+  {
     version: "1.15.3",
     date: "2026-12-10",
     name: "Setup finishes where only signed scripts run",

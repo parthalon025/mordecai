@@ -244,6 +244,18 @@ ok(
   "1.15.3 says the questions are the same, the weekly check isn't set up there, and a stopped install finishes when run again",
 );
 ok(!!v1153 && !v1153.items.some((i) => /\bteams?\b|Microsoft|AllSigned|RemoteSigned|execution policy/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|AllSigned|RemoteSigned|execution policy/i.test(v1153.name + v1153.summary), "1.15.3 wording");
+// 1.15.4: setup's upload (#214) says first that Git may ask for a sign-in in Git Credential Manager's window, and a stop at the
+// upload says why and whose move it is. The note names the window as the Manager sees it, says a screenshot is safe to send and
+// that running setup again picks up where it stopped, and never tells anyone to force an upload.
+const v1154 = RELEASES.find((r) => r.version === "1.15.4")!;
+ok(!!v1154 && RELEASES[RELEASES.indexOf(v1154) + 1] === v1153, `release 1.15.4 follows 1.15.3 (got ${RELEASES[RELEASES.indexOf(v1154) + 1]?.version})`);
+ok(v1154?.items.map((i) => `${i.title} ${i.to}`).join("; ") === "Know what the upload asks, and why it stopped /handbook", `1.15.4 items (got ${v1154?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/sign in once more/.test(v1154?.summary ?? "") && /says why/.test(v1154?.summary ?? ""), "1.15.4's summary says setup warns about the second sign-in and says why an upload stopped");
+ok(
+  ["Git Credential Manager", "leave the window open", "whose move it is", "safe to send", "picks up where it stopped"].every((w) => (v1154?.items[0]?.text ?? "").includes(w)),
+  "1.15.4 names the window, asks to leave it open, says whose move a stop is, that a screenshot is safe to send and that setup picks up where it stopped",
+);
+ok(!!v1154 && !v1154.items.some((i) => /\bteams?\b|Microsoft|\bforc(e|ing)\b/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|\bforc(e|ing)\b/i.test(v1154.name + v1154.summary), "1.15.4 wording");
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);

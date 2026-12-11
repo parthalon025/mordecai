@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import { FAKE_GIT, otherHelpers } from "./fake-git.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "..", "..");
@@ -115,6 +116,11 @@ export function newSandbox(scenario, root = harnessRoot()) {
     msLog: path.join(harness, "fake-ms.jsonl"),
     npmLog: path.join(harness, "fake-npm.jsonl"),
     npmCache: path.join(root, "npm-cache"),
+    // The stand-in Git Credential Manager's and Git host's logs (fake-git.mjs), Git's trace, and the host's address once it runs.
+    gcmLog: path.join(harness, "fake-gcm.jsonl"),
+    gitHostLog: path.join(harness, "fake-git-host.jsonl"),
+    gitTrace: path.join(harness, "git-trace.txt"),
+    gitHost: null,
   };
   for (const d of [sb.desktop, path.join(home, "Documents"), path.join(home, "Downloads"), sb.tmp, sb.harness, sb.bin, sb.npmCache]) fs.mkdirSync(d, { recursive: true });
   // What an uninstall must leave alone: a file on the Desktop and one in the home folder that are not Mordecai's.
@@ -267,8 +273,12 @@ const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 /**
  * What a Manager's Terminal gives an installer, built, not inherited: HOME and TMPDIR in the sandbox, PATH = the stand-ins, then
  * Node's folder, then the system folders (so `bash` is the system's 3.2), then Git's, the npm cache, the stand-in setup tool's
- * settings and the scenario's own variables. Nothing else comes from the runner: no CI, GITHUB_*, RUNNER_*, MORDECAI_*, npm_config_*.
- * A null value in `extra` removes the variable.
+ * settings and the scenario's own variables. Nothing else comes from the runner: no CI, GITHUB_*, RUNNER_*, MORDECAI_*, npm_config_*,
+ * GIT_*, GCM_*. Git runs cut off from this Mac's own Git settings, as on Windows (harness.psm1 New-ChildEnvironment): no system
+ * settings (Apple's Git keeps its keychain helper there; the user's are the sandbox's, through HOME), Git Credential Manager's prompts
+ * off as a backstop, and every program Git starts traced, so a run that reached any credential helper but the stand-in is red
+ * (credentialHelperProblems). The stand-in setup tool links the copy to the stand-in Git host and writes the stand-in helper into the
+ * copy's own settings (fake-git.mjs). A null value in `extra` removes the variable.
  */
 export function buildEnvironment({ sandbox, extra = {}, pathFirst, toolContract, base = process.env, nodeExecPath = process.execPath }) {
   const gitDir = (() => {
@@ -295,12 +305,123 @@ export function buildEnvironment({ sandbox, extra = {}, pathFirst, toolContract,
     FAKE_MS_CONTRACT: toolContract,
     FAKE_NPM_LOG: sandbox.npmLog,
     MAC_HARNESS_DIR: sandbox.harness,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GCM_INTERACTIVE: "never",
+    FAKE_GIT,
   };
+  if (sandbox.gitTrace) env.GIT_TRACE = sandbox.gitTrace;
+  if (sandbox.gitHost) env.FAKE_GIT_HOST = sandbox.gitHost;
   for (const [k, v] of Object.entries(extra)) {
     if (v === null || v === undefined) delete env[k];
     else env[k] = String(v);
   }
   return env;
+}
+
+// ---- The platform's Git host and Git Credential Manager (fake-git.mjs) ----
+
+/**
+ * Starts the stand-in Git host for one scenario run, on a port of its own that every phase keeps (a copy's remote names it), and sets
+ * sandbox.gitHost to its address. Returns the host's process: stop it with stopFakeGitHost.
+ */
+export async function startFakeGitHost(sandbox) {
+  const urlFile = path.join(sandbox.harness, "fake-git-host.url");
+  const err = fs.openSync(path.join(sandbox.harness, "fake-git-host.err.txt"), "w");
+  const child = spawn(process.execPath, [FAKE_GIT, "host", sandbox.harness], { stdio: ["ignore", "ignore", err], env: { PATH: process.env.PATH ?? "" } });
+  fs.closeSync(err);
+  for (let i = 0; i < 150 && !fs.existsSync(urlFile); i++) await sleep(100);
+  if (!fs.existsSync(urlFile)) {
+    child.kill();
+    throw new Error(`The stand-in Git host didn't start (fake-git.mjs host; see ${path.join(sandbox.harness, "fake-git-host.err.txt")}).`);
+  }
+  sandbox.gitHost = fs.readFileSync(urlFile, "utf8").trim();
+  return child;
+}
+
+export function stopFakeGitHost(child) {
+  if (child && child.exitCode === null && !child.killed) child.kill();
+}
+
+/** What the stand-in Git host does in this run of the scenario: the run's number and its FAKE_MS_FAIL words (upload-401, upload-check, ...). */
+export function setFakeGitHostRun(sandbox, run, fail = "") {
+  fs.writeFileSync(path.join(sandbox.harness, "fake-git-host.txt"), `${run}\n${fail}\n`);
+}
+
+/**
+ * The credential helpers Git ran that aren't the stand-in, from Git's trace: a run that reached one would have opened a real sign-in
+ * window or used the Mac's own keychain. Returns the failures.
+ */
+export function credentialHelperProblems(sandbox) {
+  const trace = read(sandbox.gitTrace);
+  return trace === null ? [] : otherHelpers(trace).map((h) => `Git ran a credential helper other than the stand-in: ${h}`);
+}
+
+/** What a stop must never show: the stand-in host's address, an id shaped like a GUID (the repository's, the app's) or the sandbox's home folder. */
+export function privateTextProblems(last, sandbox) {
+  const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return ["127\\.0\\.0\\.1", "[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", escape(sandbox.home)]
+    .map((p) => new RegExp(p).exec(last ?? "")?.[0])
+    .filter(Boolean)
+    .map((m) => `the last message shows private text: ${m}`);
+}
+
+/**
+ * What the Manager reads last: the "Setup stopped." dialog, whole (its newlines as spaces), else the Terminal from its last
+ * "Setup stopped:" line, else the last dialog (the closing message), else the Terminal's last line.
+ */
+export function lastMessage(result, records) {
+  const flat = (text) => text.replace(/\s+/g, " ").trim();
+  const stopDialog = records.dialogs.filter((d) => /^Setup stopped\./.test(d.text)).at(-1);
+  if (stopDialog) return flat(stopDialog.text);
+  const at = result.transcript.lastIndexOf("Setup stopped:");
+  if (at >= 0) return flat(result.transcript.slice(at));
+  if (records.dialogs.length) return flat(records.dialogs.at(-1).text);
+  return result.transcript.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
+}
+
+/**
+ * The branch the copy is on and the remote it tracks (branch.<that branch>.remote, as the installers' own upload rule reads it):
+ * { branch, remote }, each "" when there is none.
+ */
+export function trackedRemote(appDir) {
+  const git = (...args) => (spawnSync("git", ["-C", appDir, ...args], { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: appDir, GIT_CONFIG_NOSYSTEM: "1" } }).stdout ?? "").trim();
+  const branch = git("symbolic-ref", "--quiet", "--short", "HEAD");
+  return { branch, remote: branch ? git("config", "--get", `branch.${branch}.remote`) : "" };
+}
+
+/**
+ * The set-up steps a phase may name (`before`), done just before its entry runs. The stand-in Git Credential Manager's state
+ * (fake-gcm.json) holds a stored sign-in that expired since the last run, which it can renew silently as Credential Manager keeps a
+ * way to, or none at all, so the next sign-in opens its window. A changed file gives an update something to upload. A second remote
+ * the Manager added, whose name sorts before origin, sits on the same host.
+ */
+export function prepareBefore(before, sandbox, appDir) {
+  const expired = () => fs.writeFileSync(path.join(sandbox.harness, "fake-gcm.json"), '{"token":"expired-1","renewable":true,"next":1}');
+  const changed = () => fs.appendFileSync(path.join(appDir, "README.md"), "\nChanged since the last upload (tests/installer).\n");
+  const git = (args) => {
+    const r = spawnSync("git", args, { encoding: "utf8", env: { PATH: process.env.PATH ?? "", HOME: sandbox.home, GIT_CONFIG_NOSYSTEM: "1" } });
+    if (r.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${r.stderr}`);
+  };
+  switch (before) {
+    case "weekly-check":
+      return putWeeklyCheck(sandbox);
+    case "expired-sign-in":
+      return expired();
+    case "no-stored-sign-in":
+      return fs.rmSync(path.join(sandbox.harness, "fake-gcm.json"), { force: true });
+    case "changed":
+      return changed();
+    case "expired-and-changed":
+      expired();
+      return changed();
+    case "second-remote":
+      expired();
+      changed();
+      git(["init", "-q", "--bare", path.join(sandbox.harness, "remotes", "aaa-backup.git")]);
+      return git(["-C", appDir, "remote", "add", "aaa-backup", `${sandbox.gitHost}/aaa-backup.git`]);
+    default:
+      throw new Error(`Unknown set-up step '${before}'.`);
+  }
 }
 
 /**
@@ -513,13 +634,15 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
 
 // ---- What a phase recorded ----
 
-/** What the stand-ins recorded since offsets: dialogs, problems, clipboard, opens, launchctl, curl. */
+// What each stand-in records, by the file it writes in the harness folder: dialogs, problems, clipboard, opens, launchctl and curl
+// (mac-standin.mjs), and Git Credential Manager's calls and the Git host's requests (fake-git.mjs).
+const RECORDS = { dialogs: "dialogs", problems: "problems", clipboard: "clipboard", opens: "opens", launchctl: "launchctl", curl: "curl", gcm: "fake-gcm", gitHost: "fake-git-host" };
+
+/** What the stand-ins recorded since offsets (RECORDS). */
 export function readRecords(sandbox, from = {}) {
-  const f = (name) => readJsonLines(path.join(sandbox.harness, `${name}.jsonl`), from[name] ?? 0);
-  return { dialogs: f("dialogs"), problems: f("problems"), clipboard: f("clipboard"), opens: f("opens"), launchctl: f("launchctl"), curl: f("curl") };
+  return Object.fromEntries(Object.entries(RECORDS).map(([k, file]) => [k, readJsonLines(path.join(sandbox.harness, `${file}.jsonl`), from[k] ?? 0)]));
 }
-export const recordOffsets = (sandbox) =>
-  Object.fromEntries(["dialogs", "problems", "clipboard", "opens", "launchctl", "curl"].map((n) => [n, countLines(path.join(sandbox.harness, `${n}.jsonl`))]));
+export const recordOffsets = (sandbox) => Object.fromEntries(Object.entries(RECORDS).map(([k, file]) => [k, countLines(path.join(sandbox.harness, `${file}.jsonl`))]));
 
 /**
  * What a phase shows a Manager as the reason it is red, in order of when it happened: a dialog a rule marks as a symptom, a dialog no rule

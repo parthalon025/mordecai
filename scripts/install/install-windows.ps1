@@ -266,6 +266,49 @@ function Save-ToGit([string]$Message) {
   }
 }
 
+# The remote setup uploads to: the one this copy's branch tracks, else origin (the name Microsoft's setup tool gives the remote
+# it links), else none. Never the first in Git's list, which Git sorts by name: a remote the person added could come first.
+function Get-UploadRemote {
+  $remotes = @(& git remote 2>$null | ForEach-Object { "$_".Trim() })
+  $branch = "$(& git symbolic-ref --quiet --short HEAD 2>$null)".Trim()
+  $tracked = if ($branch) { "$(& git config --get "branch.$branch.remote" 2>$null)".Trim() } else { '' }
+  if ($tracked -and $remotes -ccontains $tracked) { return $tracked }
+  if ($remotes -ccontains 'origin') { return 'origin' }
+  return ''
+}
+
+# Setup's upload, one visible git push that sets the upstream. What Git prints on its error stream (Git Credential Manager's lines
+# too) shows on the black window as it comes and is kept in git-error.txt in the setup folder (setup-check.mjs tee-errors, as for
+# the setup tool), so a stop can say why it failed. Git's own console question for a user name is off (GIT_TERMINAL_PROMPT=0): no
+# one can answer it for Microsoft's host, so a sign-in that didn't finish ends in a stop instead of a wait. Credential Manager's
+# sign-in window is not affected. $LASTEXITCODE is Git's.
+$GitErrors = Join-Path $Tools 'git-error.txt'
+function Invoke-Upload([string]$Remote) {
+  $prompt = $env:GIT_TERMINAL_PROMPT
+  $env:GIT_TERMINAL_PROMPT = '0'
+  try {
+    & node $SetupCheck tee-errors $GitErrors git push -u $Remote HEAD
+    $code = $LASTEXITCODE
+  } finally {
+    if ($null -eq $prompt) { Remove-Item Env:GIT_TERMINAL_PROMPT -ErrorAction SilentlyContinue } else { $env:GIT_TERMINAL_PROMPT = $prompt }
+  }
+  $global:LASTEXITCODE = $code
+}
+
+# What setup-check.mjs prints for what Git said in git-error.txt, given its command and words: git-retry and the kinds of retry
+# already made (whether to upload once more), or upload-stop and the account (the stop's words). Through files, so the text keeps
+# every character (PowerShell 5.1 pipes text to a program in ASCII).
+function Read-GitSaid([string[]]$Words) {
+  $outFile = [IO.Path]::GetTempFileName()
+  $quoted = @($Words | Where-Object { $_ } | ForEach-Object { '"' + ($_ -replace '"', '') + '"' }) -join ' '
+  $env:MORDECAI_GIT_SAID = 'node "' + $SetupCheck + '" ' + $quoted + ' <"' + $GitErrors + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_GIT_SAID%'
+  $said = ([IO.File]::ReadAllText($outFile)).Trim()
+  Remove-Item Env:MORDECAI_GIT_SAID -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
+  return $said
+}
+
 function Get-NodeMajor {
   if (-not (Test-Command 'node')) { return 0 }
   $v = (& node --version) 2>$null
@@ -363,7 +406,12 @@ if ($authExit -ne 0 -or $LASTEXITCODE -eq 1) {
   Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.'
   Invoke-Ms auth login
   if ($LASTEXITCODE -ne 0) { Stop-Setup "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you." -Said $MsSaid }
+  $authText = Invoke-Ms -Read auth status --json
 }
+# The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
+# (setup-check.mjs account; read once more after a sign-in). Empty when it names none, and the words say which account to use.
+$Account = "$($authText | & node $SetupCheck account)".Trim()
+if ($LASTEXITCODE -ne 0) { $Account = '' }
 
 # ---- 4. Register the app as yours ----
 
@@ -452,13 +500,34 @@ if ($LASTEXITCODE -ne 0) { Stop-Setup "The app didn't build. Please open an issu
 
 Write-Step 'Saving your copy'
 Save-ToGit 'Set up Mordecai'
-$remote = (& git remote | Select-Object -First 1)
+$remote = Get-UploadRemote
 if (-not $remote) { Stop-Setup "Microsoft didn't link a place to keep this app's code. Please open an issue on Mordecai's GitHub page with the text in the black window." }
-& git push -q 2>$null
-if ($LASTEXITCODE -ne 0) {
-  & git push -u $remote HEAD
-  if ($LASTEXITCODE -ne 0) { Stop-Setup "Couldn't upload your copy to Microsoft." }
+# Git may ask for a sign-in of its own here, in Git Credential Manager's small window, which nothing before has mentioned. Said first:
+# a dialog and the black window on a first install, one line on an update (a sign-in Git saved may have expired since). The words
+# are setup-check.mjs upload-words, one paragraph a line, the same on every route.
+$uploadWords = @(& node $SetupCheck upload-words $(if ($Update) { 'update' } else { 'first' }) 'the black window' "$Account")
+Write-Host ($uploadWords -join ' ')
+if (-not $Update) { Show-Info ($uploadWords -join "`r`n`r`n") }
+# One more upload when what Git said calls for it (setup-check.mjs git-retry, given the kinds already made: each once a run, never
+# after the sign-in window was closed). It prints the kind, the seconds to wait first and the line to show.
+$retried = @()
+while ($true) {
+  Invoke-Upload $remote
+  if ($LASTEXITCODE -eq 0) { break }
+  $retry = Read-GitSaid (@('git-retry') + $retried)
+  if ($retry) {
+    $kind, $wait, $says = $retry -split ' ', 3
+    $retried += $kind
+    Write-Host $says
+    Start-Sleep -Seconds ([int]$wait)
+    continue
+  }
+  $uploadStop = Read-GitSaid @('upload-stop', $Account)
+  Remove-Item -LiteralPath $GitErrors -Force -ErrorAction SilentlyContinue
+  if (-not $uploadStop) { $uploadStop = "Couldn't upload your copy to Microsoft." }
+  Stop-Setup $uploadStop
 }
+Remove-Item -LiteralPath $GitErrors -Force -ErrorAction SilentlyContinue
 
 Write-Step 'Publishing'
 Invoke-Ms app deploy

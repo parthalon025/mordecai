@@ -20,6 +20,11 @@
 //   FAKE_MS_LOG         JSON lines, one per call: { at, argv, cwd, exit, ...what it did }
 //   FAKE_MS_STATE       folder for the sign-in flag (default: the log's folder)
 //   FAKE_MS_REMOTES     folder for the bare git repositories "app init" links (default: <state>\remotes)
+//   FAKE_GIT_HOST       the stand-in platform Git host's address (tests/installer/fake-git.mjs host, which serves FAKE_MS_REMOTES).
+//                       "app init" links the copy to <host>/<app id>.git there, and writes the stand-in credential helper (FAKE_GIT,
+//                       the path of fake-git.mjs) into the copy's own Git settings after an empty helper entry that clears any
+//                       helper the computer has, as the real tool writes its keys there. Without it, the remote is the bare
+//                       repository's folder (no sign-in).
 //   FAKE_MS_SIGNED_IN   1: already signed in before the first call
 //   FAKE_MS_AUTH_STYLE  cmr-1.1.0 (default): "auth status" exits 0 whether or not anyone is signed in, as the real 1.1.0
 //                       does (AuthStatus-*.js prints a warning and returns; with --json it prints
@@ -316,14 +321,23 @@ if (verb === "app init") {
     repositoryId: crypto.randomUUID(),
     version: "0.0",
   });
-  // The real CLI provisions a platform-managed git repository and points "origin" at it; a local bare one stands in.
+  // The real CLI provisions a platform-managed git repository and points "origin" at it; a local bare one stands in, served by the
+  // stand-in Git host when the harness runs one.
   fs.mkdirSync(remotesDir, { recursive: true });
   const bare = path.join(remotesDir, `${appId}.git`);
   git(["init", "--bare", "-q", bare], remotesDir);
   if (!fs.existsSync(".git")) git(["init", "-q"]);
-  if (git(["remote", "get-url", "origin"]).status === 0) git(["remote", "set-url", "origin", bare]);
-  else git(["remote", "add", "origin", bare]);
-  Object.assign(extra, { appId, remote: bare, environmentId, packageJson: recordSelf() });
+  const host = (env.FAKE_GIT_HOST || "").replace(/\/+$/, "");
+  const remote = host ? `${host}/${appId}.git` : bare;
+  if (git(["remote", "get-url", "origin"]).status === 0) git(["remote", "set-url", "origin", remote]);
+  else git(["remote", "add", "origin", remote]);
+  if (host && env.FAKE_GIT) {
+    const slash = (p) => p.split(path.sep).join("/");
+    git(["config", "--unset-all", "credential.helper"]);
+    git(["config", "--add", "credential.helper", ""]);
+    git(["config", "--add", "credential.helper", `!"${slash(process.execPath)}" "${slash(env.FAKE_GIT)}" credential`]);
+  }
+  Object.assign(extra, { appId, remote, environmentId, packageJson: recordSelf() });
   finish(0, "A new platform-managed git repo will be provisioned and linked to the app.", "Configured the platform-managed git remote and credentials.", `Created ${CONFIG} for ${flags["display-name"]}.`);
 }
 
@@ -355,7 +369,10 @@ if (verb === "app deploy") {
   needToken();
   const config = needConfig();
   const head = git(["rev-parse", "HEAD"]).stdout.trim();
-  const remote = git(["remote", "get-url", "origin"]).stdout.trim();
+  const origin = git(["remote", "get-url", "origin"]).stdout.trim();
+  // The stand-in Git host's address maps back to the bare repository it serves.
+  const served = /^https?:\/\/[^/]+\/([^/]+\.git)\/?$/.exec(origin);
+  const remote = served ? path.join(remotesDir, served[1]) : origin;
   const pushed = remote ? git(["--git-dir", remote, "cat-file", "-e", `${head}^{commit}`]).status === 0 : false;
   const built = fs.existsSync(path.join(config.buildPath || "dist", config.buildEntryPoint || "index.html"));
   Object.assign(extra, { head, pushed, built, appId: config.appId });

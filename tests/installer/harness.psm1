@@ -20,6 +20,8 @@ $script:NeverClick = @('Open Mordecai', 'Open download page', 'Install', 'Check 
 $script:TaskName = 'Mordecai update check'
 # What the installer writes to the clipboard: the app's link, on the fake host.
 $script:FakeLink = '^https://apps\.fake-ms\.invalid/'
+# The stand-ins for the platform's Git host and Git Credential Manager.
+$script:FakeGit = Join-Path $PSScriptRoot 'fake-git.mjs'
 
 # ---- Sandbox ----
 
@@ -72,6 +74,11 @@ function New-Sandbox([string]$Scenario, [string]$HomeName = 'home') {
     MsLog = Join-Path $dir 'harness\fake-ms.jsonl'
     NpmLog = Join-Path $dir 'harness\fake-npm.jsonl'
     Window = Join-Path $dir 'harness\window-checks'
+    # The stand-ins for the platform's Git host and Git Credential Manager (fake-git.mjs), and Git's trace of every run.
+    GitHostLog = Join-Path $dir 'harness\fake-git-host.jsonl'
+    GcmLog = Join-Path $dir 'harness\fake-gcm.jsonl'
+    GitTrace = Join-Path $dir 'harness\git-trace.txt'
+    GitHost = ''
   }
   foreach ($d in @($sb.Temp, $sb.Roaming, (Join-Path $sb.Roaming 'Microsoft\Windows\Start Menu\Programs'), (Join-Path $home_ 'Desktop'),
       (Join-Path $home_ 'Documents'), (Join-Path $home_ 'Downloads'), (Join-Path $sb.OneDrive 'Desktop'),
@@ -234,7 +241,7 @@ function Get-ToolTreeDrift([string]$Setup, [string]$LockFile) {
 # Nothing of this shell's own environment (Git Bash, pwsh 7's PSModulePath, MORDECAI_*) leaks in.
 function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst, [string]$NpmCache, [switch]$Bare) {
   $e = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
-  $skip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|HOME.*)$'
+  $skip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|GCM_.*|XDG_.*|HOME.*)$'
   foreach ($scope in 'Machine', 'User') {
     $vars = [Environment]::GetEnvironmentVariables($scope)
     foreach ($k in $vars.Keys) { if ($k -notmatch $skip) { $e[$k] = [Environment]::ExpandEnvironmentVariables([string]$vars[$k]) } }
@@ -279,8 +286,63 @@ function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst,
   # Where the harness answers the fake ms's window checks (Invoke-Installer -WindowChecks).
   $e['FAKE_MS_WINDOW'] = $Sandbox.Window
   $e['FAKE_NPM_LOG'] = $Sandbox.NpmLog
+  # Git as the installer meets it, cut off from this computer's own Git settings: no system settings (the user's are the sandbox's,
+  # through HOME), Git Credential Manager's prompts off as a backstop, and every program Git starts traced, so a run that reached
+  # any credential helper but the stand-in is red (Test-CredentialHelpers). The stand-in setup tool links the copy to the stand-in
+  # Git host and writes the stand-in helper into the copy's own settings (fake-git.mjs).
+  $e['GIT_CONFIG_NOSYSTEM'] = '1'
+  $e['GCM_INTERACTIVE'] = 'never'
+  $e['GIT_TRACE'] = $Sandbox.GitTrace
+  $e['FAKE_GIT'] = $script:FakeGit
+  if ($Sandbox.GitHost) { $e['FAKE_GIT_HOST'] = $Sandbox.GitHost }
   foreach ($k in $Extra.Keys) { if ($null -eq $Extra[$k]) { [void]$e.Remove($k) } else { $e[$k] = [string]$Extra[$k] } }
   return $e
+}
+
+# ---- The platform's Git host and Git Credential Manager (fake-git.mjs) ----
+
+# Starts the stand-in Git host for one scenario run, on a port of its own that every phase keeps (a copy's remote names it), and
+# sets $Sandbox.GitHost to its address. Stop it with Stop-FakeGitHost, by its process ID.
+function Start-FakeGitHost($Sandbox) {
+  $urlFile = Join-Path $Sandbox.Harness 'fake-git-host.url'
+  $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+  $p = Start-Process -FilePath $node -ArgumentList @("`"$script:FakeGit`"", 'host', "`"$($Sandbox.Harness)`"") -WindowStyle Hidden -PassThru `
+    -RedirectStandardError (Join-Path $Sandbox.Harness 'fake-git-host.err.txt') -RedirectStandardOutput (Join-Path $Sandbox.Harness 'fake-git-host.out.txt')
+  for ($i = 0; $i -lt 150 -and -not (Test-Path -LiteralPath $urlFile); $i++) { Start-Sleep -Milliseconds 100 }
+  if (-not (Test-Path -LiteralPath $urlFile)) {
+    Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue
+    throw "The stand-in Git host didn't start (fake-git.mjs host; see $($Sandbox.Harness)\fake-git-host.err.txt)."
+  }
+  $Sandbox.GitHost = ([IO.File]::ReadAllText($urlFile)).Trim()
+  return $p
+}
+
+function Stop-FakeGitHost($Process) {
+  if ($Process -and -not $Process.HasExited) { Stop-Process -Id $Process.Id -Force -ErrorAction SilentlyContinue }
+}
+
+# What the stand-in Git host does in this run of the scenario: the run's FAKE_MS_FAIL words (upload-401, upload-check, ...).
+function Set-FakeGitHostRun($Sandbox, [int]$Run, [string]$Fail) {
+  [IO.File]::WriteAllText((Join-Path $Sandbox.Harness 'fake-git-host.txt'), "$Run`n$Fail`n", [Text.UTF8Encoding]::new($false))
+}
+
+# The credential helpers Git ran that aren't the stand-in (fake-git.mjs other-helpers reads Git's trace): a run that reached one would
+# have opened a real sign-in window or used the computer's own credential store.
+function Test-CredentialHelpers($Sandbox) {
+  if (-not (Test-Path -LiteralPath $Sandbox.GitTrace)) { return @() }
+  $found = @(& node $script:FakeGit other-helpers $Sandbox.GitTrace)
+  return @($found | Where-Object { $_ } | ForEach-Object { "Git ran a credential helper other than the stand-in: $_" })
+}
+
+# What a stop must never show (NoPrivateText): the stand-in host's address, an id shaped like a GUID (the repository's, the app's) or the
+# sandbox's user folder.
+function Test-NoPrivateText([string]$Last, $Sandbox) {
+  $problems = @()
+  foreach ($p in @('127\.0\.0\.1', '[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}', [regex]::Escape($Sandbox.Home), [regex]::Escape($Sandbox.Home.Replace('\', '/')))) {
+    $m = [regex]::Match($Last, $p)
+    if ($m.Success) { $problems += "the last message shows private text: $($m.Value)" }
+  }
+  return $problems
 }
 
 # Compiles one of the harness's C# stand-ins (tests/installer/*.cs) into a console program. Windows PowerShell's Add-Type still
