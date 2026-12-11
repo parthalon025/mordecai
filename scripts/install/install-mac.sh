@@ -152,8 +152,8 @@ ms_call() {
   return "$status"
 }
 
-# use_retry_env: what retry-env printed ($1), for the rest of this run. The one reader of retry-env's output (ms_with_retry and npm_call
-# call it). Each line is read with IFS='=' read -r, and only a name on the fixed list (setup-check.mjs RETRY_NAMES_MAC: the proxy
+# use_retry_env: what retry-env printed ($1), for the rest of this run. The one reader of retry-env's output (ms_with_retry, npm_call
+# and upload_through_proxy call it). Each line is read with IFS='=' read -r, and only a name on the fixed list (setup-check.mjs RETRY_NAMES_MAC: the proxy
 # variables in both letter cases, NODE_USE_ENV_PROXY, NODE_OPTIONS) is exported, as it is: nothing it prints ever runs as shell code
 # (no eval, no source; #379). Every other line is shown on the Terminal window. Call it in this shell, never in a subshell (no $(...)
 # and no pipe), so what it exports lasts. Nothing is saved outside the run.
@@ -209,6 +209,17 @@ git_call() {
   local status
   { ( export GIT_TERMINAL_PROMPT=0; exec git "$@" ) 2>&1 1>&3 3>&- | tee "$GIT_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
   return "$status"
+}
+
+# upload_through_proxy: the upload's network step (#377, #382), after a failed push: when Git couldn't connect or a proxy refused,
+# retry-env git (it reads git-error.txt) says whether the upload can go a different way (the proxy this Mac is set to use, the addresses
+# it leaves out, with the trust option) and what to export for the rest of this run (use_retry_env). Exit 0 when it did, so the loop
+# uploads once more; 1 when nothing applies. It runs in this shell (never in a subshell), so what it exports lasts.
+upload_through_proxy() {
+  local answer
+  answer="$(node "$SETUP_CHECK" retry-env git < "$GIT_ERRORS" 2>/dev/null)" || return 1
+  [ -n "$answer" ] || return 1
+  use_retry_env "$answer"
 }
 
 # upload_remote: the remote setup uploads to: the one this copy's branch tracks, else origin (the name Microsoft's setup tool gives
@@ -827,10 +838,16 @@ NL='
 '
 printf '%s\n' "${UPLOAD_WORDS//$NL/ }"
 [ "$UPDATE" = yes ] || info "${UPLOAD_WORDS//$NL/$NL$NL}"
-# One more upload when what Git said calls for it (setup-check.mjs git-retry, given the kinds already made: each once a run, never
-# after the sign-in window was closed). It prints the kind, the seconds to wait first and the line to show.
+# One more upload when what Git said calls for it: first the network step (upload_through_proxy: Git couldn't connect or a proxy refused,
+# and the Mac's proxy is a way the push didn't go; once it applied, never again), else setup-check.mjs git-retry, given the kinds already
+# made (each once a run, never after the sign-in window was closed), which prints the kind, the seconds to wait first and the line to show.
 RETRIED=""
+THROUGH_PROXY=""
 until git_call push -u "$REMOTE" HEAD; do
+  if [ -z "$THROUGH_PROXY" ] && upload_through_proxy; then
+    THROUGH_PROXY=yes
+    continue
+  fi
   RETRY="$(node "$SETUP_CHECK" git-retry "$RETRIED" < "$GIT_ERRORS" 2>/dev/null)" || RETRY=""
   if [ -z "$RETRY" ]; then
     UPLOAD_STOP="$(node "$SETUP_CHECK" upload-stop "$ACCOUNT" < "$GIT_ERRORS" 2>/dev/null)" || UPLOAD_STOP=""
@@ -1078,6 +1095,40 @@ if [ "$UPDATE" = no ] || [ "$SHARE_LATER_ANSWER" = yes ]; then ASKED_SHARE=yes; 
 SHARED_WITH=""
 LINK_MADE=no
 SHARE_FAILED=no
+
+# share_stop <link|people> <addresses> <1|0>: the Module's stop for a refused share (setup-check.mjs share-stop <kind> mac), with the typed
+# addresses and Microsoft's line on standard input as plain lines. Microsoft's line is passed only when the third word is 1 (the call
+# failed), so a call that exited 0 and only printed on its error stream gets no "Microsoft said:" line. When the Module can't answer, words
+# that need none, so a refusal is never silent.
+share_stop() {
+  local said=""
+  if [ "$3" = 1 ]; then said="$(node "$SETUP_CHECK" error-line 2>/dev/null < "$MS_ERRORS")" || said=""; fi
+  printf '%s\n%s\n' "$2" "$said" | share_words share-stop "$1" mac && return 0
+  if [ "$1" = link ]; then printf "Microsoft didn't make a link for your whole organization. Mordecai is published and works for you."
+  else printf "Sharing with %s didn't work, so these people were not added." "$2"; fi
+  [ -z "$said" ] || printf '\n\nMicrosoft said: %s' "$said"
+  printf '\n\nThe Terminal window shows the details.\n'
+}
+
+# share_with_people: asks for the addresses and shares with them. A refused share writes the setting first, so a dialog closed on the stop
+# loses nothing: the next update asks about sharing again. Sets SHARED_WITH when it worked and SHARE_FAILED when it was refused; an empty
+# list does neither.
+share_with_people() {
+  local emails
+  emails="$(ask "Type their work emails, separated by commas." "")" || emails=""
+  emails="$(printf '%s' "$emails" | tr -d '[:space:]')"
+  [ -n "$emails" ] || return 0
+  step "Sharing with $emails"
+  if ms_with_retry app share "$emails"; then
+    SHARE_FAILED=no
+    SHARED_WITH="$emails"
+  else
+    SHARE_FAILED=yes
+    mkdir -p "$TOOLS" && printf 'yes\n' > "$SHARE_LATER_FILE"
+    info "$(share_stop people "$emails" 1)"
+  fi
+}
+
 if [ "$ASKED_SHARE" = yes ]; then
 WHO="$(choose "Mordecai is published. Who else should be able to open it?
 
@@ -1088,23 +1139,33 @@ Each person who opens it gets their own private Mordecai: their data stays in th
 
 case "$WHO" in
   Specific*)
-    EMAILS="$(ask "Type their work emails, separated by commas." "")" || EMAILS=""
-    EMAILS="$(printf '%s' "$EMAILS" | tr -d '[:space:]')"
-    if [ -n "$EMAILS" ]; then
-      step "Sharing with $EMAILS"
-      if ms_with_retry app share "$EMAILS"; then
-        SHARED_WITH="$EMAILS"
-      else
-        SHARE_FAILED=yes
-        info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email"
-      fi
-    fi
+    share_with_people
     ;;
   Anyone*)
     step "Creating a link for your organization"
-    OUT="$(ms_read app share link create)"; printf '%s\n' "$OUT"
-    LINK="$(printf '%s' "$OUT" | first_url)"
-    if [ -n "$LINK" ]; then URL="$LINK"; LINK_MADE=yes; fi
+    OUT="$(ms_read app share link create)"
+    LINK_STATUS=$?
+    printf '%s\n' "$OUT"
+    # A link counts as made only when the call exited 0 and printed an address that is not the app's own (the Module's share-link): the
+    # exit code was read on the line right after the call, before the print above overwrote it.
+    LINK="$(printf '%s\n%s\n' "$URL" "$OUT" | share_words share-link "$LINK_STATUS")" || LINK=""
+    if [ -n "$LINK" ]; then
+      URL="$LINK"
+      LINK_MADE=yes
+    else
+      # Nobody is added yet: the setting first, then the stop and the offer in one dialog (Cancel declines).
+      SHARE_FAILED=yes
+      mkdir -p "$TOOLS" && printf 'yes\n' > "$SHARE_LATER_FILE"
+      OFFER="$(share_words share-offer)" || OFFER="Share it with specific people instead?
+Share with people"
+      OFFER_QUESTION="$(printf '%s\n' "$OFFER" | sed -n 1p)"
+      OFFER_BUTTON="$(printf '%s\n' "$OFFER" | sed -n 2p)"
+      LINK_SAID=0
+      [ "$LINK_STATUS" = 0 ] || LINK_SAID=1
+      if confirm "$(share_stop link "" "$LINK_SAID")
+
+$OFFER_QUESTION" "$OFFER_BUTTON"; then share_with_people; fi
+    fi
     ;;
 esac
 # The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
@@ -1113,6 +1174,7 @@ fi
 # Who can open the link, in the Module's words: the state is what this run did.
 if [ "$LINK_MADE" = yes ]; then SHARE_STATE=link
 elif [ -n "$SHARED_WITH" ]; then if [ "$UPDATE" = yes ]; then SHARE_STATE=update-people; else SHARE_STATE=people; fi
+elif [ "$SHARE_FAILED" = yes ]; then if [ "$UPDATE" = yes ]; then SHARE_STATE=update-failed; else SHARE_STATE=failed; fi
 elif [ "$UPDATE" = yes ]; then SHARE_STATE=update
 else SHARE_STATE=just-me; fi
 

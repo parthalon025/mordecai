@@ -37,7 +37,9 @@
 //     url built from them, every curl call in the routine fetching "$url" alone with --max-redirs "$most", and the call handing both on.
 //   Thirty-first rule, the proxy (#377, #378): reg.exe and scutil start only by full path in every installer file (FULL_PATH_ONLY);
 //     the proxy variables, NODE_USE_ENV_PROXY and NODE_OPTIONS are set only inside a route's retrying helpers (RETRY_HELPERS,
-//     retryVariableProblems; the getter's hand-on and the Node.js download's are cmd labels); each Windows helper
+//     retryVariableProblems; the getter's hand-on and the Node.js download's are cmd labels), and each route's one reader of
+//     retry-env's answer is called only inside them (RETRY_READERS, retryReaderProblems: the upload's network step, #382, is a helper
+//     of its own on each route); each Windows helper
 //     applies only the fixed names (RETRY_NAMES in the setup Module: APPLIED_NAMES); no proxy credential flag. The Mac (#379) reads
 //     the answer with IFS='=' read -r, checks each name with a case on RETRY_NAMES_MAC and exports it (macAppliedNamesProblems), and no
 //     Mac installer file runs eval, source or "." (macEvalProblems); scutil runs only as /usr/sbin/scutil --proxy (GLOBAL_CHANGES).
@@ -69,6 +71,7 @@ import {
   gcmDownloadStop,
   gcmStop,
   GETTER_PROXY_WORDS,
+  gitNetworkCause,
   hidePrivate,
   keepNpmLog,
   NPM_CAUSES,
@@ -108,6 +111,7 @@ import {
   toolStop,
   TRUST_OPTION,
   trustsComputerCertificates,
+  uploadStop,
   UPDATE_ICON_WORDS,
   updateIconStop,
   withTrustOption,
@@ -234,9 +238,10 @@ export function trustOptionProblems(rel, text) {
 /** Each installer's retrying helpers, the only places that set NODE_OPTIONS: its npm helper, its setup tool helper, and the one reader
  * of retry-env's output they share (a shell's; the Node.js route sets it in each helper). */
 export const RETRY_HELPERS = {
-  "scripts/install/install-windows.ps1": ["Invoke-Npm", "Invoke-Ms", "Set-RunVariables", "Invoke-NodeDownloadRetry"],
-  "scripts/install/install-windows.mjs": ["npmCall", "msCall"],
-  "scripts/install/install-mac.sh": ["npm_call", "ms_with_retry", "use_retry_env"],
+  "scripts/install/install-windows.ps1": ["Invoke-Npm", "Invoke-Ms", "Use-UploadProxy", "Set-RunVariables", "Invoke-NodeDownloadRetry"],
+  "scripts/install/install-windows.mjs": ["npmCall", "msCall", "uploadThroughProxy"],
+  // fetch_pinned: Git Credential Manager's download, which tries once more through the Mac's proxy (#383).
+  "scripts/install/install-mac.sh": ["npm_call", "ms_with_retry", "upload_through_proxy", "fetch_pinned", "use_retry_env"],
   // The getter's hand-on (#380): a cmd label, read as its block (blockOf).
   "Get-Mordecai.cmd": ["proxy_hand_on"],
   // The Node.js download's hand-on (#384): a cmd label on the route without PowerShell; the retry function on the PowerShell route.
@@ -290,6 +295,27 @@ export function retryVariableProblems(rel, text, helpers = []) {
   return codeLinesOf(rel, text)
     .filter(({ line, n }) => sets(line) && !inside.has(n))
     .map(({ n }) => `${rel}:${n}: sets NODE_OPTIONS, a proxy variable or NODE_USE_ENV_PROXY outside the retrying helpers (${helpers.join(", ") || "none"}). Only a retry after a failure sets them, for the rest of the run (the twenty-fifth and thirty-first rules).`);
+}
+
+/**
+ * Each installer's one reader of retry-env's answer (#382): the function that shows a retry's lines and sets its variables. It is called
+ * only inside the route's retrying helpers (RETRY_HELPERS: the npm helper, the setup tool helper, a download's retry and the upload's
+ * network step), so a retry's proxy variables are set nowhere else, the upload's included.
+ */
+export const RETRY_READERS = {
+  "scripts/install/install-windows.ps1": "Set-RunVariables",
+  "scripts/install/install-windows.mjs": "applyRetry",
+  "scripts/install/install-mac.sh": "use_retry_env",
+};
+/** The lines of one installer that call its retry-env reader (`reader`) outside its retrying helpers (`helpers`). */
+export function retryReaderProblems(rel, text, reader, helpers = []) {
+  if (!reader) return [];
+  const inside = insideFunctions(text, helpers);
+  const calls = new RegExp(String.raw`(?<![\w-])${reader}(?![\w-])`);
+  const defines = new RegExp(String.raw`^\s*(function\s+${reader}\b|${reader}\s*\(\)\s*\{)`);
+  return codeLinesOf(rel, text)
+    .filter(({ line, n }) => calls.test(line) && !defines.test(line) && !inside.has(n))
+    .map(({ n }) => `${rel}:${n}: calls ${reader}, which sets a retry's proxy variables, outside the retrying helpers (${helpers.join(", ")}). Only the retrying helpers (npm's, the setup tool's, a download's, the upload's network step) apply a retry (the thirty-first rule, #382).`);
 }
 
 // ---- Thirty-first rule: the proxy (#377, #378) ----
@@ -1712,6 +1738,37 @@ function proxyFailures(app, same) {
   const withUser = npmStop("ps", "app", { errors: offline, env: { HTTPS_PROXY: CREDENTIALS }, reading: NO_PROXY_READING });
   for (const secret of ["user", "secret", "proxy.example", "8080", "127.0.0.1"]) if (withUser.includes(secret)) failures.push(`self-test: npm's proxy stop shows ${secret}: ${withUser}`);
 
+  // Setup's upload (#382): Git's cause as the retry reads it (gitNetworkCause: unreachable is network, a proxy that refused or asked for
+  // a sign-in proxy-refused, anything else none), and the upload's stop by the stop choice: "Couldn't upload your copy to Microsoft. ",
+  // the proxy or script sentence with Git's upload and "the line below", the rerun sentence, then "Git said:" and the cleaned line.
+  // Git uses HTTPS_PROXY, else ALL_PROXY. With no proxy situation, today's words byte for byte. The lines are Git 2.51's.
+  const GIT_UNREACHABLE = "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': Failed to connect to 127.0.0.1 port 1 after 2012 ms: Could not connect to server\n";
+  const GIT_407 = "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': CONNECT tunnel failed, response 407\n";
+  const GIT_OTHER = "fatal: Authentication failed for 'https://git.fake-ms.invalid/abc.git/'\n";
+  same("gitNetworkCause: couldn't connect", gitNetworkCause(GIT_UNREACHABLE), "network");
+  same("gitNetworkCause: a proxy asked for a sign-in", gitNetworkCause(GIT_407), "proxy-refused");
+  same("gitNetworkCause: a refused sign-in", gitNetworkCause(GIT_OTHER), "");
+  same("gitNetworkCause: nothing", gitNetworkCause(""), "");
+  const UPLOAD_STOPPED = "Couldn't upload your copy to Microsoft.";
+  const RERUN = "Running setup again asks no question it already asked: it builds the app again, then uploads.";
+  const SAID_UNREACHABLE = "Git said: fatal: unable to access '<address>': Failed to connect to <address> port 1 after 2012 ms: Could not connect to server";
+  const SAID_407 = "Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response 407";
+  const UPLOAD_PROXY = proxySentence("Git's upload to Microsoft", "the line below");
+  const UPLOAD_TODAY = "This computer couldn't reach Microsoft to upload. Check the network, or ask your IT admin whether it lets Git upload to Microsoft.";
+  const noScriptRead = () => {
+    throw new Error("the stop read the computer's proxy when the run already used one");
+  };
+  for (const [what, text, env, read, want] of [
+    ["a proxy asked for a sign-in", GIT_407, {}, NO_PROXY_READING, `${UPLOAD_STOPPED} ${UPLOAD_PROXY} ${RERUN} ${SAID_407}`],
+    ["couldn't connect through the run's HTTPS_PROXY", GIT_UNREACHABLE, { HTTPS_PROXY: PROXY }, noScriptRead, `${UPLOAD_STOPPED} ${UPLOAD_PROXY} ${RERUN} ${SAID_UNREACHABLE}`],
+    ["couldn't connect through the run's ALL_PROXY", GIT_UNREACHABLE, { ALL_PROXY: PROXY }, noScriptRead, `${UPLOAD_STOPPED} ${UPLOAD_PROXY} ${RERUN} ${SAID_UNREACHABLE}`],
+    ["couldn't connect, no proxy, a proxy script", GIT_UNREACHABLE, {}, SCRIPT, `${UPLOAD_STOPPED} ${scriptSentence("the line below")} ${RERUN} ${SAID_UNREACHABLE}`],
+    ["couldn't connect, no proxy, a manual setting no retry used", GIT_UNREACHABLE, {}, R, `${UPLOAD_STOPPED} ${UPLOAD_TODAY} ${RERUN} ${SAID_UNREACHABLE}`],
+    ["couldn't connect, no proxy setting: today's words", GIT_UNREACHABLE, {}, NO_PROXY_READING, `${UPLOAD_STOPPED} ${UPLOAD_TODAY} ${RERUN} ${SAID_UNREACHABLE}`],
+    ["couldn't connect, a user name in HTTPS_PROXY", GIT_UNREACHABLE, { HTTPS_PROXY: CREDENTIALS }, noScriptRead, `${UPLOAD_STOPPED} ${UPLOAD_PROXY} ${RERUN} ${SAID_UNREACHABLE}`],
+  ]) same(`uploadStop: ${what}`, uploadStop(text, "", { env, reading: read }), want);
+  // Without a run environment (the lint's other fixtures), the stop is today's.
+  same("uploadStop: no run environment", uploadStop(GIT_UNREACHABLE), `${UPLOAD_STOPPED} ${UPLOAD_TODAY} ${RERUN} ${SAID_UNREACHABLE}`);
   same("the names a shell applies", [...RETRY_NAMES], ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_OPTIONS"]);
   // The command: the cause as a word, the lever's settings.
   const leverDir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-retry-"));
@@ -1722,6 +1779,23 @@ function proxyFailures(app, same) {
     const run = spawnSync(process.execPath, [module, "retry-env", "npm", "network"], { encoding: "utf8", env: { ...process.env, ...PROXY_FREE_ENV, NODE_OPTIONS: "", MORDECAI_PROXY_SETTINGS: lever } });
     const want = retryEnv("npm", {}, { cause: "network", reading: hostReading(sample) });
     same("setup-check.mjs retry-env npm network", [run.status, run.stdout], want ? [0, [...Object.entries(want.vars).map(([n, v]) => `${n}=${v}`), ...want.says, ""].join("\n")] : [1, ""]);
+    // retry-env git reads Git's error stream on standard input for the cause (gitNetworkCause): the run's proxy a closed port, the
+    // computer's another, so the upload tries once more through the computer's; a proxy that refused through the computer's own proxy,
+    // or any cause but a network one, gives no retry (nothing printed, exit 1).
+    const gitRun = (input, env) => spawnSync(process.execPath, [module, "retry-env", "git"], { input, encoding: "utf8", env: { ...process.env, ...PROXY_FREE_ENV, NODE_OPTIONS: "", MORDECAI_PROXY_SETTINGS: lever, ...env } });
+    const held = "http://127.0.0.1:1";
+    const gitWant = retryEnv("git", { HTTPS_PROXY: held, HTTP_PROXY: held }, { cause: "network", reading: hostReading(sample) });
+    const viaHeld = gitRun(GIT_UNREACHABLE, { HTTPS_PROXY: held, HTTP_PROXY: held });
+    same("setup-check.mjs retry-env git, couldn't connect", [viaHeld.status, viaHeld.stdout], gitWant ? [0, [...Object.entries(gitWant.vars).map(([n, v]) => `${n}=${v}`), ...gitWant.says, ""].join("\n")] : [1, ""]);
+    if (process.platform === "win32") {
+      same("setup-check.mjs retry-env git, couldn't connect, on Windows", viaHeld.stdout,
+        `HTTPS_PROXY=http://proxy.fabrikam.example:8080\nHTTP_PROXY=http://proxy.fabrikam.example:8080\nNO_PROXY=${LOOPBACK}\nNODE_USE_ENV_PROXY=1\nNODE_OPTIONS=${TRUST_OPTION}\n${INSTALLER_RETRY_LINE}\n${TRUST_ADD_ON}\n`);
+    }
+    const computers = hostReading(sample).address;
+    const already = gitRun(GIT_407, computers ? { HTTPS_PROXY: computers, HTTP_PROXY: computers, NO_PROXY: LOOPBACK, NODE_USE_ENV_PROXY: "1", NODE_OPTIONS: TRUST_OPTION } : {});
+    same("setup-check.mjs retry-env git, refused through the computer's proxy", [already.status, already.stdout], [1, ""]);
+    const signIn = gitRun(GIT_OTHER, { HTTPS_PROXY: held });
+    same("setup-check.mjs retry-env git, a refused sign-in", [signIn.status, signIn.stdout], [1, ""]);
     // curl names its exit code (#383): a connection code asks the rule, any other code is no retry; update-icon says the icon's line.
     const curlRun = (...args) => spawnSync(process.execPath, [module, ...args], { encoding: "utf8", env: { ...process.env, ...PROXY_FREE_ENV, NODE_OPTIONS: "", MORDECAI_PROXY_SETTINGS: lever } });
     const iconWant = retryEnv("curl", {}, { cause: "network", reading: hostReading(sample), updateIcon: true });
@@ -2096,6 +2170,20 @@ export function networkFailures(app, files, harness) {
   expect("NODE_OPTIONS set in another function", retryVariableProblems("x.ps1", `${helperPs}function Get-Ready {\n  Set-Item -Path Env:NODE_OPTIONS -Value x\n}\n`, psHelpers), 1);
   expect("NODE_OPTIONS set at top level (Node.js route)", retryVariableProblems("x.mjs", "env.NODE_OPTIONS = withTrustOption(env.NODE_OPTIONS);\n", RETRY_HELPERS["scripts/install/install-windows.mjs"]), 1);
   expect("NODE_OPTIONS read, not set", retryVariableProblems("x.mjs", "const now = env.NODE_OPTIONS ?? '';\nif (env.NODE_OPTIONS === x) {}\n", []), 0);
+  // The reader of retry-env's answer is called only inside the retrying helpers (#382): the upload's network step is one; a call at the
+  // upload loop's own level, or in another function, is red. Its own definition is not a call.
+  for (const [rel, body, count] of [
+    ["x.ps1", "function Use-UploadProxy {\n  $answer = Read-GitSaid @('retry-env', 'git')\n  Set-RunVariables $answer\n}\nif (Use-UploadProxy) { }\n", 0],
+    ["x.ps1", "function Set-RunVariables([string]$Retry) {\n}\nwhile ($true) {\n  Set-RunVariables (Read-GitSaid @('retry-env', 'git'))\n}\n", 1],
+    ["x.ps1", "function Get-Ready {\n  Set-RunVariables $x\n}\n", 1],
+    ["x.mjs", "function uploadThroughProxy(said) {\n  applyRetry(retry);\n}\n", 0],
+    ["x.mjs", "for (;;) {\n  applyRetry(retryEnv(\"git\", env, { cause }));\n}\n", 1],
+    ["x.sh", "upload_through_proxy() {\n  use_retry_env \"$answer\"\n}\n", 0],
+    ["x.sh", "use_retry_env() {\n  :\n}\nuntil git_call push; do\n  use_retry_env \"$(node \"$SETUP_CHECK\" retry-env git < \"$GIT_ERRORS\")\"\ndone\n", 1],
+  ]) {
+    const route = { ps1: "scripts/install/install-windows.ps1", mjs: "scripts/install/install-windows.mjs", sh: "scripts/install/install-mac.sh" }[rel.split(".").pop()];
+    expect(`the retry-env reader (${rel}): ${body.split("\n").find((l) => /Set-RunVariables|applyRetry|use_retry_env/.test(l) && !/^(function|use_retry_env\(\))/.test(l))?.trim() ?? "none"}`, retryReaderProblems(rel, body, RETRY_READERS[route], RETRY_HELPERS[route]), count);
+  }
   // The proxy variables and NODE_USE_ENV_PROXY: only inside the retrying helpers, in every form.
   for (const [rel, line] of [
     ["x.ps1", "$env:HTTPS_PROXY = 'http://127.0.0.1:8080'"],
@@ -2742,7 +2830,7 @@ export function networkFailures(app, files, harness) {
   // The Node.js download (#367) is on: its call names the setup folder's four names.
   failures.push(...macNodeFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   // Every installer file: a file outside RETRY_HELPERS has no helper, so any retry variable it sets is red.
-  for (const rel of files) failures.push(...retryVariableProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []), ...fullPathProblems(rel, read(rel)), ...appliedNamesProblems(rel, read(rel), RETRY_NAMES), ...macEvalProblems(rel, read(rel)));
+  for (const rel of files) failures.push(...retryReaderProblems(rel, read(rel), RETRY_READERS[rel], RETRY_HELPERS[rel] ?? []), ...retryVariableProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []), ...fullPathProblems(rel, read(rel)), ...appliedNamesProblems(rel, read(rel), RETRY_NAMES), ...macEvalProblems(rel, read(rel)));
   for (const rel of Object.keys(RETRY_HELPERS)) if (!files.includes(rel)) failures.push(`${rel}: is in RETRY_HELPERS but not in the installer files the lint reads (the twenty-fifth rule).`);
   failures.push(...macAppliedNamesProblems(MAC_INSTALLER, read(MAC_INSTALLER), RETRY_NAMES_MAC));
   // The Mac's curl through a proxy (#383): -x only on the one retry fetch; the Update icon's first fetch is today's line.

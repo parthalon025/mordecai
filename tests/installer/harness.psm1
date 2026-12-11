@@ -79,6 +79,8 @@ function New-Sandbox([string]$Scenario, [string]$HomeName = 'home') {
     GitHostLog = Join-Path $dir 'harness\fake-git-host.jsonl'
     GcmLog = Join-Path $dir 'harness\fake-gcm.jsonl'
     GitTrace = Join-Path $dir 'harness\git-trace.txt'
+    # Git's event trace (GIT_TRACE2_EVENT): which proxy variables each push ran with (#382, Get-PushRoutes).
+    GitTrace2 = Join-Path $dir 'harness\git-trace2.jsonl'
     GitHost = ''
     # The icon folders a phase denied file creation in (Set-IconFolderDenied); Remove-Sandbox resets each before it deletes.
     Denied = [Collections.Generic.List[string]]::new()
@@ -364,6 +366,9 @@ function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst,
   $e['GIT_CONFIG_NOSYSTEM'] = '1'
   $e['GCM_INTERACTIVE'] = 'never'
   $e['GIT_TRACE'] = $Sandbox.GitTrace
+  # Git's event trace with the proxy variables each Git run had (#377, #382): the harness reads every push's from it (Get-PushRoutes).
+  if ($Sandbox.GitTrace2) { $e['GIT_TRACE2_EVENT'] = $Sandbox.GitTrace2 }
+  $e['GIT_TRACE2_ENV_VARS'] = $script:GitTrace2EnvVars
   $e['FAKE_GIT'] = $script:FakeGit
   if ($Sandbox.GitHost) { $e['FAKE_GIT_HOST'] = $Sandbox.GitHost }
   foreach ($k in $Extra.Keys) { if ($null -eq $Extra[$k]) { [void]$e.Remove($k) } else { $e[$k] = [string]$Extra[$k] } }
@@ -582,6 +587,23 @@ function Test-CredentialHelpers($Sandbox) {
   if (-not (Test-Path -LiteralPath $Sandbox.GitTrace)) { return @() }
   $found = @(& node $script:FakeGit other-helpers $Sandbox.GitTrace $Sandbox.Dir)
   return @($found | Where-Object { $_ } | ForEach-Object { "Git ran a credential helper other than the stand-in: $_" })
+}
+
+# The proxy variables Git's event trace records for every Git run (fake-git.mjs GIT_TRACE2_ENV_VARS; the self-test holds the two equal).
+$script:GitTrace2EnvVars = 'HTTPS_PROXY,HTTP_PROXY,NO_PROXY,NODE_USE_ENV_PROXY,https_proxy,http_proxy,no_proxy'
+
+# Git's event trace with the user name and password of each proxy variable it recorded written <credentials> (fake-git.mjs
+# hideTraceCredentials): the run's own variables as the harness set them (RunProxy credential), which no harness log may hold (NotLogged).
+function Hide-TraceCredentials($Sandbox) {
+  if ($Sandbox.GitTrace2 -and (Test-Path -LiteralPath $Sandbox.GitTrace2)) { & node $script:FakeGit hide-credentials $Sandbox.GitTrace2 }
+}
+
+# How each git push of the run went, from Git's event trace (fake-git.mjs pushes): 'direct' (no HTTPS_PROXY), 'held' (the closed port the
+# phase holds, $Held), 'stand-in' (the stand-in Git host's proxy, $StandIn), 'stand-in+loopback' (that, with loopback in NO_PROXY), or
+# 'other <address>'. -Skip: the pushes of earlier phases.
+function Get-PushRoutes([string]$TraceFile, [string]$Held, [string]$StandIn, [int]$Skip = 0) {
+  if (-not (Test-Path -LiteralPath $TraceFile)) { return @() }
+  return @(@(& node $script:FakeGit pushes $TraceFile $Held $StandIn) | Where-Object { $_ } | Select-Object -Skip $Skip)
 }
 
 # ---- The certificate retry (#339) ----

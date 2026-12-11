@@ -24,6 +24,7 @@ import {
   gcmStop,
   gestaltNamed,
   gitFloorStop,
+  gitNetworkCause,
   keepNpmLog,
   NPM_ERRORS,
   npmStop,
@@ -224,6 +225,19 @@ function upload(remote) {
   const said = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
   fs.rmSync(errorsFile, { force: true });
   return { ok: result.status === 0, said };
+}
+
+/**
+ * The upload's network step (#377, #382): when what Git said (`said`) is a connection that failed or a proxy that refused
+ * (gitNetworkCause), retryEnv says whether the upload can go a different way (the proxy this computer is set to use, the addresses it
+ * leaves out, with the trust option); applyRetry shows its lines and sets its variables for the rest of the run. true when it did.
+ */
+function uploadThroughProxy(said) {
+  const cause = gitNetworkCause(said);
+  const retry = cause ? retryEnv("git", env, { cause }) : null;
+  if (!retry) return false;
+  applyRetry(retry);
+  return true;
 }
 
 // The remote setup uploads to: the one this copy's branch tracks, else origin (the name Microsoft's setup tool gives the remote it
@@ -618,14 +632,21 @@ if (!remote) {
 // The words are setup-check.mjs's uploadWords, the same on every route.
 if (isUpdate) console.log(uploadWords("update", "this window", account).join(" "));
 else pressEnter(uploadWords("first", "this window", account).join("\n"));
-// One more upload when what Git said calls for it (setup-check.mjs uploadRetry, given the kinds already made: each once a run,
-// never after the sign-in window was closed), after the wait it names.
+// One more upload when what Git said calls for it: first the network step (uploadThroughProxy: Git couldn't connect or a proxy refused,
+// and the computer's proxy is a way the push didn't go; once it applied, never again), else setup-check.mjs uploadRetry, given the kinds
+// already made (each once a run, never after the sign-in window was closed), after the wait it names. The stop reads the run's proxy
+// variables.
 const retried = [];
+let throughProxy = false;
 for (;;) {
   const pushed = upload(remote);
   if (pushed.ok) break;
+  if (!throughProxy && uploadThroughProxy(pushed.said)) {
+    throughProxy = true;
+    continue;
+  }
   const retry = uploadRetry(pushed.said, retried);
-  if (!retry) stopSetup(uploadStop(pushed.said, account));
+  if (!retry) stopSetup(uploadStop(pushed.said, account, { env, reading: () => readProxy({ env }) }));
   retried.push(retry.kind);
   console.log(retry.says);
   if (retry.wait) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retry.wait * 1000);
