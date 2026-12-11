@@ -460,6 +460,14 @@ const GCM_NEEDS = "Microsoft's setup tool needs Git Credential Manager, the prog
 const GCM_STOP_MISSING = words(
   `${GCM_NEEDS} this Mac doesn't have it. To go on, install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.`,
 );
+const GCM_YOURSELF =
+  "install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.";
+// Each failure of setup's own download (#376): what failed first, then the Manager's move and IT's.
+const GCM_STOP_DOWNLOAD = words(`Couldn't download Git Credential Manager from GitHub. Check your internet connection. If it stops here again, ask your IT admin whether downloads from GitHub are blocked, or ${GCM_YOURSELF}`);
+const GCM_STOP_MISMATCH = words("The Git Credential Manager download didn't match the checksum GitHub lists for it, so setup deleted it without running it. If it stops here again, something on your network changes downloads: ask your IT admin to install Git Credential Manager on this Mac.");
+const GCM_STOP_UNCHECKED = words(`Setup couldn't check the Git Credential Manager download against the checksum GitHub lists for it, so it kept nothing and ran nothing. To go on, ${GCM_YOURSELF}`);
+const GCM_STOP_UNPACK = words(`Couldn't unpack Git Credential Manager into the setup folder. Close any other window that uses Mordecai setup. If it stops here again, ${GCM_YOURSELF}`);
+const GCM_STOP_WONT_RUN = words(`Git Credential Manager was downloaded, but this Mac wouldn't run it from the setup folder. To go on, ${GCM_YOURSELF}`);
 const GCM_STOP_WONT_START = words(`${GCM_NEEDS} this Mac wouldn't start the one it has. Ask your IT admin whether security software blocks it or whether it was built for another kind of Mac.`);
 const SAID_GCM_MISSING = words("Microsoft said: Git Credential Manager is required for the native app flow but was not found.");
 const SAID_GCM_START = words("Microsoft said: Git Credential Manager was found but could not be started.");
@@ -498,7 +506,7 @@ const gcmCheckStop = (description, stop, gcm, more = {}) => ({
 // sandbox's, named by MORDECAI_DOWNLOADS, so the announced line comes first), asks, and on Download writes the mark, copies the listed file
 // from MORDECAI_DOWNLOAD_DIR (curl never runs), checks it against the pinned hash, unpacks it into gcm-unpack, runs it, and makes it gcm;
 // later runs use it with no question while it reports the pinned version. Each was recorded red on #374's code, where the missing stop
-// came before any question. Until #376 every failure here gives the Mac missing stop.
+// came before any question. Each failure gives its own stop (#376): what failed first, then the Manager's move and IT's.
 const GCM_ANNOUNCED = words("Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.");
 const GCM_VERSION = "\\d+\\.\\d+\\.\\d+";
 const GCM_ASK_MISSING = words(`${GCM_NEEDS} this Mac doesn't have it.`);
@@ -525,15 +533,17 @@ const GCM_DOWNLOADED = gcmNonePhase({
   ...GCM_FINISHED,
   check: "fresh",
 });
+// Recorded red on #375's code (#376), where every failure gave the Mac missing stop.
+const TODAY_MISSING_STOP = { expect: "red", expectSymptom: `^Setup stopped: ${words(`${GCM_NEEDS} this Mac doesn't have it.`)}` };
 // A download that fails after the question: the stop, only the mark left, nothing unpacked, no setup-tool call.
-const gcmFails = (variant, what) => ({
-  description: `${what} (gcmDownload ${variant}): after the question and Download, setup stops (the Mac missing stop until #376); nothing is unpacked, and nothing this run fetched stays in the setup folder but the mark.`,
-  expect: "green",
+const gcmFails = (variant, what, stop) => ({
+  description: `${what} (gcmDownload ${variant}): after the question and Download, setup stops with that failure's own stop; nothing is unpacked, and nothing this run fetched stays in the setup folder but the mark.`,
+  ...TODAY_MISSING_STOP,
   phases: [gcmNonePhase({
     gcmDownload: variant,
     saw: [GCM_ASK_MISSING, GCM_QUESTION],
     sawInWindow: [GCM_DOWNLOADING],
-    expectStop: GCM_STOP_MISSING,
+    expectStop: stop,
     setupHas: ["gcm-version"],
     setupLacks: ["gcm", "gcm-unpack", "gcm-download.tar.gz"],
     noMsCalls: EVERY_MS_VERB,
@@ -542,13 +552,13 @@ const gcmFails = (variant, what) => ({
 });
 // A pin setup can't use: the stop before any question, nothing in the setup folder.
 const gcmBadPin = (variant, what) => ({
-  description: `${what} (gcmDownload ${variant}): the reader reads the list MORDECAI_DOWNLOADS names (the announced line), finds no usable line and stops before any question (the Mac missing stop until #376); nothing is fetched or written in the setup folder.`,
-  expect: "green",
+  description: `${what} (gcmDownload ${variant}): the reader reads the list MORDECAI_DOWNLOADS names (the announced line), finds no usable line and stops before any question with the couldn't-check stop; nothing is fetched or written in the setup folder.`,
+  ...TODAY_MISSING_STOP,
   phases: [gcmNonePhase({
     gcmDownload: variant,
     sawInWindow: [GCM_ANNOUNCED],
     notSaw: [GCM_QUESTION, "==== Downloading Git Credential Manager"],
-    expectStop: GCM_STOP_MISSING,
+    expectStop: GCM_STOP_UNCHECKED,
     setupLacks: GCM_SETUP_NAMES,
     noMsCalls: EVERY_MS_VERB,
     noPrivateText: true,
@@ -623,13 +633,13 @@ export const GCM_SCENARIOS = {
   ),
   "gcm-said-missing": gcmStop("The default Mac, where the tool still refuses registration with its not-found sentence (FAKE_MS_FAIL=init-gcm-missing): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.", GCM_STOP_MISSING, { env: { FAKE_MS_FAIL: "init-gcm-missing" } }, [SAID_GCM_MISSING]),
   "gcm-said-start": gcmStop("The default Mac, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.", GCM_STOP_WONT_START, { env: { FAKE_MS_FAIL: "init-gcm-start" } }, [SAID_GCM_START]),
-  "gcm-fetch-missing": gcmFails("file-missing", "The listed archive isn't in the download folder"),
-  "gcm-fetch-mismatch": gcmFails("wrong-hash", "The archive's hash isn't the listed one"),
+  "gcm-fetch-missing": gcmFails("file-missing", "The listed archive isn't in the download folder", GCM_STOP_DOWNLOAD),
+  "gcm-fetch-mismatch": gcmFails("wrong-hash", "The archive's hash isn't the listed one", GCM_STOP_MISMATCH),
   "gcm-fetch-no-chip-line": gcmBadPin("no-chip-line", "A downloads list with no Git Credential Manager line for this chip"),
   "gcm-fetch-short-hash": gcmBadPin("short-hash", "A downloads list whose Git Credential Manager hash has 63 characters"),
-  "gcm-fetch-bad-archive": gcmFails("bad-archive", "A file that isn't a .tar.gz, listed with its real hash: it passes the hash check and fails at the unpack"),
-  "gcm-fetch-not-a-program": gcmFails("not-a-program", "An archive whose program isn't a program"),
-  "gcm-fetch-other-version": gcmFails("other-version", "An archive whose program reports another version"),
+  "gcm-fetch-bad-archive": gcmFails("bad-archive", "A file that isn't a .tar.gz, listed with its real hash: it passes the hash check and fails at the unpack", GCM_STOP_UNPACK),
+  "gcm-fetch-not-a-program": gcmFails("not-a-program", "An archive whose program isn't a program", GCM_STOP_WONT_RUN),
+  "gcm-fetch-other-version": gcmFails("other-version", "An archive whose program reports another version", GCM_STOP_WONT_RUN),
   "gcm-own-broken": gcmReplace("own-gcm-broken", "Setup's own copy in the setup folder won't start"),
   "gcm-own-outdated": gcmReplace("own-gcm-outdated", "Setup's own copy in the setup folder reports another version than the pin"),
 };

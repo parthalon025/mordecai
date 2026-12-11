@@ -443,13 +443,13 @@ jobs:
           run_one gcm-wont-run 0
           run_one gcm-said-missing 0
           run_one gcm-said-start 0
-          run_one gcm-fetch-missing 0
-          run_one gcm-fetch-mismatch 0
-          run_one gcm-fetch-no-chip-line 0
-          run_one gcm-fetch-short-hash 0
-          run_one gcm-fetch-bad-archive 0
-          run_one gcm-fetch-not-a-program 0
-          run_one gcm-fetch-other-version 0
+          run_one gcm-fetch-missing 1
+          run_one gcm-fetch-mismatch 1
+          run_one gcm-fetch-no-chip-line 1
+          run_one gcm-fetch-short-hash 1
+          run_one gcm-fetch-bad-archive 1
+          run_one gcm-fetch-not-a-program 1
+          run_one gcm-fetch-other-version 1
           run_one gcm-own-broken 0
           run_one gcm-own-outdated 0
           exit $status
