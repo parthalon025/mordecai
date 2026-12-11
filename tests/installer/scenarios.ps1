@@ -102,6 +102,8 @@
 #   SetupFilesKept  files in the setup folder this phase must leave as they were
 #   NpmCache    empty: a cache of the run's own, so every package comes from the registry
 # A scenario with RealBuild = $true always runs the real npm install and vite build (as with -RealBuild).
+# A scenario with Pristine = $true sets FAKE_MS_PRISTINE, for every phase, to the working tree's generated folder: the stand-in setup tool then
+# puts back a connector file it trimmed (FAKE_MS_SKIP) when a later add comes without the policy; a file it never trimmed is never touched.
 # Expect is what the scenario says today: green, or red with the symptom a person sees; ExpectSymptom, a regex, holds a red one to
 # that symptom (red with another is UNEXPECTED, exit 3).
 
@@ -1253,6 +1255,29 @@ Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm 
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\. $NpmNetworkWords"; NotSaw = @($CertRetryLine, 'NODE_EXTRA_CA_CERTS')
     NoTrust = $true; NpmInstalls = @('plain', 'plain'); NoMsCalls = @('app deploy') }) -BarePs
 foreach ($k in $Cert.Keys) { $Scenarios[$k] = $Cert[$k] }
+
+# ---- A data policy that leaves one action out of a connector (spec #317) ----
+# The stand-in setup tool (FAKE_MS_SKIP, tests/installer/fake-ms/bin/ms.mjs) does what a data policy does: an add for office365 leaves the
+# listed method out of the connector's service file, prints "Skipped <n> of <m> actions ...", and exits 0. Setup checks only that exit code,
+# so it finishes and publishes with nothing said. Each scenario is a first install (Pristine: the stand-in can put a trimmed file back, for the
+# later tickets' updates). The Mac twins are mac-scenarios.mjs CONNECTOR_ACTION_SCENARIOS, under the same names.
+$SkippedLine = Get-WordsPattern 'Skipped 1 of'
+$BlocksOutlookSend = Get-WordsPattern "Your organization's data policy blocks Send an email (V2) on Office 365 Outlook, so sending email won't work."
+$AskItAllow = Get-WordsPattern 'Ask your IT admin to allow it, then update Mordecai.'
+function Add-ConnectorActionScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '') {
+  Add-RouteScenario $To $Name $Description $Phases $Expect $ExpectSymptom
+  foreach ($route in 'ps', 'node') { $To["$Name-$route"].Pristine = $true }
+}
+
+$ConnectorAction = @{}
+# The words are a later ticket's; today nothing says them, so the first install finishes and the run is red on the missing words.
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-skipped' 'A first install where the data policy leaves Send an email (V2) out of the Office 365 Outlook code (FAKE_MS_SKIP=office365:SendEmailV2): setup finishes and publishes, the window shows the tool''s Skipped line, and the window and the last message must name the blocked action, the connector, the feature and whose move it is. Today nothing does, so it is red on the missing words.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_SKIP = 'office365:SendEmailV2' }; NotSaw = @('Setup stopped')
+    SawInWindow = @($SkippedLine, $BlocksOutlookSend, $AskItAllow); LastSaw = @($BlocksOutlookSend, $AskItAllow); Check = 'fresh' }) 'red' 'check failed: the black window never showed: Your\\s\+organization'
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-unused-skipped' 'A first install where the data policy leaves out an action Mordecai does not call (FAKE_MS_SKIP=office365:SharedMailboxSendEmailV2): the window shows the tool''s Skipped line and nothing about a data policy; setup finishes as it always did.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_SKIP = 'office365:SharedMailboxSendEmailV2' }; NotSaw = @('Setup stopped', 'data policy blocks')
+    SawInWindow = @($SkippedLine); LastNotSaw = @('data policy blocks'); Check = 'fresh' })
+foreach ($k in $ConnectorAction.Keys) { $Scenarios[$k] = $ConnectorAction[$k] }
 
 # Git installed for one user (#322), route without PowerShell only: Git for Windows installs into the per-user Git folder for a
 # standard user. Before #323 install-windows.cmd looked only in Program Files and stopped with the restart words right after the

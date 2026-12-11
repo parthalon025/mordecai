@@ -142,6 +142,9 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
 
       const extra = {};
       if (["get-mordecai", "update-icon"].includes(ph.entry)) extra.MORDECAI_ARCHIVE = zip;
+      // pristine (the scenario's field): the working tree's generated folder, which the stand-in setup tool puts back into a connector file it
+      // trimmed for a data policy (FAKE_MS_SKIP) when a later add comes without the policy.
+      if (def.pristine === true) extra.FAKE_MS_PRISTINE = path.join(REPO_ROOT, "generated");
       // npmLogs sandbox: npm's debug logs (and the stand-in npm's) in a folder of the run's own, where the installer finds them.
       if (ph.npmLogs === "sandbox") {
         extra.npm_config_logs_dir = path.join(sandbox.dir, "npm-logs");

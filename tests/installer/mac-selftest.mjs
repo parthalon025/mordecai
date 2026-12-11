@@ -770,6 +770,68 @@ fs.rmSync(path.join(reachDir, "bin", "git-credential-manager"));
 fs.writeFileSync(path.join(reachDir, "git-core", "git-credential-manager-core"), "");
 expect("one in Git's exec-path is refused, naming it", (gcmNoneRefusal({ PATH: path.join(reachDir, "bin") }, path.join(reachDir, "git-core")) ?? "").includes("git-credential-manager-core"));
 
+// ---- The stand-in setup tool's data-policy mode (fake-ms/bin/ms.mjs: FAKE_MS_SKIP, FAKE_MS_PRISTINE), on a copy of one committed service file ----
+// What a data policy does to the real tool: an add leaves the listed actions out of the connector's service file, prints the "Skipped" line and
+// exits 0. Run here as the harness runs it: a copy folder with the file and a registration, the tool called as `app add data-source`.
+
+const MS = path.join(REPO_ROOT, "tests", "installer", "fake-ms", "bin", "ms.mjs");
+const OUTLOOK_FILE = "generated/services/Office365OutlookService.ts";
+const committedOutlook = fs.readFileSync(path.join(REPO_ROOT, OUTLOOK_FILE), "utf8");
+const methodCount = (text) => (text.match(/^ {2}public static async \w+/gm) ?? []).length;
+const msCopy = (name) => {
+  const dir = fresh(name);
+  fs.mkdirSync(path.join(dir, "copy", "generated", "services"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "copy", OUTLOOK_FILE), committedOutlook);
+  fs.writeFileSync(path.join(dir, "copy", "ms.config.json"), `${JSON.stringify({ appDisplayName: "Mordecai", appId: "a", connectionReferences: {} }, null, 2)}\n`);
+  return { dir, copy: path.join(dir, "copy"), state: path.join(dir, "state"), log: path.join(dir, "state", "ms.jsonl") };
+};
+// The tool's add for one connector, with the policy words in `more` and nothing else from this computer (no CI: the real tool would sign in as a service).
+const msAdd = (c, connector, more = {}) => {
+  const env = { PATH: process.env.PATH ?? "", FAKE_MS_CONTRACT: path.join(REPO_ROOT, "scripts", "install", "cli", "contract.json"), FAKE_MS_LOG: c.log, FAKE_MS_STATE: c.state, FAKE_MS_SIGNED_IN: "1", ...more };
+  return spawnSync(process.execPath, [MS, "app", "add", "data-source", "--connector", `shared_${connector}`, "--as", "action"], { cwd: c.copy, env, encoding: "utf8" });
+};
+const outlookNow = (c) => fs.readFileSync(path.join(c.copy, OUTLOOK_FILE), "utf8");
+const registered = (c) => Object.values(JSON.parse(fs.readFileSync(path.join(c.copy, "ms.config.json"), "utf8")).connectionReferences).filter((r) => r.dataSources.includes("office365")).length;
+const total = methodCount(committedOutlook);
+
+const skip = msCopy("ms-skip");
+const skipped = msAdd(skip, "office365", { FAKE_MS_SKIP: "office365:SendEmailV2" });
+const afterSkip = outlookNow(skip);
+expect("a listed action's add exits 0 and prints the Skipped line with the real count", skipped.status === 0 && skipped.stdout.includes(`Skipped 1 of ${total} actions due to your organization's connector policy.`));
+expect("the listed method is gone from the service file, with its comment", !/SendEmailV2\(/.test(afterSkip.replace(/SharedMailboxSendEmailV2\(/g, "")) && !afterSkip.includes("Send an email (V2)\n") && !afterSkip.includes("This operation sends an email message."));
+expect("every other method is intact", methodCount(afterSkip) === total - 1 && afterSkip.includes("public static async SharedMailboxSendEmailV2(") && afterSkip.includes("public static async GetEmail(") && afterSkip.includes("   * Get email\n"));
+expect("the file the tool trimmed is recorded in its state folder", fs.existsSync(path.join(skip.state, "fake-ms-trimmed.json")) && fs.readFileSync(path.join(skip.state, "fake-ms-trimmed.json"), "utf8").includes("Office365OutlookService.ts"));
+expect("the registration holds the connector once", registered(skip) === 1);
+const pristine = path.join(skip.dir, "pristine");
+fs.mkdirSync(path.join(pristine, "services"), { recursive: true });
+fs.writeFileSync(path.join(pristine, "services", "Office365OutlookService.ts"), committedOutlook);
+const allowed = msAdd(skip, "office365", { FAKE_MS_PRISTINE: pristine });
+expect("a later add with the words off and the pristine folder set restores the method, and prints no Skipped line", allowed.status === 0 && outlookNow(skip) === committedOutlook && !/Skipped/.test(allowed.stdout));
+expect("the second add for a connector already registered leaves one reference", registered(skip) === 1);
+const again = msAdd(skip, "office365", { FAKE_MS_SKIP: "office365:SendEmailV2", FAKE_MS_PRISTINE: pristine });
+expect("with the words on again the pristine copy is trimmed afresh: one method gone, the real count", again.status === 0 && again.stdout.includes(`Skipped 1 of ${total} actions`) && methodCount(outlookNow(skip)) === total - 1);
+
+const unrestored = msCopy("ms-no-pristine");
+msAdd(unrestored, "office365", { FAKE_MS_SKIP: "office365:SendEmailV2" });
+msAdd(unrestored, "office365");
+expect("without the pristine folder a trimmed file stays trimmed", methodCount(outlookNow(unrestored)) === total - 1);
+
+const plain = msCopy("ms-plain");
+const plainAdd = msAdd(plain, "office365", { FAKE_MS_PRISTINE: path.join(plain.dir, "nowhere") });
+const plainLog = readJsonLines(plain.log).at(-1) ?? {};
+expect("an add with neither variable set leaves the file as it was", plainAdd.status === 0 && outlookNow(plain) === committedOutlook && !/Skipped/.test(plainAdd.stdout));
+expect("and its log entry has the fields it always had, none for the policy", Object.keys(plainLog).sort().join() === "argv,at,connector,cwd,exit,nodeOptions,regenerated,stdout" && !fs.existsSync(path.join(plain.state, "fake-ms-trimmed.json")));
+const foreign = msCopy("ms-foreign");
+fs.writeFileSync(path.join(foreign.copy, OUTLOOK_FILE), committedOutlook.replace("'@microsoft/cmr-apps/data'", "'@microsoft/managed-apps/data'"));
+msAdd(foreign, "office365", { FAKE_MS_PRISTINE: pristine });
+expect("a file the stand-in never trimmed is never touched by the pristine folder (only its import is rewritten, as before)", outlookNow(foreign) === committedOutlook && !fs.existsSync(path.join(foreign.state, "fake-ms-trimmed.json")));
+
+for (const [what, entry] of [["a connector with no service file", "nosuchconnector:SendEmailV2"], ["a method the file does not hold", "office365:NoSuchMethod"]]) {
+  const bad = msCopy(`ms-refused-${entry.split(":")[0]}`);
+  const refused = msAdd(bad, "office365", { FAKE_MS_SKIP: entry });
+  expect(`an entry naming ${what} is refused, loudly, and nothing is changed`, refused.status !== 0 && refused.stderr.includes(entry) && outlookNow(bad) === committedOutlook && registered(bad) === 0);
+}
+
 // ---- A run that waits for ever ends red, naming what it waited on ----
 
 const here = (argv) => [argv[0], argv.slice(1)];
@@ -789,6 +851,9 @@ expect("the closing question is answered and the run ends on its own", !closes.k
 const redProof = SCENARIOS["fault-build"];
 expect("red with the expected symptom is what fault-build expects (exit 1)", verdictLines({ def: redProof, verdict: "red", symptom: "Setup stopped: The app didn't build. Please open an issue" }).exit === 1);
 expect("red with another symptom is not (exit 3)", verdictLines({ def: redProof, verdict: "red", symptom: "Setup stopped: Couldn't download Microsoft's setup tool." }).exit === 3);
+const skippedWords = "Your\\s+organization's\\s+data\\s+policy\\s+blocks\\s+Send\\s+an\\s+email\\s+\\(V2\\)";
+expect("a first install with the words missing is what connector-action-skipped expects (exit 1), a stop is not (exit 3)", verdictLines({ def: SCENARIOS["connector-action-skipped"], verdict: "red", symptom: `check failed: the Terminal window never showed: ${skippedWords} (and 3 more, see the log)` }).exit === 1 && verdictLines({ def: SCENARIOS["connector-action-skipped"], verdict: "red", symptom: "Setup stopped: The app didn't build." }).exit === 3);
+expect("both connector action scenarios hold the stand-in's data policy for the run: Skipped words in the Terminal, a first install", ["connector-action-skipped", "connector-action-unused-skipped"].every((n) => SCENARIOS[n].pristine === true && SCENARIOS[n].phases[0].check === "fresh" && SCENARIOS[n].phases[0].sawInWindow.some((re) => re.startsWith("Skipped"))));
 expect("green where red is expected is not (exit 3)", verdictLines({ def: redProof, verdict: "green", symptom: null }).exit === 3);
 expect("green where green is expected is exit 0, red there is exit 3", verdictLines({ def: SCENARIOS.fresh, verdict: "green" }).exit === 0 && verdictLines({ def: SCENARIOS.fresh, verdict: "red", symptom: "x" }).exit === 3);
 expect("a harness error is exit 2 and says so", verdictLines({ def: SCENARIOS.fresh, verdict: "error", symptom: "harness: x" }).exit === 2);
