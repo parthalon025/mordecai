@@ -96,11 +96,12 @@ function New-Sandbox([string]$Scenario, [string]$HomeName = 'home') {
 $IconFolderNames = @('Desktop', 'Programs')
 
 # The names of the icon folders a phase key lists (NoIcons), checked: an unknown name is refused, so a typo never reads as "no icons expected".
+# Returns the names as they came (callers wrap the result in @()).
 function Assert-IconFolders([string[]]$Names) {
   foreach ($n in @($Names)) {
     if ($n -cnotin $script:IconFolderNames) { throw "Unknown icon folder '$n' ($($script:IconFolderNames -join ' or '))." }
   }
-  return , @($Names)
+  return @($Names)
 }
 
 function Get-CurrentUserSid { [Security.Principal.WindowsIdentity]::GetCurrent().User }

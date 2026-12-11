@@ -450,6 +450,7 @@ try {
     Expect "the key refuses an unknown icon folder name '$bad'" $refused
   }
   Expect 'the key takes Desktop and Programs' ((Assert-IconFolders @('Desktop', 'Programs')) -join ',' -eq 'Desktop,Programs')
+  Expect 'the key hands each folder on as its own name, as the runner passes them to the check' (@(Assert-IconFolders @('Desktop', 'Programs')).Count -eq 2 -and @(Assert-IconFolders @('Desktop')).Count -eq 1 -and @(Assert-IconFolders @()).Count -eq 0)
   # The icon check: the other folder is still required; a listed folder must hold none.
   $checkBox = [pscustomobject]@{ Icons = (Join-Path $iconScratch 'check'); Setup = (Join-Path $iconScratch 'check-setup') }
   foreach ($d in 'Desktop', 'Programs') { New-Item -ItemType Directory -Force -Path (Join-Path $checkBox.Icons $d) | Out-Null }
