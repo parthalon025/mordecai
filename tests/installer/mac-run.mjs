@@ -19,7 +19,7 @@ import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, DOWNLOAD_VARIANTS, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
-  downloadLeftProblems, downloadMarkProblems, phaseExtra, platformProblem, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
+  downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, npmTrustProblems, phaseExtra, platformProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins,
 } from "./mac-harness.mjs";
@@ -55,6 +55,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
     const unknownCopy = (ph.noDownloadMark ?? []).find((c) => !DOWNLOAD_MARK_COPIES.includes(c));
     if (unknownCopy !== undefined) throw new Error(`Unknown copy '${unknownCopy}' in noDownloadMark (${DOWNLOAD_MARK_COPIES.join(", ")}).`);
     if (ph.git !== undefined && !(ph.git in PATH_GIT_MODES)) throw new Error(`Unknown stand-in Git '${ph.git}' (${Object.keys(PATH_GIT_MODES).join(", ")}).`);
+    if (ph.npmLogs !== undefined && ph.npmLogs !== "sandbox") throw new Error(`Unknown npmLogs '${ph.npmLogs}' (sandbox).`);
   }
   const started = Date.now();
   let sandbox = null;
@@ -142,8 +143,15 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         kept[k] = k === ".git" ? gitHistory(appDir) : k === "generated" ? treeHash(p) : fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
       }
 
-      // The two levers on every phase, MORDECAI_ARCHIVE for the entries that fetch the getter, then the phase's env (null unsets).
-      const extra = phaseExtra({ sandbox, phase: ph, zip });
+      // The two levers on every phase, MORDECAI_ARCHIVE for the entries that fetch the getter, npm's logs folder, then the phase's env
+      // (null unsets).
+      const more = {};
+      // npmLogs sandbox: npm's debug logs (and the stand-in npm's) in a folder of the run's own, where the installer finds them.
+      if (ph.npmLogs === "sandbox") {
+        more.npm_config_logs_dir = path.join(sandbox.dir, "npm-logs");
+        fs.mkdirSync(more.npm_config_logs_dir, { recursive: true });
+      }
+      const extra = phaseExtra({ sandbox, phase: ph, zip, more });
       setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "");
       // gcm: the phase's Git Credential Manager (the launcher's folder on PATH and the sandbox's own Git settings, or neither).
       const gcm = ph.gcm ?? "set-up";
@@ -158,6 +166,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       const msBefore = countLines(sandbox.msLog);
       const npmBefore = countLines(sandbox.npmLog);
       const offsets = recordOffsets(sandbox);
+      const settingsBefore = globalSettings(sandbox);
 
       const r = await invokeEntry({
         argv, cwd: sandbox.home, env, console: [...(ph.console ?? []), ...CONSOLE_ANSWERS], pty: macPty, harnessDir: sandbox.harness,
@@ -171,6 +180,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       log(`\n### Terminal\n${r.transcript}`);
       log("\n### ms calls");
       calls.forEach((c) => log(JSON.stringify(c)));
+      log("\n### npm calls");
+      npmCalls.forEach((c) => log(JSON.stringify(c)));
       log("\n### Stand-in records");
       for (const [k, v] of Object.entries(records)) v.forEach((x) => log(`${k}: ${JSON.stringify(x)}`));
 
@@ -214,6 +225,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           // lastSaw / lastNotSaw: what the installer's last message (the stop, or the closing message) must (not) show.
           ...(ph.lastSaw ?? []).filter((re) => !new RegExp(re).test(last)).map((re) => `the last message never showed: ${re}`),
           ...(ph.lastNotSaw ?? []).filter((re) => new RegExp(re).test(last)).map((re) => `the last message showed: ${new RegExp(re).exec(last)[0].trim()}`),
+          // stopDialog: the stop dialog's own text, line breaks and all.
+          ...stopDialogProblems(ph.stopDialog, records),
           // Git reached no credential helper but the stand-in (Git's trace), in any run: a real one would sign in for real.
           ...credentialHelperProblems(sandbox),
           // gcmWindows: how many times the stand-in Git Credential Manager opened its sign-in window in this run.
@@ -226,6 +239,10 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...(ph.noMsCalls ?? []).filter((verb) => calls.some((c) => msVerb(c) === verb)).map((verb) => `ms was asked to '${verb}', which this run must never reach`),
           // msCallCounts: exactly this many calls of each kind (one app deploy: an update that ran twice publishes twice).
           ...msCallCountProblems(ph.msCallCounts, calls),
+          // npmInstalls, trustStays, nodeOptionsKept, noTrust: the certificate retry, from the stand-in npm's and ms's logs.
+          ...npmTrustProblems({ npmCalls, msCalls: calls, phase: ph }),
+          // globalUnchanged: the run changed no setting outside itself (the sandbox home's .npmrc, .gitconfig and shell profiles).
+          ...(ph.globalUnchanged ? globalSettingProblems(settingsBefore, globalSettings(sandbox)) : []),
           // The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock.
           ...npmCalls.filter((c) => c.refused).map((c) => `the installer tried to install the setup tool without its lock (npm ${c.argv.join(" ")})`),
           // A call reached the setup tool with CI=true, which the stand-in refuses as the real one does.

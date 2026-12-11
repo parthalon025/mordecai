@@ -11,6 +11,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
 import { FAKE_GIT, otherHelpers } from "./fake-git.mjs";
+import { trustsComputerCertificates } from "../../scripts/install/setup-check.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "..", "..");
@@ -616,13 +617,13 @@ export function prepareDownloads(sandbox, variant = "good", { chip = runnerChip(
 
 /**
  * A phase's own environment: the two levers on every phase (MORDECAI_DOWNLOADS the sandbox's list, MORDECAI_DOWNLOAD_DIR its download
- * folder), MORDECAI_ARCHIVE (the release zip) for the entries that fetch the getter, then the phase's env, where null unsets a variable:
- * a phase may unset both levers.
+ * folder), MORDECAI_ARCHIVE (the release zip) for the entries that fetch the getter, the runner's `more`, then the phase's env, where
+ * null unsets a variable: a phase may unset both levers.
  */
-export function phaseExtra({ sandbox, phase, zip = null }) {
+export function phaseExtra({ sandbox, phase, zip = null, more = {} }) {
   const extra = { MORDECAI_DOWNLOADS: sandbox.downloadsList, MORDECAI_DOWNLOAD_DIR: sandbox.downloads };
   if (["get-mordecai", "update-icon"].includes(phase.entry)) extra.MORDECAI_ARCHIVE = zip;
-  return Object.assign(extra, phase.env ?? {});
+  return Object.assign(extra, more, phase.env ?? {});
 }
 
 /** The curl stand-in's calls for one of `files` (writeDownloads): a download that left the runner, where MORDECAI_DOWNLOAD_DIR must feed it. */
@@ -1043,6 +1044,77 @@ export function msCallCountProblems(counts, calls) {
     const got = calls.filter((c) => new RegExp(re).test(c.argv.join(" "))).length;
     return got === want ? [] : [`ms was asked ${got} time(s) for /${re}/, not ${want}`];
   });
+}
+
+// ---- The certificate retry (#339) ----
+
+/** Whether one logged npm or ms call ran with Node.js trusting the computer's certificates (the trust option in its NODE_OPTIONS). */
+const callTrusts = (call) => trustsComputerCertificates(call.nodeOptions);
+
+/**
+ * The certificate retry as the stand-in npm's and ms's logs show it, against a phase's keys (the Windows harness's Test-NpmTrust).
+ *   npmInstalls      "plain"/"trust" for each npm install and npm ci of the run, in order (the setup tool's and the app's)
+ *   trustStays       every npm and ms call from the first trusting one on trusts too (the rest of the run)
+ *   nodeOptionsKept  text every trusting call's NODE_OPTIONS still holds (the Manager's own options)
+ *   noTrust          no call trusts (a failure that isn't a certificate one never retries)
+ * Returns the problems.
+ */
+export function npmTrustProblems({ npmCalls = [], msCalls = [], phase = {} }) {
+  const problems = [];
+  const installs = npmCalls.filter((c) => ["install", "i", "ci"].includes(c.argv?.[0]));
+  if (phase.npmInstalls !== undefined) {
+    const got = installs.map((c) => (callTrusts(c) ? "trust" : "plain")).join(",");
+    const want = phase.npmInstalls.join(",");
+    if (got !== want) problems.push(`npm installs ran as [${got}], not [${want}] ('trust': with the computer's certificates; npm ${installs.map((c) => c.argv.join(" ")).join(" | ")})`);
+  }
+  const all = [
+    ...npmCalls.map((c) => ({ at: Date.parse(c.at), what: `npm ${c.argv.join(" ")}`, call: c })),
+    ...msCalls.map((c) => ({ at: Date.parse(c.at), what: `ms ${c.argv.join(" ")}`, call: c })),
+  ].sort((a, b) => a.at - b.at);
+  if (phase.trustStays) {
+    const first = all.findIndex((c) => callTrusts(c.call));
+    if (first < 0) problems.push("no npm or ms call ever ran with the computer's certificates");
+    else {
+      const lost = all.slice(first).filter((c) => !callTrusts(c.call));
+      if (lost.length) problems.push(`after the retry these calls ran without the computer's certificates: ${lost.map((c) => c.what).join(" | ")}`);
+    }
+  }
+  if (phase.nodeOptionsKept) {
+    const dropped = all.filter((c) => callTrusts(c.call) && !String(c.call.nodeOptions).includes(phase.nodeOptionsKept));
+    if (dropped.length) problems.push(`the retry dropped NODE_OPTIONS' '${phase.nodeOptionsKept}' from: ${dropped.map((c) => `${c.what} (NODE_OPTIONS=${c.call.nodeOptions})`).join(" | ")}`);
+  }
+  if (phase.noTrust) {
+    const trusted = all.filter((c) => callTrusts(c.call));
+    if (trusted.length) problems.push(`a call ran with the computer's certificates, though nothing failed on a certificate: ${trusted.map((c) => c.what).join(" | ")}`);
+  }
+  return problems;
+}
+
+/**
+ * stopDialog: regexes the last "Setup stopped." dialog's own text must match, line breaks and all (lastSaw reads the last message with
+ * every run of white space made one space, so it can't see a blank line). Returns the problems.
+ */
+export function stopDialogProblems(patterns, records) {
+  if (!patterns?.length) return [];
+  const stop = records.dialogs.filter((d) => /^Setup stopped\./.test(d.text)).at(-1);
+  if (!stop) return [`there was no "Setup stopped." dialog to hold to: ${patterns.join(", ")}`];
+  return patterns.filter((re) => !new RegExp(re).test(stop.text)).map((re) => `the stop dialog never showed: ${re} (it said: ${JSON.stringify(stop.text)})`);
+}
+
+/** The sandbox home's files a run must never change (globalUnchanged): npm's and Git's own settings, and the shell profiles. */
+export const GLOBAL_SETTING_FILES = [".npmrc", ".gitconfig", ".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", ".zlogin"];
+
+/** What each of GLOBAL_SETTING_FILES in the sandbox home holds now (null: no such file). */
+export function globalSettings(sandbox) {
+  return Object.fromEntries(GLOBAL_SETTING_FILES.map((name) => {
+    const file = path.join(sandbox.home, name);
+    return [name, fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null];
+  }));
+}
+
+/** The settings files the run changed, between two globalSettings readings. */
+export function globalSettingProblems(before, after) {
+  return Object.keys(before).filter((name) => before[name] !== after[name]).map((name) => `the run changed the home's ${name} (a setting outside the run)`);
 }
 
 /** The setup tool's verb for a logged call: "app add data-source", "auth login", "app share link create", "--version". */
