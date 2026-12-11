@@ -96,7 +96,11 @@
 //               127.0.0.1 at the stand-in Git host's port. Every phase starts with no proxy variable of the runner's, in any letter case
 //               (the environment is built); a phase whose env names a proxy variable, NODE_USE_ENV_PROXY or the lever, or whose fixture
 //               or proxy names anything but 127.0.0.1, is refused (mac-harness.mjs proxyPhase, envProxyProblems)
-//   runProxy    fixture: the run's own HTTPS_PROXY, HTTP_PROXY, https_proxy and http_proxy are the fixture's proxy (needs manual)
+//   runProxy    fixture: the run's own HTTPS_PROXY, HTTP_PROXY, https_proxy and http_proxy are the fixture's proxy (needs manual);
+//               own (#381): they are 127.0.0.1 at the stand-in Git host's port whatever the fixture; credential: the same behind a made-up
+//               user name and password
+//   msProxied   { <regex>: "direct"/"proxy" for each ms call of that kind, in order }, matched as msCallCounts (#381; proxy as npmProxied)
+//   notLogged   text no harness log of the run holds, in any letter case: the stand-ins' logs, Git's trace, the run's log (#381)
 //   npmProxied  "direct"/"proxy" for each npm install and npm ci of the run, in order (proxy: every spelling of HTTPS_PROXY and
 //               HTTP_PROXY the fixture's proxy, NO_PROXY and no_proxy holding loopback, NODE_USE_ENV_PROXY=1)
 //   proxyStays  true: every npm and ms call from the first one through the proxy on goes through it too
@@ -118,6 +122,11 @@
 //   nodeDownload the download stand-in for Node.js (DOWNLOAD_VARIANTS, as gcmDownload): a .tar.gz in Node.js's layout (a top folder with bin/node
 //               and bin/npm; its node prints the listed version for the version switch, else runs the runner's Node.js; its npm runs the
 //               stand-in npm), listed in the downloads list with its real hash. Every phase has it, with the two levers
+//   shareLater  yes | absent: the setup folder's 'share-later' setting after the phase (first line, trimmed, any letter case; yes asks the sharing
+//               question at the next update). The before step share-later writes yes and a line break into it, as INSTALL.md's Terminal line does
+//   clipboard   a regex (its source) the last text copied must match: /share/ for a share link, /play/ for the app's own link
+//   dialogs     rules for this phase's dialogs, tried before the global ones, in their shape ({ match, choose, fill, click }): the sharing question
+//               and the addresses it asks for are answered here
 //   setupHas/setupLacks  names in the setup folder that must (not) be there after the phase
 //   setupNode   listed: the setup folder's node/bin/node reports the version the downloads list names
 //   ownNode     true: setup ran a program of its own Node.js (the stand-in in the setup folder records each call but its version switch)
@@ -174,14 +183,14 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "line"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
-  "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
-  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary",
+  "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
+  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged",
   "kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder",
 ];
 /** The keys of a phase that this runner does not know. */
@@ -209,12 +218,20 @@ export const NO_GCM_WORDS = [
   "Setup is using the downloads list named by MORDECAI_DOWNLOADS",
 ];
 
+// What the closing message says about who can open the link, by the state of the run (spec #295; the words are setup-check.mjs
+// shareClosing's, the Windows harness's $ClosingJustMe and its twins): a first install that chose "Just me", one that shared with the two
+// example people, an update that asked nothing, and an update that asked and added them. The paste sentence belongs to a made share link alone.
+const CLOSING_JUST_ME = ["Its link is copied\\. Only you can open it for now:", 'see "Share it later" in INSTALL\\.md'];
+const CLOSING_UPDATE = "Its link is copied\\. It opens for you and for anyone who already has access:";
+const CLOSING_UPDATE_PEOPLE = "Its link is copied\\. It opens for you, for ana@example\\.com,ben@example\\.com and for anyone who already has access:";
+const NO_PASTE_WORDS = ["paste it into an email"];
+
 export const SCENARIOS = {
   fresh: {
     description: "First install with the Terminal line (get-mordecai.sh to bash -c), the release zip of this working tree, the real npm install and build on this Mac.",
     expect: "green",
     realBuild: true,
-    phases: [{ entry: "get-mordecai", notSaw: [...NO_COPILOT_STUDIO_WORDS, ...NO_GCM_WORDS], check: "fresh" }],
+    phases: [{ entry: "get-mordecai", notSaw: [...NO_COPILOT_STUDIO_WORDS, ...NO_GCM_WORDS], lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, check: "fresh" }],
   },
   update: {
     description: "fresh with the fake build, then the Update Mordecai icon (Update Mordecai.command, which fetches the getter through the curl stand-in): an update that keeps the registered app.",
@@ -228,6 +245,8 @@ export const SCENARIOS = {
         keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"],
         noMsCalls: ["app init", "app add data-source"],
         msCallCounts: { "^app deploy$": 1 },
+        lastSaw: [CLOSING_UPDATE],
+        lastNotSaw: NO_PASTE_WORDS,
         check: "update",
       },
     ],
@@ -1208,6 +1227,11 @@ const npmToolStop = (text) => ({
   expectStop: wordsPattern(`${TOOL_COULDNT_TEXT} ${text}`),
   stopDialog: [`^Setup stopped\\.\\n\\n${escapeWords(`${TOOL_COULDNT_TEXT} ${text}`)}\\n\\nThe Terminal window shows the details\\.`],
 });
+// The setup tool's proxy sentence (#381), the line that tells it to use the run's HTTPS_PROXY, and its line naming a proxy, cleaned.
+const TOOL_PROXY_TEXT =
+  "This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block Microsoft's setup service. Show them the line below.";
+const TOOL_ENV_LINE = wordsPattern("Microsoft's setup tool doesn't use the proxy in the HTTPS_PROXY setting by itself, so setup tries once more and tells it to, for the rest of this run.");
+const SAID_OFFLINE_PROXY = "Microsoft said: Network request failed for POST https://api\\.fake-ms\\.invalid/apps\\. Proxy <address> refused the tunnel - connect ECONNREFUSED <address>\\.";
 // A Manager's own NODE_OPTIONS that a shell would run if it ever expanded the retry's answer: Node.js takes it as the process title.
 const CANARY_OPTIONS = '--title="$(touch CANARY)"';
 // A first install on a network that only works through the Mac's proxy: one failed npm call, the retry line and the trust add-on,
@@ -1262,6 +1286,54 @@ export const PROXY_SCENARIOS = {
     expect: "green",
     phases: [proxyRecovers({ env: { NODE_OPTIONS: CANARY_OPTIONS }, nodeOptionsKept: CANARY_OPTIONS, noCanary: true })],
   },
+  // Microsoft's setup tool on such a network (#381), the Windows harness's twins (scenarios.ps1, $ProxyNet): the stand-in tool fails as the
+  // pinned tool does when it can't reach the service until the call runs with NODE_USE_ENV_PROXY=1 and an HTTPS_PROXY (offline-login,
+  // offline-init), or always with a line naming a made-up proxy address and user:secret@ (offline-init-always). Before #381 the first
+  // three that the failure reaches stopped with the unreachable lead, and proxy-init-fails showed the proxy's address in the dialog.
+  "proxy-login": {
+    description: "Microsoft's setup tool can't reach the service at sign-in until it goes through the proxy this Mac is set to use (FAKE_MS_FAIL=offline-login, a manual proxy): setup says it tries once more through that proxy, that a browser opens again, signs in once more through it, keeps it for every later call, and publishes; nothing outside the run changed.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "manual", env: { FAKE_MS_FAIL: "offline-login" }, sawInWindow: [`${PROXY_RETRIED}\\s*${SIGN_IN_AGAIN}[\\s\\S]*${SIGNED_IN}`], notSaw: ["Sign-in didn't finish"],
+        msCallCounts: { "^auth login$": 2, "^app deploy$": 1 }, msProxied: { "^auth login$": ["direct", "proxy"] }, proxyStays: true, trustStays: true, globalUnchanged: true, check: "fresh",
+      },
+    ],
+  },
+  "proxy-tool-env": {
+    description: "The run's own HTTPS_PROXY (127.0.0.1) with no proxy in this Mac's settings, and Microsoft's setup tool can't reach the service while it ignores that setting (offline-init): setup says the tool doesn't use HTTPS_PROXY by itself and tries once more telling it to; registering recovers, and the install publishes.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", runProxy: "own", env: { FAKE_MS_FAIL: "offline-init" }, sawInWindow: [`${TOOL_ENV_LINE}\\s*${PROXY_TRUST_ADD_ON}`], notSaw: [PROXY_RETRY_LINE, "Microsoft didn't register the app"],
+        msCallCounts: { "^app init": 2, "^app deploy$": 1 }, msProxied: { "^app init": ["direct", "proxy"] }, proxyStays: true, globalUnchanged: true, check: "fresh",
+      },
+    ],
+  },
+  "proxy-tool-env-credential": {
+    description: "The run's own HTTPS_PROXY carries a made-up user name and password (before 127.0.0.1), and the setup tool can't reach the service (offline-init): no retry, so setup never makes the tool send a password; the stop names the proxy, and neither the user name nor the password shows in the window, the dialog or any harness log.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", runProxy: "credential", env: { FAKE_MS_FAIL: "offline-init" }, expectStop: `Microsoft didn't register the app\\. ${wordsPattern(TOOL_PROXY_TEXT)}`,
+        stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. ${escapeWords(TOOL_PROXY_TEXT)}\\n\\n${SAID_OFFLINE}`],
+        lastNotSaw: ["Copilot Managed Runtime", "Session ID: ", "Operation ID"], notSaw: [TOOL_ENV_LINE, PROXY_RETRY_LINE, "secret", "user:"], notLogged: ["secret"],
+        msCallCounts: { "^app init": 1, "^app add data-source": 0 }, noTrust: true, noMsCalls: NOTHING_AFTER_REGISTER, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-init-fails": {
+    description: "Registering fails even through the proxy this Mac is set to use (offline-init-always, a manual proxy), with a line that names a made-up proxy address and a user name and password: one retry through the proxy, then \"Microsoft didn't register the app.\" with the proxy sentence and \"Microsoft said:\" with the line cleaned, never the address, the user name or the password; nothing is connected.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "manual", env: { FAKE_MS_FAIL: "offline-init-always" }, expectStop: `Microsoft didn't register the app\\. ${wordsPattern(TOOL_PROXY_TEXT)}`,
+        stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. ${escapeWords(TOOL_PROXY_TEXT)}\\n\\n${SAID_OFFLINE_PROXY}`],
+        lastNotSaw: ["Copilot Managed Runtime", "Session ID: ", "Operation ID", "secret", "proxy\\.fake-ms\\.invalid", "10\\.0\\.0\\.5"], sawInWindow: [PROXY_RETRIED],
+        msCallCounts: { "^app init": 2, "^app add data-source": 0 }, msProxied: { "^app init": ["direct", "proxy"] }, noMsCalls: NOTHING_AFTER_REGISTER, globalUnchanged: true,
+      },
+    ],
+  },
 };
 Object.assign(SCENARIOS, PROXY_SCENARIOS);
 
@@ -1293,6 +1365,210 @@ export const FAULT_SCENARIOS = {
   },
 };
 Object.assign(SCENARIOS, FAULT_SCENARIOS);
+
+// ---- Sharing (spec #295, #301): who can open the link, and the question an update asks only when sharing is open ----
+// The Windows harness's sharing scenarios (scenarios.ps1, Add-ShareScenario), on the Mac: the same names and phases, with "Terminal window"
+// where the Mac differs. The names are fixed so the tickets and CI agree. The sharing question and the addresses it asks for are answered by
+// the phase's own rules (dialogs), which come before the global ones; shareLater reads the setup folder's setting after the phase, clipboard
+// the last text copied (/share/ for a share link, /play/ for the app's own link).
+
+// The Mac's answers to the sharing question: "Specific people" with two addresses typed (spaces after the comma, which setup takes out).
+const SHARE_PEOPLE_DIALOGS = [
+  { match: "^Mordecai is published\\. Who else", choose: "Specific people (I'll type their work emails)", click: "OK" },
+  { match: "^Type their work emails", fill: "ana@example.com, ben@example.com", click: "OK" },
+];
+const SHARE_PEOPLE_CALL = "^app share ana@example\\.com,ben@example\\.com$";
+const ASKED_WHO_ELSE = "Who else should be able to open it";
+const NOTHING_SHARED = ["app share", "app share link create"];
+// The organization link (the Windows share-link-* twins, #302 turns them green): a link counts as made only when the call exited 0 and
+// printed an address that is not the app's own; when not, one dialog says so, repeats Microsoft's line (only when the call failed) and ends
+// with the offer "Share it with specific people instead?" (buttons Cancel and "Share with people").
+const CLOSING_PEOPLE = "Its link is copied\\. Only you and the people you shared it with \\(ana@example\\.com,ben@example\\.com\\) can open it:";
+const SHARE_LINK_DIALOG = { match: "^Mordecai is published\\. Who else", choose: "Anyone in my organization who has the link", click: "OK" };
+const LINK_STOP_DECLINE = { match: "^Microsoft didn't make a link for your whole organization", click: "Cancel" };
+const LINK_STOP_ACCEPT = { match: "^Microsoft didn't make a link for your whole organization", click: "Share with people" };
+const STOP_LINK = "Microsoft didn't make a link for your whole organization\\.";
+const OFFER_WORDS = "Share it with specific people instead\\?";
+const SAID_LINK = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_FAIL=link\\)\\.";
+const SAID_LINK_URL_FAIL = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_FAIL=link-url-fail\\)\\.";
+const SHARE_ADDRESS = "apps\\.fake-ms\\.invalid/share/";
+const LINK_CALL = "^app share link create$";
+// Recorded red on the Mac installer, which takes any address as a link and shows no link stop: the first thing a Manager should read is missing.
+const NO_LINK_STOP = "^check failed: the Manager was never shown: Microsoft didn't make a link for your whole organization";
+// A refused share with named people (the Windows share-people-fail's twin, #302 turns it green): the stop names the addresses and repeats
+// Microsoft's line, gives no command, and the closing words say only the Manager can open the link because sharing didn't work.
+const PEOPLE_STOP_DIALOG = { match: "^Sharing with ana@example\\.com,ben@example\\.com didn't work", click: "OK" };
+const STOP_PEOPLE = "Sharing with ana@example\\.com,ben@example\\.com didn't work, so these people were not added\\.";
+const SAID_SHARE = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_FAIL=share\\)\\.";
+const TERMINAL_DETAILS = "The Terminal window shows the details\\.";
+const NO_SHARE_ADVICE = ["you can share later with", "ms app "];
+const CLOSING_FAILED = ["Its link is copied\\. Only you can open it for now, because sharing didn't work:", "Setup asks about sharing again the next time you update Mordecai\\."];
+const CLOSING_UPDATE_FAILED = [CLOSING_UPDATE, "Sharing didn't work this time\\. Setup asks about sharing again the next time you update Mordecai\\."];
+// "Specific people" with nothing typed: an update's answer that adds nobody and refuses nothing.
+const SHARE_NOBODY_DIALOGS = [
+  { match: "^Mordecai is published\\. Who else", choose: "Specific people (I'll type their work emails)", click: "OK" },
+  { match: "^Type their work emails", fill: "", click: "OK" },
+];
+
+export const SHARE_SCENARIOS = {
+  "share-people-fail": {
+    description: "Sharing with two people is refused (FAKE_MS_FAIL=share): the stop names the addresses setup sent and repeats Microsoft's line, says where the details are, gives no command to type, and the closing words say only the Manager can open the link because sharing didn't work, with the setting left on. An update with no fault asks the sharing question again: \"Specific people\" with nothing typed makes no share call, ends with the update words, and the setting is gone. An update where the share is refused again ends with the update-failed words, never \"Only you\", and the setting stays. Recorded red on the Mac installer, whose stop still gives the command; #302 turns it green.",
+    expect: "red",
+    expectSymptom: "^unexpected dialog: Sharing didn't work\\. Check the emails",
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "share" },
+        dialogs: [...SHARE_PEOPLE_DIALOGS, PEOPLE_STOP_DIALOG],
+        msCallCounts: { [SHARE_PEOPLE_CALL]: 1 },
+        saw: [STOP_PEOPLE, SAID_SHARE, TERMINAL_DETAILS],
+        notSaw: NO_SHARE_ADVICE,
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+      {
+        entry: "package",
+        dialogs: SHARE_NOBODY_DIALOGS,
+        saw: [ASKED_WHO_ELSE],
+        noMsCalls: NOTHING_SHARED,
+        notSaw: NO_SHARE_ADVICE,
+        lastSaw: [CLOSING_UPDATE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "update",
+      },
+      {
+        entry: "package",
+        before: "share-later",
+        env: { FAKE_MS_FAIL: "share" },
+        dialogs: [...SHARE_PEOPLE_DIALOGS, PEOPLE_STOP_DIALOG],
+        msCallCounts: { [SHARE_PEOPLE_CALL]: 1 },
+        saw: [STOP_PEOPLE, SAID_SHARE],
+        notSaw: NO_SHARE_ADVICE,
+        lastSaw: CLOSING_UPDATE_FAILED,
+        lastNotSaw: ["Only you"],
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "update",
+      },
+    ],
+  },
+  "share-link-fail": {
+    description: "The link for the whole organization is refused (FAKE_MS_FAIL=link) and the offer is declined: the dialog says Microsoft made no link, repeats Microsoft's line, says where the details are and ends with the offer; the last message says only the Manager can open the link because sharing didn't work, with no paste sentence; no share call is made; the setting is left on; the app's own link is copied. Recorded red on the Mac installer, which shows no stop; #302 turns it green.",
+    expect: "red",
+    expectSymptom: NO_LINK_STOP,
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_DECLINE],
+        msCallCounts: { [LINK_CALL]: 1 },
+        noMsCalls: ["app share"],
+        saw: [STOP_LINK, SAID_LINK, TERMINAL_DETAILS, OFFER_WORDS],
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-link-url-fail": {
+    description: "The link call prints a share address and exits 1 (FAKE_MS_FAIL=link-url-fail), the offer is declined: the exit code is read, so the address is not taken as a share link. The same words as share-link-fail, the last message does not hold the address and the app's own link is copied. Recorded red on the Mac installer, which copies the address; #302 turns it green.",
+    expect: "red",
+    expectSymptom: NO_LINK_STOP,
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link-url-fail" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_DECLINE],
+        msCallCounts: { [LINK_CALL]: 1 },
+        noMsCalls: ["app share"],
+        saw: [STOP_LINK, SAID_LINK_URL_FAIL, TERMINAL_DETAILS, OFFER_WORDS],
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: [...NO_PASTE_WORDS, SHARE_ADDRESS],
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-link-no-url": {
+    description: "The link call exits 0 and prints no address (FAKE_MS_FAIL=link-no-url), and the offer is accepted with two addresses: the dialog has the same first sentence and no \"Microsoft said:\" (the call did not fail), the one share call carries the cleaned addresses, the last message is the people words, the setting is gone and the app's own link is copied. Recorded red on the Mac installer, which shows no stop; #302 turns it green.",
+    expect: "red",
+    expectSymptom: NO_LINK_STOP,
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link-no-url" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_ACCEPT, SHARE_PEOPLE_DIALOGS[1]],
+        msCallCounts: { [LINK_CALL]: 1, [SHARE_PEOPLE_CALL]: 1 },
+        saw: [STOP_LINK, OFFER_WORDS, "Share link created for"],
+        notSaw: ["Microsoft said:"],
+        lastSaw: [CLOSING_PEOPLE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-link-and-people-fail": {
+    description: "Both shares are refused (FAKE_MS_FAIL=link,share) and the offer is accepted: the link stop and then the people stop, in that order; the last message is the failed words and the setting is left on. Recorded red on the Mac installer, which shows no link stop; #302 turns it green.",
+    expect: "red",
+    expectSymptom: NO_LINK_STOP,
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link,share" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_ACCEPT, SHARE_PEOPLE_DIALOGS[1], PEOPLE_STOP_DIALOG],
+        msCallCounts: { [LINK_CALL]: 1, [SHARE_PEOPLE_CALL]: 1 },
+        saw: [`${STOP_LINK}[\\s\\S]*${STOP_PEOPLE}`, SAID_LINK, SAID_SHARE],
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-later": {
+    description: "A first install that chose \"Just me\" says only the Manager can open the link and where to read how to share later, and copies the app's own link. The INSTALL.md line then writes yes into share-later: the Update Mordecai icon asks who else should open it, shares with two people, ends with the people it added and anyone who already has access, and the setting is gone. A third run asks nothing. A fourth is the uninstall, with the setting written again: no setup folder is left.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, clipboard: "/play/", shareLater: "absent", check: "fresh" },
+      {
+        entry: "update-icon",
+        before: "share-later",
+        dialogs: SHARE_PEOPLE_DIALOGS,
+        saw: [ASKED_WHO_ELSE],
+        msCallCounts: { [SHARE_PEOPLE_CALL]: 1, "^app deploy$": 1 },
+        lastSaw: [CLOSING_UPDATE_PEOPLE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "update",
+      },
+      {
+        entry: "update-icon",
+        notSaw: [ASKED_WHO_ELSE],
+        noMsCalls: NOTHING_SHARED,
+        msCallCounts: { "^app deploy$": 1 },
+        lastSaw: [CLOSING_UPDATE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "update",
+      },
+      { entry: "uninstall", before: "share-later", check: "uninstalled" },
+    ],
+  },
+};
+Object.assign(SCENARIOS, SHARE_SCENARIOS);
 
 // ---- The Mac's pasted lines when their download fails (#315), and the second address that gets past it (#316) ----
 // The documented lines (read from the guide, mac-harness.mjs macGuideLine) run in an interactive shell, bash and zsh, against the curl stand-in's
@@ -1435,6 +1711,7 @@ export const CI_GROUPS = [
   { step: "The Node.js scenarios (#364)", scenarios: ciCodes(Object.keys(NODE_SCENARIOS)), windows: null },
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
+  { step: "The sharing scenarios (#301)", scenarios: ciCodes(Object.keys(SHARE_SCENARIOS)), windows: { helper: "Add-ShareScenario", list: "$Share", macOnly: [] } },
   { step: "The proxy scenarios (#379)", scenarios: ciCodes(Object.keys(PROXY_SCENARIOS)), windows: null },
   { step: "The Mac line scenarios (#315, #316)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
 ];

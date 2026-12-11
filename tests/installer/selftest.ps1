@@ -939,5 +939,23 @@ if (Test-Path -LiteralPath $sharedReader) {
   } finally { Remove-Item -LiteralPath $sharedDir -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
+# The setup tool's proxy retry (#381): MsProxied reads each ms call of a kind as direct or through the phase's proxy; NotLogged finds a
+# made-up password in any harness log, in any letter case, and passes logs that write it as <credentials>.
+$viaProxy = 'http://127.0.0.1:50124'
+$msLogin = { param($p) [pscustomobject]@{ argv = @('auth', 'login'); proxy = [pscustomobject]@{ https = $p; http = $p; noProxy = $(if ($p) { 'localhost,127.0.0.1,::1' } else { '' }); useEnvProxy = $(if ($p) { '1' } else { '' }) } } }
+$want = @{ MsProxied = @{ '^auth login$' = @('direct', 'proxy') } }
+Expect 'a sign-in tried once more through the proxy passes MsProxied' (@(Test-NpmProxy -NpmCalls @() -MsCalls @((& $msLogin ''), (& $msLogin $viaProxy)) -Phase $want -Proxy $viaProxy).Count -eq 0)
+Expect 'a second sign-in off the proxy is red for MsProxied' ((@(Test-NpmProxy -NpmCalls @() -MsCalls @((& $msLogin ''), (& $msLogin '')) -Phase $want -Proxy $viaProxy) -join ' ') -match 'ran as \[direct,direct\]')
+$loggedDir = Join-Path ([IO.Path]::GetTempPath()) "mordecai-notlogged-$PID"
+try {
+  New-Item -ItemType Directory -Force -Path (Join-Path $loggedDir 'harness') | Out-Null
+  [IO.File]::WriteAllText((Join-Path $loggedDir 'harness\fake-ms.jsonl'), '{"proxy":{"https":"http://<credentials>@127.0.0.1:1"}}')
+  [IO.File]::WriteAllText((Join-Path $loggedDir 'run.log'), 'Extra environment: HTTPS_PROXY=http://<credentials>@127.0.0.1:1')
+  $loggedSandbox = @{ Harness = (Join-Path $loggedDir 'harness'); Log = (Join-Path $loggedDir 'run.log') }
+  Expect 'logs that write the password as <credentials> pass NotLogged' (@(Test-NotLogged $loggedSandbox @('secret')).Count -eq 0)
+  [IO.File]::AppendAllText((Join-Path $loggedDir 'harness\fake-ms.jsonl'), '{"proxy":{"https":"http://user:SECRET@127.0.0.1:1"}}')
+  Expect 'a harness log holding the password, in any letter case, is red for NotLogged' ((@(Test-NotLogged $loggedSandbox @('secret')) -join ' ') -match "fake-ms\.jsonl holds 'secret'")
+} finally { Remove-Item -LiteralPath $loggedDir -Recurse -Force -ErrorAction SilentlyContinue }
+
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
 Write-Host 'Harness self-test: ok'
