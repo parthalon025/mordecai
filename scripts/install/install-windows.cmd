@@ -60,6 +60,11 @@ choice /c YN /n /m "Press Y to update or N to cancel: "
 :welcome_answer
 if errorlevel 2 goto cancelled
 
+rem winget's codes that mean the program is there: no applicable update, a version is already installed, restart to finish,
+rem another version is already installed. Exit 0 and these run today's path; any other code means the install didn't happen.
+rem install-windows.ps1 lists the same codes ($WingetWentIn); the installer lint holds the two lists equal.
+set "WINGET_WENT_IN=0x8A15002B 0x8A150061 0x8A150109 0x8A15010D"
+
 rem Where winget puts Git and Node.js, for a window opened before they were installed.
 if exist "%ProgramFiles%\Git\cmd\git.exe" set "PATH=%PATH%;%ProgramFiles%\Git\cmd"
 if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=%PATH%;%ProgramFiles%\nodejs"
@@ -70,6 +75,7 @@ where git >nul 2>&1
 if not errorlevel 1 goto have_git
 call :install_program "Git" "Git.Git" "https://git-scm.com/download/win"
 if errorlevel 1 goto finished
+if defined WINGET_HEX goto git_failed
 if exist "%ProgramFiles%\Git\cmd\git.exe" set "PATH=%PATH%;%ProgramFiles%\Git\cmd"
 where git >nul 2>&1
 if errorlevel 1 goto restart_needed
@@ -81,6 +87,7 @@ call :node_major
 if %NODE_MAJOR% GEQ %NODE_FLOOR% goto have_node
 call :install_program "Node.js (version %NODE_FLOOR% or newer)" "OpenJS.NodeJS.LTS" "https://nodejs.org/en/download"
 if errorlevel 1 goto finished
+if defined WINGET_HEX goto node_failed
 if exist "%ProgramFiles%\nodejs\node.exe" set "PATH=%ProgramFiles%\nodejs;%PATH%"
 call :node_major
 if %NODE_MAJOR% LSS %NODE_FLOOR% goto restart_needed
@@ -94,6 +101,18 @@ echo.
 echo Setup stopped: the new program was installed, but this window can't find it yet.
 echo Close this window and double-click Install-Mordecai again. If it stops here again, install
 echo it with its normal installer from its download page.
+goto finished
+
+:git_failed
+echo.
+echo Setup stopped: Windows couldn't install Git (winget ended with code 0x%WINGET_HEX%). Install Git for
+echo Windows yourself from git-scm.com, or ask your IT admin to install it, then double-click Install-Mordecai again.
+goto finished
+
+:node_failed
+echo.
+echo Setup stopped: Windows couldn't install Node.js (winget ended with code 0x%WINGET_HEX%). Ask your IT admin to
+echo install Node.js %NODE_FLOOR% or newer (an LTS version) on this computer, then double-click Install-Mordecai again.
 goto finished
 
 :cancelled
@@ -112,8 +131,9 @@ for /f "tokens=1 delims=.v" %%v in ('node --version 2^>nul') do set "NODE_MAJOR=
 exit /b 0
 
 rem Installs a program with winget, or opens its download page when winget isn't there.
-rem Returns 1 when setup should stop here.
+rem Returns 1 when setup should stop here. WINGET_HEX is winget's code as 8 hex digits when the install didn't happen.
 :install_program
+set "WINGET_HEX="
 where winget >nul 2>&1
 if errorlevel 1 goto install_by_hand
 echo.
@@ -127,6 +147,32 @@ if errorlevel 2 (
 echo.
 echo ==== Installing %~1
 winget install --id %~2 -e --silent --accept-package-agreements --accept-source-agreements
+set "WINGET_CODE=%ERRORLEVEL%"
+rem Read on the line right after winget, never inside a bracketed block (cmd expands the block before winget runs), and
+rem compared as a number: winget's codes are negative, and "if errorlevel 1" is false for them.
+if %WINGET_CODE% EQU 0 exit /b 0
+set "WINGET_WENT="
+for %%c in (%WINGET_WENT_IN%) do call :winget_went_in %%c
+if defined WINGET_WENT exit /b 0
+call :winget_hex
+exit /b 0
+
+rem Sets WINGET_WENT when winget's code is the listed code %1 (0x... hex, which set /a reads as the same negative number).
+:winget_went_in
+set /a "WENT_IN_CODE=%~1"
+if %WINGET_CODE% EQU %WENT_IN_CODE% set "WINGET_WENT=1"
+exit /b 0
+
+rem Sets WINGET_HEX to winget's code as 8 hex digits, built four bits at a time from the lowest.
+:winget_hex
+set "WINGET_HEX="
+set /a "HEX_REST=WINGET_CODE"
+for %%i in (1 2 3 4 5 6 7 8) do call :winget_hex_digit
+exit /b 0
+:winget_hex_digit
+set /a "HEX_DIGIT=HEX_REST & 15", "HEX_REST=(HEX_REST >> 4) & 0x0FFFFFFF"
+set "HEX_DIGITS=0123456789ABCDEF"
+call set "WINGET_HEX=%%HEX_DIGITS:~%HEX_DIGIT%,1%%%WINGET_HEX%"
 exit /b 0
 :install_by_hand
 echo.

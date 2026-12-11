@@ -14,6 +14,9 @@
 //   - an upload stop that shows the stand-in host's address, an id or the home folder is red; every Windows upload scenario has its Mac twin
 //   - a run whose setup-tool calls of a kind are not the exact count a phase names (msCallCounts) is red, naming the count; every phase
 //     that runs the Update icon holds it to one publish
+//   - desktop-unwritable makes the sandbox Desktop read-only, records its mode, and the sandbox's removal gives the write permission back
+//     before it deletes; desktopRefused accepts no Desktop icons and exactly one open, of the setup folder (any other open, or none, is
+//     red), and a phase key no one knows is refused; the macOS CI job runs every scenario with the exit code its expectation gives
 //   - older-update-icon leaves the setup folder an Update icon one line shorter: its remark is gone, the rest is as setup wrote it
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -21,11 +24,11 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import {
-  GETTER_FILE, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, invokeEntry, lastMessage, msCallCountProblems, msVerb, npmCliPath, pinnedCli, platformProblem,
-  prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote,
+  GETTER_FILE, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, invokeEntry, lastMessage, msCallCountProblems, msVerb, npmCliPath, pinnedCli, platformProblem,
+  prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, removeSandbox, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote,
 } from "./mac-harness.mjs";
 import { NEVER_CLICK, answerDialog, parseOsascript, routeCurl } from "./mac-standin.mjs";
-import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, UPLOAD_SCENARIOS } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, UPLOAD_SCENARIOS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { PATH_GIT_MODES, pathGitAnswer } from "./fake-git.mjs";
 import { uploadWords } from "../../scripts/install/setup-check.mjs";
@@ -110,6 +113,8 @@ expect("every phase's stand-in Git is a mode fake-git.mjs path-git has", Object.
 }
 expect("the closing question of the .command files is answered", CONSOLE_ANSWERS.some((c) => new RegExp(`${c.prompt}\\s*$`).test("Press Return to close this window. ")));
 expect("the one scenario that must come out red says with what symptom", SCENARIOS["fault-build"].expect === "red" && /didn't build/.test(SCENARIOS["fault-build"].expectSymptom));
+expect("every scenario phase uses only phase keys this runner knows", Object.values(SCENARIOS).every((s) => s.phases.every((p) => unknownPhaseKeys(p).length === 0)));
+expect("a phase key no one knows is named (a typo is refused, not ignored)", unknownPhaseKeys({ entry: "package", desktopRefusd: true }).join() === "desktopRefusd" && PHASE_KEYS.includes("desktopRefused"));
 expect("the five scenarios of the spec exist", ["fresh", "update", "gestalt-added", "uninstall", "fault-build"].every((n) => SCENARIOS[n]));
 
 // An update must not ask the weekly question again: a Manager who said no is never asked again. The words are the installer's own.
@@ -300,6 +305,27 @@ try {
   noRemark = error.message;
 }
 expect("older-update-icon refuses an icon whose second line isn't a remark", /isn't a remark/.test(noRemark));
+// desktop-unwritable: the Desktop is read-only, its mode is recorded, and the sandbox's removal gives the write permission back first.
+const deskDir = fresh("desktop-unwritable");
+const deskSandbox = { dir: path.join(deskDir, "sb"), harness: path.join(deskDir, "sb", "harness"), home: path.join(deskDir, "sb", "home") };
+deskSandbox.desktop = path.join(deskSandbox.home, "Desktop");
+fs.mkdirSync(deskSandbox.desktop, { recursive: true });
+fs.writeFileSync(path.join(deskSandbox.desktop, "Shopping list.txt"), "milk\n");
+const deskMode = fs.statSync(deskSandbox.desktop).mode & 0o777;
+prepareBefore("desktop-unwritable", deskSandbox, deskDir);
+expect("desktop-unwritable records the Desktop's mode as it was", deskSandbox.desktopMode === deskMode);
+const canWriteDesktop = () => {
+  try {
+    fs.writeFileSync(path.join(deskSandbox.desktop, "probe.txt"), "x");
+    fs.rmSync(path.join(deskSandbox.desktop, "probe.txt"));
+    return true;
+  } catch {
+    return false;
+  }
+};
+// Windows has no write bit on a folder, and root ignores it: the refusal itself is shown only where the system keeps it.
+if (process.platform !== "win32" && process.getuid?.() !== 0) expect("desktop-unwritable makes a write to the Desktop fail", !canWriteDesktop());
+expect("removing the sandbox gives the write permission back first, so it deletes the read-only Desktop", removeSandbox(deskSandbox) && !fs.existsSync(deskSandbox.dir));
 let unknownStep = "";
 try {
   prepareBefore("nope", prepSandbox, prep);
@@ -307,6 +333,27 @@ try {
   unknownStep = error.message;
 }
 expect("an unknown set-up step is refused, naming it", /Unknown set-up step 'nope'/.test(unknownStep));
+
+// ---- desktopRefused: no Desktop icons, one open, of the setup folder ----
+
+const refusedHome = fresh("desktop-refused");
+const refusedSandbox = { desktop: path.join(refusedHome, "Desktop"), setup: path.join(refusedHome, ".mordecai-setup") };
+fs.mkdirSync(refusedSandbox.desktop, { recursive: true });
+fs.mkdirSync(refusedSandbox.setup, { recursive: true });
+const opens = (...argvs) => ({ opens: argvs.map((argv) => ({ argv })) });
+expect("one open, of the setup folder, and no Desktop icons, passes", desktopRefusedProblems({ sandbox: refusedSandbox, records: opens([refusedSandbox.setup]) }).length === 0);
+expect("the open may carry a flag", desktopRefusedProblems({ sandbox: refusedSandbox, records: opens(["-R", refusedSandbox.setup]) }).length === 0);
+expect("no open at all is red, naming the setup folder", desktopRefusedProblems({ sandbox: refusedSandbox, records: opens() }).some((p) => /opened nothing/.test(p) && p.includes(refusedSandbox.setup)));
+expect("an open of another folder is red", desktopRefusedProblems({ sandbox: refusedSandbox, records: opens([refusedHome]) }).length === 1);
+expect("two opens are red", desktopRefusedProblems({ sandbox: refusedSandbox, records: opens([refusedSandbox.setup], [refusedSandbox.setup]) }).length === 1);
+fs.writeFileSync(path.join(refusedSandbox.desktop, "Update Mordecai.command"), "x");
+expect("an icon on the Desktop is red, though its write was refused", desktopRefusedProblems({ sandbox: refusedSandbox, records: opens([refusedSandbox.setup]) }).some((p) => /Update Mordecai\.command' is on the Desktop/.test(p)));
+expect("the desktop-unwritable scenario is expected red, runs the set-up step and holds the phase to desktopRefused", SCENARIOS["desktop-unwritable"]?.expect === "red" && SCENARIOS["desktop-unwritable"].phases.every((p) => p.before === "desktop-unwritable" && p.desktopRefused === true));
+
+// The macOS CI job runs the six scenarios with the exit code each one's expectation gives (0 green, 1 red as it must be).
+const ciRuns = [...fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").matchAll(/^\s+run_one (\S+) (\d)$/gm)].map((m) => [m[1], Number(m[2])]);
+expect("the macOS CI job runs every scenario named in it with its expected exit code", ciRuns.length >= 6 && ciRuns.every(([n, code]) => SCENARIOS[n] && code === (SCENARIOS[n].expect === "red" ? 1 : 0)));
+expect("the macOS CI job runs desktop-unwritable", ciRuns.some(([n]) => n === "desktop-unwritable"));
 
 // ---- msCallCounts: the exact number of setup-tool calls of a kind ----
 

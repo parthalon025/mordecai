@@ -67,7 +67,10 @@ export function removeOldHarnessFiles(root = harnessRoot(), days = 14) {
   for (const name of fs.readdirSync(root)) {
     if (name === "npm-cache") continue;
     const full = path.join(root, name);
-    if (fs.statSync(full).mtimeMs < cutoff) fs.rmSync(full, { recursive: true, force: true });
+    if (fs.statSync(full).mtimeMs < cutoff) {
+      giveBackWrite(path.join(full, "home", "Desktop"));
+      fs.rmSync(full, { recursive: true, force: true });
+    }
   }
 }
 
@@ -130,11 +133,25 @@ export function newSandbox(scenario, root = harnessRoot()) {
 }
 
 export function removeSandbox(sandbox) {
+  // The desktop-unwritable set-up step took the Desktop's write permission away: give it back (its recorded mode) before deleting.
+  if (sandbox.desktopMode !== undefined) giveBackWrite(sandbox.desktop, sandbox.desktopMode);
   for (let i = 0; i < 5; i++) {
     fs.rmSync(sandbox.dir, { recursive: true, force: true });
     if (!fs.existsSync(sandbox.dir)) return true;
   }
   return false;
+}
+
+/**
+ * Gives a folder its owner's write permission back (`mode` is the mode it had, else 0o755), so it can be deleted. Does nothing for a
+ * folder that isn't there. A run that was killed before its removal leaves a read-only Desktop; the next run's clean-up calls this too.
+ */
+export function giveBackWrite(dir, mode = 0o755) {
+  try {
+    if (fs.statSync(dir).isDirectory()) fs.chmodSync(dir, mode | 0o200);
+  } catch {
+    /* not there */
+  }
 }
 
 /** What a red run keeps for a person without a Mac: the stand-ins' records, beside the log (the sandbox itself is large). */
@@ -399,7 +416,9 @@ export function trackedRemote(appDir) {
  * the Manager added, whose name sorts before origin, sits on the same host. An older Update icon: the setup folder's Update
  * Mordecai.command without its second line (the remark), so the text an older release wrote is shorter than the one setup writes over
  * it while it runs, and bash, which reads on in a running script at its old byte count, lands mid-line unless setup moves a new file
- * into place.
+ * into place. desktop-unwritable: the sandbox Desktop is made read-only (its mode is recorded in `sandbox.desktopMode`, and the sandbox's
+ * removal gives the write permission back before it deletes), so both Desktop copies fail as they do when a Manager answers Don't Allow
+ * to macOS's "would like to access files in your Desktop folder".
  */
 export function prepareBefore(before, sandbox, appDir) {
   const expired = () => fs.writeFileSync(path.join(sandbox.harness, "fake-gcm.json"), '{"token":"expired-1","renewable":true,"next":1}');
@@ -427,6 +446,9 @@ export function prepareBefore(before, sandbox, appDir) {
       lines.splice(1, 1);
       return fs.writeFileSync(icon, lines.join("\n"));
     }
+    case "desktop-unwritable":
+      sandbox.desktopMode = fs.statSync(sandbox.desktop).mode & 0o777;
+      return fs.chmodSync(sandbox.desktop, 0o555);
     case "second-remote":
       expired();
       changed();
@@ -739,11 +761,26 @@ export function testManifest(appDir) {
 }
 
 /**
+ * What a phase with `desktopRefused` must show (the Desktop could not be written): no Desktop icons, and the open stand-in asked
+ * exactly once, to open the setup folder, which holds the icons. Returns the failures.
+ */
+export function desktopRefusedProblems({ sandbox, records }) {
+  const failures = [];
+  for (const n of ["Update Mordecai.command", "Uninstall Mordecai.command"]) {
+    if (fs.existsSync(path.join(sandbox.desktop, n))) failures.push(`'${n}' is on the Desktop, though its write was refused`);
+  }
+  const opened = records.opens.map((o) => o.argv.filter((a) => !a.startsWith("-")));
+  if (!opened.length) failures.push(`setup opened nothing, not the setup folder ${sandbox.setup}`);
+  else if (opened.length !== 1 || opened[0].length !== 1 || real(opened[0][0]) !== real(sandbox.setup)) failures.push(`setup was asked to open ${records.opens.map((o) => o.argv.join(" ")).join("; ")}, not just the setup folder ${sandbox.setup}`);
+  return failures;
+}
+
+/**
  * The checks every finished install must pass, the Windows harness's (harness.psm1 Test-Install) where the step exists on a Mac, and
  * the Mac-only ones. `calls` are the setup tool's calls of this run only, `npmCalls` its npm calls, `records` what the stand-ins
  * recorded. Returns the failures.
  */
-export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, version, update = false, addsAllowed = false, expectName = "Mordecai", gestalt = "none", lock = null }) {
+export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, version, update = false, addsAllowed = false, expectName = "Mordecai", gestalt = "none", lock = null, desktopRefused = false }) {
   const failures = [];
   const pin = pinnedCli();
   const verbs = calls.map(msVerb);
@@ -799,8 +836,9 @@ export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, ve
   }
   for (const n of ["Update Mordecai.command", "Uninstall Mordecai.command"]) {
     if (!executable(path.join(sandbox.setup, n))) failures.push(`setup folder has no runnable '${n}'`);
-    if (!executable(path.join(sandbox.desktop, n))) failures.push(`no runnable '${n}' icon on the Desktop`);
+    if (!desktopRefused && !executable(path.join(sandbox.desktop, n))) failures.push(`no runnable '${n}' icon on the Desktop`);
   }
+  if (desktopRefused) failures.push(...desktopRefusedProblems({ sandbox, records }));
   // The setup folder holds the tool the installer pins, and only it (the stand-in is packed under that name).
   let deps = [];
   try {
@@ -823,7 +861,7 @@ export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, ve
   const copied = records.clipboard.at(-1)?.text ?? null;
   if (copied === null) failures.push("nothing reached the clipboard (the app's link is copied when setup ends)");
   else if (!FAKE_LINK.test(copied)) failures.push(`the clipboard got '${copied}', not the app's link`);
-  if (records.opens.length) failures.push(`something was asked to open: ${records.opens.map((o) => o.argv.join(" ")).join("; ")} (a run must open nothing)`);
+  if (records.opens.length && !desktopRefused) failures.push(`something was asked to open: ${records.opens.map((o) => o.argv.join(" ")).join("; ")} (a run must open nothing)`);
   const scheduled = records.launchctl.filter((c) => !["print", "bootout"].includes(c.argv[0]));
   if (scheduled.length) failures.push(`launchctl was asked to register a job: ${scheduled.map((c) => c.argv.join(" ")).join("; ")}`);
   if (fs.existsSync(sandbox.launchAgent)) failures.push("the weekly check's launch agent file was written, though the run declined the weekly check");

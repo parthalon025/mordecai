@@ -277,9 +277,9 @@ jobs:
   # The Mac installer, run end to end on a real Mac (spec #145). The entries a Manager runs (the Terminal line, Install-Mordecai.command in the
   # unzipped release, the Update and Uninstall Mordecai icons) run unchanged under a pseudo-terminal, with the programs they call by bare name
   # (osascript, pbcopy, open, launchctl, curl) swapped for stand-ins and Microsoft's setup tool swapped for tests/installer/fake-ms, so nothing
-  # signs in, opens a browser, shows a dialog or schedules anything. Six scenarios, one after another (a red one never hides the rest): fresh
+  # signs in, opens a browser, shows a dialog or schedules anything. Seven scenarios, one after another (a red one never hides the rest): fresh
   # (with the real darwin npm install and build), update, update-icon-older (an older Update icon that setup rewrites while it runs, #338),
-  # gestalt-added, uninstall, and fault-build, which must come out red with "The app didn't build" (exit 1; any other verdict exits 3). Then setup's upload scenarios (spec #214), each the Mac twin of a Windows one: the stand-in
+  # gestalt-added, uninstall, and fault-build, which must come out red with "The app didn't build" (exit 1; any other verdict exits 3), and desktop-unwritable (a Mac whose Desktop cannot be written, spec #280), red by design until the Mac installer checks each Desktop copy (#287 flips it to green and its expected exit to 0). Then setup's upload scenarios (spec #214), each the Mac twin of a Windows one: the stand-in
   # Git host and Git Credential Manager (tests/installer/fake-git.mjs, on 127.0.0.1) fail the upload the ways the platform does, and each must
   # come out green. Then the Git scenarios (spec #320): a stand-in git first on PATH (fake-git.mjs path-git) plays a Git the Mac may have,
   # and each must come out green. tests/installer/mac-selftest.mjs first shows the runner's own guards red on fixtures.
@@ -288,8 +288,8 @@ jobs:
   mac-installer:
     name: Mac installer runs end to end (macOS)
     runs-on: macos-15
-    # The harness's own limits add up to 90 minutes in the worst case for the six (40 for fresh with the real build, 10 for each of the
-    # other five). The scenarios step carries that limit, so one that runs out counts as a failure and the logs are still uploaded; the
+    # The harness's own limits add up to 100 minutes in the worst case for the seven (40 for fresh with the real build, 10 for each of the
+    # other six). The scenarios step carries that limit, so one that runs out counts as a failure and the logs are still uploaded; the
     # upload scenarios', the Git scenarios' and the pin check's steps have limits of their own (each scenario takes well under a minute
     # with the fake build). The job's own limit is above their sum, so a cancelled job (which skips a plain failure() step) is the rare
     # case, and the upload runs then too.
@@ -305,8 +305,8 @@ jobs:
       - name: The runner's own guards hold (fixtures; no installer runs)
         run: node tests/installer/mac-selftest.mjs
 
-      - name: The six scenarios
-        timeout-minutes: 90
+      - name: The seven scenarios
+        timeout-minutes: 100
         env:
           MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
         run: |
@@ -327,6 +327,7 @@ jobs:
           run_one gestalt-added 0
           run_one uninstall 0
           run_one fault-build 1
+          run_one desktop-unwritable 1
           exit $status
 
       # A step of its own, so a red among the six never hides these (and theirs never hides the five).
