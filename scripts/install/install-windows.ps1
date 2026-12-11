@@ -973,12 +973,8 @@ if ("$($env:MORDECAI_GESTALT)".Trim()) {
 # ---- 3. Sign in ----
 
 Write-Step 'Signing in to Microsoft 365'
-# Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
-# in its --json text (setup-check.mjs auth reads it). A tool that exits 1 when signed out still counts as signed out.
-$authText = Invoke-Ms -Read auth status --json
-$authExit = $LASTEXITCODE
-$authText | & node $SetupCheck auth
-if ($authExit -ne 0 -or $LASTEXITCODE -eq 1) {
+# The sign-in: the words before the browser opens, then the tool's own sign-in. A failed one stops with the sign-in stop.
+function Invoke-SignIn {
   Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says "You can close this window now". Then come back here.'
   Invoke-Ms auth login
   if ($LASTEXITCODE -ne 0) {
@@ -986,7 +982,51 @@ if ($authExit -ne 0 -or $LASTEXITCODE -eq 1) {
     if ($signInStop) { Stop-Setup $signInStop }
     Stop-Setup "Sign-in didn't finish." -Said $MsSaid
   }
+}
+# The question before registering (spec #354, ticket #356), in setup-check.mjs's words (account-words <kind> [<account>]): its
+# paragraphs one a line, an empty line, then its options. Returns @{ Question = the paragraphs as a dialog shows them; Options }, or
+# $null when the Module can't say them (the question is then not asked, as before).
+function Get-AccountWords([string]$Kind, [string]$Name = '') {
+  $text = Read-SetupCheck account-words $Kind $Name
+  if ($LASTEXITCODE -ne 0 -or -not $text.Trim()) { return $null }
+  $parts = @($text -split "`r?`n`r?`n", 2)
+  return @{ Question = (@($parts[0] -split "`r?`n") -join "`r`n`r`n"); Options = @(if ($parts.Count -gt 1) { $parts[1] -split "`r?`n" | Where-Object { $_ } }) }
+}
+
+# Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
+# in its --json text (setup-check.mjs auth reads it). A tool that exits 1 when signed out still counts as signed out.
+$authText = Invoke-Ms -Read auth status --json
+$authExit = $LASTEXITCODE
+$authText | & node $SetupCheck auth
+if ($authExit -ne 0 -or $LASTEXITCODE -eq 1) {
+  Invoke-SignIn
   $authText = Invoke-Ms -Read auth status --json
+} elseif (-not (Test-Path 'ms.config.json') -or (Select-String -Path 'ms.config.json' -SimpleMatch $OriginalAppId -Quiet)) {
+  # The tool already holds an account this run didn't sign in, and this copy isn't registered as the Manager's own yet (the test
+  # registering uses below): setup shows the account before registering with it, so a wrong one can be changed here. An update and
+  # a rerun after registering never ask. setup-check.mjs account: 0 prints the name, 3 is several accounts with none chosen, and
+  # anything else is an account setup can't name.
+  $held = "$($authText | & node $SetupCheck account)".Trim()
+  $kind = switch ($LASTEXITCODE) { 0 { 'named' } 3 { 'several' } default { 'unnamed' } }
+  $words = Get-AccountWords $kind $held
+  if ($words) {
+    if ($kind -eq 'several') { $useOther = Confirm-Step $words.Question 'Sign in again' }
+    else {
+      $choice = Read-Choice $words.Question $words.Options
+      if ($null -eq $choice) { Stop-Cancelled }
+      $useOther = $choice -eq $words.Options[1]
+    }
+    if (-not $useOther -and $kind -eq 'several') { Stop-Cancelled }
+    if ($useOther) {
+      # The tool signs out every account it holds (it takes no account): then the new sign-in is the one it uses. A sign-out that
+      # failed says so in the window and goes on, because the tool makes a new sign-in the active account.
+      Write-Step "Signing every account out of Microsoft's setup tool"
+      Invoke-Ms auth logout
+      if ($LASTEXITCODE -ne 0) { $failed = Get-AccountWords 'logout-failed'; if ($failed) { Write-Host $failed.Question } }
+      Invoke-SignIn
+      $authText = Invoke-Ms -Read auth status --json
+    }
+  }
 }
 # The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
 # (setup-check.mjs account; read once more after a sign-in). Empty when it names none, and the words say which account to use.

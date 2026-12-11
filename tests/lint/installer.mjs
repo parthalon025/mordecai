@@ -160,6 +160,8 @@ import { gzipSync } from "node:zlib";
 import {
   actionsCheck,
   BLOCKED_ACTIONS_SHOWN,
+  accountState,
+  accountWords,
   activeAccount,
   blockedToolStop,
   CODEGEN_PARTNER,
@@ -3424,6 +3426,71 @@ function lint() {
     const none = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "account"], { input: ACCOUNT_TESTS[2][0], encoding: "utf8" });
     if (none.status !== 1 || none.stdout !== "") failures.push(`self-test: setup-check.mjs account (signed out) gave exit ${none.status} and ${JSON.stringify(none.stdout)}`);
   }
+  // The account state before registering (spec #354, ticket #356): accountState reads `ms auth status --json` as signed out, named (the
+  // active account's plain name), unnamed (signed in, no name setup can use) or several (more than one account, none active). The
+  // account command wraps it: exit 0 prints the name, 1 names none (signed out or unnamed), 3 is several with none chosen.
+  const statusOf = (accounts, active) =>
+    JSON.stringify({ success: true, signedIn: accounts.length > 0, activeAccount: active ? { username: active, homeAccountId: "x" } : null, accounts: accounts.map((u) => ({ username: u, homeAccountId: "x", isActive: u === active })) });
+  const STATE_TESTS = [
+    ["one active account", statusOf(["ana@contoso.example"], "ana@contoso.example"), { state: "named", account: "ana@contoso.example" }, 0, "ana@contoso.example\n"],
+    ["several, one active", statusOf(["ana@contoso.example", "ben@fabrikam.example"], "ben@fabrikam.example"), { state: "named", account: "ben@fabrikam.example" }, 0, "ben@fabrikam.example\n"],
+    ["several, none active", statusOf(["ana@contoso.example", "ben@fabrikam.example"], null), { state: "several", account: "" }, 3, ""],
+    ["signed out", statusOf([], null), { state: "signed-out", account: "" }, 1, ""],
+    ["a name that isn't a plain account name", statusOf(['x" & del %TEMP%'], 'x" & del %TEMP%'), { state: "unnamed", account: "" }, 1, ""],
+    ["signed in, no account listed", '{"success":true,"signedIn":true,"activeAccount":null,"accounts":[]}', { state: "unnamed", account: "" }, 1, ""],
+    ["nothing", "", { state: "signed-out", account: "" }, 1, ""],
+  ];
+  for (const [what, text, want, exit, stdout] of STATE_TESTS) {
+    const got = accountState(text);
+    if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: accountState (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "account"], { input: text, encoding: "utf8" });
+    if (run.status !== exit || run.stdout !== stdout) failures.push(`self-test: setup-check.mjs account (${what}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}, expected ${exit} and ${JSON.stringify(stdout)}`);
+  }
+  // The question's words (accountWords, account-words): the paragraphs, then the options; the command prints the paragraphs one a line,
+  // an empty line, then the options one a line. A named question with no plain name gives the unnamed words; an unknown kind exits 2.
+  const USE_OTHER = '"Use a different account" signs Microsoft\'s setup tool on this computer out of every account it holds, then opens a browser for you to sign in.';
+  const WORDS_OF = {
+    named: {
+      question: ["Microsoft's setup tool on this computer is signed in as ana@contoso.example. Setup registers Mordecai with this account. Is this your Microsoft 365 work or school account?", USE_OTHER],
+      options: ["Continue as ana@contoso.example", "Use a different account"],
+    },
+    unnamed: {
+      question: ["Microsoft's setup tool on this computer is already signed in. Setup registers Mordecai with that account. Is it your Microsoft 365 work or school account?", USE_OTHER],
+      options: ["Continue with that account", "Use a different account"],
+    },
+    several: {
+      question: [
+        "More than one account is signed in to Microsoft's setup tool on this computer, and none is chosen. Setup signs Microsoft's setup tool out of every account it holds. Then a browser opens for you to sign in with your Microsoft 365 work or school account. Sign them out and sign in again?",
+      ],
+      options: [],
+    },
+    "logout-failed": { question: ["Microsoft's setup tool couldn't sign out. The account you sign in with next is the one setup uses."], options: [] },
+  };
+  const ACCOUNT_WORDS_TESTS = [
+    [["named", "ana@contoso.example"], WORDS_OF.named],
+    [["named", 'x" & del %TEMP%'], WORDS_OF.unnamed],
+    [["named"], WORDS_OF.unnamed],
+    [["unnamed"], WORDS_OF.unnamed],
+    [["unnamed", "ana@contoso.example"], WORDS_OF.unnamed],
+    [["several"], WORDS_OF.several],
+    [["logout-failed"], WORDS_OF["logout-failed"]],
+  ];
+  for (const [args, want] of ACCOUNT_WORDS_TESTS) {
+    let got;
+    try {
+      got = accountWords(...args);
+    } catch (error) {
+      got = `threw ${error.message}`;
+    }
+    if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: accountWords(${args.map((a) => JSON.stringify(a)).join(", ")}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "account-words", ...args], { encoding: "utf8" });
+    const printed = `${[...want.question, "", ...want.options].join("\n")}\n`;
+    if (run.status !== 0 || run.stdout !== printed) failures.push(`self-test: setup-check.mjs account-words ${args.join(" ")} gave exit ${run.status} and ${JSON.stringify(run.stdout)}, expected ${JSON.stringify(printed)}`);
+  }
+  for (const args of [["later"], []]) {
+    const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "account-words", ...args], { encoding: "utf8" });
+    if (run.status !== 2) failures.push(`self-test: setup-check.mjs account-words ${args.join(" ")} gave exit ${run.status}, not 2 (usage)`);
+  }
   // The Git floor (setup-check.mjs gitFloorStop, git-floor): after `git init -b main` failed, what `git --version` said gives the stop
   // that names the version found and the one needed, or nothing (the stop keeps its own words) when Git meets the floor or the text
   // names no version. The "2.28" in the sentence is the constant's.
@@ -4576,11 +4643,13 @@ function lint() {
   const EXTRACT_TESTS = [
     [PS, `${PS_HELPER}Invoke-Ms --version\n$a = Invoke-Ms -Read auth status --json\nInvoke-Ms app init --display-name "$name" --repo native\n# Invoke-Ms app deploy (a comment)\nif ($u) { Start-Process $u } else { Invoke-Ms app add data-source --connector "shared_$c" --as action }\nShow-Info "later: ms app share their@email"`, ["", "app add data-source", "app init", "auth status"], 0],
     [PS, `${PS_HELPER}Invoke-Ms --version\n& $Ms app deploy`, [""], 1], // the tool run without the helper
+    [PS, `${PS_HELPER}Invoke-Ms auth logout\nif ($LASTEXITCODE -ne 0) { Write-Host 'x' }\nInvoke-Ms auth login`, ["auth login", "auth logout"], 0], // the sign-out before a new sign-in (#356)
     [PS, `${PS_HELPER}Invoke-Ms --version\n& ms.cmd app deploy`, [""], 1],
     [PS, `${PS_HELPER}Invoke-Ms app share @people`, [], 2], // a splat (and so no call found)
     [PS, `${PS_HELPER}Invoke-Ms app share $emails`, [], 2], // an unquoted variable, which may hold an array
     [JS, `${JS_HELPER}ms("--version");\nconst a = ms.read("auth", "status", "--json");\nms("app", "init", "--display-name", name, "--repo", "native");\n// ms("app", "deploy") in a comment\nms("app", "add", "data-source", "--connector", \`shared_\${c}\`, "--as", "action");`, ["", "app add data-source", "app init", "auth status"], 0],
     [JS, `${JS_HELPER}ms("--version");\nms("app", ...rest);`, [""], 1], // a spread
+    [JS, `${JS_HELPER}if (!ms("auth", "logout").ok) console.log("x");\nms("auth", "login");`, ["auth login", "auth logout"], 0], // the sign-out before a new sign-in (#356)
     [JS, `${JS_HELPER}ms("--version");\nconst people = ["a@example.com", "b@example.com"];\nms("app", "share", people);`, [""], 1], // an array variable
     [JS, `${JS_HELPER}ms("--version");\nms("app", "share", who);`, [""], 1], // a variable not declared here: it may be a list
     [JS, `${JS_HELPER}ms("--version");\nms("app", "share", list.join(","));`, [""], 1], // an expression
