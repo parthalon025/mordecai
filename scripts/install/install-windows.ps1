@@ -959,7 +959,7 @@ $authText = Invoke-Ms -Read auth status --json
 $authExit = $LASTEXITCODE
 $authText | & node $SetupCheck auth
 if ($authExit -ne 0 -or $LASTEXITCODE -eq 1) {
-  Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.'
+  Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says "You can close this window now". Then come back here.'
   Invoke-Ms auth login
   if ($LASTEXITCODE -ne 0) {
     $signInStop = Get-SignInStop "Sign-in didn't finish."

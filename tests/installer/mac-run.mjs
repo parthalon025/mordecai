@@ -17,7 +17,7 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
-  DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
+  DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, childrenEndedProblems, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msCallProblems, msVerb, newSandbox, pinnedCli,
   clipboardProblems, shareLaterProblems, downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
@@ -244,9 +244,12 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       const settingsBefore = globalSettings(sandbox);
       const pushesBefore = pushRoutes(sandbox, proxied.standIn).length;
 
+      // childrenEnded (#355): what the stand-in recorded before this phase; the check reads before the harness's clean-up.
+      const hangsBefore = countLines(path.join(sandbox.harness, "fake-ms-hang.jsonl"));
       const r = await invokeEntry({
         argv, cwd: sandbox.home, env, console: [...(ph.console ?? []), ...CONSOLE_ANSWERS], pty: macPty, harnessDir: sandbox.harness,
         idleSeconds: real ? 600 : 120, timeoutSeconds: real ? 2400 : 600, say: (line) => say(`   ${line}`),
+        beforeCleanUp: ph.childrenEnded ? () => childrenEndedProblems(sandbox.harness, hangsBefore) : null,
       });
       // An interactive shell with no terminal of its own says so; the checks ignore that noise.
       if (ph.entry === "line") r.transcript = withoutJobControlNoise(r.transcript);
@@ -346,6 +349,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...(ph.noMsCalls ?? []).filter((verb) => calls.some((c) => msVerb(c) === verb)).map((verb) => `ms was asked to '${verb}', which this run must never reach`),
           // msCallCounts: exactly this many calls of each kind (one app deploy: an update that ran twice publishes twice).
           ...msCallCountProblems(ph.msCallCounts, calls),
+          // childrenEnded (#355): no process the stand-in recorded for the sign-in still ran right after the stop.
+          ...(ph.childrenEnded ? r.beforeCleanUp ?? [] : []),
           // msCalls: each pattern matched at least one call (the call carried the typed environment ID).
           ...msCallProblems(ph.msCalls, calls),
           // xcodeInstallCalls: exactly this many `xcode-select --install` requests (the licence stops make none; the working path one).

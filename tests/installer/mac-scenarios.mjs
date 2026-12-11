@@ -107,6 +107,8 @@
 //               credential: the same behind a made-up user name and password; held (#382): 127.0.0.1 port 1, where nothing
 //               listens (Git fails at once with "Failed to connect")
 //   msProxied   { <regex>: "direct"/"proxy" for each ms call of that kind, in order }, matched as msCallCounts (#381; proxy as npmProxied)
+//   childrenEnded  true (#355): right after the stop, before the harness kills anything of the run, no process the stand-in setup tool
+//               recorded in this phase (its login-hang mode: itself and its child) still runs (mac-harness.mjs childrenEndedProblems)
 //   notLogged   text no harness log of the run holds, in any letter case: the stand-ins' logs, Git's trace, the run's log (#381)
 //   gitProxy    held (#382): Git's own http.proxy is 127.0.0.1 port 1 for this run only (GIT_CONFIG_COUNT), a setting setup never reads
 //   proxyAnswer refuse | sign-in (#382): how the stand-in Git host's inspecting proxy answers each CONNECT (403, or 407 asking for a
@@ -210,7 +212,7 @@ export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
-  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged", "curlMode", "curlProxied", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
+  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "childrenEnded", "notLogged", "curlMode", "curlProxied", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
   "kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder",
 ];
 /** The keys of a phase that this runner does not know. */
@@ -1614,6 +1616,11 @@ const SAID_ACCOUNTS = "Microsoft said: Multiple accounts are cached and no activ
 // The sign-in stops (spec #281, ticket #294), as the Module words them (the same words as the Windows scenarios' $StopSignIn*).
 const STOP_SIGN_IN_REFUSED = "Sign-in didn't finish: Microsoft refused it\\. Check that you signed in with your Microsoft 365 work or school account\\. If you did, this is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs\\.";
 const STOP_SIGN_IN_PLAIN = "Sign-in didn't finish\\. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you\\.";
+// A sign-in whose browser never comes back (#355; FAKE_MS_FAIL=login-hang, the limit at 20 seconds): the time-limit stop as the Module words it, with
+// no "Microsoft said:", and the words before the browser opens (the Windows scenarios' $StopSignInHang and $SignInWords). Red until #357 gives the Mac
+// the time limit: today the harness ends the run at its idle limit.
+const STOP_SIGN_IN_HANG = "Sign-in didn't finish: the browser didn't come back to setup within 20 seconds\\. If you closed the browser tab, it is your move: run setup again and leave the tab open until it says \"You can close this window now\"\\.";
+const SIGN_IN_WORDS = "Next, a browser opens\\. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says \"You can close this window now\"\\. Then come back here\\.";
 const CREATION_SETTING = "Allow app creation with the Copilot Managed Runtime command line interface \\(CLI\\)";
 const STOP_NOTHING_PLACED_ID = `Microsoft didn't register the app\\. Check the environment ID first\\. If it is right, this is for your IT admin: ask them to check that "${CREATION_SETTING}" is on for that environment \\(in the admin center, under Copilot > Settings > Managed apps\\), and that Copilot Managed Runtime is available to your organization\\.`;
 const STOP_CREATION_OFF = `Microsoft didn't register the app: that environment doesn't let people create apps with the setup tool\\. This is for your IT admin: ask them to turn on "${CREATION_SETTING}" for that environment \\(in the admin center, under Copilot > Settings > Managed apps\\), or to make you an admin of that environment\\.`;
@@ -1660,6 +1667,20 @@ export const FAULT_SCENARIOS = {
         entry: "package", env: { FAKE_MS_FAIL: "login-plain" },
         stopDialog: [`^Setup stopped\\.\\n\\n${STOP_SIGN_IN_PLAIN}\\n\\nMicrosoft said: Sign-in failed \\(fake, FAKE_MS_FAIL=login-plain\\)\\.\\n\\nThe Terminal window shows the details\\.`],
         expectStop: STOP_SIGN_IN_PLAIN, lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], noMsCalls: ["app init", "app add data-source", "app deploy"],
+      },
+      { entry: "package", check: "fresh" },
+    ],
+  },
+  "fault-signin-hang": {
+    description: "The browser never comes back to the sign-in (FAKE_MS_FAIL=login-hang: the stand-in starts a child and waits for ever), with the limit at 20 seconds: setup ends the sign-in and every program it started, stops with the time-limit sentence and no \"Microsoft said:\", signs in once with no certificate or proxy retry, and registers nothing. Run again with the fault gone: one registration. Red until #357: the harness ends the run at its idle limit.",
+    expect: "red",
+    expectSymptom: "^stuck: nothing happened for \\d+ s after 'Signing in to Microsoft 365'",
+    phases: [
+      {
+        entry: "package", env: { FAKE_MS_FAIL: "login-hang", MORDECAI_SIGN_IN_SECONDS: "20" },
+        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_SIGN_IN_HANG}`], expectStop: STOP_SIGN_IN_HANG, lastNotSaw: ["Microsoft said:"], saw: [SIGN_IN_WORDS],
+        sawInWindow: ["Opening your browser to sign in \u2014 complete the sign-in there to continue\\.\\.\\."], noMsCalls: ["app init", "app add data-source", "app deploy"],
+        msCallCounts: { "^auth login$": 1 }, msTrust: { "^auth login$": ["plain"] }, msProxied: { "^auth login$": ["direct"] }, childrenEnded: true,
       },
       { entry: "package", check: "fresh" },
     ],

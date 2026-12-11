@@ -458,7 +458,7 @@ step("Signing in to Microsoft 365");
 // in its --json text (signedOut reads it). A tool that exits 1 when signed out still counts as signed out.
 let authStatus = ms.read("auth", "status", "--json");
 if (!authStatus.ok || signedOut(authStatus.out)) {
-  pressEnter("Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.");
+  pressEnter('Next, a browser opens. Sign in with your Microsoft 365 work or school account, and leave the browser tab open until it says "You can close this window now". Then come back here.');
   const login = ms("auth", "login");
   if (!login.ok) {
     const stop = signInStop(login);
