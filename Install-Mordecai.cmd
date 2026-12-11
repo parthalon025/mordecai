@@ -26,6 +26,25 @@ if not "%PS_RUNS%"=="ok" (
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0scripts\install\install-windows.ps1"
 goto finished
 :install_without_powershell
+rem call reads its argument a second time, so a caret or a percent sign in the folder's path ends in "The system cannot find
+rem the path specified." Only for those two characters, the folder is entered and the launcher called by a relative name; every
+rem other path keeps the full-path call below. The path is copied before delayed expansion is on, then tested for each of them.
+rem The "or goto" follows the cd only: the launcher ends with a bare exit /b that passes a non-zero code on after "Setup stopped",
+rem so one after its call would start the installer a second time (tests/lint/installer.mjs, the twenty-ninth rule).
+set "HANDOVER_DIR=%~dp0"
+setlocal enabledelayedexpansion
+if not "!HANDOVER_DIR:^=!"=="!HANDOVER_DIR!" goto handover_relative
+if not "!HANDOVER_DIR:%%=!"=="!HANDOVER_DIR!" goto handover_relative
+endlocal
+goto handover_full_path
+:handover_relative
+endlocal
+cd /d "%HANDOVER_DIR%" 2>nul || goto handover_full_path
+set "HANDOVER_DIR="
+call scripts\install\install-windows.cmd
+goto finished
+:handover_full_path
+set "HANDOVER_DIR="
 call "%~dp0scripts\install\install-windows.cmd"
 :finished
 echo.
