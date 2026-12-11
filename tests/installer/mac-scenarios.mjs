@@ -1181,8 +1181,7 @@ const NOTHING_SHARED = ["app share", "app share link create"];
 export const SHARE_SCENARIOS = {
   "share-later": {
     description: "A first install that chose \"Just me\" says only the Manager can open the link and where to read how to share later, and copies the app's own link. The INSTALL.md line then writes yes into share-later: the Update Mordecai icon asks who else should open it, shares with two people, ends with the people it added and anyone who already has access, and the setting is gone. A third run asks nothing. A fourth is the uninstall, with the setting written again: no setup folder is left.",
-    expect: "red",
-    expectSymptom: "^check failed: the last message never showed: Its link is copied",
+    expect: "green",
     phases: [
       { entry: "get-mordecai", lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, clipboard: "/play/", shareLater: "absent", check: "fresh" },
       {

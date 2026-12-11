@@ -274,6 +274,49 @@ jobs:
           grep -q 'info: user cancelled the credential request' "$t/window-errors.txt" || { echo "::error::Git's error line didn't reach the window"; ok=no; }
           [ "$ok" = yes ]
 
+      # The Mac installer hands what a Manager typed to the setup Module in share_words (install-mac.sh): the typed addresses go in on standard
+      # input as plain lines, and only fixed words and digits are arguments. Taken out by name and run on its own under bash 3.2 against a
+      # stand-in Node.js with a hostile address, the stand-in must get exactly the fixed words and the address untouched, and when it
+      # can't answer, share_words must fail, so the installer says only what is true without the Module.
+      - name: share_words runs under bash 3.2
+        run: |
+          t="$RUNNER_TEMP/share-words"
+          mkdir -p "$t/bin"
+          sed -n '/^share_words() {$/,/^}$/p' scripts/install/install-mac.sh > "$t/share_words.sh"
+          grep -q '^share_words() {$' "$t/share_words.sh" || { echo "::error::scripts/install/install-mac.sh has no share_words() function"; exit 1; }
+          # The stand-in: records its arguments, one a line, and its standard input, prints a line, and exits as STUB_EXIT says.
+          cat > "$t/bin/node" <<'STUB'
+          #!/usr/bin/env bash
+          printf '%s\n' "$@" > /t/args.txt
+          cat > /t/stdin.txt
+          printf 'Its link is copied.\n'
+          exit "${STUB_EXIT:-0}"
+          STUB
+          chmod +x "$t/bin/node"
+          cat > "$t/hostile.txt" <<'HOSTILE'
+          a&b%c^d|e$f`g'h"i\j@example.com
+          HOSTILE
+          cat > "$t/run.sh" <<'RUN'
+          set -u
+          PATH="/t/bin:$PATH"
+          SETUP_CHECK=/t/setup-check.mjs
+          . /t/share_words.sh
+          IFS= read -r hostile < /t/hostile.txt
+          printf '%s\n' "$hostile" | share_words share-closing people 1 before > /t/out.txt
+          echo "$?" > /t/status.txt
+          export STUB_EXIT=1
+          printf '%s\n' "$hostile" | share_words share-closing people 1 before > /t/out-failed.txt
+          echo "$?" > /t/status-failed.txt
+          RUN
+          docker run --rm -v "$t:/t" bash:3.2 bash /t/run.sh
+          ok=yes
+          [ "$(cat "$t/args.txt")" = "$(printf '%s\n' /t/setup-check.mjs share-closing people 1 before)" ] || { echo "::error::the Module got arguments other than the fixed words: $(cat "$t/args.txt")"; ok=no; }
+          cmp -s "$t/stdin.txt" "$t/hostile.txt" || { echo "::error::the typed address didn't reach the Module's standard input unchanged"; ok=no; }
+          [ "$(cat "$t/status.txt")" = 0 ] || { echo "::error::share_words failed for a Module that answered"; ok=no; }
+          grep -q 'Its link is copied' "$t/out.txt" || { echo "::error::the Module's words didn't come out of share_words"; ok=no; }
+          [ "$(cat "$t/status-failed.txt")" != 0 ] || { echo "::error::share_words returned 0 for a Module that failed"; ok=no; }
+          [ "$ok" = yes ]
+
   # The Mac installer, run end to end on a real Mac (spec #145). The entries a Manager runs (the Terminal line, Install-Mordecai.command in the
   # unzipped release, the Update and Uninstall Mordecai icons) run unchanged under a pseudo-terminal, with the programs they call by bare name
   # (osascript, pbcopy, open, launchctl, curl) swapped for stand-ins and Microsoft's setup tool swapped for tests/installer/fake-ms, so nothing
@@ -513,7 +556,7 @@ jobs:
 
       # Who can open the link, and the sharing question an update asks only when sharing is open (spec #295, #301): the Mac twins of the Windows
       # sharing scenarios, with the Mac harness's per-phase dialog answers, its share-later setting check and its clipboard check. A step of its
-      # own, so a red here never hides the others. share-later was recorded red (exit 1) on the Mac installer before it said any of it.
+      # own, so a red here never hides the others. share-later was recorded red (exit 1) on the Mac installer before it said any of it, and is green (exit 0) since #301.
       - name: The sharing scenarios (#301)
         if: ${{ !cancelled() }}
         timeout-minutes: 10
@@ -531,7 +574,7 @@ jobs:
               status=1
             fi
           }
-          run_one share-later 1
+          run_one share-later 0
           exit $status
 
       # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". All seven are

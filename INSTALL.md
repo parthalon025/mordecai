@@ -412,6 +412,7 @@ use **Update Mordecai**. Setup asks who else should be able to open it, the same
 first time, and once you've answered it stops asking.
 
 - **Windows:** in Command Prompt: `echo yes> "%LOCALAPPDATA%\MordecaiSetup\share-later"`.
+- **Mac:** in Terminal: `echo yes > ~/.mordecai-setup/share-later`.
 
 ## Optional extras
 
