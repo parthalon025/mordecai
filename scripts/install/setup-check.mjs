@@ -29,10 +29,10 @@
 //     Does the generated folder still hold every action Mordecai calls? A Power Platform data policy can make Microsoft's setup tool
 //     leave single actions out of the connector code it writes, and it still exits 0. The list is src/lib/connector-actions.json (the
 //     actions, per generated client; tests/lint/check.mjs holds it to the source and to the committed connector code). A method counts as
-//     present when its service file declares it as a static method; a client whose service file is absent is skipped.
+//     present when its client file declares it as a static method; a client whose client file is absent is skipped.
 //     0  every listed action is there: nothing is printed
 //     1  some are missing: the words are printed, one line a missing action (BLOCKED_ACTIONS_SHOWN, then a count) and whose move it is
-//     2  it can't tell (the list or a service file can't be read, a service file declares no static method at all, anything else):
+//     2  it can't tell (the list or a client file can't be read, a client file declares no static method at all, anything else):
 //        one line is printed and setup goes on. Never node's own 1 for an error.
 //   node scripts/install/setup-check.mjs actions-connectors <app folder> [<connector id> ...]
 //     0  no connector (of the ids given, when any) has a missing action; 1  those that do are printed, one id a line;
@@ -498,10 +498,10 @@ export const BLOCKED_ACTIONS_SHOWN = 5;
 const ACTIONS_LIST = ["src", "lib", "connector-actions.json"];
 const CANT_CHECK_ACTIONS = "Setup couldn't check which actions your organization's data policy allows, so it goes on.";
 
-// A static method of a generated service class, with the comment block the setup tool writes above it (its first line is Microsoft's name for the action).
+// A static method of a generated client class, with the comment block the setup tool writes above it (its first line is Microsoft's name for the action).
 const SERVICE_METHOD = /(?:\/\*\*[ \t]*\r?\n[ \t]*\*[ \t]*([^\r\n]*)(?:\r?\n[ \t]*\*(?!\/)[^\r\n]*)*\r?\n[ \t]*\*\/[ \t]*\r?\n)?[ \t]*(?:public[ \t]+)?static[ \t]+(?:async[ \t]+)?(\w+)[ \t]*[(<]/g;
 
-/** The static methods a generated service file declares, each as { method, action }: action is the first line of its comment ("" when it has none). */
+/** The static methods a generated client file declares, each as { method, action }: action is the first line of its comment ("" when it has none). */
 export function serviceMethods(text) {
   return [...String(text).matchAll(SERVICE_METHOD)].map((m) => ({ method: m[2], action: (m[1] ?? "").trim() }));
 }
@@ -523,15 +523,21 @@ export function actionList(appDir, read = fs.readFileSync) {
 
 /**
  * The actions of the list the app's connector code doesn't declare, in list order, each as { client, connector, name, method, action, feature }.
- * A client whose service file is absent is skipped. Throws when a service file can't be read or declares no static method at all (a changed
+ * A client whose client file is absent is skipped. Throws when a client file can't be read or declares no static method at all (a changed
  * shape of the tool's output must read as "can't check", never as every action blocked).
  */
 export function missingActions(appDir, read = fs.readFileSync) {
   const missing = [];
   for (const c of actionList(appDir, read)) {
     const file = path.join(appDir, "generated", "services", `${c.client}.ts`);
-    if (!fs.existsSync(file)) continue;
-    const declared = new Set(serviceMethods(read(file, "utf8")).map((m) => m.method));
+    let text;
+    try {
+      text = read(file, "utf8");
+    } catch (error) {
+      if (error?.code === "ENOENT") continue;
+      throw error;
+    }
+    const declared = new Set(serviceMethods(text).map((m) => m.method));
     if (declared.size === 0) throw new Error(`${c.client} declares no static method`);
     for (const a of c.actions) if (!declared.has(a.method)) missing.push({ client: c.client, connector: c.connector, name: c.name, ...a });
   }
@@ -549,7 +555,7 @@ export function actionsWords(missing) {
 
 /**
  * Does the app's connector code hold every action Mordecai calls? 0: yes, nothing said. 1: no, the words are said. 2: it couldn't be
- * checked (the list or a service file can't be read, a service file declares no static method, or anything else went wrong): one line, and
+ * checked (the list or a client file can't be read, a client file declares no static method, or anything else went wrong): one line, and
  * setup goes on. An unexpected error is 2 here, never node's own 1.
  */
 export function actionsCheck(appDir, say = console.log, read = fs.readFileSync) {
@@ -1392,8 +1398,16 @@ function main([command, ...args]) {
     for (const id of ids) console.log(id);
     return status;
   }
-  if (command === "actions-again" && folder) return console.log(actionsAgain(folder)) ?? 0;
-  if (command === "actions-again-failed" && folder) return console.log(actionsAgainFailed(folder)) ?? 0;
+  // These two take a connector id, not a folder.
+  const connectorId = args[0];
+  if (command === "actions-again" && connectorId) {
+    console.log(actionsAgain(connectorId));
+    return 0;
+  }
+  if (command === "actions-again-failed" && connectorId) {
+    console.log(actionsAgainFailed(connectorId));
+    return 0;
+  }
   if (command === "auth") return signedOut(readStdin()) ? 1 : 0;
   if (command === "gestalt" && folder) return gestaltNamed(folder) ? 0 : 1;
   if (command === "error-line") {

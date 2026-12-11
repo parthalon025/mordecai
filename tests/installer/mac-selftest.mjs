@@ -876,8 +876,8 @@ expect("a curl log with no call for a stand-in's file passes", downloadLeftProbl
 const left = downloadLeftProblems([{ url: `https://github.com/git-ecosystem/git-credential-manager/releases/download/v${pins[0].version}/${pins[0].file}` }], listed);
 expect("a curl call for a stand-in's file, listed or not, is a failure naming it: the download left the runner", left.length === 1 && left[0].includes(pins[0].file) && /MORDECAI_DOWNLOAD_DIR/.test(left[0]));
 
-// ---- The stand-in setup tool's data-policy mode (fake-ms/bin/ms.mjs: FAKE_MS_SKIP, FAKE_MS_PRISTINE), on a copy of one committed service file ----
-// What a data policy does to the real tool: an add leaves the listed actions out of the connector's service file, prints the "Skipped" line and
+// ---- The stand-in setup tool's data-policy mode (fake-ms/bin/ms.mjs: FAKE_MS_SKIP, FAKE_MS_PRISTINE), on a copy of one committed client file ----
+// What a data policy does to the real tool: an add leaves the listed actions out of the connector's client file, prints the "Skipped" line and
 // exits 0. Run here as the harness runs it: a copy folder with the file and a registration, the tool called as `app add data-source`.
 
 const MS = path.join(REPO_ROOT, "tests", "installer", "fake-ms", "bin", "ms.mjs");
@@ -904,7 +904,7 @@ const skip = msCopy("ms-skip");
 const skipped = msAdd(skip, "office365", { FAKE_MS_SKIP: "office365:SendEmailV2" });
 const afterSkip = outlookNow(skip);
 expect("a listed action's add exits 0 and prints the Skipped line with the real count", skipped.status === 0 && skipped.stdout.includes(`Skipped 1 of ${total} actions due to your organization's connector policy.`));
-expect("the listed method is gone from the service file, with its comment", !/SendEmailV2\(/.test(afterSkip.replace(/SharedMailboxSendEmailV2\(/g, "")) && !afterSkip.includes("Send an email (V2)\n") && !afterSkip.includes("This operation sends an email message."));
+expect("the listed method is gone from the client file, with its comment", !/SendEmailV2\(/.test(afterSkip.replace(/SharedMailboxSendEmailV2\(/g, "")) && !afterSkip.includes("Send an email (V2)\n") && !afterSkip.includes("This operation sends an email message."));
 expect("every other method is intact", methodCount(afterSkip) === total - 1 && afterSkip.includes("public static async SharedMailboxSendEmailV2(") && afterSkip.includes("public static async GetEmail(") && afterSkip.includes("   * Get email\n"));
 expect("the file the tool trimmed is recorded in its state folder", fs.existsSync(path.join(skip.state, "fake-ms-trimmed.json")) && fs.readFileSync(path.join(skip.state, "fake-ms-trimmed.json"), "utf8").includes("Office365OutlookService.ts"));
 expect("the registration holds the connector once", registered(skip) === 1);
@@ -939,12 +939,12 @@ msAdd(late, "office365");
 const lateBefore = { file: outlookNow(late), config: configNow(late) };
 const lateRun = msAdd(late, "office365", { FAKE_MS_FAIL: "data-source-late:office365" });
 expect("data-source-late fails as data-source does: exit 1 and the policy message on the error stream", lateRun.status === 1 && /blocked by your organization's data loss prevention/.test(lateRun.stderr));
-expect("and it leaves a half-changed service file and a changed registration behind", outlookNow(late) !== lateBefore.file && outlookNow(late).length > 0 && configNow(late) !== lateBefore.config);
+expect("and it leaves a half-changed client file and a changed registration behind", outlookNow(late) !== lateBefore.file && outlookNow(late).length > 0 && configNow(late) !== lateBefore.config);
 const lateOther = msCopy("ms-late-other");
 const lateOtherRun = msAdd(lateOther, "office365", { FAKE_MS_FAIL: "data-source-late:sharepointonline" });
 expect("data-source-late for another connector changes nothing: the add goes through", lateOtherRun.status === 0 && registered(lateOther) === 1 && outlookNow(lateOther) === committedOutlook);
 
-for (const [what, entry] of [["a connector with no service file", "nosuchconnector:SendEmailV2"], ["a method the file does not hold", "office365:NoSuchMethod"]]) {
+for (const [what, entry] of [["a connector with no client file", "nosuchconnector:SendEmailV2"], ["a method the file does not hold", "office365:NoSuchMethod"]]) {
   const bad = msCopy(`ms-refused-${entry.split(":")[0]}`);
   const refused = msAdd(bad, "office365", { FAKE_MS_SKIP: entry });
   expect(`an entry naming ${what} is refused, loudly, and nothing is changed`, refused.status !== 0 && refused.stderr.includes(entry) && outlookNow(bad) === committedOutlook && registered(bad) === 0);

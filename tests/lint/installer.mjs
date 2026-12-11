@@ -132,7 +132,7 @@
 // the actions Mordecai calls (src/lib/connector-actions.json; tests/lint/check.mjs holds that list to the source) and build every sentence a
 // Manager reads about it. Proven on fixture folders made from the committed generated folder: it passes silently, names one, two, six and
 // seven missing actions (five lines, then a count), skips an absent Copilot Studio client, and says "can't check" (exit 2, never 1) for a
-// missing or garbled list, a service file that is a folder, a service file with no static method and an unexpected throw.
+// missing or garbled list, a client file that is a folder, a client file with no static method and an unexpected throw.
 // Twenty-second rule: older Windows Update icons land in the colons. Setup writes the setup folder's Update Mordecai.cmd (and, on the
 // route without PowerShell, the Desktop's and the Start menu's) at its "Setting up updates" step, while the icon that started the
 // update is still running, and cmd reads on in a running batch file at its old byte count, by name, so no move helps on Windows. Each
@@ -153,6 +153,7 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import {
   actionsCheck,
+  BLOCKED_ACTIONS_SHOWN,
   activeAccount,
   CODEGEN_PARTNER,
   clearTool,
@@ -539,6 +540,7 @@ export const SECOND_CONNECTION = {
   "scripts/install/install-mac.sh": { open: /^\s*if \[ "\$UPDATE" = yes \] && \[ "\$\{#HELD\[@\]\}" -gt 0 \]; then\s*$/, call: /\bms_with_retry app add data-source\b/, braces: false },
 };
 const SECOND_CONNECTION_WORDS = /in case your IT admin has allowed|so that part stays as it was/;
+const STDIN_LOOP = /^\s*done\s*<{1,3}/;
 const RETRY_LOOP = /\bwhile \(\$?true\)|\bfor \(;;\)|\buntil\b|\bwhile (:|true)\b|\bdo \{|\bgoto\b/;
 /** The problems of one shell's second connection (none for a file that makes none). */
 export function secondConnectionProblems(rel, text) {
@@ -560,6 +562,8 @@ export function secondConnectionProblems(rel, text) {
   const all = code.filter(({ line }) => spec.call.test(line));
   if (inside.length !== 1) problems.push(`${rel}: the update-and-held test holds the connector call ${inside.length} times; it needs exactly one.`);
   if (all.length !== 2) problems.push(`${rel}: calls the connector add ${all.length} times in code; it needs the loop's one and the second connection's one, so the second sits only inside the update-and-held test.`);
+  // The setup tool asks its questions on the Terminal window: a loop over the ids must not take the tool's standard input (done <<< ids).
+  for (const { n } of inBlock.filter(({ line }) => STDIN_LOOP.test(line))) problems.push(`${rel}:${n}: a loop that takes standard input from its list of ids; the setup tool's questions need the Terminal window, so read the ids on another file descriptor (done 4<<< ...).`);
   for (const { line, n } of inBlock.filter(({ line }) => RETRY_LOOP.test(line))) problems.push(`${rel}:${n}: a loop that could repeat the second connection (${line.trim()}); it is tried once per connector per run.`);
   return problems;
 }
@@ -583,7 +587,7 @@ export function fixedIconPlaceProblems(rel, text) {
 // printed (a crash of Node.js) is nothing to say, so the printing is guarded by what was printed.
 export const ACTIONS_RUN = {
   "scripts/install/install-windows.ps1": { run: /&\s*node\s+\$SetupCheck\s+actions\s+\$AppDir\b/, build: /Write-Step\s+'Building the app/, secondConnection: SECOND_CONNECTION["scripts/install/install-windows.ps1"].call, guard: /\$saidLines\.Count -gt 0/ },
-  "scripts/install/install-windows.mjs": { run: /\bactionsCheck\(/, build: /\bstep\("Building the app/, secondConnection: SECOND_CONNECTION["scripts/install/install-windows.mjs"].call, guard: /actionsStatus !== 1/ },
+  "scripts/install/install-windows.mjs": { run: /\bactionsCheck\(/, build: /\bstep\("Building the app/, secondConnection: SECOND_CONNECTION["scripts/install/install-windows.mjs"].call, guard: /actionsStatus === 1/ },
   "scripts/install/install-mac.sh": { run: /\bnode\s+"\$SETUP_CHECK"\s+actions\s+"\$APP_DIR"/, build: /\bstep\s+"Building the app/, secondConnection: SECOND_CONNECTION["scripts/install/install-mac.sh"].call, guard: /\[ -n "\$ACTIONS_OUT" \]/ },
 };
 const ACTIONS_WORDS = /data policy blocks|to allow (?:it|them), then update Mordecai|more actions? (?:is|are) blocked/;
@@ -3323,7 +3327,7 @@ function lint() {
   // ---- Twenty-first rule: the setup's check of the connector code (setup-check.mjs actions, actions-connectors, actions-again; spec #317) ----
   // A Power Platform data policy can make Microsoft's setup tool leave single actions out of the generated code. The setup Module reads
   // src/lib/connector-actions.json (the actions Mordecai calls, linted against the source by tests/lint/check.mjs) and says which are
-  // missing. These fixtures are folders made from the committed generated folder with methods taken out of the service files.
+  // missing. These fixtures are folders made from the committed generated folder with methods taken out of the client files.
   {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-actions-lint-"));
     try {
@@ -3352,6 +3356,7 @@ function lint() {
       const CANT_CHECK = "Setup couldn't check which actions your organization's data policy allows, so it goes on.";
       const blocked = (action, connector, feature) => `Your organization's data policy blocks ${action} on ${connector}, so ${feature} won't work.`;
       const AFTER = (n) => `Ask your IT admin to allow ${n === 1 ? "it" : "them"}, then update Mordecai.`;
+      if (BLOCKED_ACTIONS_SHOWN !== 5) failures.push("self-test: the spec shows five blocked actions");
       const SEVEN = [
         ["Office365OutlookService", "SendEmailV2", blocked("Send an email (V2)", "Office 365 Outlook", "sending email")],
         ["Office365OutlookService", "V4CalendarPostItem", blocked("Create event (V4)", "Office 365 Outlook", "adding check-ins to your calendar")],
@@ -3370,10 +3375,10 @@ function lint() {
       ask("on a copy of it", ["actions", copyApp("whole")], 0, []);
       ask("with one action out", ["actions", holes("one", 1)], 1, [SEVEN[0][2], AFTER(1)]);
       ask("with two actions out", ["actions", holes("two", 2)], 1, [SEVEN[0][2], SEVEN[1][2], AFTER(2)]);
-      ask("with five actions out (all shown)", ["actions", holes("five", 5)], 1, [...SEVEN.slice(0, 5).map((s) => s[2]), AFTER(5)]);
+      ask("with five actions out (all shown)", ["actions", holes("five", 5)], 1, [...SEVEN.slice(0, BLOCKED_ACTIONS_SHOWN).map((s) => s[2]), AFTER(5)]);
       const sixDir = holes("six", 6);
-      ask("with six actions out (five shown, one counted)", ["actions", sixDir], 1, [...SEVEN.slice(0, 5).map((s) => s[2]), "And 1 more action is blocked.", AFTER(6)]);
-      ask("with seven actions out (five shown, two counted)", ["actions", holes("seven", 7)], 1, [...SEVEN.slice(0, 5).map((s) => s[2]), "And 2 more actions are blocked.", AFTER(7)]);
+      ask("with six actions out (five shown, one counted)", ["actions", sixDir], 1, [...SEVEN.slice(0, BLOCKED_ACTIONS_SHOWN).map((s) => s[2]), "And 1 more action is blocked.", AFTER(6)]);
+      ask("with seven actions out (five shown, two counted)", ["actions", holes("seven", 7)], 1, [...SEVEN.slice(0, BLOCKED_ACTIONS_SHOWN).map((s) => s[2]), "And 2 more actions are blocked.", AFTER(7)]);
       // Copilot Studio: optional. Absent is skipped; present is held to ExecuteCopilotAsyncV2.
       const noCopilot = copyApp("no-copilot");
       fs.rmSync(service(noCopilot, "MicrosoftCopilotStudioService"));
@@ -3394,69 +3399,85 @@ function lint() {
       const folderService = copyApp("folder-service");
       fs.rmSync(service(folderService, "SharePointService"));
       fs.mkdirSync(service(folderService, "SharePointService"));
-      ask("with a service file that is a folder", ["actions", folderService], 2, [CANT_CHECK]);
+      ask("with a client file that is a folder", ["actions", folderService], 2, [CANT_CHECK]);
       const literal = copyApp("literal");
       fs.writeFileSync(service(literal, "Office365OutlookService"), "export const Office365OutlookService = {\n  async SendEmailV2() {},\n  async CalendarGetTables() {},\n};\n");
-      ask("with a service file whose methods are an object literal", ["actions", literal], 2, [CANT_CHECK]);
+      ask("with a client file whose methods are an object literal", ["actions", literal], 2, [CANT_CHECK]);
       ask("with no such folder", ["actions", path.join(scratch, "nowhere")], 2, [CANT_CHECK]);
       // An unexpected throw inside the check is 2, never node's own 1.
       const thrown = actionsCheck(copyApp("thrown"), () => {}, () => { throw "not even an Error"; });
       if (thrown !== 2) failures.push(`self-test: an unexpected throw inside actionsCheck gave ${thrown}, not 2`);
+      // A client file the injected reader reports absent (ENOENT) is skipped, as an absent one is; any other read error is "can't check".
+      const readWith = (code) => (file, enc) => {
+        if (file.endsWith("MicrosoftCopilotStudioService.ts")) throw Object.assign(new Error("read failed"), { code });
+        return fs.readFileSync(file, enc);
+      };
+      const absentRead = actionsCheck(copyApp("absent-read"), () => {}, readWith("ENOENT"));
+      if (absentRead !== 0) failures.push(`self-test: a client file the reader reports absent gave ${absentRead} from actionsCheck, not 0 (skipped)`);
+      const deniedRead = actionsCheck(copyApp("denied-read"), () => {}, readWith("EACCES"));
+      if (deniedRead !== 2) failures.push(`self-test: a client file the reader can't read gave ${deniedRead} from actionsCheck, not 2 (can't check)`);
       // actions-connectors: the connectors with a hole.
       ask("(actions-connectors) on the committed folder", ["actions-connectors", APP], 0, []);
       ask("(actions-connectors) on six actions out", ["actions-connectors", sixDir], 1, ["office365", "office365users"]);
       ask("(actions-connectors) with the ids asked about", ["actions-connectors", sixDir, "office365users", "sharepointonline"], 1, ["office365users"]);
       ask("(actions-connectors) with an id that has no hole", ["actions-connectors", sixDir, "sharepointonline"], 0, []);
       ask("(actions-connectors) with no list", ["actions-connectors", noList], 2, []);
-      ask("(actions-connectors) with a service file that is a folder", ["actions-connectors", folderService], 2, []);
+      ask("(actions-connectors) with a client file that is a folder", ["actions-connectors", folderService], 2, []);
       // The two sentences of the second connection.
       ask("(actions-again)", ["actions-again", "office365"], 0, ["Setup connects office365 again, in case your IT admin has allowed the blocked action since. If it asks which connection to use, choose the one you chose before."]);
       ask("(actions-again-failed)", ["actions-again-failed", "office365"], 0, ["Setup couldn't connect office365 again, so that part stays as it was."]);
       const noConnector = run(["actions-again"]);
       if (noConnector.status !== 2) failures.push(`self-test: setup-check.mjs actions-again with no connector gave exit ${noConnector.status}, not 2 (usage)`);
-      // The shells' second connection (ticket #334), proven on made-up changes to each real shell, then on the shells themselves.
+      // Each shell is proven on made-up changes to the real shell, then on the shell itself. `needles(r)` lists what the fixtures edit
+      // ([name, text, fewest, most] in the shell's text); `makeCases(r, real, eol)` lists [what, text, wanted problems].
+      const proveOnShells = (table, problemsOf, needles, makeCases, what) => {
+        for (const [rel, r] of Object.entries(table)) {
+          const real = fs.readFileSync(path.join(APP, rel), "utf8");
+          const eol = /\r\n/.test(real) ? "\r\n" : "\n";
+          const counts = needles(r).map(([name, text, fewest, most]) => [name, real.split(text).length - 1, fewest, most]);
+          if (counts.some(([, n, fewest, most]) => n < fewest || n > most)) {
+            failures.push(`self-test: ${rel} no longer holds what the ${what} fixtures edit as they expect (${counts.map(([name, n]) => `${n} ${name}`).join(", ")})`);
+            continue;
+          }
+          for (const [which, text, want] of makeCases(r, real, eol)) {
+            const got = problemsOf(rel, text).length;
+            if (got !== want) failures.push(`self-test: expected ${want} ${what} problem(s) in ${rel} with ${which}, got ${got}: ${problemsOf(rel, text).join(" | ")}`);
+          }
+          failures.push(...problemsOf(rel, real));
+        }
+      };
+      // The shells' second connection (ticket #334).
       const REPEATS = {
         "scripts/install/install-windows.ps1": { call: 'Invoke-Ms app add data-source --connector "shared_$again" --as action', test: "if ($Update -and $held.Count -gt 0) {", sentence: 'Write-Host "Setup connects x again, in case your IT admin has allowed the blocked action since."', loop: "  while ($true) { break }" },
         "scripts/install/install-windows.mjs": { call: 'ms("app", "add", "data-source", "--connector", `shared_${again}`, "--as", "action")', test: "if (isUpdate && held.length > 0) {", sentence: 'console.log("Setup could not connect x again, so that part stays as it was.");', loop: "  for (;;) { break; }" },
-        "scripts/install/install-mac.sh": { call: 'ms_with_retry app add data-source --connector "shared_$again" --as action', test: 'if [ "$UPDATE" = yes ] && [ "${#HELD[@]}" -gt 0 ]; then', sentence: 'printf "in case your IT admin has allowed it\\n"', loop: "  until true; do break; done" },
+        "scripts/install/install-mac.sh": { call: 'ms_with_retry app add data-source --connector "shared_$again" --as action', test: 'if [ "$UPDATE" = yes ] && [ "${#HELD[@]}" -gt 0 ]; then', sentence: 'printf "in case your IT admin has allowed it\\n"', loop: "  until true; do break; done", stdin: ['done 4<<< "$HOLES"', 'done <<< "$HOLES"'] },
       };
-      for (const [rel, r] of Object.entries(REPEATS)) {
-        const real = fs.readFileSync(path.join(APP, rel), "utf8");
-        const eol = /\r\n/.test(real) ? "\r\n" : "\n";
-        const count = (text, needle) => text.split(needle).length - 1;
-        if (count(real, r.call) !== 1 || count(real, r.test) !== 1) {
-          failures.push(`self-test: ${rel} no longer holds the second connection's call and test as the lint fixtures expect (${count(real, r.call)} calls, ${count(real, r.test)} tests)`);
-          continue;
-        }
-        const cases = [
+      proveOnShells(
+        REPEATS,
+        secondConnectionProblems,
+        (r) => [["connector calls", r.call, 1, 1], ["tests", r.test, 1, 1]],
+        (r, real, eol) => [
           ["the shell as it is", real, 0],
           ["one of the sentences added", `${real}${eol}${r.sentence}${eol}`, 1],
           ["a second call inside the test", real.replace(r.call, `${r.call}${eol}      ${r.call}`), 2],
           ["a call outside the test", `${real}${eol}${r.call}${eol}`, 1],
           ["a loop that could repeat it", real.replace(r.test, `${r.test}${eol}${r.loop}`), 1],
           ["a test that is not for held connectors", real.replace(r.test, r.test.replace(/held/i, "other")), 1],
-        ];
-        for (const [what, text, want] of cases) {
-          const got = secondConnectionProblems(rel, text).length;
-          if (got !== want) failures.push(`self-test: expected ${want} second connection problem(s) in ${rel} with ${what}, got ${got}: ${secondConnectionProblems(rel, text).join(" | ")}`);
-        }
-        failures.push(...secondConnectionProblems(rel, real));
-      }
-      // The shells' run of the connector-code check (ticket #336), proven on made-up changes to each real shell, then on the shells themselves.
+          ...(r.stdin ? [["the ids read from the setup tool's own standard input", real.replace(...r.stdin), 1]] : []),
+        ],
+        "second connection",
+      );
+      // The shells' run of the connector-code check (ticket #336).
       const RUNS = {
         "scripts/install/install-windows.ps1": { run: "$said = @(& node $SetupCheck actions $AppDir)", build: "Write-Step 'Building the app (a few minutes)'", test: "if ($Update -and $held.Count -gt 0) {", sentence: "Write-Host \"Your organization's data policy blocks x\"", guard: "$saidLines.Count -gt 0" },
-        "scripts/install/install-windows.mjs": { run: "const actionsStatus = actionsCheck(appDir, (line) => {", build: 'step("Building the app (a few minutes)");', test: "if (isUpdate && held.length > 0) {", sentence: 'console.log("Ask your IT admin to allow it, then update Mordecai.");', guard: "actionsStatus !== 1" },
+        "scripts/install/install-windows.mjs": { run: "const actionsStatus = actionsCheck(appDir, (line) => {", build: 'step("Building the app (a few minutes)");', test: "if (isUpdate && held.length > 0) {", sentence: 'console.log("Ask your IT admin to allow it, then update Mordecai.");', guard: "actionsStatus === 1" },
         "scripts/install/install-mac.sh": { run: 'ACTIONS_OUT="$(node "$SETUP_CHECK" actions "$APP_DIR")"', build: 'step "Building the app (a few minutes)"', test: 'if [ "$UPDATE" = yes ] && [ "${#HELD[@]}" -gt 0 ]; then', sentence: 'printf "blocks x: the data policy blocks it\\n"', guard: '[ -n "$ACTIONS_OUT" ]' },
       };
-      for (const [rel, r] of Object.entries(RUNS)) {
-        const real = fs.readFileSync(path.join(APP, rel), "utf8");
-        const eol = /\r\n/.test(real) ? "\r\n" : "\n";
-        const count = (text, needle) => text.split(needle).length - 1;
-        if (count(real, r.run) !== 1 || count(real, r.build) !== 1 || count(real, r.test) !== 1 || count(real, r.guard) < 1) {
-          failures.push(`self-test: ${rel} no longer holds the connector-code check's run, guard, build line and second connection test as the lint fixtures expect (${count(real, r.run)} runs, ${count(real, r.build)} build lines, ${count(real, r.test)} tests, ${count(real, r.guard)} guards)`);
-          continue;
-        }
-        const cases = [
+      proveOnShells(
+        RUNS,
+        actionsRunProblems,
+        (r) => [["runs", r.run, 1, 1], ["build lines", r.build, 1, 1], ["tests", r.test, 1, 1], ["guards", r.guard, 1, Infinity]],
+        (r, real, eol) => [
           ["the shell as it is", real, 0],
           ["a second run", real.replace(r.run, `${r.run}${eol}${r.run}`), 1],
           ["no run", real.replace(r.run, "// no run"), 1],
@@ -3464,13 +3485,9 @@ function lint() {
           ["the run before the second connection", real.replace(r.run, "// moved").replace(r.test, `${r.run}${eol}${r.test}`), 1],
           ["a sentence of the warning added", `${real}${eol}${r.sentence}${eol}`, 1],
           ["no guard on what it printed", real.split(r.guard).join("false"), 1],
-        ];
-        for (const [what, text, want] of cases) {
-          const got = actionsRunProblems(rel, text).length;
-          if (got !== want) failures.push(`self-test: expected ${want} connector-code check problem(s) in ${rel} with ${what}, got ${got}: ${actionsRunProblems(rel, text).join(" | ")}`);
-        }
-        failures.push(...actionsRunProblems(rel, real));
-      }
+        ],
+        "connector-code check",
+      );
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }

@@ -409,13 +409,31 @@ if (!fs.existsSync("ms.config.json")) {
 
 // ---- 5. Connectors ----
 
+/** Copies ms.config.json and generated into the setup folder: returns what puts them back as they are now, or null when the copy failed. */
+function copyConnections() {
+  const copy = path.join(tools, "before-again");
+  try {
+    fs.rmSync(copy, { recursive: true, force: true });
+    fs.mkdirSync(copy, { recursive: true });
+    fs.cpSync("ms.config.json", path.join(copy, "ms.config.json"));
+    fs.cpSync("generated", path.join(copy, "generated"), { recursive: true });
+  } catch {
+    return null;
+  }
+  return () => {
+    fs.rmSync("generated", { recursive: true, force: true });
+    fs.cpSync(path.join(copy, "generated"), "generated", { recursive: true });
+    fs.cpSync(path.join(copy, "ms.config.json"), "ms.config.json");
+  };
+}
+
 const config = readConfig();
 // The connectors this copy already holds when the run begins, by the loop's own test and read before it adds any: an update connects one
 // of them once more when an action Mordecai calls is still left out of it (below).
 const held = [...connectors, gestaltConnector].filter((c) => new RegExp(`"(shared_)?${c}"`).test(config));
-const toConnect = connectors.filter((c) => !new RegExp(`"(shared_)?${c}"`).test(config));
+const toConnect = connectors.filter((c) => !held.includes(c));
 // Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
-if (wantGestalt && !new RegExp(`"(shared_)?${gestaltConnector}"`).test(config)) toConnect.push(gestaltConnector);
+if (wantGestalt && !held.includes(gestaltConnector)) toConnect.push(gestaltConnector);
 let gestaltOff = false;
 let gestaltSaid = "";
 if (toConnect.length > 0) {
@@ -448,18 +466,21 @@ fs.writeFileSync(path.join(tools, "gestalt"), wantGestalt ? "yes" : "no");
 // An update connects a held connector once more when the connector code still lacks an action Mordecai calls (a data policy left it out),
 // in case IT has allowed it since (setup-check.mjs actionsConnectors names the connectors, actionsAgain and actionsAgainFailed say the
 // words). Once per connector per run, with the call the loop above uses; a first install, and one run again after it stopped, never get
-// here (isUpdate is false: the policy has not changed). A failed call puts the registration and the connector code back as the run began
-// (the "Mordecai as downloaded" commit) and goes on.
+// here (isUpdate is false: the policy has not changed). Before each call the registration and the connector code are copied into the setup
+// folder, so a failed call puts them back as they were before that call (not as downloaded: a connector this run just added stays) and
+// goes on.
 if (isUpdate && held.length > 0) {
   const { ids, status } = actionsConnectors(appDir, held);
   if (status === 1) {
     for (const again of ids) {
       step(`Connecting ${again} again`);
       console.log(actionsAgain(again));
+      const putBack = copyConnections();
       if (!ms("app", "add", "data-source", "--connector", `shared_${again}`, "--as", "action").ok) {
-        git(["checkout", "-q", "HEAD", "--", "ms.config.json", "generated"], "quiet");
+        putBack?.();
         console.log(actionsAgainFailed(again));
       }
+      fs.rmSync(path.join(tools, "before-again"), { recursive: true, force: true });
     }
   }
 }
@@ -467,12 +488,12 @@ if (isUpdate && held.length > 0) {
 // Does the connector code still hold every action Mordecai calls? A data policy can leave single actions out of it while the tool exits 0
 // (setup-check.mjs actionsCheck says the words; this shell holds none of them). They show here and again in the closing message. Exit 2
 // is one line for this window only; a missing action never stops setup.
-const actionsSaid = [];
+const shown = [];
 const actionsStatus = actionsCheck(appDir, (line) => {
   console.log(line);
-  actionsSaid.push(line);
+  shown.push(line);
 });
-if (actionsStatus !== 1) actionsSaid.length = 0;
+const actionsSaid = actionsStatus === 1 ? shown : [];
 
 // ---- 6. Build and publish ----
 
