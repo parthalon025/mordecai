@@ -141,9 +141,9 @@
 //     log). Exit 0.
 //   node scripts/install/setup-check.mjs npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>]
 //     Prints the whole stop of a failed npm install (npmStop), never empty, from the error text kept in npm-error.txt in the
-//     setup folder (the relay's from the call's last run, or npm-log's): the paragraphs a blank line apart (a shell makes its own
-//     line breaks of that), the last "npm said: <line>" (npm's own code and one cleaned line, left out when there is none). The stop
-//     choice (stopChoice) first: a certificate stop; the proxy sentence when a proxy refused or the run used one and couldn't
+//     setup folder (the relay's from the call's last run, or npm-log's): the paragraphs as the route joins them (npmStopText: the
+//     dialog's CRLF CRLF for ps, a blank line for mac, one line break for node), the last "npm said: <line>"
+//     (npm's own code and one cleaned line, left out when there is none). The stop choice (stopChoice) first: a certificate stop; the proxy sentence when a proxy refused or the run used one and couldn't
 //     connect; the script sentence when it couldn't connect and the computer finds its proxy through a script; else the cause's own
 //     words (NPM_CAUSES: held back, sign-in refused, refused, files held, app control, disk, source error, integrity, unknown), and
 //     today's words when no text was kept or npm named no code. The package source's host comes from `npm config get registry` (one
@@ -157,6 +157,19 @@
 //     phrase, with no folder. Exit 0; 2 for another platform.
 //   node scripts/install/setup-check.mjs npm-rerun-line
 //     Prints the line the window shows before the one more run that reads what npm says (NPM_RERUN_LINE). Exit 0.
+//   node scripts/install/setup-check.mjs app-skip <ps|node|mac> <npm error file>
+//     After the app's install still failed (the one extra run's error text, kept by the relay, is the file) and the lock was put back from
+//     setup's last commit: may setup skip its own check of the app (appSkip, #386)? It reads package-lock.json in the current folder and
+//     asks npm for its registry itself, as npm-stop does. The window phrase comes from ROUTE_WORDS by the route key.
+//     0  skip: the skip's paragraphs, one a line (the route prints them on one line, joined by a space), then no npm run build
+//     1  nothing is printed: the route runs fix 9's stop for the app's parts (npm-stop) (a company package source, a cause in
+//        APP_SKIP_STOPS, an unknown route or no file)
+//     2  the lock is not the release's: the lock stop's paragraphs, one a line
+//   node scripts/install/setup-check.mjs build-report <checked|skipped>
+//     0  skipped: the line before the report call (buildReport) is printed; 1  checked (or any other word): nothing is printed
+//   <the deploy's "Microsoft said" line> | node scripts/install/setup-check.mjs publish-stop <reported|unreported> <ps|node|mac>
+//     0  the stop when publishing failed after a skip (publishAfterSkip): its paragraphs, one a line, the line cleaned of ids, web
+//        addresses and emails; reported when `ms app build-status --show-log --non-interactive` exited 0. 2  other arguments (the usage)
 //   node scripts/install/setup-check.mjs retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon]
 //   <what git push printed on its error stream> | node scripts/install/setup-check.mjs retry-env git
 //     After a call failed with that cause (certificate when none is named; for git, the cause Git's lines name, gitNetworkCause:
@@ -671,7 +684,7 @@ export const actionsAgainFailed = (id) => `Setup couldn't connect ${id} again, s
 // The setup tool's own lines after a failure that are never what it said: the IDs to quote to Microsoft's support.
 const SESSION_LINE = /^(Session ID|Operation ID):/i;
 const RED = new Set([31, 91]);
-const ERROR_LINE_MAX = 300;
+export const ERROR_LINE_MAX = 300;
 
 // Terminal sequences, built from the escape character (no control characters in a regex literal: the lint's no-control-regex).
 const ESC = String.fromCharCode(27);
@@ -767,11 +780,14 @@ function redReason(all) {
   return said.filter((line) => !SESSION_LINE.test(line)).join(" ");
 }
 
+// A Microsoft error code as Microsoft prints it (case-sensitive): its number is group 1. Every place that looks for one uses this.
+const MICROSOFT_CODE = /\bAADSTS(\d+)/;
+
 // A line cut at max characters ("..." at its end). An AADSTS code the cut would drop or split stays whole: the text is cut shorter, then
 // "... " and the code, so the IT admin can look it up.
 function cutLine(line, max = ERROR_LINE_MAX) {
   if (line.length <= max) return line;
-  const code = /AADSTS\d+/.exec(line);
+  const code = MICROSOFT_CODE.exec(line);
   if (code && code.index + code[0].length > max - 3) {
     const tail = `... ${code[0]}`;
     return `${line.slice(0, max - tail.length).trimEnd()}${tail}`;
@@ -809,7 +825,11 @@ function cleanSaid(line) {
 export function errorLine(text) {
   // A call setup ended at its time limit (#355): what the tool said before is not why it ended, so no line, and so no retry cause.
   if (signInTimedOut(text)) return "";
-  const reason = errorReason(text);
+  return lineOfReason(errorReason(text));
+}
+
+// The clean-and-cut step of errorLine, on a reason already worked out (msStop works the reason out once and uses it for the line and the rows).
+function lineOfReason(reason) {
   return cutLine(toolCause(reason) === "unreachable" ? hidePrivate(reason) : cleanSaid(reason));
 }
 
@@ -874,7 +894,6 @@ const GIT_LINE = new RegExp(
 // and code window, and the Microsoft sign-in library's own cancel.
 const CANCEL = /User cancell?ed (?:dialog|device code authentication|authentication|the credential request)|told us to quit/i;
 const QUIT = /told us to quit/i;
-const MICROSOFT_CODE = /\bAADSTS(\d+)/;
 // Microsoft error codes that are the Manager's move, not the organization's block: an account this organization doesn't hold
 // (another organization's account, or none by that name: 50020, 50034, 90072), and a grant that expired or was revoked
 // (inactivity, a revoked session, a password change: 700082, 50173, 50133). Both read as a refused sign-in. Every other code
@@ -1724,7 +1743,7 @@ const AADSTS_STOP =
 
 /**
  * The registration stop's table (the rows after the tool's own readings), first match wins. Each row: its cause word, the pattern on the
- * reason (errorReason; every pattern ignores case, which only matters where it names a developer environment), the paths it applies to
+ * reason (errorReason; the patterns ignore case, except the Microsoft error code, which is as Microsoft prints it), the paths it applies to
  * (with-id, no-id), the stop sentence for each of those paths, and the guide key (the clause that tells the stop apart in INSTALL.md's
  * troubleshooting table). The creation-refused wording is an assumption (spec #281, Further Notes 1); a miss falls to "nothing placed", which
  * names the same setting. Every sentence names whose move it is.
@@ -1738,7 +1757,7 @@ export const REGISTER_TABLE = Object.freeze([
   },
   {
     cause: "aadsts",
-    pattern: /AADSTS\d+/i,
+    pattern: MICROSOFT_CODE,
     key: "Microsoft refused the request",
     sentences: { "with-id": AADSTS_STOP, "no-id": AADSTS_STOP },
   },
@@ -1923,7 +1942,7 @@ export const SIGN_IN_TABLE = Object.freeze([
   },
   {
     cause: "aadsts",
-    pattern: /AADSTS\d+/i,
+    pattern: MICROSOFT_CODE,
     key: "Sign-in didn't finish: Microsoft refused it",
     sentence:
       "Sign-in didn't finish: Microsoft refused it. Check that you signed in with your Microsoft 365 work or school account. If you did, this is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs.",
@@ -1941,26 +1960,26 @@ export const SIGN_IN_NOTHING = Object.freeze({
  * sentence, line }, or null for a step this Module doesn't read ("register" and "sign-in"). `withId`: whether an environment ID was given
  * (the register step's path; the sign-in step has none).
  * `fallback`: the shell's clause, the first sentence of a stop that keeps the tool's lead after it. `platform`: windows or mac (the Git
- * Credential Manager stop is the platform's). `env` and `reading`: the run's variables and the computer's proxy settings, as toolLead takes them.
+ * Credential Manager stop is the platform's). `env` and `reading`: the run's variables and the computer's proxy settings, as toolLead takes them
+ * (with no `reading`, the computer's own settings are read, once, and only when a rule needs them).
  * A sign-in the time limit ended (the marker, #355) is the time-limit row before anything else, with an empty line.
- * The first row is the readings of the packages before this one, called as they are (their words and retry rule stay theirs): the tool
- * refusing for Git Credential Manager ("gcm"), then a certificate, an unreachable service or a proxy (toolLead, "tool"). Then the table's rows
- * on the reason, then "nothing" (a refusal setup cannot place). `line` is the "Microsoft said:" line (errorLine), "" when the tool said
+ * First the readings gcmSaid (the tool refusing for Git Credential Manager, "gcm") and toolLead (a certificate, an unreachable service or a
+ * proxy, "tool") give, called as they are (their words and retry rule stay theirs). Then the table's rows on the reason, then "nothing" (a refusal setup cannot place). `line` is the "Microsoft said:" line (errorLine), "" when the tool said
  * nothing a person can use.
  */
-export function msStop(step, text, { withId = false, fallback, platform = "windows", env = {}, reading = NO_PROXY_SETTING } = {}) {
+export function msStop(step, text, { withId = false, fallback, platform = "windows", env = {}, reading = () => readProxy({ env }) } = {}) {
   if (step !== "register" && step !== "sign-in") return null;
   fallback ??= step === "register" ? REGISTER_FALLBACK : SIGN_IN_FALLBACK;
   const all = String(text ?? "");
   // The time limit ended the sign-in (#355): checked first, on the marker, with no line of Microsoft's.
   const limit = SIGN_IN_TABLE.find((r) => r.marker);
   if (step === "sign-in" && signInTimedOut(all)) return { cause: limit.cause, sentence: limit.sentence(signInSeconds(env)), line: "" };
-  const line = errorLine(all);
+  const reason = errorReason(all);
+  const line = lineOfReason(reason);
   const gcm = gcmSaid(all, platform);
   if (gcm) return { cause: "gcm", sentence: gcm, line };
   const lead = toolLead(line, { env, reading });
-  if (lead) return { cause: "tool", sentence: toolStop(fallback, "", line, { env, reading }), line };
-  const reason = errorReason(all);
+  if (lead) return { cause: "tool", sentence: [fallback, lead].join(" "), line };
   if (step === "sign-in") {
     const signIn = SIGN_IN_TABLE.find((r) => !r.marker && r.pattern.test(reason));
     return signIn ? { cause: signIn.cause, sentence: signIn.sentence, line } : { cause: "nothing", sentence: SIGN_IN_NOTHING.sentence, line };
@@ -2524,6 +2543,7 @@ export const NPM_PHRASES = Object.freeze({
   "held-back": "didn't have a part this version needs",
   "sign-in": "refused this computer's sign-in",
   refused: "refused a part this version needs",
+  "public-refused": "refused this computer's request",
   files: "holding a file npm needs to change",
   blocked: "stopped a program the build needs from starting",
   disk: "disk is full",
@@ -2543,6 +2563,14 @@ export const NPM_MAC_PHRASES = Object.freeze({
 });
 
 const PUBLIC_SOURCE = "registry.npmjs.org";
+/** The host of the registry npm uses (what `npm config get registry` printed); npm's own when none is named or it can't be read. */
+function registryHost(registry) {
+  try {
+    return new URL(String(registry ?? "").trim()).hostname || PUBLIC_SOURCE;
+  } catch {
+    return PUBLIC_SOURCE;
+  }
+}
 // The sentence of a stop with no code, or a code that is a connection failure on npm's public source: today's words.
 const publicWords = (lead, window) => `${lead} Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in ${window} say what went wrong.`;
 
@@ -2566,19 +2594,14 @@ export function npmStop(route, kind, { spec = "", folder = "", errors = "", entr
   const window = ROUTE_WORDS[route];
   const detail = `the lines starting with "npm error" in ${window}`;
   const where = folder || "the Mordecai folder";
-  let source = PUBLIC_SOURCE;
-  try {
-    source = new URL(String(ask("registry") ?? "").trim()).hostname || PUBLIC_SOURCE;
-  } catch {
-    // no registry named, or one that can't be read: npm's own
-  }
+  const source = registryHost(ask("registry"));
   const company = source !== PUBLIC_SOURCE;
   const choice = stopChoice(said.cause, { used: usedProxy("npm", env), reading });
   const feed = (them) => `Your organization's package source (${source}) ${them}`;
   const sourceName = company ? `Your organization's package source (${source})` : `npm's package source (${source})`;
   const unknown = [`${lead} ${NPM_PHRASES.unknown} on its own.`, `Show your IT admin ${detail}.`];
   const feedHeldBack = [
-    `${lead} ${feed("didn't have a part this version needs. Such sources often hold new versions back for about a week.")}`,
+    `${lead} ${feed(`${NPM_PHRASES["held-back"]}. Such sources often hold new versions back for about a week.`)}`,
     `${newestWords(route === "mac" ? "mac" : "windows", entry)}, or show your IT admin ${detail}.`,
   ];
   const words = (() => {
@@ -2591,21 +2614,21 @@ export function npmStop(route, kind, { spec = "", folder = "", errors = "", entr
       case "sign-in":
       case "refused":
         if (!company) {
-          return [`${lead} npm's package source (${source}) refused this computer's request.`, `A filter or proxy on your network may be blocking it. Ask your IT admin whether this computer may reach ${source}.`];
+          return [`${lead} npm's package source (${source}) ${NPM_PHRASES["public-refused"]}.`, `A filter or proxy on your network may be blocking it. Ask your IT admin whether this computer may reach ${source}.`];
         }
         return said.cause === "sign-in"
           ? [
-              `${lead} ${feed("refused this computer's sign-in, so waiting won't help.")}`,
+              `${lead} ${feed(`${NPM_PHRASES["sign-in"]}, so waiting won't help.`)}`,
               `This is for your IT admin: ask them to refresh your npm sign-in for ${source}. They can read ${detail}.`,
             ]
           : [
-              `${lead} ${feed("refused a part this version needs. Its rules may hold new versions back, or may not accept this computer's sign-in.")}`,
+              `${lead} ${feed(`${NPM_PHRASES.refused}. Its rules may hold new versions back, or may not accept this computer's sign-in.`)}`,
               "This is for your IT admin: show them the line below.",
             ];
       case "network":
         return company
           ? [
-              `${lead} This computer couldn't reach your organization's package source (${source}).`,
+              `${lead} This computer ${NPM_PHRASES.network} (${source}).`,
               `Check your internet connection or VPN, or ask your IT admin whether a proxy is in the way. ${detail[0].toUpperCase()}${detail.slice(1)} say what went wrong.`,
             ]
           : [publicWords(lead, window)];
@@ -2657,6 +2680,102 @@ export function npmStopText(route, paragraphs) {
   if (route === "ps") return paragraphs.join("\r\n\r\n");
   if (route === "mac") return paragraphs.join("\n\n");
   return paragraphs.map((paragraph, at) => (at === 0 ? paragraph : `${paragraph.startsWith("npm said:") ? "\n\n" : "\n"}${paragraph}`)).join("");
+}
+
+// ---- The skip of setup's own check of the app (spec #385, ticket #386) ----
+// Nothing setup builds on the computer is published: setup uploads the source with Git, and Microsoft builds the uploaded commit when
+// setup publishes (cmr-cli 1.1.0's deploy of a Git-backed app; docs/adr/0020). So when the app's own install still fails after every
+// retry, setup may skip its own check (the install and the build) and go on, but only on npm's public package source, only for a
+// failure that is no policy or security answer, and only with the release's lock in the folder.
+
+/** The causes (NPM_CAUSES) that stop setup on any package source: a policy or security answer, never routed around by a skip. */
+export const APP_SKIP_STOPS = Object.freeze(["sign-in", "refused", "proxy-refused", "certificate", "integrity"]);
+
+/** The one phrase of each new message's first paragraph that INSTALL.md's troubleshooting row holds (the guide check). */
+export const SKIP_PHRASES = Object.freeze({
+  skip: "skips its own check of the app",
+  lock: "was changed on this computer, so setup won't publish it",
+  publish: "Setup skipped its own check of the app on this computer",
+});
+
+const PUBLIC_DOWNLOAD = `https://${PUBLIC_SOURCE}/`;
+
+/**
+ * Whether a lock file's text is the release's kind of lock (#386): format version 3, and every entry of its package list but the root,
+ * link entries and bundled entries names a download address on npm's public source and a sha512 checksum. Microsoft's build then
+ * installs exactly the parts the release was tested with. The gate holds the repository's own package-lock.json to it.
+ */
+export function lockFromRelease(lockText) {
+  let lock;
+  try {
+    lock = JSON.parse(String(lockText ?? ""));
+  } catch {
+    return false;
+  }
+  if (!lock || lock.lockfileVersion !== 3 || !lock.packages || typeof lock.packages !== "object") return false;
+  return Object.entries(lock.packages).every(
+    ([name, part]) =>
+      name === "" ||
+      part?.link === true ||
+      part?.inBundle === true ||
+      (String(part?.resolved ?? "").startsWith(PUBLIC_DOWNLOAD) && String(part?.integrity ?? "").startsWith("sha512-")),
+  );
+}
+
+// The route key's window phrase (ROUTE_WORDS); a phrase given for a route key is taken as it is.
+const windowOf = (route) => ROUTE_WORDS[route] ?? String(route ?? "");
+
+/**
+ * May setup skip its own check of the app after the app's install still failed (#386)? `npmText`: npm's error text the relay kept from
+ * the one extra run (fix 9's reader reads it, npmLogSaid); `registry`: what `npm config get registry` printed; `lock`: the app folder's
+ * package-lock.json, put back from setup's last commit; `window`: the route key (ps, node, mac), whose window ROUTE_WORDS names.
+ *  - { act: "npm-stop" }: a company package source (the registry's host is not npm's own; one setup can't read is npm's own), or a
+ *    cause in APP_SKIP_STOPS. The route runs fix 9's stop for the app's parts.
+ *  - { act: "lock-stop", words }: the lock is not the release's (lockFromRelease), checked only when npm's answer allows a skip.
+ *  - { act: "skip", words }: anything else. The words are paragraphs; the route prints them on one line, joined by a space.
+ */
+export function appSkip({ npmText = "", registry = "", lock = "", window = "ps" } = {}) {
+  const said = npmLogSaid(npmText, { windows: window !== "mac" && window !== ROUTE_WORDS.mac });
+  if (registryHost(registry) !== PUBLIC_SOURCE || APP_SKIP_STOPS.includes(said.cause)) return { act: "npm-stop" };
+  const where = windowOf(window);
+  if (!lockFromRelease(lock)) {
+    return {
+      act: "lock-stop",
+      words: [
+        `Setup couldn't download the parts the app is built from. It could publish without them, but the list of those parts in this folder (package-lock.json) ${SKIP_PHRASES.lock}.`,
+        `This is for your IT admin: show them the lines starting with "npm error" in ${where}.`,
+      ],
+    };
+  }
+  return {
+    act: "skip",
+    words: [
+      `Setup couldn't download the parts the app is built from, so it ${SKIP_PHRASES.skip} and goes on. Microsoft builds the app itself when setup publishes it. You don't need to do anything.`,
+      said.line ? `npm said: ${said.line}` : `The lines starting with "npm error" in ${where} say why the download failed.`,
+    ],
+  };
+}
+
+/** The line a route shows before it asks Microsoft for its report on the app's build: only after a skip (`skipped`), else "". */
+export const buildReport = (skipped) => (skipped ? "Publishing stopped. Setup is asking Microsoft for its report on the app's build." : "");
+
+/**
+ * The stop when publishing failed after a skip (#386), as paragraphs. `reported`: Microsoft's report call exited 0 (its report is in the
+ * window); `said`: the line the deploy's "Microsoft said:" quotes, cleaned here of ids, web addresses, emails and user folders
+ * (cleanSaid) and cut (cutLine); `window`: the route key. The last paragraph is "Microsoft said: <line>", left out when there is none.
+ * Publishing that fails without a skip keeps today's stop, which this never makes.
+ */
+export function publishAfterSkip({ reported = false, said = "", window = "ps" } = {}) {
+  const where = windowOf(window);
+  const line = cutLine(cleanSaid(plainLine(said, Infinity)));
+  const show = line ? 'the line after "Microsoft said:"' : `the text in ${where}`;
+  const words = reported
+    ? [
+        `Publishing didn't finish. ${SKIP_PHRASES.publish}, so Microsoft's build while publishing was the first build of this version. Microsoft's report on that build is in ${where}, just above.`,
+        `If the report says the build failed, please open an issue on Mordecai's GitHub page with the lines of the report that say why, and leave out any ids, web addresses and names: that one is for Mordecai's makers. If it says the build worked, show your IT admin ${show}: it says why publishing stopped.`,
+      ]
+    : [`Publishing didn't finish. ${SKIP_PHRASES.publish}, and Microsoft had no report on a build of this version to show.`, `Show your IT admin ${show}: it says why publishing stopped.`];
+  return line ? [...words, `Microsoft said: ${line}`] : words;
 }
 
 // `npm config get <key>`, asked of the npm on PATH in this folder.
@@ -3053,13 +3172,13 @@ function main([command, ...args]) {
     // usage, exit 2. Any other error is exit 1 with nothing printed: the shell keeps its fallback clause and the "Microsoft said:" line.
     // ms-stop sign-in [windows|mac [<fallback clause>]]: the sign-in step has no path word.
     const [step, ...rest] = args;
-    const [path, platform = "windows", fallback] = step === "register" ? rest : [null, ...rest];
-    if (!["register", "sign-in"].includes(step) || (step === "register" && !["with-id", "no-id"].includes(path)) || !["windows", "mac"].includes(platform)) {
+    const [idPath, platform = "windows", fallback] = step === "register" ? rest : [null, ...rest];
+    if (!["register", "sign-in"].includes(step) || (step === "register" && !["with-id", "no-id"].includes(idPath)) || !["windows", "mac"].includes(platform)) {
       console.log("Usage: node setup-check.mjs ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream)");
       return 2;
     }
     try {
-      console.log(msStopText(msStop(step, readStdin(), { withId: path === "with-id", platform, fallback, env: process.env, reading: () => readProxy() })));
+      console.log(msStopText(msStop(step, readStdin(), { withId: idPath === "with-id", platform, fallback, env: process.env })));
       return 0;
     } catch {
       return 1;
@@ -3124,9 +3243,32 @@ function main([command, ...args]) {
     const [route, kind, setupFolder, spec = "", folder = "", entry = ""] = args;
     const kept = path.join(setupFolder, NPM_ERRORS);
     const errors = fs.existsSync(kept) ? fs.readFileSync(kept, "utf8") : "";
-    // The paragraphs a blank line apart, whatever the route: the PowerShell and Mac shells use this (the Node.js route calls npmStop in process).
+    // The route's own join (npmStopText), so the shells print what the gate holds: the dialog's CRLF CRLF, the Terminal's blank line.
     const paragraphs = npmStop(route, kind, { spec, folder: folder || setupFolder, errors, entry, ask: askNpm, env: process.env });
-    process.stdout.write(`${paragraphs.join("\n\n")}\n`);
+    process.stdout.write(`${npmStopText(route, paragraphs)}\n`);
+    return 0;
+  }
+  if (command === "app-skip") {
+    // app-skip <ps|node|mac> <npm error file>: an unknown route or no file is 1 with nothing printed (the route runs fix 9's stop); never 2,
+    // which is the lock stop's.
+    const [route, errorsFile] = args;
+    if (!NPM_STOP_ROUTES.includes(route) || !errorsFile) {
+      process.stderr.write("Usage: node setup-check.mjs app-skip <ps|node|mac> <npm error file> (reads package-lock.json in this folder)\n");
+      return 1;
+    }
+    const readText = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "");
+    const answer = appSkip({ npmText: readText(errorsFile), registry: askNpm("registry"), lock: readText("package-lock.json"), window: route });
+    if (answer.act === "npm-stop") return 1;
+    for (const paragraph of answer.words) console.log(paragraph);
+    return answer.act === "skip" ? 0 : 2;
+  }
+  if (command === "build-report") {
+    const line = buildReport(args[0] === "skipped");
+    if (line) console.log(line);
+    return line ? 0 : 1;
+  }
+  if (command === "publish-stop" && ["reported", "unreported"].includes(args[0]) && NPM_STOP_ROUTES.includes(args[1])) {
+    for (const paragraph of publishAfterSkip({ reported: args[0] === "reported", said: readStdin(), window: args[1] })) console.log(paragraph);
     return 0;
   }
   if (command === "rerun-words" && ["windows", "mac"].includes(args[0]) && args.length === 3) {
@@ -3168,7 +3310,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | npm-rerun-line | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | npm-rerun-line | app-skip <ps|node|mac> <npm error file> | build-report <checked|skipped> | publish-stop <reported|unreported> <ps|node|mac> (reads the deploy's Microsoft said line) | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }

@@ -15,6 +15,8 @@ export const SAMPLE_ADDRESS = "https://registry.example.invalid/@microsoft%2fcmr
 
 // One sample a code: its error lines, without npm's "npm error " or "<n> error " lead.
 const request = (reason, hint) => `request to ${SAMPLE_ADDRESS} failed, reason: ${reason}${hint ? `; ${NODE_HINT}` : ""}`;
+// npm 11 heads the request line of a failed connection with its log type, "network" (the certificate failures' line has none).
+const networkRequest = (reason) => `network ${request(reason, false)}`;
 const certificate = (code, reason, mark) => ({ code, reason, mark, lines: (hint = true) => [`code ${code}`, `errno ${code}`, request(reason, hint)] });
 
 /** npm's failures by code (and "none": a failure that names no code). `lines(hint)` are its error lines; `reason` Node.js's words. */
@@ -29,20 +31,20 @@ export const NPM_SAMPLES = {
     code: "ECONNRESET",
     reason: "read ECONNRESET",
     mark: "observed",
-    lines: () => ["code ECONNRESET", "syscall read", "errno ECONNRESET", request("read ECONNRESET", false), "network This is a problem related to network connectivity."],
+    lines: () => ["code ECONNRESET", "syscall read", "errno ECONNRESET", networkRequest("read ECONNRESET"), "network This is a problem related to network connectivity."],
   },
   ECONNREFUSED: {
     code: "ECONNREFUSED",
     reason: "connect ECONNREFUSED 127.0.0.1:1",
     mark: "observed",
-    lines: () => ["code ECONNREFUSED", "syscall connect", "errno ECONNREFUSED", request("connect ECONNREFUSED 127.0.0.1:1", false), "network This is a problem related to network connectivity."],
+    lines: () => ["code ECONNREFUSED", "syscall connect", "errno ECONNREFUSED", networkRequest("connect ECONNREFUSED 127.0.0.1:1"), "network This is a problem related to network connectivity."],
   },
   // npm 11.12.1 against a stand-in registry that never answered: the shape a timeout prints.
   ETIMEDOUT: {
     code: "ETIMEDOUT",
     reason: "connect ETIMEDOUT 10.255.255.1:81",
     mark: "observed",
-    lines: () => ["code ETIMEDOUT", "syscall connect", "errno ETIMEDOUT", request("connect ETIMEDOUT 10.255.255.1:81", false), "network This is a problem related to network connectivity."],
+    lines: () => ["code ETIMEDOUT", "syscall connect", "errno ETIMEDOUT", networkRequest("connect ETIMEDOUT 10.255.255.1:81"), "network This is a problem related to network connectivity."],
   },
   // A network that only works through a proxy, tried directly (#377): the name of the package source can't be looked up.
   ENOTFOUND: {
@@ -53,7 +55,7 @@ export const NPM_SAMPLES = {
       "code ENOTFOUND",
       "syscall getaddrinfo",
       "errno ENOTFOUND",
-      request("getaddrinfo ENOTFOUND registry.example.invalid", false),
+      networkRequest("getaddrinfo ENOTFOUND registry.example.invalid"),
       "network This is a problem related to network connectivity.",
       "network In most cases you are behind a proxy or have bad network settings.",
     ],

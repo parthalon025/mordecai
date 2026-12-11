@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, childrenEndedProblems, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
-  gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msCallProblems, msVerb, newSandbox, pinnedCli,
+  gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msCallProblems, appBuildProblems, lockKeptProblems, msVerb, newSandbox, pinnedCli,
   clipboardProblems, shareLaterProblems, downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
@@ -351,6 +351,10 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...msCallCountProblems(ph.msCallCounts, calls),
           // childrenEnded (#355): no process the stand-in recorded for the sign-in still ran right after the stop.
           ...(ph.childrenEnded ? r.beforeCleanUp ?? [] : []),
+          // The guard by the phase's last app install (#386): one build after a good one; no upload or publish after a failed one that stopped.
+          ...appBuildProblems({ npmCalls, msCalls: calls, pushes: pushes.length, stopped: hasSymptom || !done }),
+          // lockKept: the uploaded commit carries the release's package-lock.json.
+          ...(ph.lockKept ? lockKeptProblems({ appDir, msCalls: calls, release: fs.readFileSync(path.join(REPO_ROOT, "package-lock.json"), "utf8") }) : []),
           // msCalls: each pattern matched at least one call (the call carried the typed environment ID).
           ...msCallProblems(ph.msCalls, calls),
           // xcodeInstallCalls: exactly this many `xcode-select --install` requests (the licence stops make none; the working path one).

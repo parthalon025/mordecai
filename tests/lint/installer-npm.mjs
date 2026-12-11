@@ -3,13 +3,21 @@
 // cause (npmLogSaid, npmCause), cleans the one line a stop shows after "npm said:" (cleanNpmText), and makes the stop's paragraphs for a
 // route (npmStop, joined by npmStopText). All of it is pure, so every code, every cause and every sentence is held here, character for
 // character, on the samples in tests/installer/npm-samples.mjs (one data module for the gate and the harness's stand-in npm).
+// Spec #385 (ticket #386) adds the skip decision on the same samples: whether setup may skip its own check of the app when the app's
+// install fails (appSkip), the lock check (lockFromRelease, also held to the repository's own package-lock.json), the report line
+// (buildReport) and the publish-after-skip stop (publishAfterSkip), with their commands run as processes.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  APP_SKIP_STOPS,
+  appSkip,
+  buildReport,
   cleanNpmText,
+  ERROR_LINE_MAX,
+  lockFromRelease,
   NPM_CAUSES,
   NPM_CERTIFICATE_WORDS,
   NPM_ERRORS,
@@ -21,7 +29,10 @@ import {
   npmLogSaid,
   npmStop,
   npmStopText,
+  publishAfterSkip,
+  ROUTE_TRASH,
   ROUTE_WORDS,
+  SKIP_PHRASES,
 } from "../../scripts/install/setup-check.mjs";
 import { NPM_SAMPLES, npmDebugLogText, npmErrorText } from "../installer/npm-samples.mjs";
 
@@ -68,6 +79,10 @@ const CAUSES = {
   none: ["unknown", ""],
 };
 
+// A user folder, a home folder, an e-mail address or a tenant id: nothing a sample may hold. Tested on the lines joined by line breaks, so
+// a Windows path's single backslashes show (a JSON text would double them).
+const PERSONAL = /[A-Za-z]:\\Users\\|\/Users\/(?!harness\b)|\/home\/(?!harness\b)|@[\w-]+\.(com|org|net)\b|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/i;
+
 /** The failures of the npm reader, the cleaning and the stops, and of their fixtures (`npmFailures.fixtures` counts them). */
 export function npmFailures() {
   const failures = [];
@@ -81,10 +96,20 @@ export function npmFailures() {
   // The samples themselves: each is marked, and none holds a real person, tenant, e-mail address or host.
   for (const [name, sample] of Object.entries(NPM_SAMPLES)) {
     same(`sample ${name} is marked observed or mapper`, ["observed", "mapper"].includes(sample.mark), true);
-    const text = JSON.stringify(sample.lines());
-    same(`sample ${name} holds no personal path, address or tenant`, /[A-Za-z]:\\Users\\|\/Users\/(?!harness\b)|\/home\/(?!harness\b)|@[\w-]+\.(com|org|net)\b|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-/i.test(text), false);
+    const text = sample.lines().join("\n");
+    same(`sample ${name} holds no personal path, address or tenant`, PERSONAL.test(text), false);
     for (const host of text.match(/https?:\/\/[^/\s"'\\]+/g) ?? []) same(`sample ${name} names only made-up hosts (${host})`, /\.invalid$|\/\/(127\.0\.0\.1|10\.255\.255\.1)(:\d+)?$/.test(host), true);
   }
+
+  // The personal-text check shown red on planted lines: a Windows user folder, a Mac user folder, a Linux home folder, an e-mail address
+  // and a tenant id are each flagged.
+  for (const [what, line] of [
+    ["a Windows user folder", "rename C:\\Users\\ana\\app\\x"],
+    ["a Mac user folder", "rename /Users/ana/x"],
+    ["a Linux home folder", "rename /home/ana/x"],
+    ["an e-mail address", "user ana@fabrikam.com refused"],
+    ["a tenant id", "tenant 0b1c2d3e-1111-2222-3333-444455556666"],
+  ]) same(`the personal-text check flags ${what}`, PERSONAL.test(["code EFOO", line].join("\n")), true);
 
   // Every sample's cause and line, from npm's error text and from its debug log: the two readers agree.
   for (const [name, [cause, line]] of Object.entries(CAUSES)) {
@@ -134,7 +159,7 @@ export function npmFailures() {
   same("npm said: a number alone is not shown", said("npm error code 1"), "");
   same("npm said: a reason with an address falls back to the code", said("1 error code CERT_UNTRUSTED\n2 error request to x failed, reason: refused by https://proxy.example.invalid"), "CERT_UNTRUSTED");
   same("npm said: no lines at all", said(""), "");
-  same("npm said: no more than 300 characters", said(`npm error code EFOO\nnpm error ${"x".repeat(600)}`).length <= 300 + " (EFOO)".length, true);
+  same("npm said: no more than the line cap", said(`npm error code EFOO\nnpm error ${"x".repeat(2 * ERROR_LINE_MAX)}`).length <= ERROR_LINE_MAX, true);
 
   // The stops: every cause and every sentence, by route.
   const stop = (route, kind, sample, ask = COMPANY, more = {}) =>
@@ -222,13 +247,46 @@ export function npmFailures() {
     `This is for your IT admin: ask them to allow programs to run from ${FOLDER}.`,
   ]);
   same("blocked without a program: no parentheses", stop("ps", "app", "ESBUILD_APPLOCKER", PUBLIC)[0], `Couldn't install ${APP_PARTS}. Your organization's app control, or its security software, ${phrase("blocked")}.`);
+  same("ROUTE_TRASH is keyed as ROUTE_WORDS is (the two route tables stay in step)", Object.keys(ROUTE_TRASH), Object.keys(ROUTE_WORDS));
+  // Whole stops, word for word from #329's "The words" (the cause fixtures above hold the phrase; these hold every sentence).
+  for (const route of ["ps", "node"]) {
+    same(`disk, ${route}: both sentences`, stop(route, "app", "ENOSPC", PUBLIC).slice(0, 2), [
+      `Couldn't install ${APP_PARTS}: this computer's disk is full.`,
+      "Free some space: emptying the Recycle Bin and clearing Downloads are the usual ways.",
+    ]);
+  }
+  same("source-error, company source, PowerShell: both sentences", stop("ps", "tool", "E503").slice(0, 2), [
+    `${lead(TOOL)} Your organization's package source (npm.fabrikam.example) answered with an error, which is usually temporary.`,
+    `Wait a few minutes. If it stops here again, show your IT admin ${detail("ps")}.`,
+  ]);
+  same("source-error, public source, PowerShell: both sentences", stop("ps", "tool", "E503", PUBLIC).slice(0, 2), [
+    `${lead(TOOL)} npm's package source (registry.npmjs.org) answered with an error, which is usually temporary.`,
+    `Wait a few minutes. If it stops here again, show your IT admin ${detail("ps")}.`,
+  ]);
+  same("integrity, PowerShell: both sentences", stop("ps", "tool", "EINTEGRITY").slice(0, 2), [
+    `Couldn't download ${TOOL}: a file arrived changed, so npm refused it.`,
+    `Security software or a proxy that rewrites downloads, or a damaged copy in npm's cache, can cause this. If it stops here again, show your IT admin ${detail("ps")}.`,
+  ]);
+  same("network, company source, PowerShell: both sentences", stop("ps", "app", "ETIMEDOUT").slice(0, 2), [
+    `${lead(APP_PARTS)} This computer couldn't reach your organization's package source (npm.fabrikam.example).`,
+    `Check your internet connection or VPN, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in ${words("ps")} say what went wrong.`,
+  ]);
+  for (const sample of ["E401", "E403"]) {
+    same(`${sample} on the public source, PowerShell: both sentences`, stop("ps", "tool", sample, PUBLIC).slice(0, 2), [
+      `${lead(TOOL)} npm's package source (registry.npmjs.org) ${NPM_PHRASES["public-refused"]}.`,
+      "A filter or proxy on your network may be blocking it. Ask your IT admin whether this computer may reach registry.npmjs.org.",
+    ]);
+  }
+  same("files, Node.js route: both sentences", stop("node", "app", "EBUSY", PUBLIC).slice(0, 2), [
+    `Couldn't install ${APP_PARTS}: a program on this computer is ${phrase("files")}. Antivirus or other security software is the usual cause.`,
+    `Wait a minute and close any program that has files in ${FOLDER} open. If it stops here again, ask your IT admin to let your antivirus skip that folder.`,
+  ]);
   same("disk: the route's trash", [stop("ps", "app", "ENOSPC", PUBLIC)[1], stop("mac", "app", "ENOSPC", PUBLIC)[1]], [
     "Free some space: emptying the Recycle Bin and clearing Downloads are the usual ways.",
     "Free some space: emptying the Trash and clearing Downloads are the usual ways.",
   ]);
   same("source-error: temporary, wait", stop("node", "tool", "E503")[1], `Wait a few minutes. If it stops here again, show your IT admin ${detail("node")}.`);
-  same("integrity: names security software and the cache", stop("ps", "tool", "EINTEGRITY")[1].includes("cache"), true);
-  same("unknown: its own sentence, then IT", stop("ps", "app", "EJSONPARSE").slice(0, 2), [`${lead(APP_PARTS)} ${NPM_PHRASES.unknown} on its own.`, `Show your IT admin ${detail("ps")}.`]);
+    same("unknown: its own sentence, then IT", stop("ps", "app", "EJSONPARSE").slice(0, 2), [`${lead(APP_PARTS)} ${NPM_PHRASES.unknown} on its own.`, `Show your IT admin ${detail("ps")}.`]);
   same("certificate: the certificate stop, whatever the source", joined("node", "app", "SELF_SIGNED_CERT_IN_CHAIN", PUBLIC), `${lead(APP_PARTS)} ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)`);
   same("no text kept: today's public words, no npm said", npmStop("ps", "app", { ask: PUBLIC, reading: NO_PROXY }), [publicWords("ps", APP_PARTS)]);
   same("a stop never holds a clean-away address", stop("ps", "app", "ECONNREFUSED", PUBLIC).join("\n").includes("127.0.0.1"), false);
@@ -237,11 +295,12 @@ export function npmFailures() {
 
   // The join of each route: the dialog and the Mac's Terminal window break a paragraph with an empty line, the Node.js route's window
   // keeps the stop's own paragraphs on the next line and sets "npm said:" apart.
+  // Each route's own join is what the shells print (the npm-stop command below runs it as a process).
   same("join: PowerShell", npmStopText("ps", ["a", "b", "npm said: c"]), "a\r\n\r\nb\r\n\r\nnpm said: c");
   same("join: Mac", npmStopText("mac", ["a", "b", "npm said: c"]), "a\n\nb\n\nnpm said: c");
   same("join: Node.js route", npmStopText("node", ["a", "b", "npm said: c"]), "a\nb\n\nnpm said: c");
 
-  // The command: the kept text from the setup folder, one paragraph apart by an empty line; its empty folder gives today's words.
+  // The command: the kept text from the setup folder, joined as the route joins it (npmStopText); its empty folder gives today's words.
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-npm-reader-"));
   try {
     fs.writeFileSync(path.join(folder, NPM_ERRORS), npmErrorText(NPM_SAMPLES.E404));
@@ -249,8 +308,10 @@ export function npmFailures() {
       spawnSync(process.execPath, [CHECK, "npm-stop", route, "tool", folder, SPEC, FOLDER], { encoding: "utf8", env: { ...process.env, npm_config_registry: "https://npm.fabrikam.example/feed/" } });
     for (const route of ["ps", "mac", "node"]) {
       const result = run(route);
-      same(`npm-stop ${route} as a process: the paragraphs, an empty line apart`, [result.status, result.stdout], [0, `${stop(route, "tool", "E404").join("\n\n")}\n`]);
+      same(`npm-stop ${route} as a process: the route's join`, [result.status, result.stdout], [0, `${npmStopText(route, stop(route, "tool", "E404"))}\n`]);
     }
+    same("npm-stop ps as a process: the dialog's break, byte for byte", run("ps").stdout.includes("\r\n\r\nnpm said: E404\n"), true);
+    same("npm-stop mac as a process: a blank line, byte for byte", run("mac").stdout.includes("\n\nnpm said: E404\n") && !run("mac").stdout.includes("\r"), true);
     fs.rmSync(path.join(folder, NPM_ERRORS));
     const empty = run("ps");
     same("npm-stop with nothing kept: today's company words", [empty.status, empty.stdout.includes("hold new versions back"), empty.stdout.includes("npm said")], [0, true, false]);
@@ -258,6 +319,139 @@ export function npmFailures() {
     same("npm-rerun-line", [rerun.status, rerun.stdout], [0, "npm stopped. Setup is running it once more to read what it says.\n"]);
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
+  }
+
+  // ---- The skip decision (spec #385, ticket #386): when the app's install still fails, may setup skip its own check of the app? ----
+  const LOCK = fs.readFileSync(path.join(APP, "package-lock.json"), "utf8");
+  // The release's lock with one download address taken out: what an earlier run under another npm setting could leave.
+  const planted = (() => {
+    const lock = JSON.parse(LOCK);
+    const name = Object.keys(lock.packages).find((key) => key && lock.packages[key].resolved);
+    delete lock.packages[name].resolved;
+    return `${JSON.stringify(lock, null, 2)}\n`;
+  })();
+  const part = (name) => ({ version: "1.0.0", resolved: `https://registry.npmjs.org/${name}/-/${name}-1.0.0.tgz`, integrity: "sha512-AAAA" });
+  const lockOf = (packages, version = 3) => JSON.stringify({ name: "x", lockfileVersion: version, packages: { "": { name: "x" }, ...packages } });
+  const bundled = lockOf({ "node_modules/a": part("a"), "node_modules/a/node_modules/b": { version: "1.0.0", inBundle: true }, "node_modules/c": { resolved: "packages/c", link: true } });
+  // The lint: the repository's own lock passes the check, so the check never refuses a release.
+  if (!lockFromRelease(LOCK)) failures.push("package-lock.json: an entry has no download address on npm's public source or no sha512 checksum (lockFromRelease), so setup would refuse to publish the release after a skip");
+  same("lock check: the repository's lock passes", lockFromRelease(LOCK), true);
+  same("lock check: one download address removed is refused", lockFromRelease(planted), false);
+  same("lock check: bundled and link entries need neither field", lockFromRelease(bundled), true);
+  same("lock check: a lock of format 2 is refused", lockFromRelease(lockOf({ "node_modules/a": part("a") }, 2)), false);
+  same("lock check: another package source's address is refused", lockFromRelease(lockOf({ "node_modules/a": { ...part("a"), resolved: "https://npm.fabrikam.example/a/-/a-1.0.0.tgz" } })), false);
+  same("lock check: a sha1 checksum is refused", lockFromRelease(lockOf({ "node_modules/a": { ...part("a"), integrity: "sha1-AAAA" } })), false);
+  same("lock check: text that isn't a lock is refused", [lockFromRelease(""), lockFromRelease("{"), lockFromRelease("null"), lockFromRelease(JSON.stringify({ lockfileVersion: 3 }))], [false, false, false, false]);
+
+  const skip = (sample, { registry = "https://registry.npmjs.org/", lock = LOCK, window = "ps" } = {}) =>
+    appSkip({ npmText: sample === "" ? "" : npmErrorText(NPM_SAMPLES[sample]), registry, lock, window });
+  const SKIP_FIRST = "Setup couldn't download the parts the app is built from, so it skips its own check of the app and goes on. Microsoft builds the app itself when setup publishes it. You don't need to do anything.";
+  same("the skip's stop list is the five causes the spec names", [...APP_SKIP_STOPS].sort(), ["certificate", "integrity", "proxy-refused", "refused", "sign-in"]);
+  // On npm's public source: a dropped connection, a held file, app control, a public E404 and no text at all give the skip.
+  for (const sample of ["ECONNRESET", "EBUSY", "ESBUILD_UNKNOWN", "E404", ""]) {
+    for (const route of NPM_STOP_ROUTES) same(`skip: ${sample || "empty text"} on the public source (${route})`, skip(sample, { window: route }).act, "skip");
+  }
+  // A refused sign-in, a refusal, a proxy sign-in, a changed download and a certificate failure stop on any source, with fix 9's words.
+  for (const sample of ["E401", "E401_NO_TOKEN", "E403", "E407", "EINTEGRITY", "SELF_SIGNED_CERT_IN_CHAIN", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY"]) {
+    for (const route of NPM_STOP_ROUTES) same(`npm-stop: ${sample} on the public source (${route})`, skip(sample, { window: route }), { act: "npm-stop" });
+  }
+  // A made-up company host: every sample, and no text at all, gives fix 9's stop.
+  for (const sample of [...Object.keys(NPM_SAMPLES), ""]) same(`npm-stop: ${sample || "empty text"} on a company source`, skip(sample, { registry: COMPANY() }), { act: "npm-stop" });
+  // A registry setup can't read counts as npm's own, as in fix 9.
+  for (const registry of ["", "null", "not an address"]) same(`skip: an unreadable registry (${JSON.stringify(registry)}) counts as the public one`, skip("ECONNRESET", { registry }).act, "skip");
+  // The npm checks come first: a stop npm decides never reads the lock.
+  same("npm-stop beats a changed lock", skip("E403", { lock: planted }), { act: "npm-stop" });
+  same("a company source beats a changed lock", skip("ECONNRESET", { registry: COMPANY(), lock: planted }), { act: "npm-stop" });
+  same("skip with a lock that has bundled entries", skip("ECONNRESET", { lock: bundled }).act, "skip");
+  const lockWords = (route) => [
+    "Setup couldn't download the parts the app is built from. It could publish without them, but the list of those parts in this folder (package-lock.json) was changed on this computer, so setup won't publish it.",
+    `This is for your IT admin: show them the lines starting with "npm error" in ${ROUTE_WORDS[route]}.`,
+  ];
+  for (const route of NPM_STOP_ROUTES) {
+    same(`lock-stop: one address removed (${route})`, skip("ECONNRESET", { lock: planted, window: route }), { act: "lock-stop", words: lockWords(route) });
+    same(`lock-stop: no lock at all (${route})`, skip("EBUSY", { lock: "", window: route }), { act: "lock-stop", words: lockWords(route) });
+  }
+
+  // The skip's words: the first paragraph word for word, then what npm said (fix 9's reader's cleaned line) or the "npm error" sentence.
+  same("skip words: the reset", skip("ECONNRESET").words, [SKIP_FIRST, "npm said: read ECONNRESET (ECONNRESET)"]);
+  for (const sample of ["ECONNRESET", "EBUSY", "E404"]) same(`skip words: npm said is fix 9's cleaned line (${sample})`, skip(sample).words[1], `npm said: ${npmLogSaid(npmErrorText(NPM_SAMPLES[sample])).line}`);
+  same("skip words: app control names the program on Windows", skip("ESBUILD_UNKNOWN", { window: "node" }).words[1], "npm said: spawnSync <path> UNKNOWN");
+  for (const route of NPM_STOP_ROUTES) {
+    same(`skip words: empty text points at the npm error lines (${route})`, skip("", { window: route }).words, [SKIP_FIRST, `The lines starting with "npm error" in ${ROUTE_WORDS[route]} say why the download failed.`]);
+    for (const sample of ["ECONNRESET", "EBUSY", "ESBUILD_UNKNOWN", "E404", ""]) {
+      const words = skip(sample, { window: route }).words;
+      same(`skip words (${sample || "empty"}, ${route}): no paragraph starts with "Couldn't"`, words.some((w) => w.startsWith("Couldn't")), false);
+      same(`skip words (${sample || "empty"}, ${route}): no week, internet, IT admin or again`, words.filter((w) => /week|internet|IT admin|again/.test(w)), []);
+    }
+  }
+  same("the skip's phrase is in its first paragraph", SKIP_FIRST.includes(SKIP_PHRASES.skip), true);
+  same("the lock stop's phrase is in its first paragraph", lockWords("ps")[0].includes(SKIP_PHRASES.lock), true);
+
+  // The report line, only after a skip.
+  same("buildReport after a skip", buildReport(true), "Publishing stopped. Setup is asking Microsoft for its report on the app's build.");
+  same("buildReport after a check", buildReport(false), "");
+
+  // The stop when publishing fails after a skip, for each route, reported and unreported, with and without Microsoft's line.
+  const LINE = "Build failed: npm run build exited with code 1 (fake). Commit SHA: 0a1b2c3.";
+  const reported = (window, said) => [
+    `Publishing didn't finish. Setup skipped its own check of the app on this computer, so Microsoft's build while publishing was the first build of this version. Microsoft's report on that build is in ${window}, just above.`,
+    `If the report says the build failed, please open an issue on Mordecai's GitHub page with the lines of the report that say why, and leave out any ids, web addresses and names: that one is for Mordecai's makers. If it says the build worked, show your IT admin ${said}: it says why publishing stopped.`,
+  ];
+  const unreported = (said) => [
+    "Publishing didn't finish. Setup skipped its own check of the app on this computer, and Microsoft had no report on a build of this version to show.",
+    `Show your IT admin ${said}: it says why publishing stopped.`,
+  ];
+  const AFTER = 'the line after "Microsoft said:"';
+  for (const route of NPM_STOP_ROUTES) {
+    const window = ROUTE_WORDS[route];
+    same(`publish after a skip: reported, with a line (${route})`, publishAfterSkip({ reported: true, said: LINE, window: route }), [...reported(window, AFTER), `Microsoft said: ${LINE}`]);
+    same(`publish after a skip: reported, no line (${route})`, publishAfterSkip({ reported: true, said: "", window: route }), reported(window, `the text in ${window}`));
+    same(`publish after a skip: unreported, with a line (${route})`, publishAfterSkip({ reported: false, said: LINE, window: route }), [...unreported(AFTER), `Microsoft said: ${LINE}`]);
+    same(`publish after a skip: unreported, no line (${route})`, publishAfterSkip({ reported: false, said: "  ", window: route }), unreported(`the text in ${window}`));
+  }
+  same("publish after a skip: the reported form says to leave out any ids", publishAfterSkip({ reported: true, said: "", window: "ps" }).join(" ").includes("leave out any ids"), true);
+  same("publish after a skip: the phrase is in its first paragraph", publishAfterSkip({ reported: false, said: "", window: "mac" })[0].includes(SKIP_PHRASES.publish), true);
+  same(
+    "publish after a skip: a made-up id, web address and email come out cleaned",
+    publishAfterSkip({ reported: true, said: "Build failed: tenant 0b1c2d3e-1111-2222-3333-444455556666 at https://build.fabrikam.example/logs/7?run=2 for ana@fabrikam.example.", window: "ps" }).at(-1),
+    "Microsoft said: Build failed: tenant <id> at <address> for <email>.",
+  );
+  same("no publish-after-skip paragraph says to run setup again", publishAfterSkip({ reported: true, said: LINE, window: "ps" }).some((w) => /again/.test(w)), false);
+
+  // The three commands, run as processes on fixtures, print what their functions return, one paragraph a line.
+  const skipDir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-app-skip-"));
+  try {
+    const errorsFile = path.join(skipDir, "npm-error.txt");
+    const run = (args, { registry = "https://registry.npmjs.org/", input = "" } = {}) =>
+      spawnSync(process.execPath, [CHECK, ...args], { cwd: skipDir, input, encoding: "utf8", env: { ...process.env, npm_config_registry: registry } });
+    const lines = (paragraphs) => `${paragraphs.join("\n")}\n`;
+    fs.writeFileSync(errorsFile, npmErrorText(NPM_SAMPLES.ECONNRESET));
+    fs.writeFileSync(path.join(skipDir, "package-lock.json"), LOCK);
+    for (const route of NPM_STOP_ROUTES) {
+      const result = run(["app-skip", route, errorsFile]);
+      same(`app-skip ${route} as a process: exit 0 and the skip words`, [result.status, result.stdout], [0, lines(skip("ECONNRESET", { window: route }).words)]);
+    }
+    const company = run(["app-skip", "ps", errorsFile], { registry: COMPANY() });
+    same("app-skip on a company source: exit 1, nothing printed", [company.status, company.stdout], [1, ""]);
+    const missing = run(["app-skip", "node", path.join(skipDir, "nothing-kept.txt")]);
+    same("app-skip with no error text kept: the npm error lines sentence", [missing.status, missing.stdout], [0, lines(skip("", { window: "node" }).words)]);
+    fs.writeFileSync(path.join(skipDir, "package-lock.json"), planted);
+    const changed = run(["app-skip", "mac", errorsFile]);
+    same("app-skip with a changed lock: exit 2 and the lock stop", [changed.status, changed.stdout], [2, lines(lockWords("mac"))]);
+    same("app-skip with an unknown route: exit 1, nothing printed", [run(["app-skip", "window", errorsFile]).status, run(["app-skip", "window", errorsFile]).stdout], [1, ""]);
+    const report = run(["build-report", "skipped"]);
+    same("build-report skipped: the line, exit 0", [report.status, report.stdout], [0, `${buildReport(true)}\n`]);
+    const checked = run(["build-report", "checked"]);
+    same("build-report checked: nothing, exit 1", [checked.status, checked.stdout], [1, ""]);
+    for (const route of NPM_STOP_ROUTES) {
+      const told = run(["publish-stop", "reported", route], { input: `${LINE}\n` });
+      same(`publish-stop reported ${route}: the paragraphs, one a line`, [told.status, told.stdout], [0, lines(publishAfterSkip({ reported: true, said: LINE, window: route }))]);
+      const none = run(["publish-stop", "unreported", route]);
+      same(`publish-stop unreported ${route} with nothing said`, [none.status, none.stdout], [0, lines(publishAfterSkip({ reported: false, said: "", window: route }))]);
+    }
+    same("publish-stop with an unknown answer is the usage, exit 2", run(["publish-stop", "maybe", "ps"]).status, 2);
+  } finally {
+    fs.rmSync(skipDir, { recursive: true, force: true });
   }
 
   npmFailures.fixtures = fixtures;

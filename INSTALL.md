@@ -114,6 +114,11 @@ end, it can also set up an **Update Mordecai** icon and a weekly check for new v
 [Updating](#updating-to-a-newer-version)), and it puts an **Uninstall Mordecai** icon next to
 Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
 
+On Windows, when setup stops and the window says to run it again, it names the way you started. After
+Get-Mordecai it says to double-click Get-Mordecai again (and Update Mordecai too, once Mordecai is installed),
+or Install-Mordecai in your Mordecai folder, with the folder's path. Any of the files it names continues where
+setup stopped.
+
 ## The easy way: double-click the installer
 
 1. Download [Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip).
@@ -600,6 +605,7 @@ What stays:
 | "... This computer couldn't reach your organization's package source (...)" | Your computer couldn't connect to your organization's package source. Check your internet connection or VPN, then run setup again: it picks up where it stopped. If it stops at the same place, show your IT admin the line after "npm said:". |
 | "... Your organization's package source (...) refused this computer's sign-in, so waiting won't help" | Your IT admin's. The package source wants a sign-in this computer doesn't have or that has expired. Show them the stop and its line after "npm said:"; they can refresh your npm sign-in for that source. |
 | "... Your organization's package source (...) refused a part this version needs" | Your IT admin's. The package source answered 403: its rules hold a version back or block it, or it doesn't accept this computer's sign-in. Show them the line after "npm said:". |
+| "... npm's package source (registry.npmjs.org) refused this computer's request" | Your IT admin's. A filter or proxy on your network may be blocking npm's package source. Show them the stop and its line after "npm said:", and ask whether this computer may reach registry.npmjs.org. |
 | "... a program on this computer is holding a file npm needs to change" | Antivirus or other security software is usually holding the file open for a moment. Wait a minute, close any program that has files in the folder the stop names open, then run setup again. If it stops again, ask your IT admin to let your antivirus skip that folder. |
 | "... this Mac wouldn't let npm change a file it needs" (on a Mac) | A folder your account doesn't own, or security software, is the usual cause. Close any program that has files in the folder the stop names open, then run setup again. If it stops again, show your IT admin the line after "npm said:" and the lines starting with `npm error`. |
 | "... npm's cache folder on this Mac belongs to another account, so npm can't change it" (on a Mac) | Your IT admin's. An earlier `sudo npm` left files in npm's cache folder that belong to another account. The lines starting with `npm error` name the folder and the command that fixes it; show them to your IT admin, then run setup again. |
