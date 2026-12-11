@@ -67,6 +67,11 @@
 #   GcmWindows  how many times the stand-in Git Credential Manager (fake-git.mjs) opened its sign-in window in this run
 #   NoPrivateText  $true: the last message shows no address of the Git host, no GUID-shaped id and no user folder
 #   Upstream    the remote the copy's branch must track afterwards ('origin')
+#   NoIcons     the icon folders ('Desktop', 'Programs') the install check expects to hold no icons (a refused folder); the other
+#               folder is still required, and an unknown name is refused (harness.psm1: Assert-IconFolders)
+#   A Before that calls Set-IconFolderDenied $Sandbox @('Desktop') denies the current user the right to create files in that sandbox
+#               icon folder (harness.psm1; it refuses any other folder, and Remove-Sandbox resets the rule before it deletes)
+
 #   NpmLogs     sandbox: npm's debug logs go to a folder of the run's own (npm_config_logs_dir), as a certificate scenario needs
 #   NpmInstalls 'plain' or 'trust' for each npm install and npm ci of the run, in order (trust: NODE_OPTIONS held --use-system-ca)
 #   TrustStays  $true: every npm and ms call from the first one with the trust option on carries it too (the rest of the run)
@@ -1013,6 +1018,34 @@ Add-UploadScenario $Upload 'upload-tracked-remote' 'An update where the copy als
   @{ Entry = 'package'; Check = 'fresh' },
   @{ Entry = 'package'; Before = $SecondRemoteSortsFirst; Upstream = 'origin'; Check = 'update' })
 foreach ($k in $Upload.Keys) { $Scenarios[$k] = $Upload[$k] }
+
+# A refused icon folder (spec #280): the Desktop, the Start menu (Programs) or both are denied the right to create files, as Defender's
+# Controlled folder access or an offline redirected Desktop does. The folders are the sandbox's own (MORDECAI_SHORTCUT_DIR); the rule is reset
+# when the sandbox is removed. The install check expects no icons in a refused folder and both icons in the other. Red today: one refused
+# write loses everything after it, and the closing words still name a place that was not made.
+$DenyDesktop = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Desktop') }
+$DenyPrograms = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Programs') }
+$DenyBoth = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Desktop', 'Programs') }
+$IconsRefusedPs = "red: Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
+$IconsRefusedNode = "red: check failed (the Update or Uninstall Mordecai icon couldn't be set up, and the closing lines never came)"
+# What the last message must hold once the fix is in: the update line still comes, and no place that was not made is named.
+$ClosingUpdateLine = 'To update later, double-click Update Mordecai'
+$WeeklyQuestion = 'Check for new versions of Mordecai each week'
+foreach ($case in @(
+    @{ Name = 'icons-desktop-denied'; What = 'the Desktop'; Before = $DenyDesktop; NoIcons = @('Desktop'); Never = @('on your desktop') },
+    @{ Name = 'icons-programs-denied'; What = 'the Start menu (Programs)'; Before = $DenyPrograms; NoIcons = @('Programs'); Never = @('in the Start menu') },
+    @{ Name = 'icons-both-denied'; What = 'the Desktop and the Start menu (Programs)'; Before = $DenyBoth; NoIcons = @('Desktop', 'Programs'); Never = @('on your desktop', 'in the Start menu') })) {
+  $Scenarios["$($case.Name)-ps"] = @{
+    Description = "fresh-ps where Windows refuses new files in $($case.What). Red today (spec #280): the dialog 'Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up', no weekly question, a closing dialog that names a place that was not made."
+    Expect = $IconsRefusedPs
+    Phases = @(@{ Entry = 'package'; Before = $case.Before; NoIcons = $case.NoIcons; Saw = @($WeeklyQuestion); LastSaw = @($ClosingUpdateLine); LastNotSaw = $case.Never; Check = 'fresh' })
+  }
+  $Scenarios["$($case.Name)-node"] = @{
+    Description = "$($case.Name)-ps where PowerShell is blocked (install-windows.mjs). Red today (spec #280): the warning 'Mordecai is published, but the Update or Uninstall Mordecai icon couldn't be set up.', no closing lines, and no Start menu copies when the Desktop is refused."
+    Expect = $IconsRefusedNode
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $case.Before; NoIcons = $case.NoIcons; LastSaw = @($ClosingUpdateLine); LastNotSaw = $case.Never; Check = 'fresh' })
+  }
+}
 
 # Each code that means the program is there, as winget answers Git.Git: today's path and today's restart words, on today's code
 # and after (#321). The route without PowerShell only: on the PowerShell route a code that went in rebuilds PATH from this
