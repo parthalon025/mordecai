@@ -1,7 +1,7 @@
 #!/bin/bash
 # Mac: removes Mordecai from this computer. Double-click Uninstall Mordecai on the desktop (the installer
 # puts it there and in its setup folder), or paste this line into Terminal:
-#   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh)"
+#   s="$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh)" || s=""; case "$s" in '#!'*) /bin/bash -c "$s";; *) echo "Uninstall stopped: couldn't download Mordecai's uninstaller, so nothing was removed. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address)."; (exit 1);; esac
 # It asks once, then removes the weekly update check, the Update and Uninstall Mordecai icons, the app
 # folder and the setup folder. It never touches your data (the Team Strengths Tracker folder in your
 # OneDrive), and the app stays published in Microsoft 365. It removes only folders it can tell are

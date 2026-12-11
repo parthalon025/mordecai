@@ -58,6 +58,9 @@
 //        (the host refused a sign-in and no sign-in window was closed) or "check-timeout" (a check on Microsoft's side timed
 //        out). The kinds already tried come as words or as one list; each kind runs once a run
 //     1  it doesn't: stop
+//   node scripts/install/setup-check.mjs mac-line <owner/name> <install|gestalt|uninstall>
+//     0  the Mac's pasted Terminal line of that kind for that repository is printed (macLine): the one text every published copy
+//        (the guide, the README, the Mac scripts' headers, each release's notes) must equal; 2  usage (nothing but the usage is printed)
 //   <what git push printed on its error stream> | node scripts/install/setup-check.mjs upload-stop [<account>]
 //     0  the stop's words are printed: why the upload stopped, whose move it is, and "Git said:" with the line (uploadStop)
 //   node scripts/install/setup-check.mjs upload-words <first|update> <window> [<account>]
@@ -1712,6 +1715,31 @@ export const GETTER_PROXY_WORDS = Object.freeze({
   connectionIt: "If websites open in your browser but this still stops, a company proxy or filter may be in the way. This is for your IT admin: tell them curl ended with code <N>.",
 });
 
+/**
+ * The Mac's pasted Terminal lines (#315): the one place their text lives. `macLine({ repo, kind })` writes the line of a kind
+ * (install, gestalt, uninstall) for a repository ("owner/name"); `mac-line <repo> <kind>` prints it. The guide's three lines, the
+ * README's line and the header comments of the Mac getter and uninstaller are copies, and so is the line the release workflow prints
+ * into every release's notes (it calls the command); the installer lint holds each to this text.
+ *
+ * Each line holds its download in a variable and runs it only when curl succeeded (`|| s=""`: a download that dropped part-way, or
+ * a curl that failed after printing something, runs nothing) and the text starts with `#!`. Anything else prints the stop and sets the
+ * status to 1 with `(exit 1)`: the line never calls `exit` itself, which would close the Terminal window. A `!` appears only inside
+ * single quotes (the shell a paste reaches expands history). The text works in zsh and in the bash 3.2 macOS ships. On success it
+ * fetches the same script from the same address and runs it with `/bin/bash -c`, the Terminal as its input, as the line always did.
+ */
+export const MAC_LINE_KINDS = Object.freeze(["install", "gestalt", "uninstall"]);
+export function macLine({ repo, kind }) {
+  if (!/^[\w.-]+\/[\w.-]+$/.test(String(repo ?? ""))) throw new Error(`macLine: the repository must be owner/name, not ${JSON.stringify(repo)}`);
+  if (!MAC_LINE_KINDS.includes(kind)) throw new Error(`macLine: the kind must be one of ${MAC_LINE_KINDS.join(", ")}, not ${JSON.stringify(kind)}`);
+  const file = kind === "uninstall" ? "uninstall-mac.sh" : "get-mordecai.sh";
+  const proxy = "Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address).";
+  const stop = kind === "uninstall"
+    ? `Uninstall stopped: couldn't download Mordecai's uninstaller, so nothing was removed. ${proxy}`
+    : `Setup stopped: couldn't download Mordecai's setup program. ${proxy} Or download Mordecai.zip in your browser from https://github.com/${repo}/releases/latest/download/Mordecai.zip and do what INSTALL.md says for this message (under If something goes wrong).`;
+  const run = `${kind === "gestalt" ? "MORDECAI_GESTALT=1 " : ""}/bin/bash -c "$s"`;
+  return `s="$(curl -fsSL https://raw.githubusercontent.com/${repo}/main/scripts/install/${file})" || s=""; case "$s" in '#!'*) ${run};; *) echo "${stop}"; (exit 1);; esac`;
+}
+
 /** The reader's answer on one line, as the print command shows it: "none", "script", or "proxy <address>[ <list,to,leave,out>]". */
 export const proxyLine = (reading) => [reading.kind, reading.address, reading.leaveOut.join(",")].filter(Boolean).join(" ");
 
@@ -2275,6 +2303,17 @@ function main([command, ...args]) {
     if (status === 2) console.log("Usage: node setup-check.mjs share-link <exit-code> | share-stop <link|people> <ps|node|mac> | share-offer | share-closing <state> <1|0> <before|after> (read their text on standard input)");
     return status;
   }
+  if (command === "mac-line") {
+    // Prints the line of a kind for a repository (macLine); a call that names neither is usage, never a line.
+    const [repo, kind] = args;
+    try {
+      console.log(macLine({ repo, kind }));
+      return 0;
+    } catch {
+      console.log("Usage: node setup-check.mjs mac-line <owner/name> <install|gestalt|uninstall>");
+      return 2;
+    }
+  }
   if (command === "updates-words") {
     const [kind, platform, setupFolder, program = ""] = args;
     const parts = readParts(readStdin());
@@ -2323,7 +2362,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in] | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in] | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }
