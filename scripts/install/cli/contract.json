@@ -523,7 +523,7 @@
       "positional": false
     },
     "auth logout": {
-      "help": "ms v1.1.0\n\n\nUsage: ms auth logout [options]\n\nSign out and clear cached credentials.\n\nOptions:\n  --non-interactive  Run in non-interactive mode (no prompts, all parameters\n                     must be provided via flags or environment variables)\n  --json             Format output as JSON\n  --no-color         Disable colored output\n  -h, --help         display help for command\n\nExamples:\n  $ ms auth logout\n",
+      "help": "ms v1.1.0\n\n\nUsage: ms auth logout [options]\n\nClear all cached credentials. Removes every cached account and the\nactive-account pointer. Use `auth switch` to change which cached account is\nactive without logging out.\n\nOptions:\n  --non-interactive  Run in non-interactive mode (no prompts, all parameters\n                     must be provided via flags or environment variables)\n  --json             Format output as JSON\n  --no-color         Disable colored output\n  --cloud <cloud>    [optional] Cloud environment to target. Valid values\n                     include: public, usgov, usgovhigh, usgovdod, china.\n                     Defaults to public.\n  -h, --help         display help for command\n\nExamples:\n  $ ms auth logout\n",
       "options": [
         {
           "flags": "--non-interactive",
@@ -542,6 +542,12 @@
           "long": "no-color",
           "alias": "",
           "value": false
+        },
+        {
+          "flags": "--cloud <cloud>",
+          "long": "cloud",
+          "alias": "",
+          "value": true
         },
         {
           "flags": "-h, --help",
