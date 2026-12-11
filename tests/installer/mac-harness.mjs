@@ -845,6 +845,10 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
       if (fs.existsSync(onDesktop)) markDownload(onDesktop, tools.xattr);
       return;
     }
+    case "share-later":
+      // What INSTALL.md's Mac line writes (echo yes > ~/.mordecai-setup/share-later): the word and a line break, made before the phase.
+      fs.mkdirSync(sandbox.setup, { recursive: true });
+      return fs.writeFileSync(path.join(sandbox.setup, "share-later"), "yes\n");
     case "stale-own-node": {
       // An earlier setup left a Node.js in the setup folder that reports v22: older than the floor, so setup must not use it.
       const bin = path.join(sandbox.setup, "node", "bin");
@@ -1196,6 +1200,30 @@ export function setupFolderProblems({ setup, has = [], lacks = [] }) {
   ];
 }
 
+/**
+ * A phase's `shareLater` (`yes` or `absent`): the setup folder's 'share-later' setting after the phase, read as setup reads it (first line,
+ * trimmed, any letter case; yes asks the sharing question at the next update). Returns the problems.
+ */
+export function shareLaterProblems(setup, want) {
+  if (want === undefined) return [];
+  if (!["yes", "absent"].includes(want)) return [`shareLater is 'yes' or 'absent', not '${want}'`];
+  const file = path.join(setup, "share-later");
+  const first = fs.existsSync(file) ? (fs.readFileSync(file, "utf8").split(/\r?\n/)[0] ?? "").trim() : null;
+  const got = first === null ? "absent" : first.toLowerCase() === "yes" ? "yes" : `'${first}'`;
+  return got === want ? [] : [`the setup folder's 'share-later' reads ${got}, not ${want}`];
+}
+
+/**
+ * A phase's `clipboard`: a regex (its source) the last text copied must match, so a share link (/share/) can be told from the app's own
+ * link (/play/), which the install check's pattern for both cannot. Returns the problems.
+ */
+export function clipboardProblems(pattern, records) {
+  if (pattern === undefined) return [];
+  const copied = records.clipboard.at(-1)?.text ?? null;
+  if (copied === null) return [`nothing reached the clipboard, which must match ${pattern}`];
+  return new RegExp(pattern).test(copied) ? [] : [`the clipboard got '${copied}', which doesn't match ${pattern}`];
+}
+
 /** A phase's `opened`: exactly the addresses the open stand-in was asked for, in order (a page choice records one, nothing else any). */
 export function openedProblems(want, calls) {
   if (want === undefined) return [];
@@ -1221,16 +1249,19 @@ export function setupNodeProblems(want, setup, version = pinnedDownloads("node")
 // address as the phase's mode says. Every address the line asks curl for must be one the stand-in routes; every other address in its text
 // (the stop's Mordecai.zip) must be one it knows.
 
-/** The address each kind's line asks curl for, and the file of the working tree the stand-in serves for it. */
+/**
+ * The addresses each kind's line asks curl for, in order, and the file of the working tree the stand-in serves for both (#316): `address` is the
+ * raw host's, `second` the release download on github.com, asked only when the first gave no script.
+ */
 export const LINE_ROUTES = {
-  install: { address: "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh", file: "scripts/install/get-mordecai.sh" },
-  gestalt: { address: "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh", file: "scripts/install/get-mordecai.sh" },
-  uninstall: { address: "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh", file: "scripts/install/uninstall-mac.sh" },
+  install: { address: "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh", second: "https://github.com/parthalon025/mordecai/releases/download/installer/get-mordecai.sh", file: "scripts/install/get-mordecai.sh" },
+  gestalt: { address: "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh", second: "https://github.com/parthalon025/mordecai/releases/download/installer/get-mordecai.sh", file: "scripts/install/get-mordecai.sh" },
+  uninstall: { address: "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh", second: "https://github.com/parthalon025/mordecai/releases/download/installer/uninstall-mac.sh", file: "scripts/install/uninstall-mac.sh" },
 };
 export const LINE_KINDS = Object.keys(LINE_ROUTES);
 /** Addresses a line's text may hold that curl is never asked for: Mordecai.zip in the install stops (the Manager's browser opens it). */
 export const LINE_KNOWN_ADDRESSES = ["https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip"];
-/** The one address the Mac's no-icon uninstall line fetches, and the file of the working tree the curl stand-in serves for it. */
+/** The first address the Mac's no-icon uninstall line fetches (the second is LINE_ROUTES.uninstall.second), and the file of the working tree the curl stand-in serves for it. */
 export const UNINSTALL_LINE_ADDRESS = LINE_ROUTES.uninstall.address;
 export const UNINSTALL_LINE_FILE = LINE_ROUTES.uninstall.file;
 /** The shells a line may run under, with the flags of an interactive shell that runs one command and reads no start-up file. */
@@ -1241,7 +1272,7 @@ export const JOB_CONTROL_NOISE = /^(?:\S+: )?(?:no job control in this shell|can
 export const withoutJobControlNoise = (text) => text.split("\n").filter((l) => !JOB_CONTROL_NOISE.test(l.trim())).join("\n");
 
 /** The addresses in a text. */
-export const addressesIn = (text) => [...text.matchAll(/https?:\/\/[^\s"')]+/g)].map((m) => m[0]);
+export const addressesIn = (text) => [...text.matchAll(/https?:\/\/[^\s"');]+/g)].map((m) => m[0]);
 
 /**
  * The guide's Mac line of a kind, from the guide as the guide's one reader (readGuide, tests/lint/installer.mjs) returns it (the caller passes it:
@@ -1253,7 +1284,7 @@ export function macGuideLine(kind, guide) {
   if (!LINE_KINDS.includes(kind)) throw new Error(`No Mac line of kind '${kind}' (${LINE_KINDS.join(", ")}).`);
   const lines = guide.text.replace(/\r\n/g, "\n").split("\n");
   const quickest = lines.findIndex((l) => /^##\s+The quickest way\s*$/.test(l));
-  const fetching = lines.map((text, at) => ({ text: text.trim(), at })).filter((l) => /curl -fsSL https:\/\/raw\.githubusercontent\.com\//.test(l.text));
+  const fetching = lines.map((text, at) => ({ text: text.trim(), at })).filter((l) => /(?:curl -fsSL|for u in) https:\/\/raw\.githubusercontent\.com\//.test(l.text));
   const isGestalt = (l) => l.text.includes("MORDECAI_GESTALT=1");
   if (kind === "install") return fetching.find((l) => l.at > quickest && !isGestalt(l) && l.text.includes("get-mordecai.sh"))?.text ?? null;
   const of = fetching.filter((l) => (kind === "gestalt" ? isGestalt(l) : l.text.includes("uninstall-mac.sh")));
@@ -1261,12 +1292,13 @@ export function macGuideLine(kind, guide) {
 }
 
 /**
- * Every address a line asks curl for must be one the stand-in routes (`routes`' keys), and every other address in its text one it knows
- * (`known`): the problems.
+ * Every address a line asks curl for (the list after `for u in`, or an address after a bare `curl`) must be one the stand-in routes (`routes`' keys:
+ * both of the kind's addresses, #316), and every other address in its text one it knows (`known`): the problems.
  */
-export function lineAddressProblems(line, kind, routes = { [LINE_ROUTES[kind]?.address]: LINE_ROUTES[kind]?.file }, known = LINE_KNOWN_ADDRESSES) {
+export function lineAddressProblems(line, kind, routes = { [LINE_ROUTES[kind]?.address]: LINE_ROUTES[kind]?.file, [LINE_ROUTES[kind]?.second]: LINE_ROUTES[kind]?.file }, known = LINE_KNOWN_ADDRESSES) {
   if (!line) return [`INSTALL.md has no single Mac ${kind} line`];
-  const asked = [...line.matchAll(/curl\s+(?:-\S+\s+)*(https?:\/\/[^\s"')]+)/g)].map((m) => m[1]);
+  const listed = /\bfor u in ([^;]*);/.exec(line)?.[1].split(/\s+/).filter((u) => /^https?:\/\//.test(u)) ?? [];
+  const asked = [...listed, ...[...line.matchAll(/curl\s+(?:-\S+\s+)*(https?:\/\/[^\s"')]+)/g)].map((m) => m[1])];
   return [
     ...(asked.length ? [] : [`the Mac ${kind} line asks curl for no address`]),
     ...asked.filter((u) => !(u in routes)).map((u) => `the Mac ${kind} line fetches ${u}, which the curl stand-in neither routes nor knows`),
@@ -1275,7 +1307,7 @@ export function lineAddressProblems(line, kind, routes = { [LINE_ROUTES[kind]?.a
 }
 
 /**
- * The route value for a phase's `curl` answer (CURL_MODES; serve by default): the file alone to serve it, else { mode, file }.
+ * The route value for a phase's `curl` answer (CURL_MODES; serve by default; `curlSecond` answers the second address the same way): the file alone to serve it, else { mode, file }.
  */
 export function lineRoute(mode = "serve", file) {
   if (!CURL_MODES.includes(mode)) throw new Error(`Unknown curl mode '${mode}' (${CURL_MODES.join(", ")}).`);

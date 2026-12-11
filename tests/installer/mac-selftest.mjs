@@ -52,7 +52,7 @@ import path from "node:path";
 import process from "node:process";
 import tls from "node:tls";
 import {
-  NODE_MODES, prepareDownloads, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
+  NODE_MODES, prepareDownloads, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems,
   writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   HELD_PROXY, PROXY_ENV_NAMES, callRoute, canaryProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun, withoutCredentials,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
@@ -60,10 +60,10 @@ import {
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { linePhaseProblem } from "./mac-run.mjs";
 import { readGuide } from "../lint/installer.mjs";
-import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, LINE_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CI_GROUPS, SHARE_SCENARIOS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, LINE_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, GIT_TRACE2_ENV_VARS, PATH_GIT_MODES, hideTraceCredentials, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
-import { parseMacProxy, uploadWords } from "../../scripts/install/setup-check.mjs";
+import { parseMacProxy, shareClosing, uploadWords } from "../../scripts/install/setup-check.mjs";
 import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
 
@@ -1341,24 +1341,25 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("setupNode listed reports a node that isn't the listed version (the stale one), and passes where it is", process.platform === "win32" || (setupNodeProblems("listed", path.join(stale, ".mordecai-setup"), "24.24.0").length === 1 && setupNodeProblems(undefined, path.join(stale, ".mordecai-setup")).length === 0));
 }
 
-// The Mac's documented lines (#315), read from INSTALL.md through the guide's reader: three kinds, each one line, each asking curl for the one address
-// the stand-in routes; every other address in a line's text is one it knows (Mordecai.zip).
+// The Mac's documented lines (#315, #316), read from INSTALL.md through the guide's reader: three kinds, each one line, each asking curl for two addresses
+// the stand-in routes (the raw address, then the same file as a release download on github.com); every other address in a line's text is one it knows
+// (Mordecai.zip).
 {
   const guideOf = (...lines) => readGuide(["# Guide", "", "## The quickest way", "", "```bash", ...lines, "```", ""].join("\n"));
   const install = macGuideLine("install", readGuide());
   const gestalt = macGuideLine("gestalt", readGuide());
   const uninstall = macGuideLine("uninstall", readGuide());
-  const shape = (kind, text) => text !== null && /^s="\$\(curl -fsSL https:\/\/[^)]+\)" \|\| s=""; case "\$s" in '#!'\*\) (MORDECAI_GESTALT=1 )?\/bin\/bash -c "\$s";; \*\) echo "[^"]*"; \(exit 1\);; esac$/.test(text) && text.includes(kind === "uninstall" ? "uninstall-mac.sh" : "get-mordecai.sh");
-  expect("INSTALL.md has the three Mac lines, each one line, in the documented shape (a download held in a variable, '#!' tested, (exit 1), never exit)", shape("install", install) && shape("gestalt", gestalt) && shape("uninstall", uninstall) && [install, gestalt, uninstall].every((l) => !/(^|[^(])\bexit\b(?! 1\))/.test(l)));
+  const shape = (kind, text) => text !== null && /^for u in https:\/\/\S+ https:\/\/\S+; do s="\$\(curl -fsSL "\$u"\)" \|\| s=""; case "\$s" in '#!'\*\) break;; esac; done; case "\$s" in '#!'\*\) (MORDECAI_GESTALT=1 )?\/bin\/bash -c "\$s";; \*\) echo "[^"]*"; \(exit 1\);; esac$/.test(text) && text.includes(kind === "uninstall" ? "uninstall-mac.sh" : "get-mordecai.sh");
+  expect("INSTALL.md has the three Mac lines, each one line, in the documented shape (two addresses tried in order, a download held in a variable, '#!' tested, (exit 1), never exit)", shape("install", install) && shape("gestalt", gestalt) && shape("uninstall", uninstall) && [install, gestalt, uninstall].every((l) => !/(^|[^(])\bexit\b(?! 1\))/.test(l)));
   expect("the install line is the guide's first Mac line under The quickest way, and carries no Gestalt prefix; the Gestalt line carries it once", !install.includes("MORDECAI_GESTALT") && gestalt.split("MORDECAI_GESTALT=1").length === 2);
   expect("every address a line asks curl for is one the curl stand-in routes, every other address one it knows", [["install", install], ["gestalt", gestalt], ["uninstall", uninstall]].every(([k, l]) => lineAddressProblems(l, k).length === 0) && addressesIn(uninstall).filter((u) => u === UNINSTALL_LINE_ADDRESS).length === 1);
-  expect("each kind's address names the file of the working tree that the stand-in serves", Object.values(LINE_ROUTES).every((r) => r.address.endsWith(`/${r.file}`) && fs.existsSync(path.join(REPO_ROOT, r.file))) && UNINSTALL_LINE_FILE === LINE_ROUTES.uninstall.file);
-  expect("a line whose address changed is red, naming it", /fetches https:\/\/example\.com\/x\.sh, which the curl stand-in neither routes nor knows/.test(lineAddressProblems('s="$(curl -fsSL https://example.com/x.sh)" || s=""', "uninstall").join()));
-  expect("a second address asked of curl is red too, and so is an address in the text that nothing knows", lineAddressProblems(`${uninstall.replace(")\" ||", ` https://example.com/y.sh)" ||`)}`, "uninstall").length === 1 && lineAddressProblems(`${uninstall} # https://example.com/z`, "uninstall").length === 1 && lineAddressProblems(install, "install").length === 0);
+  expect("each kind's addresses name the file of the working tree that the stand-in serves (the second is the same file on the installer release), and the line lists them in that order", Object.entries(LINE_ROUTES).every(([k, r]) => r.address.endsWith(`/${r.file}`) && r.second === `https://github.com/parthalon025/mordecai/releases/download/installer/${r.file.split("/").pop()}` && fs.existsSync(path.join(REPO_ROOT, r.file)) && macGuideLine(k, readGuide()).startsWith(`for u in ${r.address} ${r.second}; do `)) && UNINSTALL_LINE_FILE === LINE_ROUTES.uninstall.file);
+  expect("a line whose address changed is red, naming it, in the one-address form and in the two-address form", /fetches https:\/\/example\.com\/x\.sh, which the curl stand-in neither routes nor knows/.test(lineAddressProblems('s="$(curl -fsSL https://example.com/x.sh)" || s=""', "uninstall").join()) && /fetches https:\/\/example\.com\/x\.sh, which the curl stand-in neither routes nor knows/.test(lineAddressProblems(uninstall.replace(/^for u in \S+ /, "for u in https://example.com/x.sh "), "uninstall").join()));
+  expect("the two-address form passes the guard (both addresses are routed), a third address asked is red too, and so is an address in the text that nothing knows", lineAddressProblems(uninstall, "uninstall").length === 0 && lineAddressProblems(uninstall.replace("; do ", " https://example.com/y.sh; do "), "uninstall").length === 1 && lineAddressProblems(`${uninstall} # https://example.com/z`, "uninstall").length === 1 && lineAddressProblems(install, "install").length === 0);
   expect("today's form of a line (bash -c on the curl text) still names its address, so the harness runs it and shows today's failure instead of failing to start", lineAddressProblems('/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"', "install").length === 0);
   expect("a guide with no such line is red, and so is one with two of a kind other than install", lineAddressProblems(macGuideLine("uninstall", guideOf("nothing here")), "uninstall").length === 1 && macGuideLine("uninstall", guideOf(uninstall, uninstall)) === null && macGuideLine("gestalt", guideOf(gestalt, gestalt)) === null);
   expect("the install line is the first Mac line under The quickest way, not an earlier or later one", macGuideLine("install", readGuide(["# G", "", "```", install.replace("get-mordecai", "early"), "```", "", "## The quickest way", "", install, "", "## Later", "", install.replace("get-mordecai", "late")].join("\n"))) === install);
-  expect("the line entry is one every phase may name, with its own keys and shells", ENTRIES.includes("line") && !ENTRIES.includes("uninstall-line") && ["kind", "shell", "curl", "curlAsked", "exitStatus", "noAppFolder"].every((k) => PHASE_KEYS.includes(k)) && Object.keys(LINE_SHELLS).join() === "bash,zsh" && LINE_SHELLS.bash.join(" ") === "/bin/bash --norc -i -c" && LINE_SHELLS.zsh.join(" ") === "/bin/zsh -f -i -c");
+  expect("the line entry is one every phase may name, with its own keys and shells", ENTRIES.includes("line") && !ENTRIES.includes("uninstall-line") && ["kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder"].every((k) => PHASE_KEYS.includes(k)) && Object.keys(LINE_SHELLS).join() === "bash,zsh" && LINE_SHELLS.bash.join(" ") === "/bin/bash --norc -i -c" && LINE_SHELLS.zsh.join(" ") === "/bin/zsh -f -i -c");
   expect("a route for a mode is the file alone to serve it, else { mode, file }; an unknown mode is refused", lineRoute("serve", "f") === "f" && lineRoute(undefined, "f") === "f" && lineRoute("partial", "f").mode === "partial" && lineRoute("unreachable", "f").file === "f" && (() => { try { lineRoute("sideways", "f"); return false; } catch { return true; } })());
   expect("exitStatus: nonzero wants a failing status, zero wants 0, neither accepts a status never recorded", exitStatusProblems("nonzero", 1).length === 0 && exitStatusProblems("nonzero", 0).length === 1 && exitStatusProblems("zero", 0).length === 0 && exitStatusProblems("zero", 2).length === 1 && exitStatusProblems("nonzero", null).length === 1 && exitStatusProblems(undefined, 5).length === 0);
   const home = fresh("no-app-folder");
@@ -1366,11 +1367,11 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("curlAsked: the addresses asked, exactly and in order", curlAskedProblems(["a"], [{ url: "a" }]).length === 0 && curlAskedProblems(["a"], []).length === 1 && curlAskedProblems(["a"], [{ url: "a" }, { url: "b" }]).length === 1 && curlAskedProblems(["a", "b"], [{ url: "b" }, { url: "a" }]).length === 1 && curlAskedProblems(undefined, [{ url: "a" }]).length === 0);
   expect("job-control noise from an interactive shell is dropped from the transcript, and nothing else is", withoutJobControlNoise("bash: no job control in this shell\nzsh: no job control in this shell\nbash: cannot set terminal process group (123): Inappropriate ioctl for device\nSetup stopped: couldn't download\nbash: line 1: command not found") === "Setup stopped: couldn't download\nbash: line 1: command not found");
   const lineScenarios = Object.keys(SCENARIOS).filter((n) => n.startsWith("line-"));
-  const lineGroup = CI_GROUPS.find((g) => g.step === "The Mac line scenarios (#315)");
-  expect("the nine line scenarios are one CI group, each green with exit code 0, and its phases name only what this runner knows", lineScenarios.join() === Object.keys(LINE_SCENARIOS).join() && lineScenarios.length === 9 && Object.keys(lineGroup?.scenarios ?? {}).join() === lineScenarios.join() && Object.values(lineGroup.scenarios).every((c) => c === 0) && lineScenarios.every((n) => SCENARIOS[n].expect === "green" && SCENARIOS[n].phases.every((p) => ENTRIES.includes(p.entry) && unknownPhaseKeys(p).length === 0 && linePhaseProblem(p) === null && phaseModeProblem(p) === null)));
+  const lineGroup = CI_GROUPS.find((g) => g.step === "The Mac line scenarios (#315, #316)");
+  expect("the fifteen line scenarios are one CI group, each green with exit code 0, and its phases name only what this runner knows", lineScenarios.join() === Object.keys(LINE_SCENARIOS).join() && lineScenarios.length === 15 && Object.keys(lineGroup?.scenarios ?? {}).join() === lineScenarios.join() && Object.values(lineGroup.scenarios).every((c) => c === 0) && lineScenarios.every((n) => SCENARIOS[n].expect === "green" && SCENARIOS[n].phases.every((p) => ENTRIES.includes(p.entry) && unknownPhaseKeys(p).length === 0 && linePhaseProblem(p) === null && phaseModeProblem(p) === null)));
   expect("a line phase that must fail names no check and no expectStop, the others name a check", lineScenarios.every((n) => SCENARIOS[n].phases.every((p) => p.entry !== "line" || (p.exitStatus === "nonzero" ? p.check === undefined && p.expectStop === undefined : p.check !== undefined))));
-  expect("a line key on another entry, an unknown shell, kind or mode, and an exitStatus that is neither word are refused by name", /belongs to the line entry/.test(linePhaseProblem({ entry: "package", shell: "zsh" })) && /Unknown shell 'fish'/.test(linePhaseProblem({ entry: "line", shell: "fish" })) && /Unknown line kind 'x'/.test(linePhaseProblem({ entry: "line", kind: "x" })) && /Unknown curl mode 'x'/.test(linePhaseProblem({ entry: "line", curl: "x" })) && /Unknown exitStatus 'x'/.test(linePhaseProblem({ entry: "line", exitStatus: "x" })) && linePhaseProblem({ entry: "line", kind: "gestalt", shell: "zsh", curl: "partial", exitStatus: "zero" }) === null);
-  expect("the install stop of each failure scenario is the line's own words", lineScenarios.filter((n) => !["line-uninstall-blocked", "line-gestalt-works", "line-works-bash", "line-works-zsh"].includes(n)).every((n) => SCENARIOS[n].phases.some((p) => (p.sawInWindow ?? []).some((re) => new RegExp(re).test(echoedStop(install))))));
+  expect("a line key on another entry, an unknown shell, kind or mode, and an exitStatus that is neither word are refused by name", /belongs to the line entry/.test(linePhaseProblem({ entry: "package", shell: "zsh" })) && /Unknown shell 'fish'/.test(linePhaseProblem({ entry: "line", shell: "fish" })) && /Unknown line kind 'x'/.test(linePhaseProblem({ entry: "line", kind: "x" })) && /Unknown curl mode 'x'/.test(linePhaseProblem({ entry: "line", curl: "x" })) && /Unknown curl mode 'y'/.test(linePhaseProblem({ entry: "line", curlSecond: "y" })) && /Unknown exitStatus 'x'/.test(linePhaseProblem({ entry: "line", exitStatus: "x" })) && linePhaseProblem({ entry: "line", kind: "gestalt", shell: "zsh", curl: "partial", exitStatus: "zero" }) === null);
+  expect("the install stop of each failure scenario is the line's own words", lineScenarios.filter((n) => !["line-uninstall-blocked", "line-gestalt-works", "line-works-bash", "line-works-zsh", "line-first-address-only"].includes(n) && !n.startsWith("line-second-address")).every((n) => SCENARIOS[n].phases.some((p) => (p.sawInWindow ?? []).some((re) => new RegExp(re).test(echoedStop(install))))));
   expect("the uninstall stop of line-uninstall-blocked is the uninstall line's own words", SCENARIOS["line-uninstall-blocked"].phases[1].sawInWindow.some((re) => new RegExp(re).test(echoedStop(uninstall))));
 }
 function echoedStop(line) {
@@ -1577,6 +1578,65 @@ function echoedStop(line) {
   expect("every Git Credential Manager phase names only modes, keys and entries this runner knows", names.every((n) => GCM_SCENARIOS[n].phases.every((p) => phaseModeProblem(p) === null && unknownPhaseKeys(p).length === 0 && ENTRIES.includes(p.entry) && (p.before === undefined || BEFORES.includes(p.before)))));
   expect("every scenario of setup's own copy runs on a Mac with no Git Credential Manager", names.filter((n) => /^gcm-(none|declined|fetch-|own-)/.test(n)).every((n) => GCM_SCENARIOS[n].phases.every((p) => p.gcm === "none")));
   expect("every download failure keeps only the mark, or nothing for a pin setup can't use", names.filter((n) => n.startsWith("gcm-fetch-")).every((n) => { const p = GCM_SCENARIOS[n].phases[0]; return p.setupLacks.includes("gcm-unpack") && p.setupLacks.includes("gcm-download.tar.gz") && p.setupLacks.includes("gcm"); }));
+}
+
+// ---- Sharing (spec #295, #301): the setting, the clipboard, the per-phase answers, and the words ----
+
+{
+  const setup = fresh("share-later");
+  const file = path.join(setup, "share-later");
+  expect("no share-later file reads absent, and is red when the scenario says yes", shareLaterProblems(setup, "absent").length === 0 && shareLaterProblems(setup, "yes").join() === "the setup folder's 'share-later' reads absent, not yes");
+  expect("a phase that names no shareLater is not held to the setting", shareLaterProblems(setup, undefined).length === 0);
+  expect("a shareLater that is neither yes nor absent is refused", shareLaterProblems(setup, "maybe").length === 1);
+  for (const text of ["yes\n", "yes\r\n", " YES ", "Yes\nand a second line"]) {
+    fs.writeFileSync(file, text);
+    expect(`share-later written as ${JSON.stringify(text)} reads yes (first line, trimmed, any letter case), and is red when the scenario says absent`, shareLaterProblems(setup, "yes").length === 0 && shareLaterProblems(setup, "absent").length === 1);
+  }
+  for (const text of ["no\n", "\nyes", "yes please", ""]) {
+    fs.writeFileSync(file, text);
+    expect(`share-later written as ${JSON.stringify(text)} is not yes: red when the scenario says yes`, shareLaterProblems(setup, "yes").length === 1 && shareLaterProblems(setup, "absent").length === 1);
+  }
+  fs.rmSync(file, { force: true });
+  const box = { setup, harness: fresh("share-later-harness"), home: fresh("share-later-home") };
+  prepareBefore("share-later", box, fresh("share-later-app"));
+  expect("the share-later set-up step writes yes and a line break, as INSTALL.md's Terminal line does", fs.readFileSync(file, "utf8") === "yes\n" && shareLaterProblems(setup, "yes").length === 0);
+
+  const play = { clipboard: [{ text: "https://apps.fake-ms.invalid/play/a" }] };
+  const share = { clipboard: [{ text: "https://apps.fake-ms.invalid/play/a" }, { text: "https://apps.fake-ms.invalid/share/a" }] };
+  expect("the clipboard check tells the app's own link from a share link", clipboardProblems("/play/", play).length === 0 && clipboardProblems("/share/", share).length === 0 && clipboardProblems("/share/", play).length === 1 && clipboardProblems("/play/", share).length === 1);
+  expect("the clipboard check reads the last text copied, and names an empty clipboard", clipboardProblems("/play/", share).join().includes("/share/a") && /nothing reached the clipboard/.test(clipboardProblems("/play/", { clipboard: [] }).join()) && clipboardProblems(undefined, { clipboard: [] }).length === 0);
+}
+
+{
+  // The share-later scenario's own words and answers, held to what the Module and the installer really say.
+  const phases = SHARE_SCENARIOS["share-later"].phases;
+  const people = "ana@example.com,ben@example.com";
+  const flat = (t) => t.replace(/\s+/g, " ").trim();
+  const closing = (state, emails) => {
+    const w = shareClosing(state, emails, true);
+    return flat(`${w.before}\nhttps://apps.fake-ms.invalid/play/a\n\n${w.after}`);
+  };
+  expect("the first phase's words are the Module's just-me words", phases[0].lastSaw.every((re) => new RegExp(re).test(closing("just-me", ""))));
+  expect("the second phase's words are the Module's update-people words", phases[1].lastSaw.every((re) => new RegExp(re).test(closing("update-people", people))));
+  expect("the third phase's words are the Module's update words", phases[2].lastSaw.every((re) => new RegExp(re).test(closing("update", ""))));
+  expect("no phase's words fit a state that does not say who can open it (the paste sentence belongs to a made link)", phases.every((p) => (p.lastNotSaw ?? []).every((re) => !new RegExp(re).test(closing("just-me", "") + closing("update", "") + closing("update-people", people)))) && new RegExp(phases[0].lastNotSaw[0]).test(closing("link", "")));
+  expect("the four phases are a first install, the icon twice and the uninstall, with the setting written before the second and the fourth", phases.map((p) => p.entry).join() === "get-mordecai,update-icon,update-icon,uninstall" && phases[1].before === "share-later" && phases[3].before === "share-later" && phases[3].check === "uninstalled");
+  expect("the clipboard is the app's own link in every phase, and the setting is gone after each install phase", phases.slice(0, 3).every((p) => p.clipboard === "/play/" && p.shareLater === "absent"));
+
+  // The phase's rules answer the installer's real sharing dialogs (the choose and ask the installer makes), before the global rules, which would say Just me.
+  const rules = [...phases[1].dialogs, ...SETUP_DIALOGS];
+  const question = answerDialog(rules, dialog("choose", "Mordecai is published. Who else should be able to open it?\n\nEach person who opens it gets their own private Mordecai.", ["Cancel", "OK"], ["Just me for now", "Specific people (I'll type their work emails)", "Anyone in my organization who has the link"]));
+  expect("the phase's rule answers the sharing question with Specific people, before the global Just me", question.problem === null && question.stdout === "Specific people (I'll type their work emails)\n");
+  const emails = answerDialog(rules, dialog("ask", "Type their work emails, separated by commas.", ["Cancel", "OK"]));
+  expect("the phase's rule types the two addresses into the box that asks for them", emails.problem === null && emails.stdout === "ana@example.com, ben@example.com\n");
+  expect("a global-only run answers the same question Just me", answerDialog(SETUP_DIALOGS, dialog("choose", "Mordecai is published. Who else should be able to open it?", ["Cancel", "OK"], ["Just me for now", "Specific people (I'll type their work emails)"])).stdout === "Just me for now\n");
+  const reworded = answerDialog(rules, dialog("choose", "Who may open Mordecai?", ["Cancel", "OK"], ["Just me for now"]));
+  expect("a sharing question no rule matches is a problem that holds its words", /^unexpected dialog: Who may open Mordecai\?$/.test(reworded.problem ?? ""));
+
+  // Setup's own files: the installer reads the setting and the uninstaller removes it.
+  const installer = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
+  const uninstaller = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/uninstall-mac.sh"), "utf8");
+  expect("the Mac installer reads share-later and the Mac uninstaller lists it among the setup folder's files", /\$TOOLS\/share-later/.test(installer) && /^SETUP_FILES=\(.*\bshare-later\b/m.test(uninstaller));
 }
 
 fs.rmSync(scratch, { recursive: true, force: true });

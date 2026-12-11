@@ -10,16 +10,19 @@
 //                             guide's reader): kind install (default; the first Mac line under "The quickest way"), gestalt (the line with
 //                             MORDECAI_GESTALT=1) or uninstall (the no-icon line; after a run that stopped no Uninstall icon exists, so this is
 //                             how a Manager reaches the uninstaller then), as shell bash (/bin/bash --norc -i -c, default) or zsh (/bin/zsh -f -i
-//                             -c). The curl stand-in answers the line's one address as the phase's `curl` says (serve the working tree's getter or
-//                             uninstaller, by default), and the app folder is the default <home>/Mordecai. The line entry is exempt from "curl was
-//                             asked for ..., though this entry needs no download" and gets MORDECAI_ARCHIVE (the getter's one test seam). Every
-//                             address the line asks curl for must be one the stand-in routes, every other address in its text one it knows
+//                             -c). The curl stand-in answers the line's two addresses (the raw address, then the release download on github.com that
+//                             the line asks only when the first gave no script) as the phase's `curl` and `curlSecond` say (serve the working
+//                             tree's getter or uninstaller, by default), and the app folder is the default <home>/Mordecai. The line entry is
+//                             exempt from "curl was asked for ..., though this entry needs no download" and gets MORDECAI_ARCHIVE (the getter's
+//                             one test seam). Every address the line asks curl for must be one the stand-in routes, every other address in its
+//                             text one it knows
 //   kind        (entry line) install (default) | gestalt | uninstall: which of the guide's three Mac lines runs
 //   shell       (entry line) bash (default) | zsh: the interactive shell the line runs under
-//   curl        (entry line) how the curl stand-in answers the line's one address: serve (default; the working tree's file), unreachable (curl's
+//   curl        (entry line) how the curl stand-in answers the line's first address: serve (default; the working tree's file), unreachable (curl's
 //               "(6) Could not resolve host" line, exit 6), block-page (HTTP 200, an HTML page, exit 0), partial (the first 200 bytes of the
 //               file, then exit 18). A modeled answer is recorded in curl.jsonl with `served`, never as a problem (which turns a run red)
-//   curlAsked   (entry line) the addresses the line must have asked curl for, in order (default: its one address)
+//   curlSecond  (entry line) the same modes for the second address (default: the mode `curl` names, so a phase that blocks the first blocks both)
+//   curlAsked   (entry line) the addresses the line must have asked curl for, in order (default: its first address alone)
 //   exitStatus  (entry line) zero | nonzero: the status the line itself ended with (a wrapper writes it to a file: the pseudo-terminal's own
 //               exit code is not relied on). A line phase that must end nonzero names no check and no expectStop: it must show its stop
 //   noAppFolder (entry line) true: no Mordecai folder was made in the home folder
@@ -127,6 +130,11 @@
 //   nodeDownload the download stand-in for Node.js (DOWNLOAD_VARIANTS, as gcmDownload): a .tar.gz in Node.js's layout (a top folder with bin/node
 //               and bin/npm; its node prints the listed version for the version switch, else runs the runner's Node.js; its npm runs the
 //               stand-in npm), listed in the downloads list with its real hash. Every phase has it, with the two levers
+//   shareLater  yes | absent: the setup folder's 'share-later' setting after the phase (first line, trimmed, any letter case; yes asks the sharing
+//               question at the next update). The before step share-later writes yes and a line break into it, as INSTALL.md's Terminal line does
+//   clipboard   a regex (its source) the last text copied must match: /share/ for a share link, /play/ for the app's own link
+//   dialogs     rules for this phase's dialogs, tried before the global ones, in their shape ({ match, choose, fill, click }): the sharing question
+//               and the addresses it asks for are answered here
 //   setupHas/setupLacks  names in the setup folder that must (not) be there after the phase
 //   setupNode   listed: the setup folder's node/bin/node reports the version the downloads list names
 //   ownNode     true: setup ran a program of its own Node.js (the stand-in in the setup folder records each call but its version switch)
@@ -183,15 +191,15 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "line"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
-  "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
+  "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
   "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
-  "kind", "shell", "curl", "curlAsked", "exitStatus", "noAppFolder",
+  "kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -218,12 +226,20 @@ export const NO_GCM_WORDS = [
   "Setup is using the downloads list named by MORDECAI_DOWNLOADS",
 ];
 
+// What the closing message says about who can open the link, by the state of the run (spec #295; the words are setup-check.mjs
+// shareClosing's, the Windows harness's $ClosingJustMe and its twins): a first install that chose "Just me", one that shared with the two
+// example people, an update that asked nothing, and an update that asked and added them. The paste sentence belongs to a made share link alone.
+const CLOSING_JUST_ME = ["Its link is copied\\. Only you can open it for now:", 'see "Share it later" in INSTALL\\.md'];
+const CLOSING_UPDATE = "Its link is copied\\. It opens for you and for anyone who already has access:";
+const CLOSING_UPDATE_PEOPLE = "Its link is copied\\. It opens for you, for ana@example\\.com,ben@example\\.com and for anyone who already has access:";
+const NO_PASTE_WORDS = ["paste it into an email"];
+
 export const SCENARIOS = {
   fresh: {
     description: "First install with the Terminal line (get-mordecai.sh to bash -c), the release zip of this working tree, the real npm install and build on this Mac.",
     expect: "green",
     realBuild: true,
-    phases: [{ entry: "get-mordecai", notSaw: [...NO_COPILOT_STUDIO_WORDS, ...NO_GCM_WORDS], check: "fresh" }],
+    phases: [{ entry: "get-mordecai", notSaw: [...NO_COPILOT_STUDIO_WORDS, ...NO_GCM_WORDS], lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, check: "fresh" }],
   },
   update: {
     description: "fresh with the fake build, then the Update Mordecai icon (Update Mordecai.command, which fetches the getter through the curl stand-in): an update that keeps the registered app.",
@@ -237,6 +253,8 @@ export const SCENARIOS = {
         keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"],
         noMsCalls: ["app init", "app add data-source"],
         msCallCounts: { "^app deploy$": 1 },
+        lastSaw: [CLOSING_UPDATE],
+        lastNotSaw: NO_PASTE_WORDS,
         check: "update",
       },
     ],
@@ -1412,35 +1430,255 @@ export const FAULT_SCENARIOS = {
 };
 Object.assign(SCENARIOS, FAULT_SCENARIOS);
 
-// ---- The Mac's pasted lines when their download fails (#315) ----
+// ---- Sharing (spec #295, #301): who can open the link, and the question an update asks only when sharing is open ----
+// The Windows harness's sharing scenarios (scenarios.ps1, Add-ShareScenario), on the Mac: the same names and phases, with "Terminal window"
+// where the Mac differs. The names are fixed so the tickets and CI agree. The sharing question and the addresses it asks for are answered by
+// the phase's own rules (dialogs), which come before the global ones; shareLater reads the setup folder's setting after the phase, clipboard
+// the last text copied (/share/ for a share link, /play/ for the app's own link).
+
+// The Mac's answers to the sharing question: "Specific people" with two addresses typed (spaces after the comma, which setup takes out).
+const SHARE_PEOPLE_DIALOGS = [
+  { match: "^Mordecai is published\\. Who else", choose: "Specific people (I'll type their work emails)", click: "OK" },
+  { match: "^Type their work emails", fill: "ana@example.com, ben@example.com", click: "OK" },
+];
+const SHARE_PEOPLE_CALL = "^app share ana@example\\.com,ben@example\\.com$";
+const ASKED_WHO_ELSE = "Who else should be able to open it";
+const NOTHING_SHARED = ["app share", "app share link create"];
+// The organization link (the Windows share-link-* twins, #302 turns them green): a link counts as made only when the call exited 0 and
+// printed an address that is not the app's own; when not, one dialog says so, repeats Microsoft's line (only when the call failed) and ends
+// with the offer "Share it with specific people instead?" (buttons Cancel and "Share with people").
+const CLOSING_PEOPLE = "Its link is copied\\. Only you and the people you shared it with \\(ana@example\\.com,ben@example\\.com\\) can open it:";
+const SHARE_LINK_DIALOG = { match: "^Mordecai is published\\. Who else", choose: "Anyone in my organization who has the link", click: "OK" };
+const LINK_STOP_DECLINE = { match: "^Microsoft didn't make a link for your whole organization", click: "Cancel" };
+const LINK_STOP_ACCEPT = { match: "^Microsoft didn't make a link for your whole organization", click: "Share with people" };
+const STOP_LINK = "Microsoft didn't make a link for your whole organization\\.";
+const OFFER_WORDS = "Share it with specific people instead\\?";
+const SAID_LINK = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_FAIL=link\\)\\.";
+const SAID_LINK_URL_FAIL = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_FAIL=link-url-fail\\)\\.";
+const SHARE_ADDRESS = "apps\\.fake-ms\\.invalid/share/";
+const LINK_CALL = "^app share link create$";
+// Recorded red on the Mac installer, which takes any address as a link and shows no link stop: the first thing a Manager should read is missing.
+const NO_LINK_STOP = "^check failed: the Manager was never shown: Microsoft didn't make a link for your whole organization";
+// A refused share with named people (the Windows share-people-fail's twin, #302 turns it green): the stop names the addresses and repeats
+// Microsoft's line, gives no command, and the closing words say only the Manager can open the link because sharing didn't work.
+const PEOPLE_STOP_DIALOG = { match: "^Sharing with ana@example\\.com,ben@example\\.com didn't work", click: "OK" };
+const STOP_PEOPLE = "Sharing with ana@example\\.com,ben@example\\.com didn't work, so these people were not added\\.";
+const SAID_SHARE = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_FAIL=share\\)\\.";
+const TERMINAL_DETAILS = "The Terminal window shows the details\\.";
+const NO_SHARE_ADVICE = ["you can share later with", "ms app "];
+const CLOSING_FAILED = ["Its link is copied\\. Only you can open it for now, because sharing didn't work:", "Setup asks about sharing again the next time you update Mordecai\\."];
+const CLOSING_UPDATE_FAILED = [CLOSING_UPDATE, "Sharing didn't work this time\\. Setup asks about sharing again the next time you update Mordecai\\."];
+// "Specific people" with nothing typed: an update's answer that adds nobody and refuses nothing.
+const SHARE_NOBODY_DIALOGS = [
+  { match: "^Mordecai is published\\. Who else", choose: "Specific people (I'll type their work emails)", click: "OK" },
+  { match: "^Type their work emails", fill: "", click: "OK" },
+];
+
+export const SHARE_SCENARIOS = {
+  "share-people-fail": {
+    description: "Sharing with two people is refused (FAKE_MS_FAIL=share): the stop names the addresses setup sent and repeats Microsoft's line, says where the details are, gives no command to type, and the closing words say only the Manager can open the link because sharing didn't work, with the setting left on. An update with no fault asks the sharing question again: \"Specific people\" with nothing typed makes no share call, ends with the update words, and the setting is gone. An update where the share is refused again ends with the update-failed words, never \"Only you\", and the setting stays. Recorded red on the Mac installer, whose stop still gives the command; #302 turns it green.",
+    expect: "red",
+    expectSymptom: "^unexpected dialog: Sharing didn't work\\. Check the emails",
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "share" },
+        dialogs: [...SHARE_PEOPLE_DIALOGS, PEOPLE_STOP_DIALOG],
+        msCallCounts: { [SHARE_PEOPLE_CALL]: 1 },
+        saw: [STOP_PEOPLE, SAID_SHARE, TERMINAL_DETAILS],
+        notSaw: NO_SHARE_ADVICE,
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+      {
+        entry: "package",
+        dialogs: SHARE_NOBODY_DIALOGS,
+        saw: [ASKED_WHO_ELSE],
+        noMsCalls: NOTHING_SHARED,
+        notSaw: NO_SHARE_ADVICE,
+        lastSaw: [CLOSING_UPDATE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "update",
+      },
+      {
+        entry: "package",
+        before: "share-later",
+        env: { FAKE_MS_FAIL: "share" },
+        dialogs: [...SHARE_PEOPLE_DIALOGS, PEOPLE_STOP_DIALOG],
+        msCallCounts: { [SHARE_PEOPLE_CALL]: 1 },
+        saw: [STOP_PEOPLE, SAID_SHARE],
+        notSaw: NO_SHARE_ADVICE,
+        lastSaw: CLOSING_UPDATE_FAILED,
+        lastNotSaw: ["Only you"],
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "update",
+      },
+    ],
+  },
+  "share-link-fail": {
+    description: "The link for the whole organization is refused (FAKE_MS_FAIL=link) and the offer is declined: the dialog says Microsoft made no link, repeats Microsoft's line, says where the details are and ends with the offer; the last message says only the Manager can open the link because sharing didn't work, with no paste sentence; no share call is made; the setting is left on; the app's own link is copied. Recorded red on the Mac installer, which shows no stop; #302 turns it green.",
+    expect: "red",
+    expectSymptom: NO_LINK_STOP,
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_DECLINE],
+        msCallCounts: { [LINK_CALL]: 1 },
+        noMsCalls: ["app share"],
+        saw: [STOP_LINK, SAID_LINK, TERMINAL_DETAILS, OFFER_WORDS],
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-link-url-fail": {
+    description: "The link call prints a share address and exits 1 (FAKE_MS_FAIL=link-url-fail), the offer is declined: the exit code is read, so the address is not taken as a share link. The same words as share-link-fail, the last message does not hold the address and the app's own link is copied. Recorded red on the Mac installer, which copies the address; #302 turns it green.",
+    expect: "red",
+    expectSymptom: NO_LINK_STOP,
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link-url-fail" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_DECLINE],
+        msCallCounts: { [LINK_CALL]: 1 },
+        noMsCalls: ["app share"],
+        saw: [STOP_LINK, SAID_LINK_URL_FAIL, TERMINAL_DETAILS, OFFER_WORDS],
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: [...NO_PASTE_WORDS, SHARE_ADDRESS],
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-link-no-url": {
+    description: "The link call exits 0 and prints no address (FAKE_MS_FAIL=link-no-url), and the offer is accepted with two addresses: the dialog has the same first sentence and no \"Microsoft said:\" (the call did not fail), the one share call carries the cleaned addresses, the last message is the people words, the setting is gone and the app's own link is copied. Recorded red on the Mac installer, which shows no stop; #302 turns it green.",
+    expect: "red",
+    expectSymptom: NO_LINK_STOP,
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link-no-url" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_ACCEPT, SHARE_PEOPLE_DIALOGS[1]],
+        msCallCounts: { [LINK_CALL]: 1, [SHARE_PEOPLE_CALL]: 1 },
+        saw: [STOP_LINK, OFFER_WORDS, "Share link created for"],
+        notSaw: ["Microsoft said:"],
+        lastSaw: [CLOSING_PEOPLE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-link-and-people-fail": {
+    description: "Both shares are refused (FAKE_MS_FAIL=link,share) and the offer is accepted: the link stop and then the people stop, in that order; the last message is the failed words and the setting is left on. Recorded red on the Mac installer, which shows no link stop; #302 turns it green.",
+    expect: "red",
+    expectSymptom: NO_LINK_STOP,
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link,share" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_ACCEPT, SHARE_PEOPLE_DIALOGS[1], PEOPLE_STOP_DIALOG],
+        msCallCounts: { [LINK_CALL]: 1, [SHARE_PEOPLE_CALL]: 1 },
+        saw: [`${STOP_LINK}[\\s\\S]*${STOP_PEOPLE}`, SAID_LINK, SAID_SHARE],
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-later": {
+    description: "A first install that chose \"Just me\" says only the Manager can open the link and where to read how to share later, and copies the app's own link. The INSTALL.md line then writes yes into share-later: the Update Mordecai icon asks who else should open it, shares with two people, ends with the people it added and anyone who already has access, and the setting is gone. A third run asks nothing. A fourth is the uninstall, with the setting written again: no setup folder is left.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, clipboard: "/play/", shareLater: "absent", check: "fresh" },
+      {
+        entry: "update-icon",
+        before: "share-later",
+        dialogs: SHARE_PEOPLE_DIALOGS,
+        saw: [ASKED_WHO_ELSE],
+        msCallCounts: { [SHARE_PEOPLE_CALL]: 1, "^app deploy$": 1 },
+        lastSaw: [CLOSING_UPDATE_PEOPLE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "update",
+      },
+      {
+        entry: "update-icon",
+        notSaw: [ASKED_WHO_ELSE],
+        noMsCalls: NOTHING_SHARED,
+        msCallCounts: { "^app deploy$": 1 },
+        lastSaw: [CLOSING_UPDATE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "update",
+      },
+      { entry: "uninstall", before: "share-later", check: "uninstalled" },
+    ],
+  },
+};
+Object.assign(SCENARIOS, SHARE_SCENARIOS);
+
+// ---- The Mac's pasted lines when their download fails (#315), and the second address that gets past it (#316) ----
 // The documented lines (read from the guide, mac-harness.mjs macGuideLine) run in an interactive shell, bash and zsh, against the curl stand-in's
-// modeled answers: an address that doesn't resolve, a company filter's block page (HTTP 200), a download that stops part-way (exit 18). Each
-// stop is in Mordecai's words with a non-zero status and no Mordecai folder; the working path is guarded green.
+// modeled answers: an address that doesn't resolve, a company filter's block page (HTTP 200), a download that stops part-way (exit 18). When both
+// addresses fail, each stop is in Mordecai's words after both curl lines, with a non-zero status and no Mordecai folder. The line asks the second
+// address (a release download on github.com) only when the first gave no script, and a second that serves gets past the first's failure; the
+// working path is guarded green, with exactly one request.
 const LINE_ADDRESS = "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh";
+const LINE_SECOND_ADDRESS = "https://github.com/parthalon025/mordecai/releases/download/installer/get-mordecai.sh";
 const LINE_UNINSTALL_ADDRESS = "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh";
+const LINE_UNINSTALL_SECOND_ADDRESS = "https://github.com/parthalon025/mordecai/releases/download/installer/uninstall-mac.sh";
+// What curl says for an address that doesn't resolve, by host (the stand-in's unreachable mode), and the pair a both-fail run shows in order.
+const CURL_NO_HOST = (host) => `curl: \\(6\\) Could not resolve host: ${host}`;
+// Both curl lines, then the stop (the last regex holds their order).
+const BOTH_CURL_LINES = (stop) => [CURL_NO_HOST("raw\\.githubusercontent\\.com"), CURL_NO_HOST("github\\.com"), stop, `${CURL_NO_HOST("raw\\.githubusercontent\\.com")}[\\s\\S]*${CURL_NO_HOST("github\\.com")}[\\s\\S]*${stop}`];
 const LINE_PROXY_WORDS = "Check that this Mac is online and try again\\. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin \\(the curl line above, if there is one, names the address\\)\\.";
 const LINE_INSTALL_STOP = `Setup stopped: couldn't download Mordecai's setup program\\. ${LINE_PROXY_WORDS} Or download Mordecai\\.zip in your browser from https://github\\.com/parthalon025/mordecai/releases/latest/download/Mordecai\\.zip and do what INSTALL\\.md says for this message \\(under If something goes wrong\\)\\.`;
 const LINE_UNINSTALL_STOP = `Uninstall stopped: couldn't download Mordecai's uninstaller, so nothing was removed\\. ${LINE_PROXY_WORDS}`;
 const MISREAD_LINE_WORDS = ["syntax error", "command not found"];
-// A line phase that must stop: the stop in the Terminal, a non-zero status, no dialog, no Mordecai folder, curl asked for the one address.
+// A line phase that must stop (both addresses fail): the stop in the Terminal, a non-zero status, no dialog, no Mordecai folder, curl asked for both
+// addresses in order.
 const lineStops = (shell, curl, over = {}) => ({
-  entry: "line", kind: "install", shell, curl, curlAsked: [LINE_ADDRESS], exitStatus: "nonzero", noAppFolder: true,
+  entry: "line", kind: "install", shell, curl, curlAsked: [LINE_ADDRESS, LINE_SECOND_ADDRESS], exitStatus: "nonzero", noAppFolder: true,
   sawInWindow: [LINE_INSTALL_STOP], notSaw: ["dialog: ", ...MISREAD_LINE_WORDS], ...over,
 });
 const lineWorks = (shell, over = {}) => ({ entry: "line", kind: "install", shell, curl: "serve", curlAsked: [LINE_ADDRESS], notSaw: NO_GCM_WORDS, check: "fresh", ...over });
+// The first address fails as `curl` says, the second serves: a green first install, curl asked for both in order, and no stop.
+const lineSecond = (shell, curl, { notSaw = [], ...over } = {}) => ({
+  entry: "line", kind: "install", shell, curl, curlSecond: "serve", curlAsked: [LINE_ADDRESS, LINE_SECOND_ADDRESS],
+  notSaw: [...NO_GCM_WORDS, "Setup stopped: couldn't download Mordecai's setup program", "dialog: ", ...MISREAD_LINE_WORDS, ...notSaw], check: "fresh", ...over,
+});
+// Under `shell`, the first address's curl error line shows once (never twice: the second address answered).
+const lineSecondUnreachable = (shell) => lineSecond(shell, "unreachable", { sawInWindow: [CURL_NO_HOST("raw\\.githubusercontent\\.com")], notSaw: ["curl: \\(6\\)[\\s\\S]*curl: \\(6\\)"] });
 export const LINE_SCENARIOS = {
   "line-blocked-bash": {
-    description: "The documented install line under bash, its address unreachable (curl's 'Could not resolve host'): the Terminal shows the install stop, the line ends with a failing status, no dialog opens and no Mordecai folder is made.",
+    description: "The documented install line under bash, both addresses unreachable (curl's 'Could not resolve host' for each, in order): the Terminal shows both curl lines and then the install stop, the line ends with a failing status, no dialog opens and no Mordecai folder is made.",
     expect: "green",
-    phases: [lineStops("bash", "unreachable", { sawInWindow: ["curl: \\(6\\) Could not resolve host", LINE_INSTALL_STOP] })],
+    phases: [lineStops("bash", "unreachable", { sawInWindow: BOTH_CURL_LINES(LINE_INSTALL_STOP) })],
   },
   "line-blocked-zsh": {
     description: "line-blocked-bash under /bin/zsh.",
     expect: "green",
-    phases: [lineStops("zsh", "unreachable", { sawInWindow: ["curl: \\(6\\) Could not resolve host", LINE_INSTALL_STOP] })],
+    phases: [lineStops("zsh", "unreachable", { sawInWindow: BOTH_CURL_LINES(LINE_INSTALL_STOP) })],
   },
   "line-block-page-bash": {
-    description: "The install line under bash, the address answering 200 with a company filter's HTML page: the stop shows, the status is not 0, and the Terminal shows no 'syntax error' and no 'command not found' (bash never ran the page).",
+    description: "The install line under bash, both addresses answering 200 with a company filter's HTML page: the stop shows, the status is not 0, and the Terminal shows no 'syntax error' and no 'command not found' (bash never ran the page).",
     expect: "green",
     phases: [lineStops("bash", "block-page")],
   },
@@ -1450,7 +1688,7 @@ export const LINE_SCENARIOS = {
     phases: [lineStops("zsh", "block-page")],
   },
   "line-partial-bash": {
-    description: "The install line under bash, the address serving the first 200 bytes of the getter and curl exiting 18 (the download dropped): the stop shows, the status is not 0, no Mordecai folder is made, and the getter never ran (its start is a valid #! script).",
+    description: "The install line under bash, both addresses serving the first 200 bytes of the getter and curl exiting 18 (the download dropped): the stop shows, the status is not 0, no Mordecai folder is made, and the getter never ran (its start is a valid #! script).",
     expect: "green",
     phases: [lineStops("bash", "partial")],
   },
@@ -1465,13 +1703,13 @@ export const LINE_SCENARIOS = {
     phases: [lineWorks("zsh")],
   },
   "line-uninstall-blocked": {
-    description: "A first install, then the uninstall line with its address unreachable: the uninstall stop shows ('so nothing was removed'), the status is not 0, and the app folder and the setup folder's icons are all still there.",
+    description: "A first install, then the uninstall line with both addresses unreachable: the uninstall stop shows ('so nothing was removed'), the status is not 0, and the app folder and the setup folder's icons are all still there.",
     expect: "green",
     phases: [
       { entry: "get-mordecai", check: "fresh" },
       {
-        entry: "line", kind: "uninstall", shell: "bash", curl: "unreachable", curlAsked: [LINE_UNINSTALL_ADDRESS], exitStatus: "nonzero",
-        sawInWindow: ["curl: \\(6\\) Could not resolve host", LINE_UNINSTALL_STOP], notSaw: ["dialog: ", ...MISREAD_LINE_WORDS],
+        entry: "line", kind: "uninstall", shell: "bash", curl: "unreachable", curlAsked: [LINE_UNINSTALL_ADDRESS, LINE_UNINSTALL_SECOND_ADDRESS], exitStatus: "nonzero",
+        sawInWindow: BOTH_CURL_LINES(LINE_UNINSTALL_STOP), notSaw: ["dialog: ", ...MISREAD_LINE_WORDS],
         keeps: ["package.json", ".git"], setupHas: ["Uninstall Mordecai.command", "Update Mordecai.command"],
       },
     ],
@@ -1480,6 +1718,42 @@ export const LINE_SCENARIOS = {
     description: "The Gestalt line under bash, the address serving the working tree's getter: the install runs with MORDECAI_GESTALT=1 (Copilot Studio is connected as the seventh connector and the answer is remembered). Guards the variant.",
     expect: "green",
     phases: [lineWorks("bash", { kind: "gestalt", gestalt: "added" })],
+  },
+  "line-second-address-bash": {
+    description: "The install line under bash, the raw address unreachable and the second address (the release download) serving the working tree's getter (a local archive): a green first install, curl asked for both addresses in order, and the Terminal shows the first address's curl error line once and no stop.",
+    expect: "green",
+    phases: [lineSecondUnreachable("bash")],
+  },
+  "line-second-address-zsh": {
+    description: "line-second-address-bash under /bin/zsh.",
+    expect: "green",
+    phases: [lineSecondUnreachable("zsh")],
+  },
+  "line-second-address-after-block-page": {
+    description: "The install line under bash, the raw address answering 200 with a company filter's HTML page and the second serving the getter: a green first install, both addresses asked in order, bash never ran the page.",
+    expect: "green",
+    phases: [lineSecond("bash", "block-page")],
+  },
+  "line-second-address-after-partial": {
+    description: "The install line under bash, the raw address serving part of the getter and curl exiting 18, the second serving the getter: a green first install, both addresses asked in order, and the truncated text never ran (no error from a half script).",
+    expect: "green",
+    phases: [lineSecond("bash", "partial", { notSaw: ["unexpected end of file", "unexpected EOF"] })],
+  },
+  "line-first-address-only": {
+    description: "The install line under bash, the raw address serving the working tree's getter (the second address would also serve): a green first install and exactly one request, to the raw address. Guards the working path: the second address is never asked when the first works.",
+    expect: "green",
+    phases: [lineWorks("bash", { curlSecond: "serve", curlAsked: [LINE_ADDRESS] })],
+  },
+  "line-second-address-uninstall": {
+    description: "A first install, then the uninstall line with the raw address unreachable and the second serving the uninstaller: both addresses asked in order, the uninstall runs and removes Mordecai, and no stop shows.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      {
+        entry: "line", kind: "uninstall", shell: "bash", curl: "unreachable", curlSecond: "serve", curlAsked: [LINE_UNINSTALL_ADDRESS, LINE_UNINSTALL_SECOND_ADDRESS],
+        notSaw: ["Uninstall stopped: couldn't download Mordecai's uninstaller", "dialog: ", ...MISREAD_LINE_WORDS], check: "uninstalled",
+      },
+    ],
   },
 };
 Object.assign(SCENARIOS, LINE_SCENARIOS);
@@ -1501,7 +1775,8 @@ export const CI_GROUPS = [
   { step: "The Node.js scenarios (#364)", scenarios: ciCodes(Object.keys(NODE_SCENARIOS)), windows: null },
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
+  { step: "The sharing scenarios (#301)", scenarios: ciCodes(Object.keys(SHARE_SCENARIOS)), windows: { helper: "Add-ShareScenario", list: "$Share", macOnly: [] } },
   { step: "The proxy scenarios (#379)", scenarios: ciCodes(Object.keys(PROXY_SCENARIOS)), windows: null },
-  { step: "The Mac line scenarios (#315)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
+  { step: "The Mac line scenarios (#315, #316)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
   { step: "The proxy upload scenarios (#382)", scenarios: ciCodes(Object.keys(PROXY_UPLOAD_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$ProxyUpload", macOnly: [] } },
 ];

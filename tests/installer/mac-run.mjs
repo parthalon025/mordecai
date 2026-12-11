@@ -19,7 +19,7 @@ import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
-  downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
+  clipboardProblems, shareLaterProblems, downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   canaryProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
@@ -47,15 +47,16 @@ export function verdictLines({ def, verdict, symptom }) {
 /** A line phase that must end with a failing status: it names no check and no expectStop, and is held to the stop it shows. */
 const linePhaseStops = (ph) => ph.entry === "line" && ph.exitStatus === "nonzero";
 
-/** The line entry's own phase keys (kind, shell, curl, curlAsked, exitStatus, noAppFolder) belong to it alone, and name what it knows: the problem, or null. */
+/** The line entry's own phase keys (kind, shell, curl, curlSecond, curlAsked, exitStatus, noAppFolder) belong to it alone, and name what it knows: the problem, or null. */
 export function linePhaseProblem(ph) {
-  const own = ["kind", "shell", "curl", "curlAsked", "exitStatus", "noAppFolder"].filter((k) => ph[k] !== undefined);
+  const own = ["kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder"].filter((k) => ph[k] !== undefined);
   if (ph.entry !== "line") return own.length ? `Phase key '${own[0]}' belongs to the line entry, not '${ph.entry}'.` : null;
   if (ph.kind !== undefined && !(ph.kind in LINE_ROUTES)) return `Unknown line kind '${ph.kind}' (${Object.keys(LINE_ROUTES).join(", ")}).`;
   if (ph.shell !== undefined && !(ph.shell in LINE_SHELLS)) return `Unknown shell '${ph.shell}' (${Object.keys(LINE_SHELLS).join(", ")}).`;
   if (ph.exitStatus !== undefined && !["zero", "nonzero"].includes(ph.exitStatus)) return `Unknown exitStatus '${ph.exitStatus}' (zero, nonzero).`;
   try {
     lineRoute(ph.curl, "x");
+    lineRoute(ph.curlSecond, "x");
   } catch (error) {
     return error.message;
   }
@@ -162,8 +163,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           dialogs = UNINSTALL_DIALOGS;
           break;
         case "line": {
-          // A documented Mac line of the guide, run as text in an interactive shell (bash or zsh). The curl stand-in answers its one address as
-          // the phase says; the addresses the line asks curl for are held to that one address (the self-test, and here). The shell runs under a
+          // A documented Mac line of the guide, run as text in an interactive shell (bash or zsh). The curl stand-in answers its two addresses as
+          // the phase says; the addresses the line asks curl for are held to those two (the self-test, and here). The shell runs under a
           // small wrapper that writes its exit status to a file, so the check never relies on the pseudo-terminal's own exit code.
           const kind = ph.kind ?? "install";
           const route = LINE_ROUTES[kind];
@@ -175,7 +176,10 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           lineStatusFile = path.join(sandbox.harness, "line-status");
           fs.rmSync(lineStatusFile, { force: true });
           argv = ["/bin/sh", "-c", 'f="$1"; shift; "$@"; echo $? > "$f"', "sh", lineStatusFile, ...LINE_SHELLS[ph.shell ?? "bash"], line];
+          // The second address (the release download) answers as `curlSecond` says, else as the first does: a phase that blocks the first
+          // blocks the second too unless it says the second serves (#316).
           routes[route.address] = lineRoute(ph.curl, path.join(REPO_ROOT, route.file));
+          routes[route.second] = lineRoute(ph.curlSecond ?? ph.curl, path.join(REPO_ROOT, route.file));
           dialogs = kind === "uninstall" ? UNINSTALL_DIALOGS : SETUP_DIALOGS;
           break;
         }
@@ -329,6 +333,9 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...sudoProblems(records.sudo),
           ...(ph.noHomePathInNodeStep ? nodeStepHomeProblems({ transcript: r.transcript, dialogs: records.dialogs, home: sandbox.home }) : []),
           ...setupFolderProblems({ setup: sandbox.setup, has: ph.setupHas, lacks: ph.setupLacks }),
+          // shareLater: the 'share-later' setting after the phase (yes or absent); clipboard: what the last copied text must match.
+          ...shareLaterProblems(sandbox.setup, ph.shareLater),
+          ...clipboardProblems(ph.clipboard, records),
           ...setupNodeProblems(ph.setupNode, sandbox.setup),
           ...setupGcmProblems(ph.setupGcm, sandbox.setup),
           ...ownNodeProblems(ph.ownNode, records.ownNode),
@@ -371,8 +378,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           if (urls.length !== want.length || urls.some((u, n) => u !== want[n])) failures.push(`the Update Mordecai icon asked for ${urls.length ? urls.join(", ") : "nothing"}, not just ${want.join(", ")}`);
         } else if (ph.entry === "line") {
           // Exempt from "curl was asked for ..., though this entry needs no download": the line is the download. It must have asked for
-          // exactly the addresses curlAsked names (default: its one address), in order.
-          failures.push(...curlAskedProblems(ph.curlAsked ?? Object.keys(routes), records.curl));
+          // exactly the addresses curlAsked names (default: its first address alone), in order.
+          failures.push(...curlAskedProblems(ph.curlAsked ?? [LINE_ROUTES[ph.kind ?? "install"].address], records.curl));
         } else if (records.curl.length) failures.push(`curl was asked for ${records.curl.map((c) => c.url).join(", ")}, though this entry needs no download (MORDECAI_ARCHIVE)`);
         for (const [k, was] of Object.entries(kept)) {
           const p = path.join(appDir, k);
