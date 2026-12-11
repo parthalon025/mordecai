@@ -9,7 +9,8 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
-import { FAKE_GIT, otherHelpers } from "./fake-git.mjs";
+import { FAKE_GIT, PATH_GIT_MODES, otherHelpers } from "./fake-git.mjs";
+import { XCODE_SELECT_MODES } from "./mac-standin.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "..", "..");
@@ -607,7 +608,7 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
 }
 
 /**
- * The programs first on the installer's PATH: osascript, pbcopy, open, launchctl and curl (mac-standin.mjs), and npm
+ * The programs first on the installer's PATH: osascript, pbcopy, open, launchctl, curl and xcode-select (mac-standin.mjs), and npm
  * (fake-npm.mjs, which fakes the app's install and build unless `realBuild`, and always refuses the setup tool by its registry name).
  * With `git` (a mode of fake-git.mjs path-git, the phase's git), also git: it answers as that mode's Git and runs the runner's Git for
  * every other call. Wrappers are bash 3.2 scripts that run the stand-in with this Node.js. Returns the folder (one per build and Git mode).
@@ -620,7 +621,7 @@ export function writeStandins(sandbox, { realBuild, git = undefined }) {
     fs.writeFileSync(file, `#!/bin/bash\n${line}\n`, { mode: 0o755 });
     fs.chmodSync(file, 0o755);
   };
-  for (const tool of ["osascript", "pbcopy", "open", "launchctl", "curl"]) wrap(tool, `exec '${process.execPath}' '${STANDIN}' ${tool} "$@"`);
+  for (const tool of ["osascript", "pbcopy", "open", "launchctl", "curl", "xcode-select"]) wrap(tool, `exec '${process.execPath}' '${STANDIN}' ${tool} "$@"`);
   wrap("npm", `exec '${process.execPath}' '${FAKE_NPM}' ${realBuild ? "--real-build " : ""}"$@"`);
   if (git) {
     const gitDir = findGitDir();
@@ -822,9 +823,9 @@ export async function invokeEntry({ argv, cwd, env, console: rules = [], idleSec
 
 // ---- What a phase recorded ----
 
-// What each stand-in records, by the file it writes in the harness folder: dialogs, problems, clipboard, opens, launchctl and curl
-// (mac-standin.mjs), and Git Credential Manager's calls and the Git host's requests (fake-git.mjs).
-const RECORDS = { dialogs: "dialogs", problems: "problems", clipboard: "clipboard", opens: "opens", launchctl: "launchctl", curl: "curl", gcm: "fake-gcm", gitHost: "fake-git-host" };
+// What each stand-in records, by the file it writes in the harness folder: dialogs, problems, clipboard, opens, launchctl, curl
+// and xcode-select (mac-standin.mjs), and Git Credential Manager's calls and the Git host's requests (fake-git.mjs).
+const RECORDS = { dialogs: "dialogs", problems: "problems", clipboard: "clipboard", opens: "opens", launchctl: "launchctl", curl: "curl", xcodeSelect: "xcode-select", gcm: "fake-gcm", gitHost: "fake-git-host" };
 
 /** What the stand-ins recorded since offsets (RECORDS). */
 export function readRecords(sandbox, from = {}) {
@@ -868,6 +869,26 @@ export function msCallCountProblems(counts, calls) {
     const got = calls.filter((c) => new RegExp(re).test(c.argv.join(" "))).length;
     return got === want ? [] : [`ms was asked ${got} time(s) for /${re}/, not ${want}`];
   });
+}
+
+/**
+ * What is wrong with a phase's stand-in modes: the problem as a sentence, or null. A phase's `git` must be a mode of fake-git.mjs path-git,
+ * its `xcodeSelect` one of mac-standin.mjs XCODE_SELECT_MODES; any other word is a typo the runner refuses instead of ignoring.
+ */
+export function phaseModeProblem(phase) {
+  if (phase.git !== undefined && !(phase.git in PATH_GIT_MODES)) return `Unknown stand-in Git '${phase.git}' (${Object.keys(PATH_GIT_MODES).join(", ")}).`;
+  if (phase.xcodeSelect !== undefined && !XCODE_SELECT_MODES.includes(phase.xcodeSelect)) return `Unknown stand-in xcode-select '${phase.xcodeSelect}' (${XCODE_SELECT_MODES.join(", ")}).`;
+  return null;
+}
+
+/**
+ * A phase's xcodeInstallCalls: the exact number of `xcode-select --install` calls this run must have made (the xcode-select stand-in's
+ * records), as the licence stops must make none and the working path exactly one. Empty when the phase names none.
+ */
+export function xcodeInstallCallProblems(want, calls) {
+  if (want === undefined) return [];
+  const got = calls.filter((c) => c.argv.includes("--install")).length;
+  return got === want ? [] : [`xcode-select was asked to --install ${got} time(s), not ${want}`];
 }
 
 export function msVerb(call) {

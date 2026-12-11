@@ -24,6 +24,9 @@
 //   - quarantined writes a well-formed download mark (Apple's semicolon form) on the unzipped release's Mac uninstaller, and on an
 //     Uninstall Mordecai icon already on the Desktop, and stops the run when the file does not read the mark back; noDownloadMark is red
 //     for a named copy that carries a mark or is missing, and refuses a copy it does not know
+//   - the Apple stand-ins (spec #361): git (no-tools, licence, licence-admin, licence-home) and xcode-select (opens-window, refuses,
+//     refuses-home) answer each mode with Apple's exact text, record each call, and refuse a call or a mode they don't have; a phase that
+//     names an unknown mode is refused; xcodeInstallCalls counts the --install calls; the six Git-step scenarios are recorded red
 //   - older-update-icon leaves the setup folder an Update icon one line shorter: its remark is gone, the rest is as setup wrote it
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -32,12 +35,12 @@ import path from "node:path";
 import process from "node:process";
 import {
   DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, downloadMarkProblems, gcmNoneRefusal, invokeEntry, lastMessage, msCallCountProblems, msVerb, npmCliPath, pinnedCli, platformProblem,
-  prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, removeSandbox, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote,
+  phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, removeSandbox, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
-import { NEVER_CLICK, answerDialog, parseOsascript, routeCurl } from "./mac-standin.mjs";
-import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { NEVER_CLICK, XCODE_SELECT_MODES, answerDialog, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
+import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
-import { PATH_GIT_MODES, pathGitAnswer } from "./fake-git.mjs";
+import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer } from "./fake-git.mjs";
 import { uploadWords } from "../../scripts/install/setup-check.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
 
@@ -118,6 +121,116 @@ expect("every phase's stand-in Git is a mode fake-git.mjs path-git has", Object.
   expect("the old stand-in Git refuses init -b with Git's usage text and exit 129", oldInit?.exit === 129 && /^error: unknown switch `b'\nusage: git init /.test(oldInit.stderr) && oldInit.stdout === "");
   expect("the old stand-in Git refuses --initial-branch too, after Git's own options", pathGitAnswer("old", ["-C", "x", "init", "--initial-branch=main"], "darwin")?.exit === 129);
   expect("the old stand-in Git leaves every other call to the real Git", [["init", "-q"], ["-C", "x", "status"], ["commit", "-m", "-b"], ["config", "user.email"]].every((a) => pathGitAnswer("old", a, "darwin") === null));
+}
+// Apple's Git that won't run (spec #361): `git --version` answers Apple's words on the standard error stream, and every other call is the real Git's.
+{
+  const env = { HOME: "/sandbox/home" };
+  const answers = [
+    ["no-tools", 1, APPLE_NO_TOOLS],
+    ["licence", 69, APPLE_LICENCE],
+    ["licence-admin", 69, APPLE_LICENCE_ADMIN],
+    ["licence-home", 69, appleLicenceHome("/sandbox/home")],
+  ];
+  for (const [mode, exit, text] of answers) {
+    const a = pathGitAnswer(mode, ["--version"], "darwin", env);
+    expect(`the ${mode} stand-in Git answers --version with its exact text on the error stream and exit ${exit}`, a?.exit === exit && a.stdout === "" && a.stderr === `${text}\n`);
+    expect(`the ${mode} stand-in Git answers --version after Git's own options too`, pathGitAnswer(mode, ["-C", "x", "--version"], "darwin", env)?.exit === exit);
+    expect(`the ${mode} stand-in Git leaves every other call to the real Git`, [["init", "-q"], ["init", "-q", "-b", "main"], ["-C", "x", "status"], ["config", "user.email"]].every((c) => pathGitAnswer(mode, c, "darwin", env) === null));
+  }
+  expect("the exact texts: Apple's licence words, the admin variant, and the stand-in tag where they could pass for real", /^You have not agreed to the Xcode license agreements\./.test(APPLE_LICENCE) && APPLE_LICENCE.endsWith("(stand-in)") && APPLE_LICENCE_ADMIN === "Agreeing to the Xcode/iOS license requires admin privileges, please run sudo xcodebuild -license and then retry this command." && APPLE_NO_TOOLS.endsWith("(stand-in)"));
+  expect("licence-home's first line holds the sandbox's home folder (HOME), and the others hold none", appleLicenceHome("/sandbox/home").split("\n")[0].includes("/sandbox/home") && ![APPLE_NO_TOOLS, APPLE_LICENCE, APPLE_LICENCE_ADMIN].some((t) => t.includes("/sandbox/home")));
+  expect("licence-home takes the home folder from the environment it runs in", pathGitAnswer("licence-home", ["--version"], "darwin", { HOME: "/other/home" })?.stderr.includes("/other/home/Applications/Xcode.app"));
+  // The one stand-in git: no second program, only more modes of the same wrapper.
+  const standinBin = fresh("standin-bin");
+  const bin = writeStandins({ bin: standinBin }, { realBuild: false });
+  expect("the stand-in folder holds an xcode-select wrapper that runs the stand-in", /mac-standin\.mjs' xcode-select "\$@"/.test(fs.readFileSync(path.join(bin, "xcode-select"), "utf8")));
+  expect("the Apple modes join the one path-git stand-in (no second git)", ["no-tools", "licence", "licence-admin", "licence-home", "old"].every((m) => m in PATH_GIT_MODES));
+}
+// The stand-in xcode-select (mac-standin.mjs): `--install` answers by mode with Apple's exact words, each call is recorded, and a mode it doesn't have is refused.
+{
+  const home = "/sandbox/home";
+  const want = {
+    "opens-window": [0, "xcode-select: note: install requested for command line developer tools\n"],
+    refuses: [1, 'xcode-select: error: command line tools are already installed, use "Software Update" to install updates\n'],
+    "refuses-home": [1, `xcode-select: error: invalid developer directory '${home}/Applications/Xcode.app/Contents/Developer' (stand-in)\n`],
+  };
+  expect("the xcode-select stand-in has exactly the modes opens-window, refuses and refuses-home", XCODE_SELECT_MODES.join() === Object.keys(want).join());
+  for (const [mode, [exit, text]] of Object.entries(want)) {
+    const a = xcodeSelectAnswer(mode, ["--install"], home);
+    expect(`xcode-select --install in ${mode} answers its exact text and exit ${exit}`, a.exit === exit && a.stdout === "" && a.stderr === text);
+    expect(`xcode-select in ${mode} refuses a call it wasn't asked to answer, naming it (exit 2)`, xcodeSelectAnswer(mode, ["-p"], home).exit === 2 && xcodeSelectAnswer(mode, ["-p"], home).stderr.includes("xcode-select -p"));
+  }
+  let thrown = "";
+  try {
+    xcodeSelectAnswer("opens-windows", ["--install"], home);
+  } catch (e) {
+    thrown = e.message;
+  }
+  expect("the xcode-select stand-in refuses a mode it doesn't have, naming it", /no mode 'opens-windows'/.test(thrown));
+}
+// The program itself: a call is recorded with its mode, whatever it answers; a call it won't answer is also a problem that turns the run red.
+{
+  const dir = fresh("xcode-select-program");
+  const run = (args, rules) => {
+    fs.writeFileSync(path.join(dir, "rules.json"), JSON.stringify(rules));
+    return spawnSync(process.execPath, [STANDIN, "xcode-select", ...args], { env: { ...process.env, MAC_HARNESS_DIR: dir, HOME: "/sandbox/home" }, encoding: "utf8" });
+  };
+  const opens = run(["--install"], { xcodeSelect: "opens-window" });
+  const refused = run(["--install"], { xcodeSelect: "refuses-home" });
+  const unplanned = run(["-p"], {});
+  const noMode = run(["--install"], {});
+  const records = readJsonLines(path.join(dir, "xcode-select.jsonl"));
+  expect("the xcode-select program exits as its mode says and prints Apple's line on the error stream", opens.status === 0 && opens.stderr.includes("install requested") && refused.status === 1 && refused.stderr.includes("'/sandbox/home/Applications/Xcode.app/Contents/Developer' (stand-in)"));
+  expect("the xcode-select program records every call with its arguments and mode", records.length === 4 && records[0].argv.join() === "--install" && records[0].mode === "opens-window" && records[1].mode === "refuses-home" && records[2].argv.join() === "-p");
+  expect("a phase that names no xcodeSelect mode gets opens-window", noMode.status === 0 && records[3].mode === "opens-window");
+  expect("a call the stand-in won't answer is a problem, so the run is red", unplanned.status === 2 && readJsonLines(path.join(dir, "problems.jsonl")).some((p) => p.kind === "xcode-select" && /xcode-select -p/.test(p.text)));
+  // xcodeInstallCalls counts the --install calls in the records.
+  const asked = records.filter((r) => r.argv.includes("--install"));
+  expect("xcodeInstallCalls counts the --install calls, not the others", xcodeInstallCallProblems(3, records).length === 0 && xcodeInstallCallProblems(3, asked).length === 0 && /asked to --install 3 time\(s\), not 0/.test(xcodeInstallCallProblems(0, records).join()));
+  expect("a phase naming no xcodeInstallCalls is not held to a count", xcodeInstallCallProblems(undefined, records).length === 0);
+  expect("a run that never called xcode-select fails a count of one, naming both numbers", /asked to --install 0 time\(s\), not 1/.test(xcodeInstallCallProblems(1, []).join()));
+}
+// A phase that names a mode no stand-in has is refused, not ignored (a typo would otherwise run the real programs' behaviour).
+expect("a phase naming an unknown stand-in Git mode is refused, naming it and the modes", /Unknown stand-in Git 'licence-hom'.*licence-home/.test(phaseModeProblem({ entry: "package", git: "licence-hom" }) ?? ""));
+expect("a phase naming an unknown xcodeSelect mode is refused, naming it and the modes", /Unknown stand-in xcode-select 'open-window'.*opens-window/.test(phaseModeProblem({ entry: "package", xcodeSelect: "open-window" }) ?? ""));
+expect("a phase whose modes all exist is accepted", phaseModeProblem({ entry: "package", git: "no-tools", xcodeSelect: "refuses" }) === null && phaseModeProblem({ entry: "package" }) === null);
+expect("every scenario phase's xcodeSelect and git are modes the stand-ins have", Object.values(SCENARIOS).every((sc) => sc.phases.every((p) => phaseModeProblem(p) === null)));
+expect("xcodeSelect and xcodeInstallCalls are phase keys", PHASE_KEYS.includes("xcodeSelect") && PHASE_KEYS.includes("xcodeInstallCalls"));
+// The six Git-step scenarios (#362): each recorded red on today's code with today's symptom, in a group (CI step) of their own with exit code 1.
+{
+  const want = {
+    "git-licence-window": ["licence", "opens-window", 0],
+    "git-licence-no-window": ["licence-admin", "refuses", 0],
+    "git-licence-home": ["licence-home", "opens-window", 0],
+    "tools-refused": ["no-tools", "refuses", 1],
+    "tools-refused-home": ["no-tools", "refuses-home", 1],
+    "tools-install-window": ["no-tools", "opens-window", 1],
+  };
+  expect("the Git-step scenarios are the six the ticket names", Object.keys(TOOLS_SCENARIOS).join() === Object.keys(want).join());
+  for (const [name, [git, xcodeSelect, calls]] of Object.entries(want)) {
+    const [phase] = TOOLS_SCENARIOS[name].phases;
+    expect(`${name} runs git ${git} with xcode-select ${xcodeSelect} and expects ${calls} --install request(s)`, TOOLS_SCENARIOS[name].phases.length === 1 && phase.git === git && phase.xcodeSelect === xcodeSelect && phase.xcodeInstallCalls === calls);
+    expect(`${name} is recorded red`, TOOLS_SCENARIOS[name].expect === "red" && typeof TOOLS_SCENARIOS[name].expectSymptom === "string");
+  }
+  const todaysSymptom = "Your Mac needs Apple's command line tools, which include Git. A window to install them should be open now; click Install there. | When it finishes, double-click Install-Mordecai again.";
+  const falseDialog = Object.entries(want).filter(([n]) => n !== "tools-install-window").map(([n]) => n);
+  expect("the five false-dialog scenarios expect today's symptom words, which today's dialog gives", falseDialog.every((n) => new RegExp(TOOLS_SCENARIOS[n].expectSymptom).test(todaysSymptom) && TOOLS_SCENARIOS[n].expectSymptom === "^Your Mac needs Apple's command line tools"));
+  const working = TOOLS_SCENARIOS["tools-install-window"];
+  const sentences = working.phases[0].lastSaw.join("\n");
+  expect("tools-install-window states today's two sentences and the added one, and is red only for the added one", /A window to install them should be open now; click Install there/.test(sentences) && /double-click Install-Mordecai again/.test(sentences) && /If Apple's window says it can't install them, close it and ask your IT admin to install them/.test(sentences) && new RegExp(working.expectSymptom).test("check failed: the last message never showed: If Apple's window says it can't install them, close it and ask your IT admin to install them\\.") && !new RegExp(working.expectSymptom).test(todaysSymptom));
+  // Today's dialog (install-mac.sh) holds today's two sentences, so only the added one can fail.
+  const today = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8").replace(/\s+/g, " ");
+  const missing = working.phases[0].lastSaw.filter((re) => !new RegExp(re).test(today));
+  expect("today's installer has every sentence of tools-install-window but the added one", missing.length === 1 && /^If Apple's window/.test(missing[0]));
+  // The five name the fix's stop words, each quoting the stand-in's own line, and the home ones add the sandbox-home check.
+  expect("each stop scenario names the stop's sentence and the stand-in's own line", TOOLS_SCENARIOS["git-licence-window"].phases[0].lastSaw[0].includes("Git said: ") && TOOLS_SCENARIOS["git-licence-window"].phases[0].lastSaw[0].includes("agreed to the Xcode license agreements") && TOOLS_SCENARIOS["tools-refused"].phases[0].lastSaw[0].includes("Apple said: ") && TOOLS_SCENARIOS["tools-refused"].phases[0].lastSaw[0].includes("Software Update"));
+  const homeSandbox = path.join(os.tmpdir(), "mordecai-mac-harness", "git-licence-home-1", "home");
+  const homeCheck = TOOLS_SCENARIOS["git-licence-home"].phases[0].notSaw.at(-1);
+  expect("the home scenarios refuse the sandbox's home folder in the Terminal, as newSandbox names it", new RegExp(homeCheck).test(`Setup folder ${homeSandbox}/.mordecai-setup`.replace(/\\/g, "/")) && !new RegExp(homeCheck).test("~/Applications/Xcode.app") && TOOLS_SCENARIOS["git-licence-home"].phases[0].noPrivateText === true);
+  expect("the licence and Apple stops make no false 'a window should be open' dialog", Object.entries(want).filter(([n]) => n !== "tools-install-window").every(([n]) => TOOLS_SCENARIOS[n].phases[0].notSaw.includes("A window to install them should be open now")));
+  expect("the licence stops make no --install request and the Apple stops make one", want["git-licence-window"][2] === 0 && want["tools-refused"][2] === 1);
+  const toolsGroup = CI_GROUPS.find((g) => g.step === "The Git and Apple tool scenarios (#362)");
+  expect("the six are one CI group with exit code 1 each, and none is in the Git scenarios group", Object.keys(want).join() === Object.keys(toolsGroup?.scenarios ?? {}).join() && Object.values(toolsGroup.scenarios).every((c) => c === 1) && Object.keys(want).every((n) => !(n in CI_GROUPS.find((g) => g.step === "The Git scenarios (#320)").scenarios)));
 }
 expect("the closing question of the .command files is answered", CONSOLE_ANSWERS.some((c) => new RegExp(`${c.prompt}\\s*$`).test("Press Return to close this window. ")));
 expect("the one scenario that must come out red says with what symptom", SCENARIOS["fault-build"].expect === "red" && /didn't build/.test(SCENARIOS["fault-build"].expectSymptom));

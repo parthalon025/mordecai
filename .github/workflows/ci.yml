@@ -282,7 +282,7 @@ jobs:
   # gestalt-added, uninstall, and fault-build, which must come out red with "The app didn't build" (exit 1; any other verdict exits 3), and desktop-unwritable (a Mac whose Desktop cannot be written, spec #280: setup warns, opens the setup folder and names it in both dialogs; green, exit 0). Then setup's upload scenarios (spec #214), each the Mac twin of a Windows one: the stand-in
   # Git host and Git Credential Manager (tests/installer/fake-git.mjs, on 127.0.0.1) fail the upload the ways the platform does, and each must
   # come out green. Then the Git scenarios (spec #320): a stand-in git first on PATH (fake-git.mjs path-git) plays a Git the Mac may have,
-  # and each must come out green. Then the Git Credential Manager scenarios (spec #369), recorded red until their fix tickets land. Which
+  # and each must come out green. Then the Apple Git and command line tools scenarios (spec #361), recorded red until their fix ticket lands, in a step of their own. Then the Git Credential Manager scenarios (spec #369), recorded red until their fix tickets land. Which
   # step runs which scenario, with which exit code, is tests/installer/mac-scenarios.mjs CI_GROUPS; tests/installer/mac-selftest.mjs first
   # shows the runner's own guards red on fixtures, and holds every step here to its group.
   # The runner image is pinned, not macos-latest, so a new image is a deliberate edit. release.yml cuts a release only after this workflow
@@ -439,6 +439,35 @@ jobs:
             fi
           }
           run_one git-too-old 0
+          exit $status
+
+      # Apple's Git that won't run and Apple's request to install the command line tools (spec #361; a stand-in git and xcode-select). A step of
+      # its own, so a red here never hides the five above. Recorded red (exit 1) on today's code with today's symptom, the false "a window to
+      # install them should be open now" dialog (tools-install-window: only the sentence the fix adds); its fix ticket (#363) moves each to
+      # green (exit 0) here and in mac-scenarios.mjs.
+      - name: The Git and Apple tool scenarios (#362)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one git-licence-window 1
+          run_one git-licence-no-window 1
+          run_one git-licence-home 1
+          run_one tools-refused 1
+          run_one tools-refused-home 1
+          run_one tools-install-window 1
           exit $status
 
       # The pin-time check of the downloads list's Git Credential Manager lines (docs/adr/0021, "Git Credential Manager on the Mac"),
