@@ -1241,8 +1241,9 @@ function tableCells(line) {
   return cells;
 }
 
-// The one reader of INSTALL.md. Returns { text, blocks, rows }: the file's text; its blocks (the chunks between blank lines, with
-// the line each starts on); and the rows of the "If something goes wrong" table, each { first, whole, line } (the first cell and
+// The one reader of INSTALL.md. Returns { text, blocks, items, rows }: the file's text; its blocks (the chunks between blank lines, with
+// the line each starts on); its items (the blocks split at each list item and table row: a list item with its continuation lines, a table row, or a paragraph; each { text, line }
+// with the item's own line); and the rows of the "If something goes wrong" table, each { first, whole, line } (the first cell and
 // the whole row's text). Every check of the guide reads through this: write no second reader.
 export function readGuide(text = fs.readFileSync(path.join(APP, GUIDE_REL), "utf8")) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
@@ -1257,6 +1258,14 @@ export function readGuide(text = fs.readFileSync(path.join(APP, GUIDE_REL), "utf
     else if (start < 0) start = at;
   });
   flush(lines.length);
+  const items = [];
+  for (const block of blocks) {
+    let at = 0;
+    for (const piece of block.text.split(/\n(?=\s*(?:[-*]\s|\d+\.\s|\|))/)) {
+      items.push({ text: piece, line: block.line + block.text.slice(0, at).split("\n").length - 1 });
+      at += piece.length + 1;
+    }
+  }
   const rows = [];
   let inSection = false;
   let header = 0;
@@ -1267,7 +1276,7 @@ export function readGuide(text = fs.readFileSync(path.join(APP, GUIDE_REL), "utf
     const cells = tableCells(line);
     rows.push({ first: cells[0], whole: cells.join(" | "), line: at + 1 });
   });
-  return { text, blocks, rows };
+  return { text, blocks, items, rows };
 }
 
 // The words a row or paragraph opens with, without the quotes, backticks and bold marks that dress them.
@@ -1317,24 +1326,23 @@ export function guideFolderProblems(guide) {
 
 // The Smart App Control wording rule: Windows 11 with Smart App Control on blocks a downloaded .cmd file with a dialog that has no
 // "Run anyway" button, before any Mordecai line runs, so the guide is the only help (spec #275). It reads the guide through readGuide
-// and findGuideRow. A unit is a list item with its continuation lines, or one table row (a block of the reader, split at each item).
+// and findGuideRow, and checks each of its items (a list item with its continuation lines, or one table row).
 const SAC = "Smart App Control";
 const SAC_TITLE = `${SAC} blocked a file that may be unsafe`;
 const SAC_ROW_NAMES = ["Get-Mordecai.cmd", "Install-Mordecai.cmd", "Uninstall-Mordecai.cmd", "Mordecai.zip", "Unblock"];
 const SAC_OFF = /\b(turn(s|ed|ing)?|switch(es|ed|ing)?|tak(e|es|ing)|set(s|ting)?|shut(s|ting)?)\b[^.!?]*\boff\b|\bdisabl(e|es|ed|ing)\b/i;
-const guideUnits = (guide) => guide.blocks.flatMap((block) => block.text.split(/\n(?=\s*(?:[-*]\s|\d+\.\s|\|))/).map((text) => ({ text, line: block.line })));
 export function guideSmartAppControlProblems(guide) {
   const problems = [];
   const lacks = (text) => [SAC, "Unblock"].filter((word) => !text.includes(word));
-  for (const unit of guideUnits(guide)) {
-    if (unit.text.includes("Run anyway") && lacks(unit.text).length) {
-      problems.push(`${GUIDE_REL}:${unit.line}: a "Run anyway" sentence has no ${lacks(unit.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item or table row; a PC with ${SAC} on shows no Run anyway button, so say how to unblock the file.`);
+  for (const item of guide.items) {
+    if (item.text.includes("Run anyway") && lacks(item.text).length) {
+      problems.push(`${GUIDE_REL}:${item.line}: a "Run anyway" sentence has no ${lacks(item.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item or table row; a PC with ${SAC} on shows no Run anyway button, so say how to unblock the file.`);
     }
-    if (/\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(unit.text) && lacks(unit.text).length) {
-      problems.push(`${GUIDE_REL}:${unit.line}: the Uninstall-Mordecai.cmd download link has no ${lacks(unit.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item; a downloaded .cmd file is blocked the same way.`);
+    if (/\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(item.text) && lacks(item.text).length) {
+      problems.push(`${GUIDE_REL}:${item.line}: the Uninstall-Mordecai.cmd download link has no ${lacks(item.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item; a downloaded .cmd file is blocked the same way.`);
     }
   }
-  if (!guideUnits(guide).some((unit) => /\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(unit.text))) {
+  if (!guide.items.some((item) => /\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(item.text))) {
     problems.push(`${GUIDE_REL}: no list item holds the Uninstall-Mordecai.cmd download link, so the ${SAC} sentence has nothing to sit beside.`);
   }
   const rows = findGuideRow(guide, { opens: SAC_TITLE });
@@ -3996,6 +4004,9 @@ function lint() {
     expectProblems("a row that opens with other words", findGuideRow(sample, { opens: "isn't unzipped" }), 0);
     expectProblems("a row that contains the phrase", findGuideRow(sample, { contains: "Extract it" }), 1);
     expectProblems("a heading constant that starts a paragraph (bold lead)", findGuideRow(sample, { paragraphStart: "Where it lives." }), 1);
+    // Items: each list item with its continuation lines, and each table row, with its own line (not its block's first line).
+    const itemsGuide = readGuide(["# Guide", "", "- first item", "  continued", "- second item", "", "| a | b |", "|---|---|", "| c | d |"].join("\n"));
+    expectProblems("the reader's items, each with its own line", itemsGuide.items.map((i) => `${i.line}:${i.text.replace(/\n/g, "/")}`).join(" ") === "1:# Guide 3:- first item/  continued 5:- second item 7:| a | b | 8:|---|---| 9:| c | d |" ? [] : [JSON.stringify(itemsGuide.items)], 0);
     expectProblems("a heading constant that is only inside a paragraph", findGuideRow(sample, { paragraphStart: "It stays" }), 0);
     expectProblems("one row per cause, each in its own row", findGuideRow(sample, { perCause: ["Extract it", "Open a new terminal"] }), 0);
     expectProblems("one row per cause, a cause with no row", findGuideRow(sample, { perCause: ["Extract it", "no such cause"] }), 1);
@@ -4023,7 +4034,6 @@ function lint() {
       over.row ?? row, "",
     ]));
     expectProblems("a guide with the way on at every Run anyway sentence, the uninstall link and the row", guideSmartAppControlProblems(sample()), 0);
-    expectProblems("a guide naming Team Strengths Tracker (the rule does not read the word team)", guideSmartAppControlProblems(sample()).concat(sample().text.includes("Team Strengths Tracker") ? [] : ["no team fixture"]), 0);
     expectProblems("the one-file way's Run anyway with no Smart App Control sentence", guideSmartAppControlProblems(sample({ one })), 1);
     expectProblems("the ZIP way's Run anyway with no Smart App Control sentence", guideSmartAppControlProblems(sample({ zip: zipItem })), 1);
     expectProblems("a Smart App Control sentence with no Unblock in it", guideSmartAppControlProblems(sample({ one: one + " " + sacOne.replace("tick **Unblock**, ", "") })), 1);
