@@ -460,6 +460,9 @@ function Get-GlobalSettings($Sandbox) {
   return [ordered]@{
     "the user's NODE_OPTIONS" = [Environment]::GetEnvironmentVariable('NODE_OPTIONS', 'User')
     "the computer's NODE_OPTIONS" = [Environment]::GetEnvironmentVariable('NODE_OPTIONS', 'Machine')
+    # The saved PATH, read only: setup's own Node.js goes first on PATH for the run only (#326).
+    "the user's saved PATH" = [Environment]::GetEnvironmentVariable('Path', 'User')
+    "the computer's saved PATH" = [Environment]::GetEnvironmentVariable('Path', 'Machine')
     "the home's .npmrc" = & $read (Join-Path $Sandbox.Home '.npmrc')
     "the home's .gitconfig" = & $read (Join-Path $Sandbox.Home '.gitconfig')
   }
@@ -689,24 +692,137 @@ function Get-WingetRisk([string]$Send, [string]$Path, [string]$StandInDir) {
 # "Mordecai needs ..." line, as the driver sees them (Invoke-Installer matches every rule against what was printed since the
 # last answer, not the bare question). The self-test checks these against install-windows.cmd.
 $script:InstallQuestion = 'Install it now? Press Y to install or N to cancel: '
+# Node.js's question adds what to do in the administrator box Windows may show (#326), and when winget can't install Node.js
+# install-windows.cmd asks whether to download it into the setup folder (the version comes from the downloads list).
+$script:AdminNote = "If Windows asks for an administrator's name and password and you don't have them, click No: setup then offers`r`nanother way."
+$script:DownloadQuestion = 'Download it now? Press Y to download or N to cancel: '
 function Get-InstallPrompts {
-  return @(
-    @{ Step = 'Git'; Name = 'Git' },
-    @{ Step = 'Node.js'; Name = 'Node.js (version 24 or newer)' }
-  ) | ForEach-Object { "`r`n==== Checking for $($_.Step)`r`n`r`nMordecai needs $($_.Name). Windows may ask for permission; click Yes.`r`n$script:InstallQuestion" }
+  $install = @(
+    @{ Step = 'Git'; Name = 'Git'; Note = '' },
+    @{ Step = 'Node.js'; Name = 'Node.js (version 24 or newer)'; Note = "$script:AdminNote`r`n" }
+  ) | ForEach-Object { "`r`n==== Checking for $($_.Step)`r`n`r`nMordecai needs $($_.Name). Windows may ask for permission; click Yes.`r`n$($_.Note)$script:InstallQuestion" }
+  $download = "`r`nWindows couldn't install Node.js (winget ended with code 0x8A15010C).`r`nSetup can download Node.js 24.24.0 from nodejs.org into the setup folder and use it for Mordecai only. That`r`nneeds no administrator and changes nothing else on this computer.`r`n$script:DownloadQuestion"
+  return @($install) + @($download)
 }
 
-# Whether the console answers could run the real winget: for each question install-windows.cmd asks (Get-InstallPrompts), the
-# rule the driver would take (the first whose Prompt fits the end of the text, as Invoke-Installer picks it) is tested with
-# Get-WingetRisk. The first reason found, or $null when the answers are safe. Invoke-Installer tests again where the answer is typed.
+# Whether the console answers could run the real winget: for each "Install it now?" question install-windows.cmd asks
+# (Get-InstallPrompts), the rule the driver would take (the first whose Prompt fits the end of the text, as Invoke-Installer picks
+# it) is tested with Get-WingetRisk. The first reason found, or $null when the answers are safe. Invoke-Installer tests again where
+# the answer is typed.
 function Get-UnsafeWingetAnswer([object[]]$Console, [string]$Path, [string]$StandInDir) {
-  foreach ($pending in (Get-InstallPrompts)) {
+  foreach ($pending in (Get-InstallPrompts | Where-Object { $_.EndsWith($script:InstallQuestion) })) {
     $rule = @($Console) | Where-Object { $pending -match ($_.Prompt + '\s*$') } | Select-Object -First 1
     if (-not $rule) { continue }
     $risk = Get-WingetRisk "$($rule.Send)" $Path $StandInDir
     if ($risk) { return $risk }
   }
   return $null
+}
+
+# ---- The Node.js download (#326): a zip of the harness's own Node.js stands in for nodejs.org ----
+
+# The folder that stands in for nodejs.org in a sandbox (MORDECAI_DOWNLOAD_DIR): the only one a yes to "Download it now?" may use.
+function Get-DownloadDir($Sandbox) { Join-Path $Sandbox.Harness 'downloads' }
+
+# Why a yes to "Download it now?" must not be sent: the run's MORDECAI_DOWNLOAD_DIR ($DownloadDir) isn't the sandbox's folder
+# ($SandboxDownloadDir), so install-windows.cmd would download from nodejs.org for real. $null when $Send is not a yes, or the
+# two are the same folder.
+function Get-DownloadRisk([string]$Send, [string]$DownloadDir, [string]$SandboxDownloadDir) {
+  if ($Send -notmatch '^\s*[Yy]') { return $null }
+  if ($DownloadDir -and $SandboxDownloadDir -and
+    [IO.Path]::GetFullPath($DownloadDir).TrimEnd('\') -ieq [IO.Path]::GetFullPath($SandboxDownloadDir).TrimEnd('\')) { return $null }
+  $what = if ($DownloadDir) { "MORDECAI_DOWNLOAD_DIR is $DownloadDir" } else { 'MORDECAI_DOWNLOAD_DIR is not set' }
+  return "the console answers yes to 'Download it now?', but $what, not the sandbox's folder ${SandboxDownloadDir}: setup would download from nodejs.org for real"
+}
+
+# Whether the console answers could download for real: the rule the driver would take for the download question
+# (Get-InstallPrompts), tested with Get-DownloadRisk. A pure check the self-test proves; run.ps1 calls it before a run, and
+# Invoke-Installer tests again where the answer is typed.
+function Get-UnsafeDownloadAnswer([object[]]$Console, [string]$DownloadDir, [string]$SandboxDownloadDir) {
+  foreach ($pending in (Get-InstallPrompts | Where-Object { $_.EndsWith($script:DownloadQuestion) })) {
+    $rule = @($Console) | Where-Object { $pending -match ($_.Prompt + '\s*$') } | Select-Object -First 1
+    if (-not $rule) { continue }
+    $risk = Get-DownloadRisk "$($rule.Send)" $DownloadDir $SandboxDownloadDir
+    if ($risk) { return $risk }
+  }
+  return $null
+}
+
+# A node.exe that answers --version as Node.js 22 and runs nothing else (old-node-standin.cs), built into $Dir. Returns its path.
+function New-OldNodeStandIn([string]$Dir) {
+  New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+  $exe = Join-Path $Dir 'node.exe'
+  if (-not (Test-Path -LiteralPath $exe)) { Build-HarnessExe (Join-Path $PSScriptRoot 'old-node-standin.cs') $exe }
+  return $exe
+}
+
+# A stale copy of setup's own Node.js: the setup folder's node folder holds the Node.js 22 stand-in.
+function Add-StaleSetupNode($Sandbox) {
+  $exe = New-OldNodeStandIn (Join-Path $Sandbox.Harness 'shim-old-node')
+  $dir = Join-Path $Sandbox.Setup 'node'
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  Copy-Item -LiteralPath $exe -Destination (Join-Path $dir 'node.exe') -Force
+}
+
+# The stand-in for nodejs.org: a zip built from the harness's own node.exe, its npm and the npm shim (fake-npm.mjs, the fake build), one top
+# folder named for that node's version and win-x64, as nodejs.org names it, in the sandbox's download folder; and a downloads list
+# with its real SHA-256. $Variant: ok; missing (no zip in the folder); mismatch (the list's hash wrong); no-chip (no win-x64 line);
+# short-hash (63 characters); wont-run (the zip's node.exe isn't a program). Returns @{ Dir; List; Version; File }: the two levers.
+function New-NodeDownload($Sandbox, [ValidateSet('ok', 'missing', 'mismatch', 'no-chip', 'short-hash', 'wont-run')][string]$Variant) {
+  $node = (Get-Command node.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+  $version = "$(& $node --version)".Trim().TrimStart('v')
+  if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "The harness's Node.js reports '$version', not three numbers." }
+  $name = "node-v$version-win-x64"
+  $dir = Get-DownloadDir $Sandbox
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  $zip = Join-Path $dir "$name.zip"
+  Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue
+  $hash = 'f' * 64
+  if ($Variant -ne 'missing') {
+    $src = Join-Path $Sandbox.Harness "node-zip-$Variant"
+    Remove-Item -LiteralPath $src -Recurse -Force -ErrorAction SilentlyContinue
+    $top = Join-Path $src $name
+    New-Item -ItemType Directory -Force -Path $top | Out-Null
+    if ($Variant -eq 'wont-run') { [IO.File]::WriteAllText((Join-Path $top 'node.exe'), "Not a program (tests/installer).`r`n") }
+    else { Copy-Item -LiteralPath $node -Destination (Join-Path $top 'node.exe') }
+    $fake = Join-Path $PSScriptRoot 'fake-npm.mjs'
+    [IO.File]::WriteAllText((Join-Path $top 'npm.cmd'), "@echo off`r`nnode `"$fake`" %*`r`nexit /b %ERRORLEVEL%`r`n", [Text.ASCIIEncoding]::new())
+    # The real npm beside node.exe, as nodejs.org's zip has it: the shim hands every call it doesn't fake to the npm next to the
+    # node.exe that runs it (npmCliPath). Only the variant that gets past the unpack runs npm.
+    if ($Variant -eq 'ok') {
+      $npm = Join-Path (Split-Path -Parent $node) 'node_modules\npm'
+      if (-not (Test-Path -LiteralPath (Join-Path $npm 'bin\npm-cli.js'))) { throw "No npm beside the harness's Node.js ($npm)." }
+      New-Item -ItemType Directory -Force -Path (Join-Path $top 'node_modules') | Out-Null
+      Copy-Item -LiteralPath $npm -Destination (Join-Path $top 'node_modules\npm') -Recurse
+    }
+    [IO.Compression.ZipFile]::CreateFromDirectory($src, $zip, [IO.Compression.CompressionLevel]::Fastest, $false)
+    $hash = (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+  }
+  if ($Variant -eq 'mismatch') { $hash = $(if ($hash[0] -eq '0') { '1' } else { '0' }) + $hash.Substring(1) }
+  if ($Variant -eq 'short-hash') { $hash = $hash.Substring(1) }
+  $arm = "node $version win-arm64 $('a' * 64) node-v$version-win-arm64.zip"
+  $x64 = "node $version win-x64 $hash $name.zip"
+  $lines = @('# The installer harness''s downloads list (tests/installer, New-NodeDownload).') + $(if ($Variant -eq 'no-chip') { @($arm) } else { @($x64, $arm) })
+  $list = Join-Path $Sandbox.Harness "downloads-$Variant.txt"
+  [IO.File]::WriteAllText($list, ($lines -join "`r`n") + "`r`n", [Text.ASCIIEncoding]::new())
+  return [pscustomobject]@{ Dir = $dir; List = $list; Version = $version; File = "$name.zip" }
+}
+
+# What the setup folder must hold, and must not, after a phase (SetupHas, SetupLacks: names relative to it). Returns the failures.
+function Test-SetupFolder($Sandbox, [string[]]$Has = @(), [string[]]$Lacks = @()) {
+  $f = @()
+  foreach ($n in @($Has | Where-Object { $_ })) { if (-not (Test-Path -LiteralPath (Join-Path $Sandbox.Setup $n))) { $f += "the setup folder has no '$n'" } }
+  foreach ($n in @($Lacks | Where-Object { $_ })) { if (Test-Path -LiteralPath (Join-Path $Sandbox.Setup $n)) { $f += "the setup folder still has '$n'" } }
+  return $f
+}
+
+# NoLocalPath: what the person was shown (the black window and the dialogs) holds no part of the sandbox's local app-data path.
+function Test-NoLocalPath([string]$Shown, $Sandbox) {
+  foreach ($p in @($Sandbox.Local, $Sandbox.Local.Replace('\', '/'))) {
+    $m = [regex]::Match($Shown, [regex]::Escape($p), 'IgnoreCase')
+    if ($m.Success) { return @("the window showed the user folder's local app-data path: $($m.Value)") }
+  }
+  return @()
 }
 
 # winget's codes that mean the program is there (no applicable update, already installed, restart to finish, another version
@@ -1063,7 +1179,9 @@ function Invoke-DialogRule($Dialog, $Rule, $Guard = @{}) {
 # $WingetStandIn: the stand-in winget's folder. A yes to "Install it now?" is not typed while the first winget on the run's PATH
 # is anything else (the run ends with that as its symptom): the real winget would start. A dialog button is clicked only when
 # Get-ClickRisk allows it on the run's PATH, the stand-in's calls in this run (its log) and $DownloadDir; a refused click
-# ends the run red with the refusal as its symptom (the dialog's Cancel is clicked instead, so setup stops there).
+# ends the run red with the refusal as its symptom (the dialog's Cancel is clicked instead, so setup stops there). $DownloadDir is
+# the sandbox's download folder, passed only when it is the run's MORDECAI_DOWNLOAD_DIR: a yes to "Download it now?" is typed only
+# then (Get-DownloadRisk), and Download is clicked only then.
 function Invoke-Installer {
   param(
     [string]$File,
@@ -1207,7 +1325,9 @@ function Invoke-Installer {
         if ($rule) {
           $consumed = $text.Length
           $line = (($pending -split '\r?\n') | Where-Object { $_.Trim() } | Select-Object -Last 1).Trim()
-          $risk = if ($pending -match 'Install it now\?[^\r\n]*$') { Get-WingetRisk "$($rule.Send)" $Environment['Path'] $WingetStandIn } else { $null }
+          $risk = if ($pending -match 'Install it now\?[^\r\n]*$') { Get-WingetRisk "$($rule.Send)" $Environment['Path'] $WingetStandIn }
+            elseif ($pending -match 'Download it now\?[^\r\n]*$') { Get-DownloadRisk "$($rule.Send)" "$($Environment['MORDECAI_DOWNLOAD_DIR'])" $DownloadDir }
+            else { $null }
           if ($risk) {
             if (-not $result.Symptom) { $result.Symptom = "refused to answer '$line': $risk" }
             & $note "console: $line -> refused ($risk)"
