@@ -289,7 +289,8 @@ rem The certificate stop: the retry ended with 60; or with 35 and curl's line na
 rem and refused the option (2) after a first try that ended with 60. Then the proxy stop, when the retry went through the computer's
 rem proxy and still couldn't get through: the proxy refused or asked for a sign-in (curl 8 with --fail ends that with 22; older curl
 rem with 56), or couldn't be reached. Anything else is a stop above, chosen by the retry's code. The installer lint holds these codes
-rem and names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs).
+rem and names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs), and the proxy stop's codes to
+rem CURL_PROXY_STOP_CODES (setup-check.mjs).
 set "NODE_CERTIFICATE_STOP="
 if "%NODE_RETRY_CODE%"=="60" set "NODE_CERTIFICATE_STOP=1"
 if "%NODE_RETRY_CODE%"=="2" if "%NODE_RETRY%"=="60" set "NODE_CERTIFICATE_STOP=1"
@@ -313,7 +314,9 @@ goto finished
 rem The hand-on: the retry through the computer's proxy worked, so the rest of this run (npm, Microsoft's setup tool and Git) uses
 rem that proxy from its first try, as after Get-Mordecai.cmd's: HTTPS_PROXY and HTTP_PROXY, NO_PROXY (the run's own value, read
 rem through for /f and never expanded, with loopback added; loopback alone when the run has none) and NODE_USE_ENV_PROXY. Only this
-rem window has them, until setup ends; nothing is saved.
+rem window has them, until setup ends; nothing is saved. A narrower NO_PROXY rule than the setup Module's retry (retryEnv) on purpose:
+rem no computer's leave-out list and no de-duplication, since cmd can't check those entries safely before Node.js exists; a later npm,
+rem setup tool or Git failure gets the Module's leave-out retry (LEAVE_OUT_LINE) when the computer leaves addresses out.
 :node_proxy_hand_on
 set "HTTPS_PROXY=http://%PROXY_ADDRESS%"
 set "HTTP_PROXY=http://%PROXY_ADDRESS%"

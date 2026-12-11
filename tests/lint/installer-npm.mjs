@@ -29,6 +29,8 @@ const CHECK = path.join(APP, "scripts/install/setup-check.mjs");
 const COMPANY = () => "https://npm.fabrikam.example/feed/";
 const PUBLIC = () => "https://registry.npmjs.org/";
 const SPEC = "@microsoft/cmr-cli@1.1.0";
+// The computer's proxy as the stops read it, fixed: no proxy and no script, whatever computer the gate runs on.
+const NO_PROXY = { kind: "none", address: "", leaveOut: [] };
 const TOOL = `Microsoft's setup tool (${SPEC})`;
 const APP_PARTS = "the parts the app is built from";
 
@@ -135,7 +137,7 @@ export function npmFailures() {
 
   // The stops: every cause and every sentence, by route.
   const stop = (route, kind, sample, ask = COMPANY, more = {}) =>
-    npmStop(route, kind, { spec: SPEC, folder: route === "mac" ? "/Users/x/Mordecai" : "C:\\harness\\Mordecai", errors: npmErrorText(NPM_SAMPLES[sample]), ask, ...more });
+    npmStop(route, kind, { spec: SPEC, folder: route === "mac" ? "/Users/x/Mordecai" : "C:\\harness\\Mordecai", errors: npmErrorText(NPM_SAMPLES[sample]), ask, reading: NO_PROXY, ...more });
   const words = (route) => ROUTE_WORDS[route];
   const detail = (route) => `the lines starting with "npm error" in ${words(route)}`;
   const joined = (route, kind, sample, ask, more) => npmStopText(route, stop(route, kind, sample, ask, more));
@@ -215,7 +217,7 @@ export function npmFailures() {
   same("integrity: names security software and the cache", stop("ps", "tool", "EINTEGRITY")[1].includes("cache"), true);
   same("unknown: its own sentence, then IT", stop("ps", "app", "EJSONPARSE").slice(0, 2), [`${lead(APP_PARTS)} ${NPM_PHRASES.unknown} on its own.`, `Show your IT admin ${detail("ps")}.`]);
   same("certificate: the certificate stop, whatever the source", joined("node", "app", "SELF_SIGNED_CERT_IN_CHAIN", PUBLIC), `${lead(APP_PARTS)} ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)`);
-  same("no text kept: today's public words, no npm said", npmStop("ps", "app", { ask: PUBLIC }), [publicWords("ps", APP_PARTS)]);
+  same("no text kept: today's public words, no npm said", npmStop("ps", "app", { ask: PUBLIC, reading: NO_PROXY }), [publicWords("ps", APP_PARTS)]);
   same("a stop never holds a clean-away address", stop("ps", "app", "ECONNREFUSED", PUBLIC).join("\n").includes("127.0.0.1"), false);
   same("the stop-maker's app kind for any cause and registry (#385)", [NPM_STOP_ROUTES, typeof npmStop("ps", "app", { errors: npmErrorText(NPM_SAMPLES.E503), ask: PUBLIC })[0]], [["ps", "node", "mac"], "string"]);
   same("a proxy at the app's step: the proxy sentence, then what npm said", stop("ps", "app", "E407", PUBLIC).at(-1), "npm said: E407");

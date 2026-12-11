@@ -26,13 +26,15 @@ import {
   gitFloorStop,
   gitNetworkCause,
   keepNpmLog,
+  msStop,
+  msStopText,
   NPM_ERRORS,
   NPM_RERUN_LINE,
   npmStop,
   npmStopText,
   prepareSdk,
   prepareTool,
-  readProxy,
+  regExe,
   RETRY_NAMES,
   retryEnv,
   setupFolderShown,
@@ -191,9 +193,9 @@ function blockedStop(errors) {
     return "";
   }
 }
-// What a setup tool stop's lead reads (toolStop): the run's variables after any retry, and this computer's proxy, read only when the
-// stop choice needs it.
-const toolRun = () => ({ env, reading: () => readProxy({ env }) });
+// What a setup tool stop's lead reads (toolStop): the run's variables after any retry (the setup Module reads this computer's proxy
+// with them, only when the stop choice needs it).
+const toolRun = () => ({ env });
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
 
@@ -205,6 +207,16 @@ function registerStop(init, first, advice) {
     return gcmSaid(init.errors, "windows") || today;
   } catch {
     return today;
+  }
+}
+
+// The registration stop of the path with no environment ID (spec #281): msStop reads what the failed call printed on its error stream and
+// gives the whole stop, the sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the check throws.
+function noIdRegisterStop(init) {
+  try {
+    return msStopText(msStop("register", init.errors, { withId: false, platform: "windows", fallback: "Microsoft didn't register the app.", ...toolRun() }));
+  } catch {
+    return "";
   }
 }
 
@@ -350,7 +362,7 @@ function npmCall(kind, args) {
   try {
     const errors = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
     const folder = kind === "tool" ? tools : appDir;
-    return npmStopText("node", npmStop("node", kind, { spec: cliPackage, folder, errors, ask, env, reading: () => readProxy({ env }) }));
+    return npmStopText("node", npmStop("node", kind, { spec: cliPackage, folder, errors, ask, env }));
   } catch {
     const what = kind === "tool" ? `Microsoft's setup tool (${cliPackage})` : "the parts the app is built from";
     return `Couldn't install ${what}. The lines starting with "npm error" in this window say what went wrong.`;
@@ -518,7 +530,9 @@ if (!fs.existsSync("ms.config.json")) {
   } else {
     const init = ms("app", "init", "--display-name", name, "--repo", "native");
     if (!init.ok) {
-      stopSetup(registerStop(init, "Microsoft didn't register the app.", "Ask your IT admin whether Copilot Managed Runtime is turned on for you."), { said: init.said });
+      const stop = noIdRegisterStop(init);
+      if (stop) stopSetup(stop);
+      stopSetup("Microsoft didn't register the app.", { said: init.said });
     }
   }
 }
@@ -662,7 +676,7 @@ for (;;) {
     continue;
   }
   const retry = uploadRetry(pushed.said, retried);
-  if (!retry) stopSetup(uploadStop(pushed.said, account, { env, reading: () => readProxy({ env }) }));
+  if (!retry) stopSetup(uploadStop(pushed.said, account, { env }));
   retried.push(retry.kind);
   console.log(retry.says);
   if (retry.wait) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retry.wait * 1000);
@@ -721,8 +735,7 @@ function writeIfChanged(file, text) {
 // name would find a reg.exe in the current folder or earlier on PATH first (#377).
 function desktopFolder() {
   const key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
-  const reg = path.win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "reg.exe");
-  const result = spawnSync(reg, ["query", key, "/v", "Desktop"], { encoding: "utf8" });
+  const result = spawnSync(regExe(env), ["query", key, "/v", "Desktop"], { encoding: "utf8" });
   const value = /Desktop\s+REG_(?:EXPAND_)?SZ\s+(.+)/.exec(result.stdout ?? "")?.[1]?.trim();
   if (!value) return path.join(env.USERPROFILE || "", "Desktop");
   return value.replace(/%([^%]+)%/g, (whole, name) => env[name] ?? whole);
