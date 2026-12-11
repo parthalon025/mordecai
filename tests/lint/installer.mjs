@@ -225,6 +225,7 @@ import { wrap80 } from "../installer/fake-git.mjs";
 import { proxyOf } from "../installer/fake-npm.mjs";
 import { FALLBACK_SHELLS, GCM_SETUP_NAMES, bashFunctionRanges, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
 import { npmFailures } from "./installer-npm.mjs";
+import { rerunFailures } from "./installer-rerun.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
@@ -693,7 +694,8 @@ export function gcmLiteralProblems(rel, text) {
 // The registration stop's words rule (spec #281, ticket #291): the stop sentences of the register step's no-ID path are the Module's
 // (setup-check.mjs msStop, the command ms-stop), so every route says the same words and a new Microsoft wording is one change. A
 // shell holds only the fallback clause "Microsoft didn't register the app." for when the Module cannot run. The pieces only those
-// sentences hold (the ID path's sentences stay in the shells until its own ticket). Comments are exempt, and so is the Module itself.
+// sentences hold, on both paths (the ID path's too, #293: the old "turned on for that environment" advice sent IT the wrong way).
+// Comments are exempt, and so is the Module itself.
 const REGISTER_WORDS = [
   /Ask your IT admin whether Copilot Managed Runtime is turned on for you/,
   /ask them for an environment ID for Mordecai/,
@@ -702,6 +704,9 @@ const REGISTER_WORDS = [
   /Microsoft refused the request/,
   /took too long to set up your developer environment/,
   /show them this message/,
+  // The ID path (#293): the old advice, which asked IT whether Copilot Managed Runtime was turned on for an environment IT had supplied.
+  /turned on for that environment/,
+  /Check the environment ID, or ask your IT admin/,
 ];
 /** The code lines of an installer file (not the Module) that hold a no-ID registration stop's words, as one problem each. */
 export function registerLiteralProblems(rel, text) {
@@ -3638,7 +3643,9 @@ function lint() {
     registerLiteral("a Node.js stop that holds the no-developer-environment words", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft couldn\'t give you a developer environment.");\n', 1);
     registerLiteral("a Node.js stop that holds the too-slow words", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft didn\'t register the app: it took too long to set up your developer environment.");\n', 1);
     registerLiteral("a stop that is the fallback clause alone", "scripts/install/install-windows.ps1", `Stop-Setup "${FALLBACK}" -Said $MsSaid\n`, 0);
-    registerLiteral("the ID path's own advice, which stays in the shells", "scripts/install/install-mac.sh", `register_stop "${FALLBACK}" "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."\n`, 0);
+    registerLiteral("the ID path's old advice (#293)", "scripts/install/install-mac.sh", `register_stop "${FALLBACK}" "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."\n`, 1);
+    registerLiteral("the ID path's old advice, as a Node.js stop's words", "scripts/install/install-windows.mjs", `stopSetup("Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.");\n`, 1);
+    registerLiteral("the ID path's nothing-placed sentence in the Module is not a shell's", "scripts/install/setup-check.mjs", `const S = "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.";\n`, 0);
     registerLiteral("the sign-in sentence, which keeps today's words", "scripts/install/install-mac.sh", `ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."\n`, 0);
     registerLiteral("a comment that names the sentence", "scripts/install/install-windows.ps1", `# the stop says "${SENTENCE.accounts}"\n`, 0);
     registerLiteral("the Module itself", "scripts/install/setup-check.mjs", `const S = "${SENTENCE.accounts}";\n`, 0);
@@ -5737,6 +5744,8 @@ function lint() {
   failures.push(...sharingFailures({ codeLines, readGuide, files, read: (rel) => fs.readFileSync(path.join(APP, rel), "utf8") }));
   // What npm reported and what each stop says about it (spec #329, ticket #331): the Module's fixtures, in tests/lint/installer-npm.mjs.
   failures.push(...npmFailures());
+  // The re-run words and the Module half of the re-run rule (spec #305, ticket #311): the table's fixtures, in tests/lint/installer-rerun.mjs.
+  failures.push(...rerunFailures());
   // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----
   let notOnHostedList = [];
   {
@@ -5894,7 +5903,7 @@ function lint() {
     console.error(failures.join("\n"));
     process.exit(1);
   }
-  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${npmFailures.fixtures} npm-reader fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
+  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${npmFailures.fixtures} npm-reader fixtures, ${rerunFailures.fixtures} re-run words fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
 // node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route

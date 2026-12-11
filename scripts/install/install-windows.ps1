@@ -185,6 +185,9 @@ function Write-Setting([string]$name, [string]$value) {
   [IO.File]::WriteAllText((Join-Path $Tools $name), $value, (New-Object Text.UTF8Encoding $false))
 }
 
+# A refused share leaves sharing open: the 'share-later' setting reads yes (the bare word, no line break), so the next update asks again.
+function Set-ShareLater { Write-Setting 'share-later' 'yes' }
+
 # -FreshStart: the text itself says what to do next (start over, or a fix and then running again), so the dialog doesn't add
 # that running again picks up where it stopped. -Said: what Microsoft's setup tool said when the call before the stop failed ($MsSaid), added
 # after the plain words. Nothing is added when it said nothing a person can use.
@@ -309,33 +312,16 @@ function Get-MsStop([string]$First, [string]$Advice) {
   return $First
 }
 
-# The registration stop after a failed app init: the Git Credential Manager stop (setup-check.mjs gcm-said) when the tool refused with
-# one of its Git Credential Manager sentences, else Get-MsStop's words from -First and -Advice (a failed or crashed check keeps those
-# too). Through files, so the text keeps every character, as for error-line.
-function Get-RegisterStop([string]$First, [string]$Advice) {
-  $today = Get-MsStop $First $Advice
-  if (-not $MsErrorText.Trim()) { return $today }
+# The registration stop after a failed app init, for the path with an environment ID or without one (-Path with-id | no-id; spec #281):
+# setup-check.mjs ms-stop reads the failed call's error text ($MsErrorText, which may be empty) and gives the whole stop, the sentence and
+# its "Microsoft said:" paragraph, with the line breaks the dialog shows (it holds the Git Credential Manager stop and the certificate and
+# connection leads too, as the first of its readings). The shell holds only the fallback clause, used when the Module cannot run ('' is
+# returned and the caller stops with the clause and $MsSaid). Through files, so the text keeps every character, as for error-line.
+function Get-RegisterStop([string]$Path, [string]$Fallback) {
   $inFile = [IO.Path]::GetTempFileName()
   $outFile = [IO.Path]::GetTempFileName()
   [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
-  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" gcm-said windows <"' + $inFile + '" >"' + $outFile + '"'
-  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
-  $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() } else { '' }
-  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
-  if ($stop) { return $stop }
-  return $today
-}
-
-# The registration stop of the path with no environment ID (spec #281): setup-check.mjs ms-stop reads the failed call's error text
-# ($MsErrorText, which may be empty) and gives the whole stop, the sentence and its "Microsoft said:" paragraph, with the line breaks the
-# dialog shows. The shell holds only the fallback clause, used when the Module cannot run ('' is returned and the caller stops with the
-# clause and $MsSaid). Through files, as Get-RegisterStop's.
-function Get-NoIdRegisterStop([string]$Fallback) {
-  $inFile = [IO.Path]::GetTempFileName()
-  $outFile = [IO.Path]::GetTempFileName()
-  [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
-  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ms-stop register no-id windows "' + $Fallback + '" <"' + $inFile + '" >"' + $outFile + '"'
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ms-stop register ' + $Path + ' windows "' + $Fallback + '" <"' + $inFile + '" >"' + $outFile + '"'
   & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
   $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() -replace "`r?`n", "`r`n" } else { '' }
   Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
@@ -398,6 +384,18 @@ function Read-SetupCheck {
   Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
   $global:LASTEXITCODE = $code
   return $out.TrimEnd("`r", "`n")
+}
+
+# The state of this run's sharing (the Module's shareState, one of its states), from what the run did: setup-check.mjs share-state. Returns
+# $null when the Module can't answer, and Get-ShareClosing then says only words that are true without it.
+function Get-ShareState([bool]$LinkMade, [string]$SharedWith, [bool]$Failed, [bool]$IsUpdate) {
+  try {
+    $state = Read-SetupCheck share-state $(if ($LinkMade) { 'made' } else { 'none' }) $(if ($SharedWith) { 'people' } else { 'none' }) $(if ($Failed) { 'failed' } else { 'ok' }) $(if ($IsUpdate) { 'update' } else { 'first' })
+    if ($LASTEXITCODE -eq 0 -and $state) { return $state }
+    return $null
+  } catch {
+    return $null
+  }
 }
 
 # What the closing words say about who can open the link: setup-check.mjs share-closing, one part at a time (the sentence before the
@@ -993,11 +991,15 @@ if (-not (Test-Path 'ms.config.json')) {
   Write-Step "Registering $name in your Microsoft 365"
   if ($envId) {
     Invoke-Ms app init --display-name "$name" --repo native --environment-id "$envId"
-    if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app." 'Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.') -Said $MsSaid }
+    if ($LASTEXITCODE -ne 0) {
+      $registerStop = Get-RegisterStop 'with-id' "Microsoft didn't register the app."
+      if ($registerStop) { Stop-Setup $registerStop }
+      Stop-Setup "Microsoft didn't register the app." -Said $MsSaid
+    }
   } else {
     Invoke-Ms app init --display-name "$name" --repo native
     if ($LASTEXITCODE -ne 0) {
-      $registerStop = Get-NoIdRegisterStop "Microsoft didn't register the app."
+      $registerStop = Get-RegisterStop 'no-id' "Microsoft didn't register the app."
       if ($registerStop) { Stop-Setup $registerStop }
       Stop-Setup "Microsoft didn't register the app." -Said $MsSaid
     }
@@ -1374,7 +1376,7 @@ function Invoke-ShareWithPeople {
     Invoke-Ms app share "$emails"
     if ($LASTEXITCODE -ne 0) {
       $script:ShareFailed = $true
-      Write-Setting 'share-later' "yes`r`n"
+      Set-ShareLater
       Show-Info (Get-ShareStop 'people' $emails $MsSaid)
     }
     else { $script:ShareFailed = $false; $script:SharedWith = $emails }
@@ -1395,7 +1397,7 @@ if ($who -like 'Specific*') {
   else {
     # Nobody is added yet: the setting first, then the stop and the offer in one dialog (Cancel declines).
     $ShareFailed = $true
-    Write-Setting 'share-later' "yes`r`n"
+    Set-ShareLater
     $offer = Get-ShareOffer
     if (Confirm-Step ((Get-ShareStop 'link' '' $linkSaid) + "`r`n`r`n" + $offer[0]) $offer[1]) { Invoke-ShareWithPeople }
   }
@@ -1403,7 +1405,7 @@ if ($who -like 'Specific*') {
 # The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
 if ($AskedShare -and -not $ShareFailed) { Remove-Item -LiteralPath $ShareLaterFile -Force -ErrorAction SilentlyContinue }
 # Who can open the link, in the Module's words: the state is what this run did.
-$ShareState = if ($LinkMade) { 'link' } elseif ($SharedWith) { $(if ($Update) { 'update-people' } else { 'people' }) } elseif ($ShareFailed) { $(if ($Update) { 'update-failed' } else { 'failed' }) } else { $(if ($Update) { 'update' } else { 'just-me' }) }
+$ShareState = Get-ShareState $LinkMade $SharedWith $ShareFailed $Update
 
 # ---- 9. Done ----
 

@@ -19,7 +19,6 @@ import {
   errorLine,
   folderStopWords,
   gcmReading,
-  gcmSaid,
   gcmStateAnswer,
   gcmStop,
   gestaltNamed,
@@ -42,6 +41,7 @@ import {
   SHARE_OFFER_QUESTION,
   shareClosing,
   shareLink,
+  shareState,
   shareStop,
   signedOut,
   toolCause,
@@ -199,22 +199,12 @@ const toolRun = () => ({ env });
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
 
-// The registration stop after a failed app init: the Git Credential Manager stop (gcmSaid) when the tool refused with one of its Git
-// Credential Manager sentences, else toolStop's words from first and advice (a check that throws keeps those too).
-function registerStop(init, first, advice) {
-  const today = toolStop(first, advice, init.said, toolRun());
+// The registration stop after a failed app init, with an environment ID or without one (spec #281): msStop reads what the failed call
+// printed on its error stream and gives the whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop
+// and the certificate and connection leads are its first readings). The shell holds only the fallback clause, used when the check throws.
+function registerStop(init, withId) {
   try {
-    return gcmSaid(init.errors, "windows") || today;
-  } catch {
-    return today;
-  }
-}
-
-// The registration stop of the path with no environment ID (spec #281): msStop reads what the failed call printed on its error stream and
-// gives the whole stop, the sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the check throws.
-function noIdRegisterStop(init) {
-  try {
-    return msStopText(msStop("register", init.errors, { withId: false, platform: "windows", fallback: "Microsoft didn't register the app.", ...toolRun() }));
+    return msStopText(msStop("register", init.errors, { withId, platform: "windows", fallback: "Microsoft didn't register the app.", ...toolRun() }));
   } catch {
     return "";
   }
@@ -522,15 +512,14 @@ if (!fs.existsSync("ms.config.json")) {
   if (envId) {
     const init = ms("app", "init", "--display-name", name, "--repo", "native", "--environment-id", envId);
     if (!init.ok) {
-      stopSetup(
-        registerStop(init, "Microsoft didn't register the app.", "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."),
-        { said: init.said },
-      );
+      const stop = registerStop(init, true);
+      if (stop) stopSetup(stop);
+      stopSetup("Microsoft didn't register the app.", { said: init.said });
     }
   } else {
     const init = ms("app", "init", "--display-name", name, "--repo", "native");
     if (!init.ok) {
-      const stop = noIdRegisterStop(init);
+      const stop = registerStop(init, false);
       if (stop) stopSetup(stop);
       stopSetup("Microsoft didn't register the app.", { said: init.said });
     }
@@ -799,6 +788,8 @@ const askedShare = !isUpdate || shareLaterAsked();
 let sharedWith = "";
 let linkMade = false;
 let shareFailed = false;
+// A refused share leaves sharing open: the setting reads yes (the bare word, no line break), so the next update asks again.
+const markShareLater = () => fs.writeFileSync(shareLaterFile, "yes");
 if (askedShare) {
   // Asks for the addresses and shares with them. A refused share writes the setting first, so a window closed on the stop loses nothing:
   // the next update asks about sharing again. Sets sharedWith when it worked, shareFailed when it was refused; an empty list does neither.
@@ -809,7 +800,7 @@ if (askedShare) {
     const shared = ms("app", "share", emails);
     if (!shared.ok) {
       shareFailed = true;
-      fs.writeFileSync(shareLaterFile, "yes\r\n");
+      markShareLater();
       console.log(`\n${shareStop("people", shared.said, emails, "node")}\n`);
     } else {
       shareFailed = false;
@@ -840,7 +831,7 @@ if (askedShare) {
     } else {
       // Nobody is added yet: the setting first, then the stop and the offer, as the other routes do.
       shareFailed = true;
-      fs.writeFileSync(shareLaterFile, "yes\r\n");
+      markShareLater();
       console.log(`\n${shareStop("link", call.said, "", "node")}`);
       if (confirm(SHARE_OFFER_QUESTION)) shareWithPeople();
     }
@@ -849,19 +840,7 @@ if (askedShare) {
   if (!shareFailed) fs.rmSync(shareLaterFile, { force: true });
 }
 // Who can open the link, in the Module's words: the state is what this run did.
-const shareState = linkMade
-  ? "link"
-  : sharedWith
-    ? isUpdate
-      ? "update-people"
-      : "people"
-    : shareFailed
-      ? isUpdate
-        ? "update-failed"
-        : "failed"
-      : isUpdate
-        ? "update"
-        : "just-me";
+const closingState = shareState({ linkMade, sharedWith, failed: shareFailed, update: isUpdate });
 
 // ---- 9. Done ----
 
@@ -874,7 +853,7 @@ console.log(
     : "Mordecai is published.",
 );
 // The sentence before the link and the paragraph after it come from the Module.
-const shareWords = shareClosing(shareState, sharedWith, Boolean(url));
+const shareWords = shareClosing(closingState, sharedWith, Boolean(url));
 if (url) console.log(`${shareWords.before}\n${url}`);
 if (shareWords.after) console.log(`\n${shareWords.after}`);
 // Ask Gestalt needs the connector and an agent named in gestalt.config.json (read when the app is built): say which is still missing.
