@@ -1737,6 +1737,27 @@ function Test-MsCallCounts([object[]]$Calls, [hashtable]$Counts) {
   }
 }
 
+# MsOrder (scenarios.ps1, #356): regexes, matched as MsCalls, whose first matching calls this run made in this order ('^auth logout$'
+# before '^auth login$': the sign-out comes before the new sign-in). Each must have been made. Returns the failures.
+function Test-MsOrder([object[]]$Calls, [string[]]$Order) {
+  if (-not $Order) { return }
+  $asked = @($Calls | ForEach-Object { $_.argv -join ' ' })
+  $at = @($Order | ForEach-Object { $re = $_; $i = 0; $found = -1; foreach ($a in $asked) { if ($a -match $re) { $found = $i; break }; $i++ }; $found })
+  for ($i = 0; $i -lt $Order.Count; $i++) {
+    if ($at[$i] -lt 0) { "ms was never asked: $($Order[$i]) (it was asked: $($asked -join ' | '))"; return }
+    if ($i -gt 0 -and $at[$i] -lt $at[$i - 1]) { "ms was asked $($Order[$i]) before $($Order[$i - 1]) (it was asked: $($asked -join ' | '))"; return }
+  }
+}
+
+# The accounts the stand-in setup tool holds before a phase (#356): a Before seeds them in its state folder (fake-ms.mjs, FAKE_MS_STATE)
+# as fake-ms-accounts.json. $Active is one of $Accounts, or '' for none active. Made-up names only.
+function Set-FakeMsAccounts($Sandbox, [string[]]$Accounts, [string]$Active = '') {
+  if ($Active -and $Accounts -notcontains $Active) { throw "The active account $Active is not one of the accounts held." }
+  New-Item -ItemType Directory -Force -Path $Sandbox.Harness | Out-Null
+  $held = [ordered]@{ accounts = @($Accounts); active = $(if ($Active) { $Active } else { $null }) }
+  [IO.File]::WriteAllText((Join-Path $Sandbox.Harness 'fake-ms-accounts.json'), (ConvertTo-Json $held -Compress), [Text.UTF8Encoding]::new($false))
+}
+
 # The checks every finished install must pass. $Calls are the ms calls of this run only, $NpmCalls its npm calls. Returns the
 # failures. -Route: the route the phase declares (ps or node), which decides the icons and the weekly check setting the run
 # must have left. -ToolReplaced: an update from a release whose setup folder doesn't match this one's lock (1.13.2 installed

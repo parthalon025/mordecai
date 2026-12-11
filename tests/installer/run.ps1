@@ -452,6 +452,8 @@ try {
       ForEach-Object { "ms was never asked: $_ (it was asked: $(($calls | ForEach-Object { $_.argv -join ' ' }) -join ' | '))" })
     # MsCallCounts: the exact number of calls of each kind (a second update publishes twice: '^app deploy$' = 1).
     $seen = @($seen) + @(Test-MsCallCounts $calls $ph.MsCallCounts)
+    # MsOrder: calls this run made in that order (the sign-out before the new sign-in, #356).
+    $seen = @($seen) + @(Test-MsOrder $calls @($ph.MsOrder | Where-Object { $_ }))
     # LastSaw / LastNotSaw: what the installer's last message (the stop, or the closing message) must (not) show, apart from
     # what the setup tool itself printed in the black window above it.
     $seen = @($seen) + @(@($ph.LastSaw | Where-Object { $_ } | Where-Object { $last -notmatch $_ } | ForEach-Object { "the last message never showed: $_" }) +

@@ -14,6 +14,8 @@ import {
   actionsAgainFailed,
   actionsCheck,
   actionsConnectors,
+  accountState,
+  accountWords,
   activeAccount,
   blockedToolStop,
   errorLine,
@@ -325,6 +327,12 @@ function stopSetup(text, { freshStart = false, said = "" } = {}) {
   process.exit(1);
 }
 
+// A question answered with a cancel: setup ends with nothing more changed, in the words the other routes' Cancel uses.
+function cancelSetup() {
+  console.log("\nSetup cancelled. Nothing more was changed.");
+  process.exit(0);
+}
+
 const firstUrl = (text) => /https:\/\/[^\s"'<>]+/.exec(text)?.[0] ?? null;
 
 /**
@@ -456,8 +464,8 @@ if ((env.MORDECAI_GESTALT ?? "").trim()) {
 step("Signing in to Microsoft 365");
 // Microsoft's cmr-cli 1.1.0 answers "auth status" with exit code 0 whether or not anyone is signed in, and says which
 // in its --json text (signedOut reads it). A tool that exits 1 when signed out still counts as signed out.
-let authStatus = ms.read("auth", "status", "--json");
-if (!authStatus.ok || signedOut(authStatus.out)) {
+// The sign-in: the words before the browser opens, then the tool's own sign-in. A failed one stops with the sign-in stop.
+function signIn() {
   pressEnter("Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.");
   const login = ms("auth", "login");
   if (!login.ok) {
@@ -465,7 +473,35 @@ if (!authStatus.ok || signedOut(authStatus.out)) {
     if (stop) stopSetup(stop);
     stopSetup("Sign-in didn't finish.", { said: login.said });
   }
+}
+let authStatus = ms.read("auth", "status", "--json");
+if (!authStatus.ok || signedOut(authStatus.out)) {
+  signIn();
   authStatus = ms.read("auth", "status", "--json");
+} else if (!fs.existsSync("ms.config.json") || readConfig().includes(originalAppId)) {
+  // The tool already holds an account this run didn't sign in, and this copy isn't registered as the Manager's own yet (the test
+  // registering uses below): setup shows the account before registering with it (spec #354, ticket #356), in the Module's words
+  // (accountState, accountWords). An update and a rerun after registering never ask. Only the answer 2 signs out: an empty answer, the
+  // end of input or anything else goes on with the account. Several accounts with none chosen: only Y or yes signs them out, and
+  // anything else cancels, as Cancel does on the other routes.
+  const held = accountState(authStatus.out);
+  const kind = ["named", "several"].includes(held.state) ? held.state : "unnamed";
+  const { question, options } = accountWords(kind, held.account);
+  let useOther;
+  if (kind === "several") {
+    useOther = confirm(question.join("\n"));
+    if (!useOther) cancelSetup();
+  } else {
+    useOther = ask([...question, ...options.map((option, i) => `  ${i + 1}  ${option}`), "Type 1 or 2"].join("\n"), "1") === "2";
+  }
+  if (useOther) {
+    // The tool signs out every account it holds (it takes no account): then the new sign-in is the one it uses. A sign-out that failed
+    // says so in this window and goes on, because the tool makes a new sign-in the active account.
+    step("Signing every account out of Microsoft's setup tool");
+    if (!ms("auth", "logout").ok) console.log(accountWords("logout-failed").question.join("\n"));
+    signIn();
+    authStatus = ms.read("auth", "status", "--json");
+  }
 }
 // The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
 // (read once more after a sign-in). Empty when it names none, and the words say which account to use.

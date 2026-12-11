@@ -21,7 +21,11 @@
 //                       as the call got it, so the harness sees a certificate retry's trust option reach every later call; proxy:
 //                       { https, http, noProxy, useEnvProxy }, the call's proxy variables, so it sees a proxy retry's do too; a user
 //                       name and password in an address are written <credentials>)
-//   FAKE_MS_STATE       folder for the sign-in flag (default: the log's folder)
+//   FAKE_MS_STATE       folder for the sign-in state (default: the log's folder): fake-ms-accounts.json, the accounts the tool holds and
+//                       which is active ({ "accounts": ["<name>", ...], "active": "<name>" or null }, #356), which a phase's preparation
+//                       may seed (harness.psm1 Set-FakeMsAccounts). Without it the older fake-ms-signed-in flag (or FAKE_MS_SIGNED_IN)
+//                       means the harness account alone, active. "auth login" signs in as the harness account and makes it active, as
+//                       the real tool does; "auth logout" clears every account ("logout" in FAKE_MS_FAIL makes it fail instead).
 //   FAKE_MS_REMOTES     folder for the bare git repositories "app init" links (default: <state>\remotes)
 //   FAKE_GIT_HOST       the stand-in platform Git host's address (tests/installer/fake-git.mjs host, which serves FAKE_MS_REMOTES).
 //                       "app init" links the copy to <host>/<app id>.git there, and writes the stand-in credential helper (FAKE_GIT,
@@ -62,6 +66,9 @@
 //                       AADSTS53003 Conditional Access sentence (made-up trace and correlation ids and a timestamp), one red print and the session
 //                       line. init-accounts fails "app init", with or without an ID, as the tool does when more than one account is cached and none
 //                       is chosen: two made-up addresses on indented lines, then the tool's "Run `ms auth switch` ..." line, in one red print.
+//                       init-other-account (#356) fails "app init" unless the harness account is active: with another account active, Microsoft's
+//                       refusal naming a made-up second address and a made-up tenant GUID; with several accounts and none active, the
+//                       init-accounts text. logout fails "auth logout" (the accounts stay as they were).
 //                       login-plain (#294) fails "auth login" with a sentence that has no cause in it ("Sign-in failed (fake, FAKE_MS_FAIL=login-plain)."):
 //                       no Microsoft error code, so the sign-in stop keeps today's sentence. login keeps its AADSTS50020 text.
 //                       init-creation-off (#293) fails "app init" as the tool is assumed to when app creation with the command line is off
@@ -133,6 +140,9 @@ const logFile = env.FAKE_MS_LOG || path.join(os.tmpdir(), "mordecai-fake-ms.log"
 const stateDir = env.FAKE_MS_STATE || path.dirname(logFile);
 const remotesDir = env.FAKE_MS_REMOTES || path.join(stateDir, "remotes");
 const signedInFile = path.join(stateDir, "fake-ms-signed-in");
+const accountsFile = path.join(stateDir, "fake-ms-accounts.json");
+// The account "auth login" signs in as: the harness's own.
+const HARNESS_ACCOUNT = "harness@contoso.example";
 const fails = new Set((env.FAKE_MS_FAIL || "").split(",").map((s) => s.trim()).filter(Boolean));
 const authStyle = env.FAKE_MS_AUTH_STYLE || "cmr-1.1.0";
 const interactive = env.FAKE_MS_INTERACTIVE !== "0" && !argv.includes("--non-interactive");
@@ -186,8 +196,13 @@ const NO_ENVIRONMENT_TIMEOUT = [
 const AADSTS_REFUSED =
   "AADSTS53003: Access has been blocked by Conditional Access policies. The access policy does not allow token issuance. Trace ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b Correlation ID: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d Timestamp: 2026-12-10 09:41:07Z (fake, FAKE_MS_FAIL=init-aadsts)";
 // More than one account cached and none chosen (#291): the tool's message, the two made-up addresses on indented lines, then its next step.
-const ACCOUNTS_CACHED =
-  "Multiple accounts are cached and no active account is selected.\n  ana@contoso.example\n  ben@fabrikam.example\nRun `ms auth switch` to choose the account to use (fake, FAKE_MS_FAIL=init-accounts).";
+const accountsCached = (word) =>
+  `Multiple accounts are cached and no active account is selected.\n  ana@contoso.example\n  ben@fabrikam.example\nRun \`ms auth switch\` to choose the account to use (fake, FAKE_MS_FAIL=${word}).`;
+const ACCOUNTS_CACHED = accountsCached("init-accounts");
+// Another organization's account active when registering (#356): Microsoft's refusal, naming a made-up second address and a made-up
+// tenant GUID, so a stop that shows the line uncleaned goes red.
+const OTHER_ACCOUNT_REFUSED =
+  "AADSTS50020: User account 'guest.person@northwind.example' from identity provider 'https://sts.windows.net/7d3c2b1a-0f9e-4d8c-b7a6-5e4f3d2c1b0a/' does not exist in tenant 'Contoso' and cannot access the application in that tenant (fake, FAKE_MS_FAIL=init-other-account).";
 
 // App creation with the command line is off for the environment an ID names (#293). The wording is assumed: Microsoft documents the setting,
 // not the text the tool prints when it is off, so the sentence says so.
@@ -337,10 +352,24 @@ function stdoutIs() {
 
 const readConfig = () => (fs.existsSync(CONFIG) ? JSON.parse(fs.readFileSync(CONFIG, "utf8")) : null);
 const writeConfig = (config) => fs.writeFileSync(CONFIG, `${JSON.stringify(config, null, 2)}\n`);
-const isSignedIn = () => env.FAKE_MS_SIGNED_IN === "1" || fs.existsSync(signedInFile);
-const signIn = () => {
+// The accounts the tool holds and which is active (FAKE_MS_STATE above): { accounts: [names], active: name or null }.
+function accountsHeld() {
+  if (fs.existsSync(accountsFile)) {
+    const held = JSON.parse(fs.readFileSync(accountsFile, "utf8"));
+    return { accounts: Array.isArray(held.accounts) ? held.accounts : [], active: held.active ?? null };
+  }
+  if (env.FAKE_MS_SIGNED_IN === "1" || fs.existsSync(signedInFile)) return { accounts: [HARNESS_ACCOUNT], active: HARNESS_ACCOUNT };
+  return { accounts: [], active: null };
+}
+const holdAccounts = (held) => {
   fs.mkdirSync(stateDir, { recursive: true });
-  fs.writeFileSync(signedInFile, "harness@contoso.example\n");
+  fs.writeFileSync(accountsFile, `${JSON.stringify(held)}\n`);
+};
+const isSignedIn = () => accountsHeld().accounts.length > 0;
+// Signs in as the harness account and makes it the active one, keeping any other account the tool holds.
+const signIn = () => {
+  const { accounts } = accountsHeld();
+  holdAccounts({ accounts: accounts.includes(HARNESS_ACCOUNT) ? accounts : [...accounts, HARNESS_ACCOUNT], active: HARNESS_ACCOUNT });
 };
 const git = (args, cwd = process.cwd()) => spawnSync("git", args, { cwd, encoding: "utf8" });
 
@@ -475,17 +504,22 @@ if (flags.version === true || verb === "version") {
 }
 
 if (flags.help === true || words.length === 0) {
-  finish(0, "ms (mordecai-fake-ms): a stand-in for Microsoft's CLI, used by tests/installer. Commands: auth status|login, app init|add data-source|deploy|play|share.");
+  finish(0, "ms (mordecai-fake-ms): a stand-in for Microsoft's CLI, used by tests/installer. Commands: auth status|login|logout, app init|add data-source|deploy|play|share.");
 }
 
 if (verb === "auth status") {
   if (fails.has("auth-status")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=auth-status).");
-  const account = { username: "harness@contoso.example", homeAccountId: "fake-home-account" };
-  extra.signedIn = isSignedIn();
+  // In the real tool's shape: every account it holds, the active one marked; activeAccount null when none is active.
+  const held = accountsHeld();
+  const accountOf = (username) => ({ username, homeAccountId: `fake-home-account-${held.accounts.indexOf(username) + 1}` });
+  extra.signedIn = held.accounts.length > 0;
+  extra.accounts = held.accounts;
+  extra.active = held.active;
   if (authStyle === "cmr-1.1.0" && flags.json === true) {
-    finish(0, JSON.stringify({ success: true, signedIn: extra.signedIn, activeAccount: extra.signedIn ? account : null, accounts: extra.signedIn ? [{ ...account, isActive: true }] : [] }));
+    const activeAccount = held.active ? accountOf(held.active) : null;
+    finish(0, JSON.stringify({ success: true, signedIn: extra.signedIn, activeAccount, accounts: held.accounts.map((u) => ({ ...accountOf(u), isActive: u === held.active })) }));
   }
-  if (extra.signedIn) finish(0, `Signed in as ${account.username} (account ID: ${account.homeAccountId})`);
+  if (held.active) finish(0, `Signed in as ${held.active} (account ID: ${accountOf(held.active).homeAccountId})`);
   finish(authStyle === "cmr-1.1.0" ? 0 : 1, "Not signed in. Run `ms auth login` to authenticate.");
 }
 
@@ -496,7 +530,15 @@ if (verb === "auth login") {
   // A failure with no cause in it (#294): no AADSTS code, no certificate or network sentence.
   if (fails.has("login-plain")) fail("Sign-in failed (fake, FAKE_MS_FAIL=login-plain).");
   signIn();
-  finish(0, "Signed in as harness@contoso.example");
+  finish(0, `Signed in as ${HARNESS_ACCOUNT}`);
+}
+
+if (verb === "auth logout") {
+  extra.before = accountsHeld().accounts;
+  if (fails.has("logout")) fail("Sign-out failed (fake, FAKE_MS_FAIL=logout).");
+  holdAccounts({ accounts: [], active: null });
+  fs.rmSync(signedInFile, { force: true });
+  finish(0, "Successfully logged out. All cached credentials have been cleared.");
 }
 
 if (verb === "app init") {
@@ -523,6 +565,11 @@ if (verb === "app init") {
   }
   if (fails.has("init-aadsts")) fail(AADSTS_REFUSED);
   if (fails.has("init-accounts")) fail(ACCOUNTS_CACHED);
+  if (fails.has("init-other-account")) {
+    const held = accountsHeld();
+    if (!held.active && held.accounts.length > 1) fail(accountsCached("init-other-account"));
+    if (held.active !== HARNESS_ACCOUNT) fail(OTHER_ACCOUNT_REFUSED);
+  }
   if (fails.has("init-creation-off") && typeof flags["environment-id"] === "string") fail(CREATION_OFF);
   if (fails.has("init")) fail("The environment is not enabled for Copilot Managed Runtime (fake, FAKE_MS_FAIL=init).");
   if (readConfig()) fail(`${CONFIG} already exists in this directory. Use a new directory or delete the existing config.`);
