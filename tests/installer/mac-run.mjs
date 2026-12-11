@@ -185,6 +185,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       // the verdict whatever else the run did.
       const helpers = credentialHelperProblems(sandbox);
       log(`\n### Credential helpers Git ran (Git's trace)\n${helpers.length ? helpers.join("\n") : "none but the stand-in"}`);
+      // On the console too, so a CI log shows the trace's answer without the log files (they are uploaded only on a failure).
+      say(`   credential helpers Git ran (Git's trace): ${helpers.length ? helpers.join("; ") : "none but the stand-in"}`);
       if (symptom && helpers.length) symptom = `check failed: ${helpers[0]}`;
       if (!symptom) {
         const shown = `${r.events.join("\n")}\n${r.transcript}`;
