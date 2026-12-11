@@ -67,7 +67,7 @@ The weekly check is the Windows task "Mordecai update check" and the Mac's launc
 They form the contract between a getter from main and a release's installer, and the installer harness's Seams. Each keeps its name and meaning:
 
 - read by today's shells: `MORDECAI_ARCHIVE`, `MORDECAI_BRANCH`, `MORDECAI_CLI_PACKAGE`, `MORDECAI_DIR`, `MORDECAI_GESTALT`, `MORDECAI_REPO`, `MORDECAI_SETUP_DIR`, `MORDECAI_SHORTCUT_DIR` and `MORDECAI_TASK_NAME`;
-- added with their first reader: `MORDECAI_DIALOGS` (the dialogs Adapter a shell picked), `MORDECAI_LATEST` (stands in for the latest-release lookup) and `MORDECAI_GETTER` (where the Update launcher fetches the getter from), and `MORDECAI_ENTRY` (how this run of setup started: `terminal-line` or `update-icon` on the Mac, set by the Mac getter and read by the Mac installer's stops and pauses; empty, unknown or no marker gives today's words; spec #305, #314).
+- added with their first reader: `MORDECAI_DIALOGS` (the dialogs Adapter a shell picked), `MORDECAI_LATEST` (stands in for the latest-release lookup), `MORDECAI_GETTER` (where the Update launcher fetches the getter from) and `MORDECAI_ENTRY` (how this run of setup started, so a stop names the way the Manager came in; spec #305, #312 and #314). Windows: `get-mordecai` and `get-mordecai-update`, set by Get-Mordecai.cmd and read by the black-window route. Mac: `terminal-line` or `update-icon`, set by the Mac getter and read by the Mac installer's stops and pauses. Install-Mordecai sets nothing; empty, unknown, no marker or the other platform's value gives today's words.
 
 `MORDECAI_MS_CALL` and `MORDECAI_UNINSTALL_COPY` are not frozen: each is set and read inside one script.
 
