@@ -145,17 +145,17 @@ to run a small script that sits beside the setup script, the same way it would r
 and takes the Node.js route when PowerShell refuses it. Setup never removes the downloaded mark from a
 file and never hands a script's text to PowerShell as a command, so it doesn't work around your policy.
 
-**For your IT admin: the Node.js download.** On either Windows route, when Windows can't install Node.js (the computer has no winget, or the Manager has no
-administrator to approve it), setup offers to download Node.js itself. It downloads the official ZIP
-from `https://nodejs.org/dist/` with Windows' own curl, at the version and SHA-256 checksum the
-release pins in `downloads.txt`, checks it against that SHA-256 checksum (with Windows' certutil, or
-PowerShell's Get-FileHash) before it unpacks anything, and
-unpacks it into its setup folder, `%OSDRIVE%\Users\*\AppData\Local\MordecaiSetup\*`. That copy is
-first on PATH for that one run: nothing is installed for the computer, no saved setting changes, and
-the Uninstall icon removes it. To allow it, let `https://nodejs.org/dist/` through your proxy and let
-programs run from the setup folder (an AppLocker or App Control rule for that path), or install
-Node.js 24 or newer yourself. Git must already be installed ([Step 1](#step-1-install-the-tools)):
-setup downloads only Node.js.
+**For your IT admin: the Node.js download.** On either Windows route, when Windows can't install
+Node.js (the computer has no winget, or the Manager has no administrator to approve it), setup
+offers to download Node.js itself. It downloads the official ZIP from `https://nodejs.org/dist/`
+with Windows' own curl, at the version and SHA-256 checksum the release pins in `downloads.txt`,
+checks it against that SHA-256 checksum (with Windows' certutil, or PowerShell's Get-FileHash)
+before it unpacks anything, and unpacks it into its setup folder,
+`%OSDRIVE%\Users\*\AppData\Local\MordecaiSetup\*`. That copy is first on PATH for that one run:
+nothing is installed for the computer, no saved setting changes, and the Uninstall icon removes it.
+To allow it, let `https://nodejs.org/dist/` through your proxy and let programs run from the setup
+folder (an AppLocker or App Control rule for that path), or install Node.js 24 or newer yourself.
+Git must already be installed ([Step 1](#step-1-install-the-tools)): setup downloads only Node.js.
 
 **For your IT admin: where AppLocker blocks scripts and programs.** With AppLocker script rules
 enforced, a Manager's double-click on a downloaded or unzipped `.cmd` file stops before any Mordecai
