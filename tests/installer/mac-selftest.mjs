@@ -1895,6 +1895,13 @@ function echoedStop(line) {
   expect("the default rules answer several accounts with Sign in again", severalAnswer.problem === null && severalAnswer.record.click === "Sign in again" && !severalAnswer.record.symptom);
   expect("the twins' saw words are the Module's", new RegExp(ACCOUNT_QUESTION_NOT_SAW[0]).test(named.question[0]) && new RegExp(ACCOUNT_QUESTION_NOT_SAW[0]).test(unnamed.question[0]) && new RegExp(ACCOUNT_QUESTION_NOT_SAW[1]).test(accountWords("several").question[0]) && new RegExp(ACCOUNT_SCENARIOS["signin-other-account"].phases[0].saw[0]).test(named.question[0]));
 
+  // The installer reads the question's words, options and lines from setup-check.mjs account-words, and the state from the account command's
+  // exit code (3 for several); it holds no copy of the words. Its setup tool calls go through ms_with_retry.
+  const installerText = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
+  expect("the Mac installer asks account-words for the question and the logout-failed line", /account-words "\$ACCOUNT_KIND" "\$HELD_ACCOUNT"/.test(installerText) && /account-words logout-failed/.test(installerText) && /\b3\) ACCOUNT_KIND=several\b/.test(installerText));
+  expect("the Mac installer holds no copy of the question's words", !["Use a different account", "Continue as", "Continue with that account", "More than one account is signed in", "couldn't sign out"].some((w) => installerText.includes(w)));
+  expect("the Mac installer signs out through ms_with_retry, and shows the step line", /ms_with_retry auth logout/.test(installerText) && /step "Signing every account out of Microsoft's setup tool"/.test(installerText) && /confirm "\$QUESTION" "Sign in again" \|\| cancelled/.test(installerText));
+
   // The twins: the Windows names, and fresh and update never show the question.
   expect("the account twins are the Windows scenarios' names", Object.keys(ACCOUNT_SCENARIOS).join() === "signin-other-account,signin-accounts-none-active,signin-logout-fails");
   expect("every account twin phase names only keys, entries and set-up steps this runner knows", Object.values(ACCOUNT_SCENARIOS).every((sc) => sc.phases.every((p) => unknownPhaseKeys(p).length === 0 && ENTRIES.includes(p.entry) && (p.before === undefined || BEFORES.includes(p.before)))));

@@ -741,7 +741,8 @@ jobs:
           exit $status
 
       # The question before registering (spec #354, ticket #358): another organization's account held and active, two accounts with none
-      # chosen, and a sign-out that fails, each with its Windows twin of the same name. Recorded red on the code before the fix (no question).
+      # chosen, and a sign-out that fails, each with its Windows twin of the same name. Recorded red by #358 on the code before the fix (no
+      # question); each is green (exit 0) since.
       - name: The account question scenarios (#358)
         if: ${{ !cancelled() }}
         timeout-minutes: 15
@@ -759,9 +760,9 @@ jobs:
               status=1
             fi
           }
-          run_one signin-other-account 1
-          run_one signin-accounts-none-active 1
-          run_one signin-logout-fails 1
+          run_one signin-other-account 0
+          run_one signin-accounts-none-active 0
+          run_one signin-logout-fails 0
           exit $status
 
       # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". All seven are

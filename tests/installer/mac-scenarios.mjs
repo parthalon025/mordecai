@@ -1727,7 +1727,8 @@ Object.assign(SCENARIOS, FAULT_SCENARIOS);
 // The Windows harness's account scenarios (scenarios.ps1, Add-RouteScenario $Accounts), on the Mac: the same names and phases. Asked only when
 // the setup tool already holds an account, this run didn't sign in, and this copy isn't registered as the Manager's own: the choose-from-list
 // dialog (the first option the default), and for several accounts with none chosen the confirm dialog with "Sign in again". "Use a different
-// account" (and Sign in again) signs every account out before the new sign-in. The accounts are made up, seeded by the before words.
+// account" (and Sign in again) signs every account out before the new sign-in. The accounts are made up, seeded by the before words. Recorded
+// red on the installer before #358 (it asked nothing and stopped at registering); green since.
 const ASKED_OTHER_ACCOUNT = "Microsoft's setup tool on this computer is signed in as other\\.person@fabrikam\\.example\\. Setup registers Mordecai with this account\\.";
 const ASKED_SEVERAL = "More than one account is signed in to Microsoft's setup tool on this computer, and none is chosen\\.";
 const SIGNING_OUT_STEP = "==== Signing every account out of Microsoft's setup tool";
@@ -1738,8 +1739,7 @@ const ONE_SIGN_OUT_ONE_SIGN_IN = { "^auth logout$": 1, "^auth login$": 1 };
 export const ACCOUNT_SCENARIOS = {
   "signin-other-account": {
     description: "Microsoft's setup tool holds another organization's account, active, and registering refuses it (FAKE_MS_FAIL=init-other-account): setup asks \"Continue as <that account>?\", the first option goes on and stops at registering, with no sign-out and no sign-in. Run again and choose \"Use a different account\": the tool is signed out before the new sign-in, and the run finishes with one registration.",
-    expect: "red",
-    expectSymptom: "the Manager was never shown: Microsoft's setup tool on this computer is signed in as",
+    expect: "green",
     phases: [
       { entry: "package", before: "other-account", env: { FAKE_MS_FAIL: "init-other-account" }, saw: [ASKED_OTHER_ACCOUNT], expectStop: "Microsoft didn't register the app", noMsCalls: ["auth logout", "auth login", "app add data-source", "app deploy"] },
       { entry: "package", env: { FAKE_MS_FAIL: "init-other-account" }, dialogs: USE_OTHER_DIALOGS, saw: [ASKED_OTHER_ACCOUNT], sawInWindow: [SIGNING_OUT_STEP], msOrder: SIGN_OUT_FIRST, msCallCounts: ONE_SIGN_OUT_ONE_SIGN_IN, check: "fresh" },
@@ -1747,16 +1747,14 @@ export const ACCOUNT_SCENARIOS = {
   },
   "signin-accounts-none-active": {
     description: "Microsoft's setup tool holds two accounts and none is chosen (registering then fails, FAKE_MS_FAIL=init-other-account): setup says so, signs them out, signs in and finishes with one registration.",
-    expect: "red",
-    expectSymptom: "^Setup stopped: Microsoft didn't register the app: more than one account is signed in",
+    expect: "green",
     phases: [
       { entry: "package", before: "accounts-none-active", env: { FAKE_MS_FAIL: "init-other-account" }, saw: [ASKED_SEVERAL], sawInWindow: [SIGNING_OUT_STEP], msOrder: SIGN_OUT_FIRST, msCallCounts: ONE_SIGN_OUT_ONE_SIGN_IN, check: "fresh" },
     ],
   },
   "signin-logout-fails": {
     description: "signin-other-account's second run where the sign-out fails (FAKE_MS_FAIL=logout): the Terminal says the tool couldn't sign out and the next sign-in is the one setup uses, and the run finishes with one registration.",
-    expect: "red",
-    expectSymptom: "^Setup stopped: Microsoft didn't register the app",
+    expect: "green",
     phases: [
       { entry: "package", before: "other-account", env: { FAKE_MS_FAIL: "init-other-account,logout" }, dialogs: USE_OTHER_DIALOGS, saw: [ASKED_OTHER_ACCOUNT], sawInWindow: [LOGOUT_FAILED_LINE], msOrder: SIGN_OUT_FIRST, msCallCounts: ONE_SIGN_OUT_ONE_SIGN_IN, check: "fresh" },
     ],

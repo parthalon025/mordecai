@@ -78,6 +78,10 @@ GESTALT_LINE=""
 
 # ---- Dialogs (text goes in as arguments, never into the AppleScript itself) ----
 
+# A line break: the Module's words come one paragraph a line, and a dialog shows them with a blank line between.
+NL='
+'
+
 info() {
   osascript -e 'on run argv' \
     -e 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"OK"} default button "OK"' \
@@ -723,10 +727,53 @@ if [ "$SIGNED_OUT" = no ]; then
   printf '%s\n' "$AUTH_TEXT" | node "$SETUP_CHECK" auth
   [ $? -ne 1 ] || SIGNED_OUT=yes
 fi
-if [ "$SIGNED_OUT" = yes ]; then
+# sign_in: the words before the browser opens, then the tool's own sign-in, and what the tool says afterwards. A failed one stops with
+# the sign-in stop.
+sign_in() {
   info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
   ms_with_retry auth login || sign_in_stop
   AUTH_TEXT="$(ms_read auth status --json)"
+}
+if [ "$SIGNED_OUT" = yes ]; then
+  sign_in
+elif [ ! -f ms.config.json ] || grep -q "$ORIGINAL_APP_ID" ms.config.json; then
+  # The tool already holds an account this run didn't sign in, and this copy isn't registered as the Manager's own yet (the test
+  # registering uses below): setup shows the account before registering with it, so a wrong one can be changed here (spec #354). An
+  # update and a rerun after registering never ask. setup-check.mjs account: 0 prints the name, 3 is several accounts with none
+  # chosen, and anything else is an account setup can't name. The words are setup-check.mjs account-words: the question's paragraphs
+  # one a line, an empty line, then its options one a line. When the Module can't say them, nothing is asked, as before.
+  HELD_ACCOUNT="$(printf '%s\n' "$AUTH_TEXT" | node "$SETUP_CHECK" account 2>/dev/null)"
+  case $? in 0) ACCOUNT_KIND=named ;; 3) ACCOUNT_KIND=several ;; *) ACCOUNT_KIND=unnamed ;; esac
+  ACCOUNT_WORDS="$(node "$SETUP_CHECK" account-words "$ACCOUNT_KIND" "$HELD_ACCOUNT" 2>/dev/null)" || ACCOUNT_WORDS=""
+  QUESTION="${ACCOUNT_WORDS%%$NL$NL*}"
+  QUESTION="${QUESTION//$NL/$NL$NL}"
+  OPTIONS=""
+  case "$ACCOUNT_WORDS" in *"$NL$NL"*) OPTIONS="${ACCOUNT_WORDS#*$NL$NL}" ;; esac
+  FIRST_OPTION="${OPTIONS%%$NL*}"
+  OTHER_OPTION="${OPTIONS#*$NL}"
+  OTHER_OPTION="${OTHER_OPTION%%$NL*}"
+  USE_OTHER=no
+  if [ -z "$QUESTION" ]; then
+    :
+  elif [ "$ACCOUNT_KIND" = several ]; then
+    # Several accounts and none chosen: every call that needs a token fails, so the only way on is to sign them out (Cancel cancels).
+    confirm "$QUESTION" "Sign in again" || cancelled
+    USE_OTHER=yes
+  elif [ -n "$FIRST_OPTION" ] && [ -n "$OTHER_OPTION" ] && [ "$FIRST_OPTION" != "$OTHER_OPTION" ]; then
+    # The list's first option is the default: going on with the account the tool holds.
+    CHOICE="$(choose "$QUESTION" "$FIRST_OPTION" "$OTHER_OPTION")" || cancelled
+    [ "$CHOICE" != "$OTHER_OPTION" ] || USE_OTHER=yes
+  fi
+  if [ "$USE_OTHER" = yes ]; then
+    # The tool signs out every account it holds (it takes no account): then the new sign-in is the one it uses. A sign-out that failed
+    # says so in the Terminal window and goes on, because the tool makes a new sign-in the active account.
+    step "Signing every account out of Microsoft's setup tool"
+    if ! ms_with_retry auth logout; then
+      LOGOUT_FAILED="$(node "$SETUP_CHECK" account-words logout-failed 2>/dev/null)" || LOGOUT_FAILED=""
+      [ -z "$LOGOUT_FAILED" ] || printf '%s\n' "${LOGOUT_FAILED%%$NL*}"
+    fi
+    sign_in
+  fi
 fi
 # The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
 # (setup-check.mjs account; read once more after a sign-in). Empty when it names none, and the words say which account to use.
@@ -883,8 +930,6 @@ REMOTE="$(upload_remote)"
 # are setup-check.mjs upload-words, one paragraph a line, the same on every route: one line in the Terminal, paragraphs in the dialog.
 if [ "$UPDATE" = yes ]; then UPLOAD_KIND=update; else UPLOAD_KIND=first; fi
 UPLOAD_WORDS="$(node "$SETUP_CHECK" upload-words "$UPLOAD_KIND" "the Terminal window" "$ACCOUNT")"
-NL='
-'
 printf '%s\n' "${UPLOAD_WORDS//$NL/ }"
 [ "$UPDATE" = yes ] || info "${UPLOAD_WORDS//$NL/$NL$NL}"
 # One more upload when what Git said calls for it: first the network step (upload_through_proxy: Git couldn't connect or a proxy refused,
