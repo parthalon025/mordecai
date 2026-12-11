@@ -261,14 +261,21 @@ register_stop() {
   ms_stop "$1" "$2"
 }
 
-# register_stop_no_id: the stop after a failed app init with no environment ID (spec #281): setup-check.mjs ms-stop reads ms-error.txt and
-# gives the whole stop, the sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the Module
+# module_stop "fallback clause" <ms-stop words...>: a stop of the setup-check Module (spec #281): setup-check.mjs ms-stop reads ms-error.txt
+# and gives the whole stop, the sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the Module
 # cannot run (the "Microsoft said:" line follows it, as for any stop).
-register_stop_no_id() {
-  local words
-  if words="$(node "$SETUP_CHECK" ms-stop register no-id mac "Microsoft didn't register the app." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
-  stop "Microsoft didn't register the app.$(ms_said)"
+module_stop() {
+  local fallback="$1" words
+  shift
+  if words="$(node "$SETUP_CHECK" ms-stop "$@" mac "$fallback" 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
+  stop "$fallback$(ms_said)"
 }
+
+# register_stop_no_id: the stop after a failed app init with no environment ID (ticket #291).
+register_stop_no_id() { module_stop "Microsoft didn't register the app." register no-id; }
+
+# sign_in_stop: the stop after a failed sign-in (ticket #294).
+sign_in_stop() { module_stop "Sign-in didn't finish." sign-in; }
 
 # gcm_state: what setup-check.mjs gcm-state says, read the way every route reads it (gcmReading). GCM_KIND is ready, missing, wont-start or
 # not-set-up (GCM_HELPER then holds the helper value for the program it found), only on exit 0 with a known word; else GCM_KIND is
@@ -690,7 +697,7 @@ if [ "$SIGNED_OUT" = no ]; then
 fi
 if [ "$SIGNED_OUT" = yes ]; then
   info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
-  ms_with_retry auth login || ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."
+  ms_with_retry auth login || sign_in_stop
   AUTH_TEXT="$(ms_read auth status --json)"
 fi
 # The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active

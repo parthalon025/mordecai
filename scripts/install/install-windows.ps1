@@ -325,21 +325,27 @@ function Get-RegisterStop([string]$First, [string]$Advice) {
   return $today
 }
 
-# The registration stop of the path with no environment ID (spec #281): setup-check.mjs ms-stop reads the failed call's error text
-# ($MsErrorText, which may be empty) and gives the whole stop, the sentence and its "Microsoft said:" paragraph, with the line breaks the
-# dialog shows. The shell holds only the fallback clause, used when the Module cannot run ('' is returned and the caller stops with the
-# clause and $MsSaid). Through files, as Get-RegisterStop's.
-function Get-NoIdRegisterStop([string]$Fallback) {
+# A stop of the setup-check Module (spec #281): setup-check.mjs ms-stop reads the failed call's error text ($MsErrorText, which may be empty)
+# and gives the whole stop, the sentence and its "Microsoft said:" paragraph, with the line breaks the dialog shows. -Words is the
+# command's words after ms-stop ('register no-id windows' or 'sign-in windows'). The shell holds only the fallback clause, used when the
+# Module cannot run ('' is returned and the caller stops with the clause and $MsSaid). Through files, as Get-RegisterStop's.
+function Get-ModuleStop([string]$Words, [string]$Fallback) {
   $inFile = [IO.Path]::GetTempFileName()
   $outFile = [IO.Path]::GetTempFileName()
   [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
-  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ms-stop register no-id windows "' + $Fallback + '" <"' + $inFile + '" >"' + $outFile + '"'
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ms-stop ' + $Words + ' "' + $Fallback + '" <"' + $inFile + '" >"' + $outFile + '"'
   & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
   $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() -replace "`r?`n", "`r`n" } else { '' }
   Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
   return $stop
 }
+
+# The registration stop of the path with no environment ID (spec #281, ticket #291).
+function Get-NoIdRegisterStop([string]$Fallback) { return Get-ModuleStop 'register no-id windows' $Fallback }
+
+# The sign-in stop (spec #281, ticket #294).
+function Get-SignInStop([string]$Fallback) { return Get-ModuleStop 'sign-in windows' $Fallback }
 
 # The stop for a tool Windows refused to start (an AppLocker rule on the setup folder): setup-check.mjs blocked-tool on the failed call's
 # error text, or '' when the tool's error isn't that refusal. Through files, as Get-RegisterStop's. blocked-tool reads MORDECAI_SETUP_DIR
@@ -943,7 +949,11 @@ $authText | & node $SetupCheck auth
 if ($authExit -ne 0 -or $LASTEXITCODE -eq 1) {
   Show-Info 'Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.'
   Invoke-Ms auth login
-  if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-MsStop "Sign-in didn't finish." 'If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.') -Said $MsSaid }
+  if ($LASTEXITCODE -ne 0) {
+    $signInStop = Get-SignInStop "Sign-in didn't finish."
+    if ($signInStop) { Stop-Setup $signInStop }
+    Stop-Setup "Sign-in didn't finish." -Said $MsSaid
+  }
   $authText = Invoke-Ms -Read auth status --json
 }
 # The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active

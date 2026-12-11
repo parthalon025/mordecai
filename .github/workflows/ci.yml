@@ -573,6 +573,7 @@ jobs:
             fi
           }
           run_one fault-signin 0
+          run_one fault-signin-plain 0
           run_one fault-register 0
           run_one fault-register-no-environment 0
           run_one fault-register-timeout 0

@@ -208,15 +208,21 @@ function registerStop(init, first, advice) {
   }
 }
 
-// The registration stop of the path with no environment ID (spec #281): msStop reads what the failed call printed on its error stream and
-// gives the whole stop, the sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the check throws.
-function noIdRegisterStop(init) {
+// A stop of the setup-check Module (spec #281): msStop reads what the failed call printed on its error stream and gives the whole stop, the
+// sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the check throws ("" is returned).
+function moduleStop(step, failed, fallback, options = {}) {
   try {
-    return msStopText(msStop("register", init.errors, { withId: false, platform: "windows", fallback: "Microsoft didn't register the app.", ...toolRun() }));
+    return msStopText(msStop(step, failed.errors, { platform: "windows", fallback, ...options, ...toolRun() }));
   } catch {
     return "";
   }
 }
+
+// The registration stop of the path with no environment ID (ticket #291).
+const noIdRegisterStop = (init) => moduleStop("register", init, "Microsoft didn't register the app.", { withId: false });
+
+// The sign-in stop (ticket #294).
+const signInStop = (login) => moduleStop("sign-in", login, "Sign-in didn't finish.");
 
 const git = (args, mode) => run("git", args, mode);
 const npm = (args, mode) => run("npm", args, mode);
@@ -446,10 +452,9 @@ if (!authStatus.ok || signedOut(authStatus.out)) {
   pressEnter("Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here.");
   const login = ms("auth", "login");
   if (!login.ok) {
-    stopSetup(
-      toolStop("Sign-in didn't finish.", "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.", login.said, toolRun()),
-      { said: login.said },
-    );
+    const stop = signInStop(login);
+    if (stop) stopSetup(stop);
+    stopSetup("Sign-in didn't finish.", { said: login.said });
   }
   authStatus = ms.read("auth", "status", "--json");
 }
