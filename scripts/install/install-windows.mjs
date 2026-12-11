@@ -127,17 +127,19 @@ function run(program, args, mode = "show") {
  * said nothing a person can use. FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found.
  * ms.read(...) also returns what the tool printed, without colour codes (whether anyone is signed in, the app's link, a
  * share link), and code, the tool's exit code (null when it was stopped by a signal; shareLink reads it). errors is what a failed call printed on its error stream, colour codes and all (registerStop and blockedStop read it).
- * A call (not ms.read) that failed on a certificate Node.js doesn't trust (toolCause of said) gets one more try, as npmCall's does:
- * retryEnv says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the lines to show, the sign-in line
- * too before a repeated auth login. Registering is tried again only while this copy has no ms.config.json. No retry applies to any
- * other line, or when the run already trusts the computer's certificates.
+ * A call (not ms.read) that failed on a certificate Node.js doesn't trust, or couldn't reach the service (toolCause of said: certificate,
+ * or unreachable asked as the cause network), gets one more try, as npmCall's does: retryEnv says what to set for the rest of this run
+ * (NODE_OPTIONS with the trust option; the proxy this computer is set to use, or the run's own HTTPS_PROXY for the tool, with NO_PROXY and
+ * NODE_USE_ENV_PROXY) and the lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while
+ * this copy has no ms.config.json. No retry applies to any other line, or when retryEnv finds nothing the run doesn't have yet.
  */
 function msCall(read, args) {
   for (let tried = false; ; tried = true) {
     const call = msRun(read, args);
-    if (call.ok || read || tried || toolCause(call.said) !== "certificate") return call;
+    const cause = { certificate: "certificate", unreachable: "network" }[toolCause(call.said)];
+    if (call.ok || read || tried || !cause) return call;
     if (args[0] === "app" && args[1] === "init" && fs.existsSync("ms.config.json")) return call;
-    const retry = retryEnv("tool", env, { signIn: args[0] === "auth" && args[1] === "login" });
+    const retry = retryEnv("tool", env, { signIn: args[0] === "auth" && args[1] === "login", cause });
     if (!retry) return call;
     applyRetry(retry);
   }
@@ -186,13 +188,16 @@ function blockedStop(errors) {
     return "";
   }
 }
+// What a setup tool stop's lead reads (toolStop): the run's variables after any retry, and this computer's proxy, read only when the
+// stop choice needs it.
+const toolRun = () => ({ env, reading: () => readProxy({ env }) });
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
 
 // The registration stop after a failed app init: the Git Credential Manager stop (gcmSaid) when the tool refused with one of its Git
 // Credential Manager sentences, else toolStop's words from first and advice (a check that throws keeps those too).
 function registerStop(init, first, advice) {
-  const today = toolStop(first, advice, init.said);
+  const today = toolStop(first, advice, init.said, toolRun());
   try {
     return gcmSaid(init.errors, "windows") || today;
   } catch {
@@ -396,7 +401,7 @@ const toolStarts = ms("--version");
 if (!toolStarts.ok) {
   const blocked = blockedStop(toolStarts.errors);
   if (blocked) stopSetup(blocked);
-  stopSetup(toolStop("Microsoft's setup tool didn't start.", "", toolStarts.said), { said: toolStarts.said });
+  stopSetup(toolStop("Microsoft's setup tool didn't start.", "", toolStarts.said, toolRun()), { said: toolStarts.said });
 }
 // An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
 // a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
@@ -416,7 +421,7 @@ if (!authStatus.ok || signedOut(authStatus.out)) {
   const login = ms("auth", "login");
   if (!login.ok) {
     stopSetup(
-      toolStop("Sign-in didn't finish.", "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.", login.said),
+      toolStop("Sign-in didn't finish.", "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.", login.said, toolRun()),
       { said: login.said },
     );
   }
@@ -538,7 +543,7 @@ if (toConnect.length > 0) {
       );
       continue;
     }
-    stopSetup(toolStop(`Couldn't connect ${c}.`, "If the message says it's blocked by policy, ask your IT admin to allow that connector.", added.said), { said: added.said });
+    stopSetup(toolStop(`Couldn't connect ${c}.`, "If the message says it's blocked by policy, ask your IT admin to allow that connector.", added.said, toolRun()), { said: added.said });
   }
 }
 // Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).
@@ -628,7 +633,7 @@ for (;;) {
 
 step("Publishing");
 const deploy = ms("app", "deploy");
-if (!deploy.ok) stopSetup(toolStop("Publishing didn't finish.", "", deploy.said), { said: deploy.said });
+if (!deploy.ok) stopSetup(toolStop("Publishing didn't finish.", "", deploy.said, toolRun()), { said: deploy.said });
 
 let url = firstUrl(ms.read("app", "play", "--no-browser").out);
 

@@ -169,21 +169,26 @@ use_retry_env() {
 }
 
 # ms_with_retry: how every setup tool call that isn't read goes (ms_read reads): ms_call, and when the call failed on a certificate
-# Node.js doesn't trust (setup-check.mjs tool-cause reads the line error-line gives), one more try, as npm_call's: retry-env tool says
-# what to export for the rest of this run (NODE_OPTIONS with the trust option) and the lines to show, the sign-in line too before a
-# repeated auth login. Registering is tried again only while this copy has no ms.config.json. No retry applies to any other line, or
-# when the run already trusts the computer's certificates. It runs in this shell (never in a subshell), so what it exports lasts.
-# The exit code is the tool's, from the last try.
+# Node.js doesn't trust or couldn't reach the service (setup-check.mjs tool-cause reads the line error-line gives: certificate, or
+# unreachable asked as the cause network), one more try, as npm_call's: retry-env tool <cause> says what to export for the rest of this
+# run (NODE_OPTIONS with the trust option; the Mac's proxy, or the run's own HTTPS_PROXY for the tool, with NO_PROXY and
+# NODE_USE_ENV_PROXY) and the lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while
+# this copy has no ms.config.json. No retry applies to any other line, or when retry-env finds nothing the run doesn't have yet. It
+# runs in this shell (never in a subshell), so what it exports lasts. The exit code is the tool's, from the last try.
 ms_with_retry() {
-  local status said retry sign_in=""
+  local status said cause retry sign_in=""
   ms_call "$@"
   status=$?
   [ "$status" -ne 0 ] || return 0
   [ "${1:-} ${2:-}" != "app init" ] || [ ! -f ms.config.json ] || return "$status"
   said="$(node "$SETUP_CHECK" error-line 2>/dev/null < "$MS_ERRORS")" || return "$status"
-  [ "$(printf '%s\n' "$said" | node "$SETUP_CHECK" tool-cause 2>/dev/null)" = certificate ] || return "$status"
+  case "$(printf '%s\n' "$said" | node "$SETUP_CHECK" tool-cause 2>/dev/null)" in
+    certificate) cause=certificate ;;
+    unreachable) cause=network ;;
+    *) return "$status" ;;
+  esac
   [ "${1:-} ${2:-}" != "auth login" ] || sign_in=sign-in
-  retry="$(node "$SETUP_CHECK" retry-env tool ${sign_in:+"$sign_in"} 2>/dev/null)" || return "$status"
+  retry="$(node "$SETUP_CHECK" retry-env tool "$cause" ${sign_in:+"$sign_in"} 2>/dev/null)" || return "$status"
   use_retry_env "$retry"
   ms_call "$@"
 }
@@ -1053,9 +1058,27 @@ if [ -n "$UPDATES_WARNING" ]; then
   info "$UPDATES_WARNING"
 fi
 
+# share_words <module command> <fixed words>...: the setup Module's words (setup-check.mjs share-closing, ...) for what this run did about
+# sharing. Everything a Manager typed goes in on standard input as plain lines, never on the command line (an address may hold any
+# character), and only fixed words and digits are arguments. Prints what the Module says, and fails when it can't answer, so the caller says
+# only what is true without it. Runs under bash 3.2 by itself (the macOS job runs it with a hostile address).
+share_words() {
+  node "$SETUP_CHECK" "$@" 2>/dev/null
+}
+
 # ---- 8. Sharing ----
 
-if [ "$UPDATE" = no ]; then
+# Is sharing still open? The setup folder's 'share-later' setting, read the way 'gestalt' is: first line, trimmed at both ends, any letter
+# case; 'yes' only (the 'yes' and line break that INSTALL.md's echo writes work). A first install always asks; an update asks only then.
+# install-windows.ps1 and install-windows.mjs read it the same way.
+SHARE_LATER_FILE="$TOOLS/share-later"
+SHARE_LATER_ANSWER="$(head -1 "$SHARE_LATER_FILE" 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+ASKED_SHARE=no
+if [ "$UPDATE" = no ] || [ "$SHARE_LATER_ANSWER" = yes ]; then ASKED_SHARE=yes; fi
+SHARED_WITH=""
+LINK_MADE=no
+SHARE_FAILED=no
+if [ "$ASKED_SHARE" = yes ]; then
 WHO="$(choose "Mordecai is published. Who else should be able to open it?
 
 Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive." \
@@ -1069,17 +1092,29 @@ case "$WHO" in
     EMAILS="$(printf '%s' "$EMAILS" | tr -d '[:space:]')"
     if [ -n "$EMAILS" ]; then
       step "Sharing with $EMAILS"
-      ms_with_retry app share "$EMAILS" || info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email"
+      if ms_with_retry app share "$EMAILS"; then
+        SHARED_WITH="$EMAILS"
+      else
+        SHARE_FAILED=yes
+        info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email"
+      fi
     fi
     ;;
   Anyone*)
     step "Creating a link for your organization"
     OUT="$(ms_read app share link create)"; printf '%s\n' "$OUT"
     LINK="$(printf '%s' "$OUT" | first_url)"
-    [ -n "$LINK" ] && URL="$LINK"
+    if [ -n "$LINK" ]; then URL="$LINK"; LINK_MADE=yes; fi
     ;;
 esac
+# The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
+[ "$SHARE_FAILED" = yes ] || rm -f "$SHARE_LATER_FILE"
 fi
+# Who can open the link, in the Module's words: the state is what this run did.
+if [ "$LINK_MADE" = yes ]; then SHARE_STATE=link
+elif [ -n "$SHARED_WITH" ]; then if [ "$UPDATE" = yes ]; then SHARE_STATE=update-people; else SHARE_STATE=people; fi
+elif [ "$UPDATE" = yes ]; then SHARE_STATE=update
+else SHARE_STATE=just-me; fi
 
 # ---- 9. Done ----
 
@@ -1116,10 +1151,21 @@ fi
 updates_words closing
 CLOSING="$UPDATES_TEXT"
 [ -n "$CLOSING" ] || CLOSING="To update later, update the way you installed."
-if confirm "$DONE${URL:+
+# The sentence before the link and the paragraph after it come from the Module (share_words); if it can't run, only words that are true
+# without it.
+HAS_LINK=0
+[ -z "$URL" ] || HAS_LINK=1
+SHARE_BEFORE="$(printf '%s\n' "$SHARED_WITH" | share_words share-closing "$SHARE_STATE" "$HAS_LINK" before)" || SHARE_BEFORE="${URL:+Its link:}"
+SHARE_AFTER="$(printf '%s\n' "$SHARED_WITH" | share_words share-closing "$SHARE_STATE" "$HAS_LINK" after)" || SHARE_AFTER=""
+SHARE_TEXT=""
+[ -z "$URL" ] || SHARE_TEXT="
 
-Its link is copied, so you can paste it into an email or chat:
-$URL}
+$SHARE_BEFORE
+$URL"
+[ -z "$SHARE_AFTER" ] || SHARE_TEXT="$SHARE_TEXT
+
+$SHARE_AFTER"
+if confirm "$DONE$SHARE_TEXT
 
 The first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md.
 

@@ -19,8 +19,8 @@ import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
-  downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
-  canaryProblems, curlProxiedProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
+  clipboardProblems, shareLaterProblems, downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
+  canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, withoutCredentials,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
   LINE_ROUTES, LINE_SHELLS, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, noNodeProblem, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
@@ -229,7 +229,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       }
       const label = `run ${i + 1} of ${def.phases.length}: ${ph.entry}${gcm === "set-up" ? "" : `, Git Credential Manager ${gcm}`}`;
       say(`\n== ${label}`);
-      log(`\n## ${label}\nFile: ${file}\nApp folder: ${appDir}\nExtra environment: ${Object.keys(extra).sort().map((k) => `${k}=${extra[k]}`).join("; ")}`);
+      log(`\n## ${label}\nFile: ${file}\nApp folder: ${appDir}\nExtra environment: ${Object.keys(extra).sort().map((k) => `${k}=${withoutCredentials(extra[k])}`).join("; ")}`);
       const msBefore = countLines(sandbox.msLog);
       const npmBefore = countLines(sandbox.npmLog);
       const offsets = recordOffsets(sandbox);
@@ -322,6 +322,9 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...sudoProblems(records.sudo),
           ...(ph.noHomePathInNodeStep ? nodeStepHomeProblems({ transcript: r.transcript, dialogs: records.dialogs, home: sandbox.home }) : []),
           ...setupFolderProblems({ setup: sandbox.setup, has: ph.setupHas, lacks: ph.setupLacks }),
+          // shareLater: the 'share-later' setting after the phase (yes or absent); clipboard: what the last copied text must match.
+          ...shareLaterProblems(sandbox.setup, ph.shareLater),
+          ...clipboardProblems(ph.clipboard, records),
           ...setupNodeProblems(ph.setupNode, sandbox.setup),
           ...setupGcmProblems(ph.setupGcm, sandbox.setup),
           ...ownNodeProblems(ph.ownNode, records.ownNode),
@@ -338,6 +341,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...(ph.noCanary ? canaryProblems(sandbox.dir) : []),
           // curlProxied: each of the Update icon's fetches went direct or through the fixture's proxy (#383).
           ...curlProxiedProblems(ph.curlProxied, records.curl, proxied.proxy),
+          // notLogged (#381): text no harness log of the run holds (the stand-ins' logs, Git's trace, this run's log so far).
+          ...(ph.notLogged ? notLoggedProblems({ harness: sandbox.harness, log: sandbox.log, texts: ph.notLogged }) : []),
           // globalUnchanged: the run changed no setting outside itself (the sandbox home's .npmrc, .gitconfig and shell profiles).
           ...(ph.globalUnchanged ? globalSettingProblems(settingsBefore, globalSettings(sandbox)) : []),
           // The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock.

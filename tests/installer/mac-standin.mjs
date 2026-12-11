@@ -12,7 +12,7 @@
 //               Network proxy-only (rules.json curlMode, CURL_NETWORKS, #383): a network that only works through the Mac's proxy, so a
 //               routed call fails the way curl does when it can't connect (exit 7, curl's "Failed to connect" line) unless it carries -x
 //               equal to the settings fixture's proxy (rules.json curlProxy), or https_proxy equal to it. Each call records the -x it
-//               carried (proxy) and its https_proxy
+//               carried (proxy) and its https_proxy, each without a user name or password (#381)
 //   xcode-select  records each call (xcode-select.jsonl); `--install` answers as the phase's xcodeSelect mode says (rules.json), and
 //               nothing is ever installed (spec #361)
 //   uname, sysctl  answer the chip reads (`uname -m`, `sysctl -n hw.optional.arm64`) as the phase's chip says (arm64, x64, unknown)
@@ -149,6 +149,13 @@ export function routeCurl(args, routes) {
   return { url, out, proxy, serve: route?.file ?? null, mode };
 }
 
+/** A proxy address with any user name and password written <credentials> (#381): no harness log ever holds one. */
+export const withoutCredentials = (value) => String(value ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^@/]*@/i, "$1<credentials>@");
+
+/** A curl call's arguments as the stand-in records them: the address after -x or --proxy, or in --proxy=, without credentials. */
+export const curlArgsLogged = (args) =>
+  args.map((a, i) => (args[i - 1] === "-x" || args[i - 1] === "--proxy" ? withoutCredentials(a) : a.startsWith("--proxy=") ? `--proxy=${withoutCredentials(a.slice(8))}` : a));
+
 /** The networks the curl stand-in stands for (rules.json curlMode, #383): open (the default) lets every call through; proxy-only only a call through the proxy. */
 export const CURL_NETWORKS = ["open", "proxy-only"];
 /** curl's own line when it can't connect, as the stand-in prints it for a proxy-only call that went direct (exit 7). */
@@ -263,7 +270,7 @@ function main() {
       const { url, out, proxy, serve, mode } = routeCurl(args, rules.curl ?? {});
       const httpsProxy = process.env.https_proxy ?? "";
       const through = curlGetsThrough(rules.curlMode, { proxy, httpsProxy, want: rules.curlProxy ?? "" });
-      append("curl.jsonl", { argv: args, url, proxy, httpsProxy, served: mode === "serve" && through, mode });
+      append("curl.jsonl", { argv: curlArgsLogged(args), url, proxy: withoutCredentials(proxy), httpsProxy: withoutCredentials(httpsProxy), served: mode === "serve" && through, mode });
       if (mode === null) {
         append("problems.jsonl", { kind: "curl", text: `curl asked for ${url || args.join(" ")}, which nothing here serves (the run must not reach the network)` });
         process.stderr.write(`curl: (22) The requested URL returned error: 404 (stand-in refused ${url})\n`);

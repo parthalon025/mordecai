@@ -521,6 +521,8 @@ function Get-LoopbackProxyRisk($Environment, [string]$SettingsText) {
 #               fixture's proxy, NO_PROXY holds localhost, 127.0.0.1 and ::1, and NODE_USE_ENV_PROXY is 1; 'direct': no HTTPS_PROXY)
 #   ProxyStays  every npm and ms call from the first 'proxy' one on runs the same way (the rest of the run)
 #   NoProxyHas  a host every npm install after the first holds in NO_PROXY (the computer's list to leave out)
+#   MsProxied   @{ <regex> = 'direct'/'proxy' for each ms call of that kind, in order } (#381): '^auth login$' = @('direct', 'proxy') signs
+#               in once directly and once more through the proxy (Node.js 24 uses it only with NODE_USE_ENV_PROXY=1, which 'proxy' holds)
 function Test-CallProxied($Call, [string]$Proxy) {
   $p = $Call.proxy
   if (-not $p) { return $false }
@@ -546,11 +548,31 @@ function Test-NpmProxy([object[]]$NpmCalls, [object[]]$MsCalls, $Phase, [string]
       if ($lost.Count) { $f.Add("after the proxy went in, these calls ran without it: $(@($lost | ForEach-Object { $_.What }) -join ' | ')") }
     }
   }
+  if ($Phase.MsProxied) {
+    foreach ($re in @($Phase.MsProxied.Keys | Sort-Object)) {
+      $got = @($MsCalls | Where-Object { ($_.argv -join ' ') -match $re } | ForEach-Object { if (Test-CallProxied $_ $Proxy) { 'proxy' } else { 'direct' } }) -join ','
+      $want = @($Phase.MsProxied[$re]) -join ','
+      if ($got -ne $want) { $f.Add("ms calls matching $re ran as [$got], not [$want] ('proxy': through $Proxy with loopback left out and NODE_USE_ENV_PROXY=1)") }
+    }
+  }
   if ($Phase.NoProxyHas) {
     $missing = @($installs | Select-Object -Skip 1 | Where-Object { @("$($_.proxy.noProxy)" -split ',' | ForEach-Object { $_.Trim() }) -notcontains $Phase.NoProxyHas })
     if ($missing.Count) { $f.Add("npm installs after the first ran without $($Phase.NoProxyHas) in NO_PROXY: $(@($missing | ForEach-Object { "npm $($_.argv -join ' ') (NO_PROXY=$($_.proxy.noProxy))" }) -join ' | ')") }
   }
   return $f.ToArray()
+}
+
+# NotLogged (#381): each text no harness log of the run holds, in any letter case: every file in the sandbox's harness folder (the
+# stand-ins' logs, Git's trace) and the run's own log so far. A hit names the text and the file, never the line around it.
+function Test-NotLogged($Sandbox, [string[]]$Texts) {
+  $files = @(Get-ChildItem -LiteralPath $Sandbox.Harness -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) + @($Sandbox.Log)
+  $problems = foreach ($file in $files) {
+    if (-not (Test-Path -LiteralPath $file)) { continue }
+    $stream = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
+    try { $text = [IO.StreamReader]::new($stream).ReadToEnd() } finally { $stream.Dispose() }
+    foreach ($t in $Texts) { if ($text.IndexOf($t, [StringComparison]::OrdinalIgnoreCase) -ge 0) { "the harness log $file holds '$t'" } }
+  }
+  return @($problems)
 }
 
 # The credential helpers Git ran that aren't the stand-in (fake-git.mjs other-helpers reads Git's trace): a run that reached one would
@@ -1728,7 +1750,9 @@ function Test-Install {
     if ($inits.Count) { $f.Add("an update ran 'ms app init' $($inits.Count) time(s); it must keep the app it registered") }
     if ($adds.Count -and -not $AddsAllowed) { $f.Add("an update added data sources again: $($adds -join ', ')") }
   } else {
-    if ($inits.Count -ne 1) { $f.Add("'ms app init' ran $($inits.Count) times, not once") }
+    # Registered once: a registration that failed and was tried once more (#381's retry through a proxy) counts once.
+    $registered = @($inits | Where-Object { $_.exit -eq 0 })
+    if ($registered.Count -ne 1) { $f.Add("'ms app init' registered $($registered.Count) times, not once ($($inits.Count) call(s))") }
     elseif ($inits[0].argv -notcontains $ExpectName) { $f.Add("'ms app init' got the name '$(($inits[0].argv)[([array]::IndexOf($inits[0].argv, '--display-name')) + 1])', not '$ExpectName'") }
     $missing = @($script:Connectors | Where-Object { $_ -notin $adds })
     if ($missing.Count) { $f.Add("data sources not added: $($missing -join ', ')") }

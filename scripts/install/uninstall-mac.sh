@@ -31,7 +31,7 @@ ICONS=("Update Mordecai.command" "Uninstall Mordecai.command")
 # gcm-version, and what a stopped download leaves, gcm-unpack and gcm-download.tar.gz) and its own Node.js count the same way (node, its
 # mark node-version, node-unpack and node-download.tar.gz): a folder holding only a mark is still Mordecai's. A folder named node is not a
 # mark, so the Manager's own folder of that name never makes a folder Mordecai's.
-SETUP_FILES=(app-dir installed-version repo branch gestalt check-updates "Update Mordecai.command" "Uninstall Mordecai.command" check-update.sh package.json package-lock.json ms-error.txt node_modules gcm-version gcm gcm-unpack gcm-download.tar.gz node-version node node-unpack node-download.tar.gz)
+SETUP_FILES=(app-dir installed-version repo branch gestalt check-updates share-later "Update Mordecai.command" "Uninstall Mordecai.command" check-update.sh package.json package-lock.json ms-error.txt node_modules gcm-version gcm gcm-unpack gcm-download.tar.gz node-version node node-unpack node-download.tar.gz)
 SETUP_MARKS=(app-dir installed-version "Update Mordecai.command" "Uninstall Mordecai.command" check-update.sh node_modules/@microsoft/cmr-cli node_modules/@microsoft/managed-apps-cli gcm-version gcm/git-credential-manager node-version)
 
 # Prints the full path of folder $1, or fails when it may not be removed: empty or not a full path, not
