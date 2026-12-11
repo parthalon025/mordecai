@@ -997,7 +997,11 @@ function Test-Route($Result, [ValidateSet('ps', 'node', 'none')][string]$Route) 
   elseif (($t -replace '\r?\n', '') -match 'install-windows\.ps1\s*cannot\s*be\s*loaded') { 'ps', 'the PowerShell route, and PowerShell refused install-windows.ps1 before its first pop-up' }
   else { 'none', $null }
   if ($took -eq $Route) { return , @() }
-  if ($took -eq 'none') { return , @("neither route started (no setup pop-up, no refusal of install-windows.ps1, no first question in the black window), but this run must take $($names[$Route])") }
+  if ($took -eq 'none') {
+    # What the black window ended on says why (a hand-over cmd couldn't read: "The system cannot find the path specified.").
+    $ended = Get-LastLine $t
+    return , @("neither route started (no setup pop-up, no refusal of install-windows.ps1, no first question in the black window), but this run must take $($names[$Route])$(if ($ended) { "; the black window's last line: $ended" })")
+  }
   return , @("it took $how, but this run must take $($names[$Route])")
 }
 
@@ -1190,6 +1194,108 @@ function Set-InternetZone([string]$Folder) {
   Get-ChildItem -LiteralPath $Folder -Recurse -File -Force | ForEach-Object {
     Set-Content -LiteralPath $_.FullName -Stream 'Zone.Identifier' -Value "[ZoneTransfer]`r`nZoneId=3`r`n" -NoNewline
   }
+}
+
+# ---- Where the app folder goes (a phase's Folder), and running from its network form (Network) ----
+
+# A phase's Folder: the app folder, relative to the sandbox's folder (not to the user folder), so a scenario can put it under any
+# parent name (an organization's OneDrive folder, with an & or a ^ in it) while the user folder, the setup folder and the
+# temporary folder stay clean. A rooted path or one that climbs out of the sandbox is refused.
+function Resolve-AppFolder($Sandbox, [string]$Folder) {
+  if ([IO.Path]::IsPathRooted($Folder) -or (($Folder -split '[\\/]') -contains '..')) { throw "Folder '$Folder' must be a path inside the sandbox, relative to it." }
+  return [IO.Path]::GetFullPath([IO.Path]::Combine($Sandbox.Dir, $Folder))
+}
+
+# The release zip's one top folder (Mordecai-<version>) moved to $Folder, only when $Folder is missing. True when it unzipped.
+# Every call is by literal path: a [ or ] in the folder's name is a name here, not a pattern.
+function Expand-ReleaseTo([string]$Zip, [string]$Prefix, [string]$Folder, [string]$Scratch) {
+  if (Test-Path -LiteralPath $Folder) { return $false }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $unzipped = [IO.Path]::Combine($Scratch, "unzip-$([guid]::NewGuid().ToString('N').Substring(0, 8))")
+  [void][IO.Directory]::CreateDirectory($unzipped)
+  try {
+    [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $unzipped)
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Folder))
+    [IO.Directory]::Move([IO.Path]::Combine($unzipped, $Prefix), $Folder)
+  } finally { Remove-Item -LiteralPath $unzipped -Recurse -Force -ErrorAction SilentlyContinue }
+  return $true
+}
+
+# The package entry (Install-Mordecai.cmd in the release unzipped): the app folder, and the file the run starts. With Folder the
+# release is unzipped there (when missing); without it, to Documents\Mordecai-<version> in the user folder.
+function Get-PackageEntry($Sandbox, $Phase, [string]$Zip, [string]$Version) {
+  if ($Phase.Folder) {
+    $appDir = Resolve-AppFolder $Sandbox $Phase.Folder
+    $unzipped = Expand-ReleaseTo $Zip "Mordecai-$Version" $appDir $Sandbox.Harness
+  } else {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $appDir = Join-Path $Sandbox.Home "Documents\Mordecai-$Version"
+    $unzipped = -not (Test-Path -LiteralPath $appDir)
+    if ($unzipped) { [IO.Compression.ZipFile]::ExtractToDirectory($Zip, (Join-Path $Sandbox.Home 'Documents')) }
+  }
+  if ($unzipped -and $Phase.Motw) { Set-InternetZone $appDir }
+  return [pscustomobject]@{ AppDir = $appDir; File = (Join-Path $appDir 'Install-Mordecai.cmd') }
+}
+
+# The get-mordecai entry (Get-Mordecai.cmd from Downloads): the app folder MORDECAI_DIR names, and the file the run starts. With
+# Folder, MORDECAI_DIR is that folder, made empty if it is missing (the getter uses MORDECAI_DIR only where that folder exists, as
+# it does for a Manager who made the folder first); without it, Mordecai in the user folder, as the getter chooses it. A phase with
+# Release uses that release's own getter.
+function Get-GetterEntry($Sandbox, $Phase, [string]$Zip, [string]$Version) {
+  if ($Phase.Folder) {
+    $appDir = Resolve-AppFolder $Sandbox $Phase.Folder
+    [void][IO.Directory]::CreateDirectory($appDir)
+  } else { $appDir = Join-Path $Sandbox.Home 'Mordecai' }
+  $file = Join-Path $Sandbox.Home 'Downloads\Get-Mordecai.cmd'
+  if ($Phase.Release) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+    try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("Mordecai-$Version/Get-Mordecai.cmd"), $file, $true) } finally { $archive.Dispose() }
+  } else { Copy-Item -LiteralPath (Join-Path $script:RepoRoot 'Get-Mordecai.cmd') -Destination $file -Force }
+  return [pscustomobject]@{ AppDir = $appDir; File = $file }
+}
+
+# A local path in its network form: \\<this computer's name>\<drive>$\<rest>, its own administrative share. Not \\localhost\...:
+# Node.js reads a file URL's host "localhost" as no host, so an import from \\localhost\E$\... fails for that alone, where one from
+# a file server (\\fileserver\share\...) is read as a network path. The computer's own name is a host a file server's name stands in for.
+function Get-NetworkForm([string]$Path, [string]$HostName = $env:COMPUTERNAME) {
+  $full = [IO.Path]::GetFullPath($Path)
+  if ($full -notmatch '^([A-Za-z]):\\(.*)$') { throw "No network form for '$Path': it is not a path on a drive." }
+  return "\\$HostName\$($Matches[1].ToUpperInvariant())`$\$($Matches[2])"
+}
+
+function Test-Elevated {
+  ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# Why a run from a path's network form can't go ahead, or $null. It is a harness failure (exit code 2), never green or red: a
+# computer that can't open its own administrative share has nothing to show, and an elevated run would write into the real
+# Windows folder (from a network folder cmd falls back to the Windows folder, and the stand-ins write ms.config.json,
+# node_modules, dist and .git into their working folder). $Elevated and $CanOpen are for tests; a run reads the computer.
+function Get-NetworkRunProblem([string]$Path, [bool]$Elevated = (Test-Elevated), [scriptblock]$CanOpen = { param($share) Test-Path -LiteralPath $share -PathType Container }) {
+  if ($Elevated) {
+    return 'this run is elevated: from a network folder cmd falls back to the Windows folder and the stand-ins write ms.config.json, node_modules, dist and .git into it, so an elevated run would write into the real Windows folder. Run the harness from a normal PowerShell, not as administrator.'
+  }
+  $share = [regex]::Match((Get-NetworkForm $Path), '^\\\\[^\\]+\\[^\\]+').Value
+  if (-not (& $CanOpen "$share\")) { return "this computer can't open the administrative share $share, which the network scenarios run the installer from." }
+  return $null
+}
+
+# What the stand-ins write into the folder they run in (ms.config.json from the stand-in setup tool, node_modules and dist from
+# the stand-in npm, .git from Git). From a network folder cmd runs in the Windows folder, so none may appear there.
+$script:StandInFiles = @('ms.config.json', 'node_modules', 'dist', '.git')
+function Get-WindowsFolderFootprint([string]$Folder = $env:SystemRoot) {
+  return @($script:StandInFiles | Where-Object { Test-Path -LiteralPath (Join-Path $Folder $_) })
+}
+# The problems: each stand-in file in the Windows folder that was not there before. $Folder is for tests.
+function Test-WindowsFolderClean($Before, [string]$Folder = $env:SystemRoot) {
+  return @(Get-WindowsFolderFootprint $Folder | Where-Object { @($Before) -notcontains $_ } | ForEach-Object { "$_ appeared in the Windows folder ($Folder)" })
+}
+
+# NoNpmCalls: a run that stops before the app is installed makes no npm call at all (the stand-in npm logs every call, the setup
+# tool's own included). The problems, one per call; $NpmCalls are the run's lines of fake-npm.jsonl.
+function Test-NoNpmCalls([object[]]$NpmCalls) {
+  return @(@($NpmCalls) | Where-Object { $_ } | ForEach-Object { "npm was called (npm $(@($_.argv) -join ' ')), which this run must never reach" })
 }
 
 Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId, ToolLockPath, RouteCheckArguments

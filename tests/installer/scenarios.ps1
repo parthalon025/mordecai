@@ -31,7 +31,17 @@
 #               installs nothing. The run must have asked winget for exactly those ids, one `install --id <id>` request each, and
 #               the Program Files folder must be as it was. The harness refuses a console answer of yes to "Install it now?" in a
 #               run where the first winget on PATH isn't the stand-in (Get-UnsafeWingetAnswer).
-#   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, ...)
+#   Folder      package, get-mordecai: the app folder, relative to the sandbox (not to the user folder), unzipped there only when
+#               it is missing; for get-mordecai MORDECAI_DIR is that folder. The user folder, the setup folder and the temporary
+#               folder stay clean, so a scenario puts the app folder under any parent name (an organization's OneDrive folder
+#               with an &, ^, ;, % or [ ] in it). harness.psm1: Resolve-AppFolder, Get-PackageEntry, Get-GetterEntry.
+#   Network     $true: the installer runs from the app folder's network form, \\<this computer>\<drive>$\..., for the file it starts and
+#               for MORDECAI_DIR. A computer that can't open that share, or an elevated run, ends the run with exit code 2 and says
+#               why (never green or red); the run also fails if any of ms.config.json, node_modules, dist or .git appears in the
+#               Windows folder, where cmd falls back to from a network folder (harness.psm1: Get-NetworkRunProblem,
+#               Test-WindowsFolderClean).
+#   NoNpmCalls  $true: this run must never have called npm (a stop before the app is installed; harness.psm1: Test-NoNpmCalls)
+#   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, FAKE_NPM_BUILD=shim, ...)
 #   Check       fresh | update | resume | uninstalled: what must be true afterwards (harness.psm1: Test-Install,
 #               Test-Uninstalled). resume: a first install run again after it stopped, which registers and connects nothing
 #               again (Test-Install -Update's checks). resume-connect: the same for a run that stopped while connecting, so
@@ -794,5 +804,94 @@ Add-UploadScenario $Upload 'upload-tracked-remote' 'An update where the copy als
   @{ Entry = 'package'; Check = 'fresh' },
   @{ Entry = 'package'; Before = $SecondRemoteSortsFirst; Upstream = 'origin'; Check = 'update' })
 foreach ($k in $Upload.Keys) { $Scenarios[$k] = $Upload[$k] }
+
+# ---- The app folder (#307, spec #304): names the build or the hand-over can't read, a network share, a user folder with an & ----
+# The app folder sits under an organization-style OneDrive name (Folder, relative to the sandbox), the user folder staying clean.
+# FAKE_NPM_BUILD=shim makes the build the real one's: the stand-in npm lays a stub vite with the launcher npm itself writes, and
+# `npm run build` goes to the real npm, which runs it through cmd.exe, where an & cuts the launcher's path.
+$Shim = @{ FAKE_NPM_BUILD = 'shim' }
+$AppFolder = { param($parent) "$parent\Documents\Mordecai" }
+$Amp = & $AppFolder 'OneDrive - Smith & Jones'
+$Caret = & $AppFolder 'OneDrive - Smith ^ Jones'
+$Semicolon = & $AppFolder 'OneDrive - Smith; Jones'
+$Percent = & $AppFolder 'OneDrive - Smith%Jones'
+$Bracket = & $AppFolder 'OneDrive - Smith [Jones]'
+$OddName = & $AppFolder "OneDrive - Zoë Núñez (Org), Inc! a=b O'Brien"
+$Scenarios['amp-ps'] = @{
+  Description = 'First install from a folder whose parent has an & (OneDrive - Smith & Jones), PowerShell route, the build as the real one runs it: cmd cuts npm''s launcher for the build tool at the &.'
+  Expect = "red: Setup stopped: The app didn't build. ..."
+  Phases = @(@{ Entry = 'package'; Folder = $Amp; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['amp-node'] = @{
+  Description = 'amp-ps where PowerShell is blocked (install-windows.cmd and .mjs).'
+  Expect = "red: Setup stopped: The app didn't build."
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Amp; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['caret-ps'] = @{
+  Description = 'amp-ps with a ^ in the parent: cmd mangles the launcher''s path.'
+  Expect = "red: Setup stopped: The app didn't build. ..."
+  Phases = @(@{ Entry = 'package'; Folder = $Caret; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['caret-node'] = @{
+  Description = 'caret-ps where PowerShell is blocked: Install-Mordecai.cmd hands over to install-windows.cmd with call "<full path>", which reads the path a second time and eats the ^.'
+  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Caret; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['semicolon-ps'] = @{
+  Description = 'amp-ps with a ; in the parent: npm puts <folder>\node_modules\.bin on the search path and the ; splits it, so the build tool is never found.'
+  Expect = "red: Setup stopped: The app didn't build. ..."
+  Phases = @(@{ Entry = 'package'; Folder = $Semicolon; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['percent-ps'] = @{
+  Description = 'Control: a % in the parent, PowerShell route. The PowerShell route installs from it today.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['percent-node'] = @{
+  Description = 'percent-ps where PowerShell is blocked: the hand-over to install-windows.cmd reads the path a second time and eats the %.'
+  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['percent-get-node'] = @{
+  Description = 'Get-Mordecai.cmd where PowerShell is blocked, copying the app into a folder with a % in its path (MORDECAI_DIR), then handing over to install-windows.cmd.'
+  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
+  Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['bracket-ps'] = @{
+  Description = 'A [ and ] in the parent, PowerShell route: Resolve-Path and Set-Location in the first two lines of install-windows.ps1 read the path as a wildcard pattern.'
+  Expect = "red: Setup stopped: Couldn't prepare this folder with Git."
+  Phases = @(@{ Entry = 'package'; Folder = $Bracket; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['bracket-node'] = @{
+  Description = 'Control: bracket-ps where PowerShell is blocked; cmd and Node.js read the path as it is.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Bracket; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['unc-ps'] = @{
+  Description = 'The app folder reached through its network form (\\<this computer>\<drive>$\...), PowerShell route: cmd can''t use a network path as its working folder ("UNC paths are not supported. Defaulting to Windows directory.") and runs in the Windows folder, and setup goes on to the build. Nothing of the stand-ins may appear in the Windows folder.'
+  Expect = "red: Setup stopped: The app didn't build. ..."
+  Phases = @(@{ Entry = 'package'; Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['unc-node'] = @{
+  Description = 'unc-ps where PowerShell is blocked: the launcher can''t enter the network folder ("CMD does not support UNC paths as current directories.") and runs on in the Windows folder, where Git has no repository to prepare.'
+  Expect = "red: Setup stopped: Couldn't prepare this folder with Git."
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['home-amp-get'] = @{
+  Description = 'Get-Mordecai.cmd, PowerShell route, for a person whose Windows user folder has an & (C:\Users\Smith & Jones): the setup folder and the default app folder both hold it. Red today because npm''s launcher for the setup tool (MordecaiSetup\node_modules\.bin\ms.cmd) is cut at the &, before the app folder matters.'
+  Expect = "red: Setup stopped: Microsoft's setup tool didn't start."
+  Home = 'Smith & Jones'
+  Phases = @(@{ Entry = 'get-mordecai'; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['odd-name-ps'] = @{
+  Description = 'Control: a parent with spaces, accents, parentheses, a comma, an exclamation mark, an equals sign and an apostrophe, PowerShell route. Nothing stops a name that builds.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Folder = $OddName; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['odd-name-node'] = @{
+  Description = 'odd-name-ps where PowerShell is blocked.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $OddName; Env = $Shim; Check = 'fresh' })
+}
 
 $Scenarios
