@@ -80,6 +80,8 @@ function New-Sandbox([string]$Scenario, [string]$HomeName = 'home') {
     GcmLog = Join-Path $dir 'harness\fake-gcm.jsonl'
     GitTrace = Join-Path $dir 'harness\git-trace.txt'
     GitHost = ''
+    # The icon folders a phase denied file creation in (Set-IconFolderDenied); Remove-Sandbox resets each before it deletes.
+    Denied = [Collections.Generic.List[string]]::new()
   }
   foreach ($d in @($sb.Temp, $sb.Roaming, (Join-Path $sb.Roaming 'Microsoft\Windows\Start Menu\Programs'), (Join-Path $home_ 'Desktop'),
       (Join-Path $home_ 'Documents'), (Join-Path $home_ 'Downloads'), (Join-Path $sb.OneDrive 'Desktop'),
@@ -89,7 +91,61 @@ function New-Sandbox([string]$Scenario, [string]$HomeName = 'home') {
   return $sb
 }
 
+# The icon folders a Before hook may deny and a phase may expect empty: the two under the sandbox's shortcut folder
+# (MORDECAI_SHORTCUT_DIR). A name outside this list is refused.
+$IconFolderNames = @('Desktop', 'Programs')
+
+# The names of the icon folders a phase key lists (NoIcons), checked: an unknown name is refused, so a typo never reads as "no icons expected".
+# Returns the names as they came (callers wrap the result in @()).
+function Assert-IconFolders([string[]]$Names) {
+  foreach ($n in @($Names)) {
+    if ($n -cnotin $script:IconFolderNames) { throw "Unknown icon folder '$n' ($($script:IconFolderNames -join ' or '))." }
+  }
+  return @($Names)
+}
+
+function Get-CurrentUserSid { [Security.Principal.WindowsIdentity]::GetCurrent().User }
+
+# The deny rule: the current user may not create files in the folder itself (a shortcut or a .cmd copy is refused; what is there
+# stays readable and deletable).
+function Get-IconFolderDenyRule {
+  [Security.AccessControl.FileSystemAccessRule]::new((Get-CurrentUserSid), [Security.AccessControl.FileSystemRights]::CreateFiles,
+    [Security.AccessControl.InheritanceFlags]::None, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Deny)
+}
+
+# Takes the deny rule off a folder, if it is there.
+function Reset-IconFolderDenied([string]$Path) {
+  if (-not (Test-Path -LiteralPath $Path)) { return }
+  $acl = Get-Acl -LiteralPath $Path
+  [void]$acl.RemoveAccessRule((Get-IconFolderDenyRule))
+  Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
+# A phase hook (Before = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Desktop') }): denies the current user the right
+# to create files in the named icon folders of the sandbox, as Controlled folder access or an offline redirected Desktop refuses a
+# write. A name is 'Desktop' or 'Programs'; a path is taken only when it is one of the sandbox's own two icon folders, and anything
+# outside the sandbox is refused. Each folder is recorded on the sandbox, and Remove-Sandbox resets it before it deletes.
+function Set-IconFolderDenied($Sandbox, [string[]]$Folder) {
+  $root = [IO.Path]::GetFullPath($Sandbox.Icons).TrimEnd('\')
+  $targets = foreach ($f in @($Folder)) {
+    $path = if ("$f" -cin $script:IconFolderNames) { Join-Path $root $f } else { [IO.Path]::GetFullPath("$f") }
+    $ours = foreach ($n in $script:IconFolderNames) { Join-Path $root $n }
+    if ($path.TrimEnd('\') -notin $ours) { throw "Refusing to deny '$f': it is not one of the sandbox's icon folders ($($ours -join ', '))." }
+    $path.TrimEnd('\')
+  }
+  foreach ($path in $targets) {
+    if (-not (Test-Path -LiteralPath $path -PathType Container)) { throw "The icon folder isn't there: $path" }
+    $acl = Get-Acl -LiteralPath $path
+    $acl.AddAccessRule((Get-IconFolderDenyRule))
+    Set-Acl -LiteralPath $path -AclObject $acl
+    if ($path -notin $Sandbox.Denied) { $Sandbox.Denied.Add($path) }
+  }
+}
+
 function Remove-Sandbox($Sandbox) {
+  foreach ($p in @($Sandbox.Denied)) {
+    try { Reset-IconFolderDenied $p } catch { }
+  }
   for ($i = 0; $i -lt 5; $i++) {
     if (-not (Test-Path -LiteralPath $Sandbox.Dir)) { return $true }
     Remove-Item -LiteralPath $Sandbox.Dir -Recurse -Force -ErrorAction SilentlyContinue
@@ -240,12 +296,23 @@ function Get-ToolTreeDrift([string]$Setup, [string]$LockFile) {
 
 # What a double-click gets from Explorer, rebuilt from the registry, with every per-user folder moved into the sandbox.
 # Nothing of this shell's own environment (Git Bash, pwsh 7's PSModulePath, MORDECAI_*) leaks in.
+# The names of the computer's and the user's variables a run never gets: the ones the run sets itself, and Node.js's certificate
+# settings, so a run starts as Node.js does on a computer nobody has set up for a company network (a certificate scenario sets
+# what it needs in its phase's Env; tests/installer/selftest.ps1 proves none of them reaches a run).
+$script:RunEnvSkip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|GCM_.*|XDG_.*|HOME.*|NODE_OPTIONS|NODE_USE_SYSTEM_CA|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE)$'
+
+# The registry's variables (one scope's, as [Environment]::GetEnvironmentVariables gives them) a run keeps, expanded.
+function Select-RunVariables($Vars) {
+  $kept = @{}
+  foreach ($k in $Vars.Keys) { if ($k -notmatch $script:RunEnvSkip) { $kept[$k] = [Environment]::ExpandEnvironmentVariables([string]$Vars[$k]) } }
+  return $kept
+}
+
 function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst, [string]$NpmCache, [switch]$Bare, [string[]]$BareKeep = @()) {
   $e = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
-  $skip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|GCM_.*|XDG_.*|HOME.*)$'
   foreach ($scope in 'Machine', 'User') {
-    $vars = [Environment]::GetEnvironmentVariables($scope)
-    foreach ($k in $vars.Keys) { if ($k -notmatch $skip) { $e[$k] = [Environment]::ExpandEnvironmentVariables([string]$vars[$k]) } }
+    $vars = Select-RunVariables ([Environment]::GetEnvironmentVariables($scope))
+    foreach ($k in $vars.Keys) { $e[$k] = $vars[$k] }
   }
   # The ones Windows sets for the session rather than in the registry (the registry's USERNAME is SYSTEM).
   foreach ($k in 'SystemRoot', 'SystemDrive', 'windir', 'ComSpec', 'PATHEXT', 'OS', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER',
@@ -335,6 +402,60 @@ function Test-CredentialHelpers($Sandbox) {
   if (-not (Test-Path -LiteralPath $Sandbox.GitTrace)) { return @() }
   $found = @(& node $script:FakeGit other-helpers $Sandbox.GitTrace $Sandbox.Dir)
   return @($found | Where-Object { $_ } | ForEach-Object { "Git ran a credential helper other than the stand-in: $_" })
+}
+
+# ---- The certificate retry (#339) ----
+
+# Whether one logged npm or ms call ran with Node.js trusting the computer's certificates (the trust option in its NODE_OPTIONS).
+function Test-CallTrusts($Call) { return " $($Call.nodeOptions) " -match '\s--use-system-ca\s' }
+
+# The certificate retry as the stand-in npm's and ms's logs show it, against a phase's keys. Returns the problems.
+#   NpmInstalls      'plain'/'trust' for each npm install and npm ci of the run, in order (the setup tool's and the app's).
+#   TrustStays       every npm and ms call from the first trusting one on trusts too (the rest of the run).
+#   NodeOptionsKept  text every trusting call's NODE_OPTIONS still holds (the Manager's own options).
+#   NoTrust          no call trusts (a failure that isn't a certificate one never retries).
+function Test-NpmTrust([object[]]$NpmCalls, [object[]]$MsCalls, $Phase) {
+  $f = [Collections.Generic.List[string]]::new()
+  $installs = @($NpmCalls | Where-Object { $_.argv -and $_.argv[0] -in 'install', 'i', 'ci' })
+  if ($null -ne $Phase.NpmInstalls) {
+    $got = @($installs | ForEach-Object { if (Test-CallTrusts $_) { 'trust' } else { 'plain' } }) -join ','
+    $want = @($Phase.NpmInstalls) -join ','
+    if ($got -ne $want) { $f.Add("npm installs ran as [$got], not [$want] ('trust': with the computer's certificates; npm $(@($installs | ForEach-Object { $_.argv -join ' ' }) -join ' | '))") }
+  }
+  $all = @(@($NpmCalls | ForEach-Object { [pscustomobject]@{ At = [datetimeoffset]$_.at; What = "npm $($_.argv -join ' ')"; Call = $_ } }) +
+    @($MsCalls | ForEach-Object { [pscustomobject]@{ At = [datetimeoffset]$_.at; What = "ms $($_.argv -join ' ')"; Call = $_ } }) | Sort-Object At)
+  if ($Phase.TrustStays) {
+    $first = [array]::FindIndex([object[]]$all, [Predicate[object]] { param($c) Test-CallTrusts $c.Call })
+    if ($first -lt 0) { $f.Add('no npm or ms call ever ran with the computer''s certificates') }
+    else {
+      $lost = @($all[$first..($all.Count - 1)] | Where-Object { -not (Test-CallTrusts $_.Call) })
+      if ($lost.Count) { $f.Add("after the retry these calls ran without the computer's certificates: $(@($lost | ForEach-Object { $_.What }) -join ' | ')") }
+    }
+  }
+  if ($Phase.NodeOptionsKept) {
+    $dropped = @($all | Where-Object { (Test-CallTrusts $_.Call) -and $_.Call.nodeOptions -notmatch [regex]::Escape($Phase.NodeOptionsKept) })
+    if ($dropped.Count) { $f.Add("the retry dropped NODE_OPTIONS' '$($Phase.NodeOptionsKept)' from: $(@($dropped | ForEach-Object { "$($_.What) (NODE_OPTIONS=$($_.Call.nodeOptions))" }) -join ' | ')") }
+  }
+  if ($Phase.NoTrust) {
+    $trusted = @($all | Where-Object { Test-CallTrusts $_.Call })
+    if ($trusted.Count) { $f.Add("a call ran with the computer's certificates, though nothing failed on a certificate: $(@($trusted | ForEach-Object { $_.What }) -join ' | ')") }
+  }
+  return $f.ToArray()
+}
+
+# What a run must never change outside itself (GlobalUnchanged): the user's and the computer's NODE_OPTIONS (read only), and
+# npm's and Git's own settings files in the sandbox's home.
+function Get-GlobalSettings($Sandbox) {
+  $read = { param($p) if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null } }
+  return [ordered]@{
+    "the user's NODE_OPTIONS" = [Environment]::GetEnvironmentVariable('NODE_OPTIONS', 'User')
+    "the computer's NODE_OPTIONS" = [Environment]::GetEnvironmentVariable('NODE_OPTIONS', 'Machine')
+    "the home's .npmrc" = & $read (Join-Path $Sandbox.Home '.npmrc')
+    "the home's .gitconfig" = & $read (Join-Path $Sandbox.Home '.gitconfig')
+  }
+}
+function Compare-GlobalSettings($Before, $After) {
+  return @($Before.Keys | Where-Object { $Before[$_] -cne $After[$_] } | ForEach-Object { "the run changed $_ (a setting outside the run)" })
 }
 
 # ---- Git Credential Manager on the sandbox's computer (the phase key Gcm) ----
@@ -1229,7 +1350,7 @@ function Test-MsCallCounts([object[]]$Calls, [hashtable]$Counts) {
 # the tool unlocked), so it installs the tool from the lock, once, with npm ci.
 function Test-Install {
   param($Sandbox, [string]$AppDir, [object[]]$Calls, [string]$Version, [ValidateSet('ps', 'node')][string]$Route,
-    [switch]$Update, [switch]$AddsAllowed, [switch]$ToolReplaced, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @(),
+    [switch]$Update, [switch]$AddsAllowed, [switch]$ToolReplaced, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @(), [string[]]$NoIcons = @(),
     # What the run did about Copilot Studio: none (not asked for: never tried, not in ms.config.json), added (asked for and
     # connected), failed (asked for, the add failed, the install still finished), kept (a connection the copy already had stays
     # while this run didn't ask for it: no add, no remove), remembered (asked for by the remembered answer, and the connection is
@@ -1322,21 +1443,33 @@ function Test-Install {
   }
   if ($Route -eq 'ps' -and -not $Update -and (Read-Setting $Sandbox 'check-updates') -ne 'no') { $f.Add("setup folder 'check-updates' is '$(Read-Setting $Sandbox 'check-updates')', not 'no'") }
 
-  $shell = New-Object -ComObject WScript.Shell
-  foreach ($folder in 'Desktop', 'Programs') {
+  foreach ($m in (Test-InstallIcons -Sandbox $Sandbox -Route $Route -NoIcons $NoIcons)) { $f.Add($m) }
+  return , $f
+}
+
+# The icon folders of the sandbox's shortcut folder after a run: Update Mordecai and Uninstall Mordecai in each, except in the
+# folders NoIcons names (a refused folder), which must hold none. Returns the failures.
+function Test-InstallIcons($Sandbox, [ValidateSet('ps', 'node')][string]$Route, [string[]]$NoIcons = @()) {
+  $f = [Collections.Generic.List[string]]::new()
+  $none = Assert-IconFolders $NoIcons
+  $shell = if ($Route -eq 'ps') { New-Object -ComObject WScript.Shell }
+  foreach ($folder in $script:IconFolderNames) {
     foreach ($n in 'Update Mordecai', 'Uninstall Mordecai') {
+      $ext = if ($Route -eq 'ps') { 'lnk' } else { 'cmd' }
+      $icon = Join-Path $Sandbox.Icons "$folder\$n.$ext"
+      $there = Test-Path -LiteralPath $icon
+      if ($folder -in $none) {
+        if ($there) { $f.Add("a '$n' icon in $folder, which this run refused") }
+        continue
+      }
+      if (-not $there) { $f.Add("no '$n' icon in $folder"); continue }
       if ($Route -eq 'ps') {
-        $lnk = Join-Path $Sandbox.Icons "$folder\$n.lnk"
-        if (-not (Test-Path -LiteralPath $lnk)) { $f.Add("no '$n' icon in $folder"); continue }
-        $target = $shell.CreateShortcut($lnk).TargetPath
+        $target = $shell.CreateShortcut($icon).TargetPath
         if ($target -ne (Join-Path $Sandbox.Setup "$n.cmd")) { $f.Add("the '$n' icon in $folder opens '$target'") }
-      } else {
-        $cmd = Join-Path $Sandbox.Icons "$folder\$n.cmd"
-        if (-not (Test-Path -LiteralPath $cmd)) { $f.Add("no '$n' icon in $folder") }
       }
     }
   }
-  return , $f
+  return $f.ToArray()
 }
 
 # What the uninstaller must have removed. Returns the failures.
