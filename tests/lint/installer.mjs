@@ -112,7 +112,7 @@
 // both routes, compared as printed words (cmd's echo lines joined with one space, carets removed; PowerShell's `r`n as one space)
 // with the re-run phrase and the shown values each one placeholder. Proven on fixtures every run, today's Install-Program among them.
 // The Node.js fallback's sentences (NODE_FALLBACK_SENTENCES, #326) are held the same way: once each in every fallback shell
-// (FALLBACK_SHELLS: install-windows.cmd until #327 adds the PowerShell route), and the same words in each once there are two.
+// (FALLBACK_SHELLS: install-windows.cmd and, since #327, install-windows.ps1), and the same words in both.
 // Twenty-first rule: the setup's check of the connector code (spec #317). A data policy can make Microsoft's setup tool leave single actions out
 // of the generated code, and it exits 0. setup-check.mjs `actions`, `actions-connectors`, `actions-again` and `actions-again-failed` read the list of
 // the actions Mordecai calls (src/lib/connector-actions.json; tests/lint/check.mjs holds that list to the source) and build every sentence a
@@ -447,8 +447,8 @@ export const FROZEN_ENV = {
   ],
   MORDECAI_CLI_PACKAGE: ["scripts/install/install-mac.sh", "scripts/install/install-windows.mjs", "scripts/install/install-windows.ps1"],
   // The Node.js download's levers (#326, docs/adr/0021): another downloads list, and a local folder standing in for nodejs.org.
-  MORDECAI_DOWNLOADS: ["scripts/install/install-windows.cmd"],
-  MORDECAI_DOWNLOAD_DIR: ["scripts/install/install-windows.cmd"],
+  MORDECAI_DOWNLOADS: ["scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
+  MORDECAI_DOWNLOAD_DIR: ["scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
   MORDECAI_DIR: [
     "Get-Mordecai.cmd",
     "Uninstall-Mordecai.cmd",
@@ -3031,8 +3031,8 @@ function lint() {
     const real = { cmd: readApp(WINGET_SHELLS.cmd), ps: readApp(WINGET_SHELLS.ps) };
     failures.push(...wingetCodeProblems(real.ps), ...wentInListProblems(real), ...wingetSentenceProblems(real), ...chipCheckProblems(real));
 
-    // The Node.js fallback's sentences (#326): once each in every fallback shell, and the same words in two. The PowerShell route
-    // gets the fallback in #327; until then the second shell's text is built here from the cmd fixture's own messages.
+    // The Node.js fallback's sentences (#326, #327): once each in every fallback shell, and the same words in both. The fixtures
+    // build the second shell's text from the cmd fixture's own messages; the last ones change one sentence in one real shell.
     const fallbackCmd = [
       "if defined NO_WINGET echo Windows can't install Node.js here: this computer has no winget.",
       "echo Node.js %PIN_VERSION% is ready in the setup folder. Setup uses it for Mordecai only.",
@@ -3054,7 +3054,10 @@ function lint() {
     fallbackCase("a fallback sentence missing from the second shell", { cmd: fallbackCmd, ps: asPs(fallbackCmd).replace(/^.*is ready in the setup folder.*$/m, "") }, both, 1);
     fallbackCase("a fallback sentence twice in a shell", { cmd: `${fallbackCmd}echo Node.js is ready in the setup folder.\r\n\r\n` }, ["cmd"], 1);
     fallbackCase("a fallback sentence missing from the only shell", { cmd: fallbackCmd.replace(/^if defined NO_WINGET.*\r\n/m, "") }, ["cmd"], 1);
-    failures.push(...fallbackSentenceProblems(Object.fromEntries(Object.entries(FALLBACK_SHELLS).map(([shell, rel]) => [shell, readApp(rel)]))));
+    const realFallback = Object.fromEntries(Object.entries(FALLBACK_SHELLS).map(([shell, rel]) => [shell, readApp(rel)]));
+    fallbackCase("the real shells with one sentence changed in the PowerShell route", { ...realFallback, ps: realFallback.ps.replace("Setup uses it for Mordecai only.", "Setup runs it for Mordecai only.") }, both, 1);
+    fallbackCase("the real shells with one stop's floor written out in the PowerShell route", { ...realFallback, ps: realFallback.ps.replace("install Node.js $NodeFloor or newer (an LTS version), then", "install Node.js 24 or newer (an LTS version), then") }, both, 1);
+    failures.push(...fallbackSentenceProblems(realFallback));
   }
 
   // ---- Fifteenth rule: the released getters that ran where they were double-clicked land in Get-Mordecai.cmd's colons ----

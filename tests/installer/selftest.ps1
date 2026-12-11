@@ -365,6 +365,9 @@ function Install-Program([string]$name, [string]$wingetId, [string]$page) {
   $todayRisk = Get-PathRebuildRisk $failing $todayInstallProgram
   Expect "the PATH rebuild guard refuses today's Install-Program text (got: $todayRisk)" ($todayRisk -match 'Update-Path')
   Expect 'the PATH rebuild guard refuses an installer with no Install-Program' ($null -ne (Get-PathRebuildRisk $failing 'Write-Host hi'))
+  # A computer with no winget (#327) asks winget nothing, so nothing rebuilds PATH; it carries no answers.
+  Expect 'the PATH rebuild guard allows a computer with no winget' ($null -eq (Get-PathRebuildRisk $null $todayInstallProgram -NoWinget))
+  Expect 'the PATH rebuild guard refuses a computer with no winget that carries answers' ($null -ne (Get-PathRebuildRisk $failing $fixedInstallProgram -NoWinget))
   # The harness's went-in codes are the installers' (the installer lint holds the two shells' lists equal).
   Expect "the harness's went-in codes are install-windows.cmd's" ($cmdText.Contains("set `"WINGET_WENT_IN=$($WingetWentIn -join ' ')`""))
   # A bare computer has no npm shim (npm needs Node.js); the other runs do.

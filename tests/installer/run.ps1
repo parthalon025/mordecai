@@ -237,7 +237,7 @@ try {
       if ($ph.Winget) { $extra['HARNESS_WINGET_ANSWERS'] = Write-WingetAnswers (Join-Path $sandbox.Harness "winget-answers-$($i + 1)") $ph.Winget }
       # On the PowerShell route a code that went in rebuilds PATH from this computer's saved PATH: refused before the run.
       if ($route -eq 'ps') {
-        $rebuild = Get-PathRebuildRisk $ph.Winget ([IO.File]::ReadAllText((Join-Path $RepoRoot 'scripts\install\install-windows.ps1')))
+        $rebuild = Get-PathRebuildRisk $ph.Winget ([IO.File]::ReadAllText((Join-Path $RepoRoot 'scripts\install\install-windows.ps1'))) -NoWinget:([bool]$ph.NoWinget)
         if ($rebuild) { throw "Refusing to run $($ph.Entry) on the PowerShell route: $rebuild." }
       }
     }
