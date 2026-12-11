@@ -32,6 +32,7 @@
 //   saw/notSaw  regexes the dialogs and the Terminal of this run must (not) show (a dialog is shown as "dialog: <its text>")
 //   sawInWindow regexes the Terminal itself must show (not a dialog)
 //   lastSaw/lastNotSaw  regexes the last message (the stop dialog, whole) must (not) show
+//   stopDialog  regexes the last "Setup stopped." dialog's own text must match, line breaks and all (lastSaw reads it flattened)
 //   gcmWindows  how many times the stand-in Git Credential Manager opened its sign-in window in this run
 //   noPrivateText  the last message holds no address of the Git host, no id shaped like a GUID and no home folder
 //   upstream    the remote the copy's branch tracks afterwards
@@ -44,6 +45,13 @@
 //               as harness-failed, exit 2, naming it)
 //   msCallCounts  a map from a call pattern (a regex on the call's arguments joined by spaces) to the exact number of setup-tool
 //               calls this run must have made that match it, as { "^app deploy$": 1 }; a different count fails, naming it
+//   npmLogs     sandbox: npm's debug logs go to a folder of the run's own (npm_config_logs_dir), as a certificate scenario needs
+//   npmInstalls "plain" or "trust" for each npm install and npm ci of the run, in order (trust: NODE_OPTIONS held the trust option)
+//   trustStays  true: every npm and ms call from the first one with the trust option on carries it too (the rest of the run)
+//   nodeOptionsKept  text every call with the trust option still has in NODE_OPTIONS (the Manager's own options)
+//   noTrust     true: no npm or ms call carries the trust option
+//   globalUnchanged  true: the run changed none of the sandbox home's .npmrc, .gitconfig and shell profiles (mac-harness.mjs
+//               GLOBAL_SETTING_FILES)
 //   git         a stand-in git first on PATH (fake-git.mjs path-git, mac-harness.mjs writeStandins): old = Git 2.20.1, which refuses
 //               `git init -b`. Every call its mode doesn't answer runs this Mac's Git
 // A scenario with realBuild = true always runs the real npm install and vite build (--real-build runs any scenario that way).
@@ -91,7 +99,7 @@ export const CHECKS = ["fresh", "update", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
-  "keeps", "noMsCalls", "msCallCounts", "desktopRefused", "noDownloadMark", "git", "gcm",
+  "keeps", "noMsCalls", "msCallCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "globalUnchanged", "stopDialog",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -441,6 +449,87 @@ export const CONNECTOR_ACTION_SCENARIOS = {
 };
 Object.assign(SCENARIOS, CONNECTOR_ACTION_SCENARIOS);
 
+// ---- A network that checks secure connections (#339) ----
+// The Windows harness's certificate scenarios (scenarios.ps1, Add-RouteScenario $Cert), on the Mac: the same names and phases, with
+// "Terminal window" where the Mac differs. The stand-in npm fails every install with npm 11's certificate failure (FAKE_NPM_FAIL=cert)
+// until Node.js trusts the computer's certificates (the trust option in NODE_OPTIONS), or even then (cert-always). Setup tries once more
+// with that option, keeps it for the rest of the run, and changes nothing outside the run. Each runs with npm's logs in the sandbox
+// (npmLogs) and npm's normal cache. The words as the spec says them, any run of white space between words in the Terminal.
+const escapeWords = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const wordsPattern = (text) => escapeWords(text).replace(/ /g, "\\s+");
+const CERT_RETRY_TEXT =
+  "The network showed a certificate that Node.js doesn't trust. Company networks that check secure connections do this. Setup tries once more, and for the rest of this run it trusts the certificates this computer already trusts, as your browser does.";
+const CERT_NPM_TEXT =
+  "Node.js doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it.";
+const CERT_TOOL_TEXT = `Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0). ${CERT_NPM_TEXT}`;
+const CERT_SAID_TEXT = "npm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)";
+const CERT_RETRY_LINE = wordsPattern(CERT_RETRY_TEXT);
+const CERT_TOOL_STOP = wordsPattern(CERT_TOOL_TEXT);
+// The whole stop dialog, exactly: the stop's words, a blank line, npm's line, and the dialog's own closing paragraph after it.
+const CERT_TOOL_DIALOG = { stopDialog: [`^Setup stopped\\.\\n\\n${escapeWords(CERT_TOOL_TEXT)}\\n\\n${escapeWords(CERT_SAID_TEXT)}\\n\\nThe Terminal window shows the details\\.`] };
+const NPM_NETWORK_WORDS = "Check your internet connection, or ask your IT admin whether a proxy is in the way\\.";
+// The retry line, then the second install npm finished.
+const CERT_RETRIED = `${CERT_RETRY_LINE}[\\s\\S]*added \\d+ packages?`;
+const EVERY_MS_VERB = ["--version", "auth status", "auth login", "app init", "app add data-source", "app deploy", "app play", "app share", "app share link create"];
+
+export const CERT_SCENARIOS = {
+  "cert-tool": {
+    description: "A network that checks secure connections (FAKE_NPM_FAIL=cert): the setup tool's npm ci fails on the certificate, setup says it tries once more with the certificates this computer trusts, and from then on every npm and ms call carries the trust option; it publishes, and no setting outside the run changed.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "cert" }, npmLogs: "sandbox", npmInstalls: ["plain", "trust", "trust"], trustStays: true, globalUnchanged: true,
+        sawInWindow: [CERT_RETRIED], notSaw: [NPM_NETWORK_WORDS], check: "fresh",
+      },
+    ],
+  },
+  "cert-every-run": {
+    description: "The trust option lasts one run: a first install on such a network retries the setup tool's install; the update after it starts without the option again, retries the app's install with it, and publishes. No setting outside either run changed.",
+    expect: "green",
+    phases: [
+      { entry: "package", env: { FAKE_NPM_FAIL: "cert" }, npmLogs: "sandbox", npmInstalls: ["plain", "trust", "trust"], trustStays: true, globalUnchanged: true, sawInWindow: [CERT_RETRIED], check: "fresh" },
+      { entry: "package", env: { FAKE_NPM_FAIL: "cert" }, npmLogs: "sandbox", npmInstalls: ["plain", "trust"], trustStays: true, globalUnchanged: true, sawInWindow: [CERT_RETRIED], check: "update" },
+    ],
+  },
+  "cert-always": {
+    description: "A certificate this computer doesn't trust either (cert-always), with a made-up company package source as npm's registry: one retry, then the certificate stop with npm's line, never the package source's words, and no call to the setup tool.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "cert-always", npm_config_registry: "https://packages.contoso.invalid/npm/" }, npmLogs: "sandbox", expectStop: CERT_TOOL_STOP,
+        lastNotSaw: ["didn't have a part", "contoso\\.invalid", "--use-system-ca"], npmInstalls: ["plain", "trust"], sawInWindow: [CERT_RETRY_LINE], noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
+        ...CERT_TOOL_DIALOG,
+      },
+    ],
+  },
+  "cert-keeps-node-options": {
+    description: "The Manager's own NODE_OPTIONS (--max-old-space-size=4096) on such a network: the retry adds the trust option after it, and every later call carries both.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "cert", NODE_OPTIONS: "--max-old-space-size=4096" }, npmLogs: "sandbox", npmInstalls: ["plain", "trust", "trust"], trustStays: true,
+        nodeOptionsKept: "--max-old-space-size=4096", sawInWindow: [CERT_RETRIED], check: "fresh",
+      },
+    ],
+  },
+  "cert-already-trusted": {
+    description: "A Mac whose NODE_OPTIONS already trusts its certificates (--use-system-ca), on a network whose certificate it doesn't trust (cert-always): no retry and no retry line, one install of the setup tool, and the certificate stop with npm's line (read from npm's debug log).",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "cert-always", NODE_OPTIONS: "--use-system-ca" }, npmLogs: "sandbox", expectStop: CERT_TOOL_STOP, notSaw: [CERT_RETRY_LINE],
+        npmInstalls: ["trust"], noMsCalls: EVERY_MS_VERB, ...CERT_TOOL_DIALOG,
+      },
+    ],
+  },
+  "npm-network-unchanged": {
+    description: "A dropped connection while npm installs the app's parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry line, no certificate words, and no call with the trust option.",
+    expect: "green",
+    phases: [{ entry: "package", env: { FAKE_NPM_FAIL: "install" }, expectStop: "Couldn't download the parts the app is built from\\.", notSaw: [CERT_RETRY_LINE, wordsPattern(CERT_NPM_TEXT), "NODE_EXTRA_CA_CERTS"], noTrust: true }],
+  },
+};
+Object.assign(SCENARIOS, CERT_SCENARIOS);
+
 // ---- The one Mac listing: which macOS CI step runs which scenarios, and with which exit code ----
 // Every Mac CI step is `run_one <name> <code>` lines, exactly its group's, in this order (.github/workflows/ci.yml, job mac-installer); a
 // group of its own is a step of its own, so a red one never hides another. The exit code follows the scenario's verdict (0 green, 1 red),
@@ -455,4 +544,6 @@ export const CI_GROUPS = [
   { step: "The Git scenarios (#320)", scenarios: ciCodes(Object.keys(SCENARIOS).filter((n) => SCENARIOS[n].phases.some((p) => p.git !== undefined))), windows: null },
   { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none"] } },
   { step: "The connector action scenarios (#318)", scenarios: ciCodes(Object.keys(CONNECTOR_ACTION_SCENARIOS)), windows: { helper: "Add-ConnectorActionScenario", list: "$ConnectorAction", macOnly: [] } },
+
+  { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
 ];

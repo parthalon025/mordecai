@@ -89,11 +89,12 @@
 //     ("ci", "install") in npm's log folder (logs-dir, else _logs in its cache; it asks npm), keeps the log's error lines in
 //     npm-error.txt in the setup folder (the error text npm-stop reads when the call ran once), and prints the cause: certificate
 //     (a certificate trust code, NPM_CAUSES) or unknown (any other code, or no log). Exit 0.
-//   node scripts/install/setup-check.mjs npm-stop <ps|node> <tool|app> <setup folder> [<spec>]
+//   node scripts/install/setup-check.mjs npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>]
 //     Prints the whole stop of a failed npm install (npmStop), never empty, from the error text kept in npm-error.txt in the
 //     setup folder (the relay's from the call's last run, or npm-log's): a certificate stop, or today's words for any other cause
 //     and when no text was kept. tool names Microsoft's setup tool with <spec>; app the parts the app is built from. The route
-//     decides the words' window and paragraph break (ps: CRLF CRLF, for its dialog). Exit 0; 2 for other arguments.
+//     decides the words' window and paragraph break (ps: CRLF CRLF, for its dialog; mac: the Terminal window's). Exit 0; 2 for
+//     other arguments.
 //   node scripts/install/setup-check.mjs retry-env <npm|tool|git|curl>
 //     0  setup's one retry applies to the program: NAME=value lines (the environment to set for the rest of the run), then the
 //        lines the window shows. npm and the tool get NODE_OPTIONS with the trust option (TRUST_OPTION) added
@@ -1200,7 +1201,7 @@ export function keepNpmLog(ask, since, command, errorsFile) {
 // What each kind of npm install downloads, as its stop names it.
 const NPM_WHAT = { tool: (spec) => `Microsoft's setup tool (${spec})`, app: () => "the parts the app is built from" };
 // Each route's own text: the break between paragraphs of a certificate stop, and today's words for every other cause (byte for
-// byte as the routes said them: the PowerShell route's dialog, the Node.js route's window).
+// byte as the routes said them: the PowerShell route's dialog, the Node.js route's window, the Mac's Terminal window).
 const NPM_ROUTES = {
   ps: {
     paragraph: "\r\n\r\n",
@@ -1218,11 +1219,19 @@ const NPM_ROUTES = {
     other: (what) =>
       `Couldn't download ${what}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in this window say what went wrong.`,
   },
+  mac: {
+    paragraph: "\n\n",
+    source: (url) => url.hostname,
+    feed: (what, source) =>
+      `Couldn't download ${what}. Your organization's package source (${source}) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nRun the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.`,
+    other: (what) =>
+      `Couldn't download ${what}. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.`,
+  },
 };
 export const NPM_STOP_ROUTES = Object.keys(NPM_ROUTES);
 
 /**
- * The whole stop of a failed npm install, never empty. `route`: ps or node; `kind`: tool (with `spec`, the tool's package spec) or
+ * The whole stop of a failed npm install, never empty. `route`: ps, node or mac; `kind`: tool (with `spec`, the tool's package spec) or
  * app; `errors`: the error text kept from the call's last run ("" when none was kept). A certificate cause: "Couldn't download
  * <what>. ", the npm certificate words, the route's paragraph break and "npm said: <line>", whatever npm's registry. Any other cause
  * keeps today's words: the company package source's when `ask("registry")` names a registry other than npm's own.
@@ -1397,7 +1406,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-said <windows|mac> (reads what ms printed on its error stream) | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl>",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-said <windows|mac> (reads what ms printed on its error stream) | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl>",
   );
   return 2;
 }
