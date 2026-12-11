@@ -19,12 +19,12 @@ import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
-  downloadMarkProblems, globalSettingProblems, globalSettings, npmTrustProblems, platformProblem, stopDialogProblems, prepareBefore, prepareGcm, privateTextProblems, readFootprint,
+  downloadMarkProblems, globalSettingProblems, globalSettings, npmTrustProblems, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareGcm, privateTextProblems, readFootprint,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
-  testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins,
+  testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
-import { PATH_GIT_MODES } from "./fake-git.mjs";
+import { XCODE_SELECT_DEFAULT } from "./mac-standin.mjs";
 
 /** The verdict line, whether it is what the scenario expects, and the exit code. Pure, so the self-test can show it on fixtures. */
 export function verdictLines({ def, verdict, symptom }) {
@@ -53,7 +53,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
     if (unknownKeys.length) throw new Error(`Unknown phase key '${unknownKeys[0]}' (see the header of tests/installer/mac-scenarios.mjs).`);
     const unknownCopy = (ph.noDownloadMark ?? []).find((c) => !DOWNLOAD_MARK_COPIES.includes(c));
     if (unknownCopy !== undefined) throw new Error(`Unknown copy '${unknownCopy}' in noDownloadMark (${DOWNLOAD_MARK_COPIES.join(", ")}).`);
-    if (ph.git !== undefined && !(ph.git in PATH_GIT_MODES)) throw new Error(`Unknown stand-in Git '${ph.git}' (${Object.keys(PATH_GIT_MODES).join(", ")}).`);
+    const modeProblem = phaseModeProblem(ph);
+    if (modeProblem) throw new Error(modeProblem);
     if (ph.npmLogs !== undefined && ph.npmLogs !== "sandbox") throw new Error(`Unknown npmLogs '${ph.npmLogs}' (sandbox).`);
   }
   const started = Date.now();
@@ -130,7 +131,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       if (!appDir) throw new Error(`No app folder for entry '${ph.entry}': the setup folder records none.`);
       if (ph.entry !== "get-mordecai" && !fs.existsSync(file)) throw new Error(`The installer file isn't there: ${file}`);
       if (ph.before !== undefined) prepareBefore(ph.before, sandbox, appDir);
-      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes }));
+      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes, xcodeSelect: ph.xcodeSelect ?? XCODE_SELECT_DEFAULT }));
 
       // What the phase must leave as it was, read now.
       const kept = {};
@@ -235,6 +236,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...(ph.noMsCalls ?? []).filter((verb) => calls.some((c) => msVerb(c) === verb)).map((verb) => `ms was asked to '${verb}', which this run must never reach`),
           // msCallCounts: exactly this many calls of each kind (one app deploy: an update that ran twice publishes twice).
           ...msCallCountProblems(ph.msCallCounts, calls),
+          // xcodeInstallCalls: exactly this many `xcode-select --install` requests (the licence stops make none; the working path one).
+          ...xcodeInstallCallProblems(ph.xcodeInstallCalls, records.xcodeSelect),
           // npmInstalls, trustStays, nodeOptionsKept, noTrust: the certificate retry, from the stand-in npm's and ms's logs.
           ...npmTrustProblems({ npmCalls, msCalls: calls, phase: ph }),
           // globalUnchanged: the run changed no setting outside itself (the sandbox home's .npmrc, .gitconfig and shell profiles).

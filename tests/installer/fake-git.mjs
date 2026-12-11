@@ -47,6 +47,13 @@
 //     (scenarios.ps1 Git, mac-scenarios.mjs git); each mode is one entry of PATH_GIT_MODES:
 //       old   Git 2.20.1 ("git version 2.20.1.windows.1" on Windows, "git version 2.20.1" on a Mac): `init` with a branch name
 //             (-b, --initial-branch) is refused with Git's usage text and exit 129, as every Git before 2.28 refuses it
+//     The Mac's Apple Git that won't run (spec #361), each answering `--version` only (the Mac installer's Git check), with Apple's words as the
+//     hunt records them (made up where they could pass for the real thing, tagged "(stand-in)"):
+//       no-tools        Apple's no-developer-tools note, exit 1
+//       licence         Apple's "You have not agreed to the Xcode license agreements" text, exit 69
+//       licence-admin   the second licence text ("Agreeing to the Xcode/iOS license requires admin privileges ..."), exit 69
+//       licence-home    a licence text whose first line holds the home folder (HOME in the environment: the sandbox's), exit 69
+//     The names are shared with the harness's later Mac tickets (#314): a phase's `git` picks one.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -361,8 +368,20 @@ const OLD_INIT_USAGE = [
   "",
 ].join("\n");
 
+// Apple's words for a Git that won't run, as the hunt records them (spec #361). Apple prints them on the standard error stream.
+export const APPLE_NO_TOOLS = "xcode-select: note: no developer tools were found, requesting install. Choose an option in the dialog to download the command line developer tools. (stand-in)";
+export const APPLE_LICENCE = "You have not agreed to the Xcode license agreements. Please run 'sudo xcodebuild -license' from within a Terminal window to review and agree to the Xcode license agreements. (stand-in)";
+export const APPLE_LICENCE_ADMIN = "Agreeing to the Xcode/iOS license requires admin privileges, please run sudo xcodebuild -license and then retry this command.";
+export const appleLicenceHome = (home) => `You have not agreed to the Xcode license agreements. They are in ${home}/Applications/Xcode.app/Contents/Resources/English.lproj/License.rtf (stand-in)`;
+/** A mode that answers `git --version` with Apple's words and an exit code; every other call goes to the real Git. */
+const versionRefusal = (exit, text) => (command, rest, platform, env) => (command === "--version" ? { exit, stdout: "", stderr: `${typeof text === "function" ? text(env.HOME ?? "/Users/stand-in") : text}\n` } : null);
+
 /** The stand-in Git's modes (path-git): each answers some calls and leaves the rest to the real Git. */
 export const PATH_GIT_MODES = {
+  "no-tools": versionRefusal(1, APPLE_NO_TOOLS),
+  licence: versionRefusal(69, APPLE_LICENCE),
+  "licence-admin": versionRefusal(69, APPLE_LICENCE_ADMIN),
+  "licence-home": versionRefusal(69, appleLicenceHome),
   old: (command, rest, platform) => {
     if (command === "--version") return { exit: 0, stdout: `git version 2.20.1${platform === "win32" ? ".windows.1" : ""}\n`, stderr: "" };
     const branch = rest.find((a) => a === "-b" || a === "--initial-branch" || a.startsWith("--initial-branch=") || /^-[a-z]*b/.test(a));
@@ -378,12 +397,12 @@ export const PATH_GIT_MODES = {
  * The stand-in Git's answer to one call in a mode: { exit, stdout, stderr }, or null for a call the real Git runs. The command is the
  * first argument after Git's own options (-C <folder>, -c <name=value>, --git-dir=...); --version counts as one.
  */
-export function pathGitAnswer(mode, args, platform = process.platform) {
+export function pathGitAnswer(mode, args, platform = process.platform, env = process.env) {
   const answer = PATH_GIT_MODES[mode];
   if (!answer) throw new Error(`fake-git.mjs path-git: no mode '${mode}' (${Object.keys(PATH_GIT_MODES).join(", ")})`);
   let i = 0;
   while (i < args.length && args[i].startsWith("-") && args[i] !== "--version") i += ["-C", "-c"].includes(args[i]) ? 2 : 1;
-  return answer(args[i] ?? "", args.slice(i + 1), platform);
+  return answer(args[i] ?? "", args.slice(i + 1), platform, env);
 }
 
 function pathGit([mode, realGit, ...args]) {
