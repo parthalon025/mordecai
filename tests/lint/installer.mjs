@@ -127,6 +127,11 @@
 // with the re-run phrase and the shown values each one placeholder. Proven on fixtures every run, today's Install-Program among them.
 // The Node.js fallback's sentences (NODE_FALLBACK_SENTENCES, #326) are held the same way: once each in every fallback shell
 // (FALLBACK_SHELLS: install-windows.cmd and, since #327, install-windows.ps1), and the same words in both.
+// The Mac installer's Node.js step joins that rule (#368, spec #361 decision 9; macSentenceProblems): its cause lines, step lines, "Using
+// Node.js" line, ready line, question body and stop sentences say what their Windows twins say after one substitution table kept here
+// ("Windows" to "this Mac", "user folder" to "home folder"), the re-run phrase (any phrase in #311's table, the double-click phrase, or a
+// shell's phrase variable) one placeholder and the floor the number each shell's constant holds. The Mac-only sentences are listed; no
+// Node.js step sentence names the home folder, the setup folder's path or the app folder's path. Proven on fixtures every run.
 // Twenty-first rule: the setup's check of the connector code (spec #317). A data policy can make Microsoft's setup tool leave single actions out
 // of the generated code, and it exits 0. setup-check.mjs `actions`, `actions-connectors`, `actions-again` and `actions-again-failed` read the list of
 // the actions Mordecai calls (src/lib/connector-actions.json; tests/lint/check.mjs holds that list to the source) and build every sentence a
@@ -1042,12 +1047,16 @@ export const NODE_FALLBACK_SENTENCES = [
   "This version of Windows has no built-in curl and tar",
   "Node.js was downloaded, but Windows wouldn't run it",
 ];
-// The re-run phrase a sentence ends with ("double-click Install-Mordecai again", "double-click Get-Mordecai (or ...) again"; the
-// ban pattern #311's table is held to), and a shell's phrase variable or function: one placeholder before sentences are compared.
-const RERUN_PHRASE = /double-click(ing)?\b[^.\n]{0,80}\bagain/gi;
-const RERUN_VARIABLE = /%[A-Za-z_]*(AGAIN|RERUN|PHRASE)[A-Za-z_]*%|\$\((Get-[A-Za-z]*(Again|Rerun|Phrase)[A-Za-z]*)[^)]*\)|\$(script:)?[A-Za-z_]*(Again|Rerun|Phrase)[A-Za-z_]*/gi;
-// A value a sentence shows (winget's code): a cmd variable or a PowerShell variable or subexpression.
-const SHELL_VALUE = /%~?[A-Za-z_]\w*%|%~?\d|\$\([^()]*\)|\$(script:|env:)?[A-Za-z_]\w*/g;
+// The re-run phrase a sentence ends with ("double-click Install-Mordecai again", "double-click Get-Mordecai (or ...) again", with
+// #311's table's longer forms: ", or Install-Mordecai in your Mordecai folder (\"<path>\")" after it, and the Mac's "paste the Terminal
+// line again, or double-click Install-Mordecai in your Mordecai folder (...)"; the ban pattern #311's table is held to), and a shell's
+// phrase variable or function (cmd %AGAIN%, PowerShell $(Get-...Again) or $Again, bash $AGAIN, ${RERUN} or $(rerun_words ...)): one
+// placeholder before sentences are compared.
+const IN_FOLDER = String.raw`(?:, or (?:double-click )?Install-Mordecai in your Mordecai folder \("[^"]*"\))?`;
+const RERUN_PHRASE = new RegExp(String.raw`(?:double-click(?:ing)?\b[^.\n]{0,80}\bagain|paste the Terminal line again)${IN_FOLDER}`, "gi");
+const RERUN_VARIABLE = /%[A-Za-z_]*(AGAIN|RERUN|PHRASE)[A-Za-z_]*%|\$\((Get-[A-Za-z]*(Again|Rerun|Phrase)[A-Za-z]*)[^)]*\)|\$\([A-Za-z_-]*(again|rerun|phrase)[A-Za-z_-]*[^()]*\)|\$\{[A-Za-z_]*(again|rerun|phrase)[A-Za-z_]*\}|\$(script:)?[A-Za-z_]*(Again|Rerun|Phrase)[A-Za-z_]*/gi;
+// A value a sentence shows (winget's code): a cmd variable or a PowerShell or bash variable or subexpression.
+const SHELL_VALUE = /%~?[A-Za-z_]\w*%|%~?\d|\$\([^()]*\)|\$\{[^{}]*\}|\$(script:|env:)?[A-Za-z_]\w*/g;
 const sentenceShape = (text) =>
   text.replace(/^==== /, "").replace(RERUN_VARIABLE, "{again}").replace(RERUN_PHRASE, "{again}").replace(SHELL_VALUE, "{value}").replace(/\s+/g, " ").trim();
 
@@ -1099,6 +1108,201 @@ export function fallbackSentenceProblems(texts, shells = Object.keys(WINDOWS_SHE
     if (Object.keys(each).length > 1 && shapes.length > 1) {
       problems.push(`The message with "${anchor}" differs between the Windows routes, as printed words: ${Object.entries(each).map(([shell, shape]) => `${JSON.stringify(shape)} (${WINDOWS_SHELLS[shell]})`).join(" against ")}. A Manager on either route reads the same sentence.`);
     }
+  }
+  return problems;
+}
+
+// ---- The Mac joins the sentence-parity rule (#368, spec #361 decision 9) ----
+
+// What the Windows words become on the Mac, the one table this rule keeps ("Windows" -> "this Mac", "user folder" -> "home folder").
+export const MAC_SUBSTITUTIONS = [["Windows", "this Mac"], ["user folder", "home folder"]];
+// The Windows sentences (WINDOWS_SENTENCES) with a twin in the Mac installer's Node.js step: the same words after the table above, the
+// re-run phrase and the shown values each one placeholder, and the floor as the number each shell's constant holds.
+export const MAC_TWIN_SENTENCES = [
+  "Setup is using the downloads list named by MORDECAI_DOWNLOADS",
+  "Using Node.js",
+  "This computer has Node.js",
+  "Setup can download Node.js",
+  "Downloading Node.js",
+  "Checking the download against the checksum",
+  "Unpacking Node.js into the setup folder",
+  "is ready in the setup folder",
+  "Couldn't download Node.js from nodejs.org. Check your internet connection",
+  "The Node.js download didn't match the checksum",
+  "Setup couldn't check the Node.js download",
+  "Couldn't unpack Node.js into the setup folder",
+  "Node.js was downloaded, but Windows wouldn't run it",
+];
+// The Windows sentences with no Mac twin, each for a reason the Mac doesn't have: winget, the certificate retry (the Mac's download
+// has none: the stop names IT), a Windows without curl and tar. Every Windows sentence is in one list or the other, so a sentence added
+// for Windows makes the next builder choose.
+export const MAC_NO_TWIN_SENTENCES = [
+  "If Windows asks for an administrator's name and password",
+  "Windows couldn't install Git",
+  "Mordecai can't be set up on this computer",
+  "Windows couldn't install Node.js",
+  "Windows can't install Node.js here",
+  "Windows didn't accept the certificate for this download",
+  "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate",
+  "This version of Windows has no built-in curl and tar",
+];
+// The Mac-only sentences: each is in the Mac installer (at least once) and has no Windows twin to compare with. The Terminal lines for
+// an unknown chip and for a bad pin, the line they share, the Git stops, and the question's lead and page paragraph.
+export const MAC_ONLY_SENTENCES = [
+  "Setup couldn't tell which Node.js build fits this computer",
+  "Setup couldn't check which Node.js build to download",
+  "If the download page's installer asks for an administrator's name and password",
+  "Git won't run because Xcode's licence on this computer hasn't been accepted",
+  "Git doesn't run on this computer, and Apple's tool for installing its command line tools said it couldn't",
+  "Your Mac needs Apple's command line tools, which include Git",
+  "Mordecai needs Node.js, version",
+  "Or choose the download page, download the LTS version for Mac",
+];
+// The Mac installer's Node.js step: the functions whose sentences are compared, and the variables that hold a path (the home folder,
+// the setup folder, the app folder), which no sentence of the step may print.
+const MAC_NODE_FUNCTIONS = ["node_stop", "node_own", "fetch_pinned", "read_pin"];
+const MAC_PATH_VARIABLES = /\$\{?(?:HOME|TOOLS|APP_DIR|MORDECAI_SETUP_DIR|MORDECAI_DOWNLOAD_DIR)\b|(?:^|[\s"'(])~\/|\/Users\//;
+const FLOOR_VARIABLE = { cmd: /%NODE_FLOOR%/g, ps: /\$NodeFloor\b/g, mac: /\$\{NODE_FLOOR\}|\$NODE_FLOOR\b/g };
+const FLOOR_CONSTANT = { cmd: /^\s*set\s+"?NODE_FLOOR=(\d+)"?\s*$/im, ps: /^\s*\$NodeFloor\s*=\s*(\d+)\s*$/m, mac: /^\s*(?:readonly\s+)?NODE_FLOOR=["']?(\d+)["']?\s*(?:#.*)?$/m };
+
+/** The strings of bash code (double-quoted, as printed: `\"` and `\$` unescaped, a command substitution kept as written) with the
+ * comments and single-quoted text left out. A string inside a command substitution is not one of them. */
+export function bashStrings(code) {
+  const strings = [];
+  let i = 0;
+  const single = () => {
+    i++;
+    while (i < code.length && code[i] !== "'") i++;
+    i++;
+  };
+  const comment = () => {
+    while (i < code.length && code[i] !== "\n") i++;
+  };
+  const string = () => {
+    i++;
+    let text = "";
+    while (i < code.length && code[i] !== '"') {
+      if (code[i] === "\\") {
+        const next = code[i + 1];
+        if (next === "\n") text += "";
+        else text += /["$`\\]/.test(next ?? "") ? next : `\\${next ?? ""}`;
+        i += 2;
+      } else if (code[i] === "$" && code[i + 1] === "(") {
+        const from = i;
+        i += 2;
+        let depth = 1;
+        while (i < code.length && depth > 0) {
+          if (code[i] === '"') string();
+          else if (code[i] === "'") single();
+          else if (code[i] === "#" && /\s/.test(code[i - 1] ?? " ")) comment();
+          else {
+            if (code[i] === "(") depth++;
+            else if (code[i] === ")") depth--;
+            i++;
+          }
+        }
+        text += code.slice(from, i);
+      } else text += code[i++];
+    }
+    i++;
+    return text;
+  };
+  while (i < code.length) {
+    const c = code[i];
+    if (c === '"') strings.push(string());
+    else if (c === "'") single();
+    else if (c === "#" && /\s/.test(code[i - 1] ?? " ")) comment();
+    else if (c === "\\") i += 2;
+    else i++;
+  }
+  return strings;
+}
+
+/** The text of each bash function in `names` (from `name() {` to the `}` that stands alone), joined; "" for one that isn't there. */
+function bashFunctionBodies(text, names) {
+  const lines = String(text).split(/\r?\n/);
+  const found = [];
+  for (const name of names) {
+    const start = lines.findIndex((l) => new RegExp(String.raw`^${name}\(\)\s*\{\s*$`).test(l));
+    const end = start < 0 ? -1 : lines.findIndex((l, i) => i > start && l === "}");
+    if (end > 0) found.push(lines.slice(start + 1, end).join("\n"));
+  }
+  return found.join("\n");
+}
+
+/** The Mac installer's Node.js step sentences, as printed words: each string of the step's functions split at its blank lines, a line
+ * break one space, and the three words fetch_pinned fills from the Node.js case ($what, $source, $checksum) written in. */
+export function macNodeMessages(text) {
+  const body = bashFunctionBodies(text, MAC_NODE_FUNCTIONS);
+  const fetch = /\bnode\)[^\n]*?\bsource=(\S+)\s+checksum="([^"]*)"/.exec(body);
+  const call = /\bfetch_pinned\s+node\s+\S+\s+\S+\s+"([^"]*)"/.exec(body);
+  const filled = { what: call?.[1], source: fetch?.[1], checksum: fetch?.[2] };
+  const messages = bashStrings(body.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"))
+    .flatMap((s) => s.split(/\n[ \t]*\n/))
+    .map((m) => m.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  return { messages: messages.map((m) => m.replace(/\$\{?(what|source|checksum)\}?/g, (all, name) => filled[name] ?? all)), unread: Object.entries(filled).filter(([, v]) => v === undefined).map(([k]) => k) };
+}
+
+/**
+ * The Mac installer's Node.js step against its Windows twins (`texts`: cmd, ps and mac, each the file's text). Each twin sentence
+ * (MAC_TWIN_SENTENCES) is in the Mac step exactly once and says the same printed words as each Windows shell after MAC_SUBSTITUTIONS,
+ * with the re-run phrase and the shown values each one placeholder and the floor as each shell's constant. Every Windows sentence is in
+ * the twin list or the no-twin list; each Mac-only sentence is still in the installer; and no sentence of the step names the home
+ * folder, the setup folder's path or the app folder's path (the phrase "the setup folder" is allowed).
+ */
+export function macSentenceProblems(texts, lists = {}) {
+  const twins = lists.twins ?? MAC_TWIN_SENTENCES;
+  const noTwin = lists.noTwin ?? MAC_NO_TWIN_SENTENCES;
+  const macOnly = lists.macOnly ?? MAC_ONLY_SENTENCES;
+  const windows = lists.windows ?? WINDOWS_SENTENCES;
+  const mac = MAC_INSTALLER;
+  const problems = [];
+  for (const anchor of windows) {
+    const where = [twins, noTwin].filter((list) => list.includes(anchor)).length;
+    if (where !== 1) problems.push(`The Windows sentence "${anchor}" is in ${where} of the Mac twin list and the no-twin list (tests/lint/installer.mjs); it is in exactly one, so each sentence added for Windows is a choice.`);
+  }
+  const floors = {};
+  for (const shell of ["cmd", "ps", "mac"]) {
+    const found = FLOOR_CONSTANT[shell].exec(texts[shell] ?? "");
+    floors[shell] = found ? found[1] : "{floor}";
+    if (!found) problems.push(`${shell === "mac" ? mac : WINDOWS_SHELLS[shell]}: names no Node.js floor constant, so its sentences' floor can't be compared.`);
+  }
+  const { messages, unread } = macNodeMessages(texts.mac ?? "");
+  if (unread.length) problems.push(`${mac}: the Node.js fetch doesn't fill ${unread.map((n) => `$${n}`).join(", ")} where the sentence rule reads it (the node case of fetch_pinned and its call in node_own).`);
+  const shape = (shell, message) => {
+    let said = message.replace(FLOOR_VARIABLE[shell], floors[shell]);
+    if (shell !== "mac") for (const [from, to] of MAC_SUBSTITUTIONS) said = said.replaceAll(from, to);
+    return sentenceShape(said);
+  };
+  const windowsMessages = { cmd: cmdMessages(texts.cmd ?? ""), ps: psMessages(texts.ps ?? "") };
+  const substituted = (anchor) => MAC_SUBSTITUTIONS.reduce((s, [from, to]) => s.replaceAll(from, to), anchor);
+  for (const anchor of twins) {
+    const macHits = messages.filter((m) => m.includes(substituted(anchor)));
+    if (macHits.length !== 1) {
+      problems.push(`${mac}: has ${macHits.length} Node.js step messages with "${substituted(anchor)}"; it needs exactly one, the Windows sentence "${anchor}" in the Mac's words.`);
+      continue;
+    }
+    const ours = shape("mac", macHits[0]);
+    const readings = new Map();
+    for (const shell of ["cmd", "ps"]) {
+      const hits = windowsMessages[shell].filter((m) => m.includes(anchor));
+      if (hits.length !== 1) continue; // the Windows rule says so
+      const theirs = shape(shell, hits[0]);
+      if (theirs !== ours) readings.set(theirs, [...(readings.get(theirs) ?? []), WINDOWS_SHELLS[shell]]);
+    }
+    for (const [theirs, shells] of readings) {
+      problems.push(`The Mac installer's message with "${substituted(anchor)}" differs from ${shells.join(" and ")}'s, as printed words after "Windows" becomes "this Mac" and "user folder" becomes "home folder": ${JSON.stringify(ours)} against ${JSON.stringify(theirs)}. A Manager on the Mac reads the Windows sentence.`);
+    }
+  }
+  const code = codeLines(mac, texts.mac ?? "").map(({ line }) => line);
+  for (const anchor of macOnly) {
+    if (!code.some((line) => line.includes(anchor))) problems.push(`${mac}: no longer holds the Mac-only sentence "${anchor}" (the lint's list of them); take it off the list if it was removed on purpose.`);
+  }
+  for (const message of messages) {
+    // The re-run phrase is the one wording that may show the Mordecai folder (#311's table); it is the placeholder here, as in the comparison.
+    const said = message.replace(RERUN_VARIABLE, "{again}").replace(RERUN_PHRASE, "{again}");
+    if (!said.startsWith("$(") && /\S+\s+\S+\s+\S+/.test(said) && MAC_PATH_VARIABLES.test(said)) problems.push(`${mac}: a Node.js step sentence names a folder's path (${JSON.stringify(message)}); no sentence shows the home folder, the setup folder's path or the app folder's path. "the setup folder" is the words for it.`);
   }
   return problems;
 }
@@ -3888,6 +4092,7 @@ function lint() {
   const expectProblems = (what, got, count) => {
     if (got.length !== count) failures.push(`self-test: ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
   };
+  let macParityFixtures = 0;
 
   // Tenth: frozen file names. A listing of folders, as readdir would give them.
   const listingOf = (files) => (dir) => files.filter((rel) => path.posix.dirname(rel) === dir).map((rel) => path.posix.basename(rel));
@@ -4139,6 +4344,44 @@ function lint() {
     fallbackCase("the real shells with one stop's floor written out in the PowerShell route", { ...realFallback, ps: realFallback.ps.replace("install Node.js $NodeFloor or newer (an LTS version), then", "install Node.js 24 or newer (an LTS version), then") }, both, 1);
     // The real shells: the winget step's sentences and the fallback's, through the one rule.
     failures.push(...fallbackSentenceProblems(realFallback));
+
+    // The Mac joins the rule (#368): the Mac installer's Node.js step sentences against their Windows twins. Each fixture edits the
+    // real Mac installer in one place (made-up values), and the real files give no problem.
+    const realMac = { cmd: realFallback.cmd, ps: realFallback.ps, mac: readApp(MAC_INSTALLER) };
+    const macCase = (what, mac, count, lists) => {
+      macParityFixtures++;
+      expectProblems(what, macSentenceProblems({ ...realMac, mac }, lists), count);
+    };
+    const macEdit = (from, to) => {
+      if (!realMac.mac.includes(from)) failures.push(`self-test: ${MAC_INSTALLER} no longer holds ${JSON.stringify(from)}, which a sentence-parity fixture edits`);
+      return realMac.mac.replace(from, to);
+    };
+    macCase("the real files, every Mac Node.js sentence the Windows twin's after the substitution table", realMac.mac, 0);
+    const unpackStop = "Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer";
+    const downloadStop = "Check your internet connection and double-click Install-Mordecai again.";
+    const inFolder = ', or Install-Mordecai in your Mordecai folder (\\"/Users/example/Mordecai\\")';
+    macCase("a Mac sentence one word different from its twin", macEdit("Setup uses it for Mordecai only.", "Setup runs it for Mordecai only."), 1);
+    macCase("a Mac sentence with Windows left in it", macEdit("but this Mac wouldn't run it from your home folder", "but Windows wouldn't run it from your home folder"), 1);
+    macCase("a Mac sentence that says user folder", macEdit("wouldn't run it from your home folder", "wouldn't run it from your user folder"), 1);
+    macCase("a Mac sentence with the floor written out as a different number", macEdit(unpackStop, unpackStop.replace("$NODE_FLOOR", "23")), 1);
+    macCase("a Mac floor constant that is not the Windows one", macEdit("NODE_FLOOR=24", "NODE_FLOOR=22"), 6);
+    macCase("a Mac sentence with the update icon's re-run phrase", macEdit(downloadStop, `Check your internet connection and double-click Update Mordecai again${inFolder}.`), 0);
+    macCase("a Mac sentence with the Terminal line's re-run phrase", macEdit(downloadStop, `Check your internet connection and paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder (\\"/Users/example/Mordecai\\").`), 0);
+    macCase("a Mac sentence with a phrase variable", macEdit(downloadStop, "Check your internet connection and ${RERUN}."), 0);
+    macCase("a Mac sentence with a phrase from a function", macEdit(downloadStop, "Check your internet connection and $(rerun_words mac $ENTRY)."), 0);
+    macCase("a Mac sentence with another sentence where the phrase was", macEdit(downloadStop, "Check your internet connection and try later."), 1);
+    macCase("a Mac twin sentence missing", macEdit("Node.js $version is ready in the setup folder. Setup uses it for Mordecai only.", "Node.js is done."), 1);
+    macCase("a Mac twin sentence twice", macEdit("  printf '\\n%s\\n' \"Node.js $version is ready in the setup folder. Setup uses it for Mordecai only.\"", "  printf '\\n%s\\n' \"Node.js $version is ready in the setup folder. Setup uses it for Mordecai only.\"\n  printf '%s\\n' \"Node.js $version is ready in the setup folder.\""), 1);
+    const pageEnd = "choose Download Node.js for Mordecai only instead.";
+    macCase("a Node.js step sentence that names $HOME", macEdit(pageEnd, `${pageEnd} Setup keeps it in $HOME.`), 1);
+    macCase("a Node.js step sentence that names the setup folder's path", macEdit(pageEnd, `${pageEnd} Setup keeps it in $TOOLS.`), 1);
+    macCase("a Node.js step sentence that names the app folder's path", macEdit(pageEnd, `${pageEnd} Setup keeps it in \${APP_DIR}.`), 1);
+    macCase("a Node.js step sentence that says the setup folder (allowed)", macEdit(pageEnd, `${pageEnd} Setup keeps it in the setup folder.`), 0);
+    macCase("a Mac-only sentence gone from the installer", macEdit("Setup couldn't tell which Node.js build fits this computer", "Setup couldn't tell which chip this is"), 1);
+    macCase("a Windows sentence in neither list", realMac.mac, 1, { windows: [...WINDOWS_SENTENCES, "Windows has a new sentence"] });
+    macCase("a Windows sentence in both lists", realMac.mac, 1, { noTwin: [...MAC_NO_TWIN_SENTENCES, MAC_TWIN_SENTENCES[0]] });
+    macCase("a Mac installer that fills nothing in the fetch's words", macEdit("source=nodejs.org checksum=", "source=nodejs.org sum="), 3);
+    failures.push(...macSentenceProblems(realMac));
   }
 
   // ---- Fifteenth rule: the released getters that ran where they were double-clicked land in Get-Mordecai.cmd's colons ----
@@ -5119,7 +5362,7 @@ function lint() {
     console.error(failures.join("\n"));
     process.exit(1);
   }
-  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
+  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
 // node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route
