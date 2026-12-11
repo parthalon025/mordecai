@@ -913,7 +913,7 @@ $Scenarios = @{
   }
 }
 # A run that blocks nothing says nothing of a data policy (#336): the plain installs, their updates and every Gestalt scenario never show the warning.
-foreach ($name in @('fresh-ps', 'fresh-node', 'update-ps', 'update-node') + @($Scenarios.Keys | Where-Object { $_ -like 'gestalt-*' })) {
+foreach ($name in @('fresh-ps', 'fresh-node', 'update-ps', 'update-node') + @($Scenarios.Keys | Where-Object { $_ -like 'gestalt-*' -or $_ -like 'update-keeps-gestalt-*' })) {
   foreach ($ph in $Scenarios[$name].Phases) { $ph.NotSaw = @($ph.NotSaw | Where-Object { $_ }) + $NoDataPolicyWords }
 }
 
@@ -1335,9 +1335,9 @@ foreach ($k in $Cert.Keys) { $Scenarios[$k] = $Cert[$k] }
 
 # ---- A data policy that leaves one action out of a connector (spec #317) ----
 # The stand-in setup tool (FAKE_MS_SKIP, tests/installer/fake-ms/bin/ms.mjs) does what a data policy does: an add for office365 leaves the
-# listed method out of the connector's service file, prints "Skipped <n> of <m> actions ...", and exits 0. Setup checks only that exit code,
-# so it finishes and publishes with nothing said. Each scenario is a first install (Pristine: the stand-in can put a trimmed file back, for the
-# later tickets' updates). The Mac twins are mac-scenarios.mjs CONNECTOR_ACTION_SCENARIOS, under the same names.
+# listed method out of the connector's client file, prints "Skipped <n> of <m> actions ...", and exits 0. Setup's connector-code check
+# (setup-check.mjs actions, #336) names the action in the window and the closing message. The first two are first installs; the four #334
+# scenarios add an update phase (Pristine lets the stand-in put a trimmed file back). The Mac twins are mac-scenarios.mjs CONNECTOR_ACTION_SCENARIOS, under the same names.
 $SkippedLine = Get-WordsPattern 'Skipped 1 of'
 $BlocksOutlookSend = Get-WordsPattern "Your organization's data policy blocks Send an email (V2) on Office 365 Outlook, so sending email won't work."
 $AskItAllow = Get-WordsPattern 'Ask your IT admin to allow it, then update Mordecai.'
@@ -1377,11 +1377,11 @@ $StillBlockedWords = @{ SawInWindow = @($BlocksOutlookSend, $AskItAllow); LastSa
 $UpdateAllowed = $UpdateAgain.Clone()
 $UpdateAllowed.NotSaw = $UpdateAgain.NotSaw + $NoDataPolicyWords
 $UpdateAllowed.LastNotSaw = $NoDataPolicyWords
-Add-ConnectorActionScenario $ConnectorAction 'connector-action-allowed-again' 'A first install where the data policy leaves Send an email (V2) out (FAKE_MS_SKIP), then IT allows it and the update runs (no skip): office365 is connected exactly once more, the step line and the sentence show in the window, setup does not stop, the service file holds SendEmailV2 again, and the registration holds one office365 reference.' @(
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-allowed-again' 'A first install where the data policy leaves Send an email (V2) out (FAKE_MS_SKIP), then IT allows it and the update runs (no skip): office365 is connected exactly once more, the step line and the sentence show in the window, setup does not stop, the client file holds SendEmailV2 again, and the registration holds one office365 reference.' @(
   $FirstSkipped,
   ($UpdateAllowed + @{ SawInWindow = @($ConnectingAgain, $ConnectAgainSentence); MsCallCounts = @{ $AddOffice365 = 1 }
     AppFileCounts = @{ $OutlookFile = @{ $SendEmailMethod = 1 }; 'ms.config.json' = @{ $Office365Reference = 1 } } }))
-Add-ConnectorActionScenario $ConnectorAction 'connector-action-still-blocked' 'The same first install, then an update where the action is still blocked (FAKE_MS_SKIP still on): one second connection of office365, no loop, no stop, and the service file is still without the method.' @(
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-still-blocked' 'The same first install, then an update where the action is still blocked (FAKE_MS_SKIP still on): one second connection of office365, no loop, no stop, and the client file is still without the method.' @(
   $FirstSkipped,
   ($UpdateAgain + @{ Env = @{ FAKE_MS_SKIP = 'office365:SendEmailV2' }; SawInWindow = @($ConnectingAgain, $ConnectAgainSentence) + $StillBlockedWords.SawInWindow; LastSaw = $StillBlockedWords.LastSaw; MsCallCounts = @{ $AddOffice365 = 1 }
     AppFileCounts = @{ $OutlookFile = @{ $SendEmailMethod = 0 }; 'ms.config.json' = @{ $Office365Reference = 1 } } }))
@@ -1389,10 +1389,15 @@ Add-ConnectorActionScenario $ConnectorAction 'connector-action-resume' 'A first 
   @{ Entry = 'package'; Env = @{ FAKE_MS_SKIP = 'office365:SendEmailV2'; FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; MsCallCounts = @{ $AddOffice365 = 1 } },
   @{ Entry = 'package'; 'Saw-ps' = $FirstInstallWordsPs; 'Saw-node' = $FirstInstallWordsNode; NotSaw = $NoUpdateWords + @('Setup stopped', 'Connecting office365 again', 'connects office365 again', 'connect office365 again')
     MsCallCounts = @{ $AddOffice365 = 0 }; SawInWindow = $StillBlockedWords.SawInWindow; LastSaw = $StillBlockedWords.LastSaw; Check = 'resume' })
-Add-ConnectorActionScenario $ConnectorAction 'connector-action-reconnect-failed' 'An update where the second connection fails late (FAKE_MS_FAIL=data-source-late:office365: a half-written service file and registration, then the failure): the update finishes, says the tool could not connect office365 again, and the service file and ms.config.json equal their state before the update, byte for byte.' @(
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-reconnect-failed' 'An update where the second connection fails late (FAKE_MS_FAIL=data-source-late:office365: a half-written client file and registration, then the failure): the update finishes, says the tool could not connect office365 again, and the client file and ms.config.json equal their state before the update, byte for byte.' @(
   $FirstSkipped,
   ($UpdateAgain + @{ Env = @{ FAKE_MS_FAIL = 'data-source-late:office365' }; SawInWindow = @($ConnectingAgain, $ConnectAgainSentence, $ConnectAgainFailed); MsCallCounts = @{ $AddOffice365 = 1 }
     AppFilesKept = @($OutlookFile, 'ms.config.json') }))
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-reconnect-keeps-added' 'The same first install, then an update that turns Ask Gestalt on (MORDECAI_GESTALT=1) and whose second connection of office365 fails late (FAKE_MS_FAIL=data-source-late:office365): the rollback puts back what the second connection changed, not the connector the update had just added, so ms.config.json still holds one Copilot Studio reference and the connector code of office365 equals its state before that call.' @(
+  $FirstSkipped,
+  ($UpdateAgain + @{ Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source-late:office365' }; SawInWindow = @($ConnectingAgain, $ConnectAgainSentence, $ConnectAgainFailed); Gestalt = 'added'
+    MsCallCounts = @{ $AddOffice365 = 1; '^app add data-source --connector shared_microsoftcopilotstudio ' = 1 }
+    AppFileCounts = @{ 'ms.config.json' = @{ 'apis/shared_microsoftcopilotstudio"' = 1 } } }))
 foreach ($k in $ConnectorAction.Keys) { $Scenarios[$k] = $ConnectorAction[$k] }
 
 # Git installed for one user (#322), route without PowerShell only: Git for Windows installs into the per-user Git folder for a

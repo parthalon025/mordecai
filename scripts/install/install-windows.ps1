@@ -815,9 +815,9 @@ $config = if (Test-Path 'ms.config.json') { Get-Content 'ms.config.json' -Raw } 
 # of them once more when an action Mordecai calls is still left out of it (below).
 $held = @(foreach ($c in ($Connectors + $GestaltConnector)) { if ($config -match ('"(shared_)?' + $c + '"')) { $c } })
 $toConnect = [Collections.Generic.List[string]]::new()
-foreach ($c in $Connectors) { if ($config -notmatch ('"(shared_)?' + $c + '"')) { $toConnect.Add($c) } }
+foreach ($c in $Connectors) { if ($held -notcontains $c) { $toConnect.Add($c) } }
 # Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
-if ($WantGestalt -and $config -notmatch ('"(shared_)?' + $GestaltConnector + '"')) { $toConnect.Add($GestaltConnector) }
+if ($WantGestalt -and $held -notcontains $GestaltConnector) { $toConnect.Add($GestaltConnector) }
 $GestaltOff = $false
 $GestaltSaid = ''
 if ($toConnect.Count -gt 0) {
@@ -844,21 +844,36 @@ Write-Setting 'gestalt' $(if ($WantGestalt) { 'yes' } else { 'no' })
 # An update connects a held connector once more when the connector code still lacks an action Mordecai calls (a data policy left it out),
 # in case IT has allowed it since (setup-check.mjs actions-connectors names the connectors, actions-again and actions-again-failed say
 # the words). Once per connector per run, with the call the loop above uses; a first install, and one run again after it stopped, never
-# get here ($Update is false: the policy has not changed). A failed call puts the registration and the connector code back as the run
-# began (the "Mordecai as downloaded" commit) and goes on.
+# get here ($Update is false: the policy has not changed). Before each call the registration and the connector code are copied into the
+# setup folder, so a failed call puts them back as they were before that call (not as downloaded: a connector this run just added
+# stays) and goes on.
 if ($Update -and $held.Count -gt 0) {
   $holes = @(& node $SetupCheck actions-connectors $AppDir @held)
   if ($LASTEXITCODE -eq 1) {
     foreach ($again in $holes) {
       $again = "$again".Trim()
-      if (-not $again -or $held -notcontains $again) { continue }
+      if (-not $again) { continue }
       Write-Step "Connecting $again again"
       Write-Host (& node $SetupCheck actions-again $again)
+      $copy = Join-Path $Tools 'before-again'
+      $copied = $false
+      try {
+        Remove-Item -Recurse -Force $copy -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $copy | Out-Null
+        Copy-Item -LiteralPath 'ms.config.json' -Destination $copy -ErrorAction Stop
+        Copy-Item -LiteralPath 'generated' -Destination $copy -Recurse -ErrorAction Stop
+        $copied = $true
+      } catch { }
       Invoke-Ms app add data-source --connector "shared_$again" --as action
       if ($LASTEXITCODE -ne 0) {
-        & git checkout -q HEAD -- ms.config.json generated
+        if ($copied) {
+          Remove-Item -Recurse -Force 'generated'
+          Copy-Item -LiteralPath (Join-Path $copy 'generated') -Destination 'generated' -Recurse
+          Copy-Item -LiteralPath (Join-Path $copy 'ms.config.json') -Destination 'ms.config.json' -Force
+        }
         Write-Host (& node $SetupCheck actions-again-failed $again)
       }
+      Remove-Item -Recurse -Force $copy -ErrorAction SilentlyContinue
     }
   }
 }
