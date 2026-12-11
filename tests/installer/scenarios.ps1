@@ -1148,23 +1148,25 @@ foreach ($case in @(
        Where = 'on your desktop'; Never = @('in the Start menu'); NeverWhere = 'Update Mordecai (icon )?(on your desktop or )?in the Start menu' },
     @{ Name = 'icons-both-denied'; What = 'the Desktop and the Start menu (Programs)'; Before = $DenyBoth; NoIcons = @('Desktop', 'Programs')
        Lead = "$IconsLead on your desktop or in the Start menu."; Reasons = @($DesktopRefused, $ProgramsRefused); Update = 'You can update any time with Update Mordecai in this folder:'
-       Where = 'in this folder:'; Never = @('on your desktop', 'in the Start menu'); NeverWhere = 'Update Mordecai (icon )?(on your desktop|in the Start menu)' })) {
+       Where = 'in this folder:'; Path = '[\s|]+\S*\\MordecaiSetup(?![\w\\])'; Never = @('on your desktop', 'in the Start menu'); NeverWhere = 'Update Mordecai (icon )?(on your desktop|in the Start menu)' })) {
   foreach ($route in 'ps', 'node') {
     $program = if ($route -eq 'ps') { 'powershell.exe' } else { 'node.exe' }
-    $warning = Get-IconWords ((@($case.Lead) + @($case.Reasons | ForEach-Object { & $_ $program }) + @($case.Update)) -join ' ')
+    # With neither icon the place is the setup folder, so its path must follow the colon (the sandbox's MordecaiSetup), in every sentence.
+    $where = (Get-IconWords $case.Where) + $case.Path
+    $warning = (Get-IconWords ((@($case.Lead) + @($case.Reasons | ForEach-Object { & $_ $program }) + @($case.Update)) -join ' ')) + $case.Path
     $phase = @{ Entry = 'package'; Before = $case.Before; NoIcons = $case.NoIcons; Saw = @($warning); NotSaw = @($case.NeverWhere); Check = 'fresh' }
     if ($route -eq 'ps') {
       # The question is asked whatever happened to the icons (answered Cancel, as every run does), with the Module's last sentence;
       # the closing dialog names only a place that was made, and the warning dialog is the Module's.
       $phase.Dialogs = $IconsWarningDialogs
-      $phase.Saw += @($WeeklyQuestion, (Get-IconWords "You can also update any time with $(if ($case.Where -eq 'in this folder:') { 'Update Mordecai ' } else { 'the Update Mordecai icon ' })$($case.Where)"))
-      $phase.LastSaw = @((Get-IconWords "$ClosingUpdateLine $($case.Where)"))
+      $phase.Saw += @($WeeklyQuestion, ((Get-IconWords "You can also update any time with $(if ($case.Where -eq 'in this folder:') { 'Update Mordecai ' } else { 'the Update Mordecai icon ' })") + $where))
+      $phase.LastSaw = @(((Get-IconWords "$ClosingUpdateLine ") + $where))
       $phase.LastNotSaw = $case.Never
       $description = "fresh-ps where Windows refuses new files in $($case.What): the other icons are still made, the weekly question is still asked, and the warning, the question and the closing dialog name only what was made (spec #280, #285)."
     } else {
       # The route without PowerShell prints its closing lines in the "Setting up updates" step, above the last message's "==== Done".
       $phase.PowerShell = 'blocked'
-      $phase.SawInWindow = @("$(Get-IconWords $ClosingUpdateLine)\s+$(Get-IconWords $case.Where)[\s\S]*Uninstall\s+Mordecai,\s+next\s+to\s+it,\s+removes\s+Mordecai\s+from\s+this\s+computer\.")
+      $phase.SawInWindow = @("$(Get-IconWords $ClosingUpdateLine)\s+$where[\s\S]*Uninstall\s+Mordecai,\s+next\s+to\s+it,\s+removes\s+Mordecai\s+from\s+this\s+computer\.")
       $description = "$($case.Name)-ps where PowerShell is blocked (install-windows.mjs): the black window's warning is the Module's, naming node.exe, and its closing lines name only what was made (spec #280, #285)."
     }
     $Scenarios["$($case.Name)-$route"] = @{ Description = $description; Expect = 'green'; Phases = @($phase) }

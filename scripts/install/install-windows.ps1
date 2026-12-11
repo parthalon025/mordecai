@@ -262,10 +262,14 @@ function Test-Command([string]$name) { return [bool](Get-Command $name -ErrorAct
 
 # What setup-check.mjs prints for a command (each word one argument), without the last line break; $LASTEXITCODE is its exit
 # code. Through a file, so the text keeps every character (PowerShell 5.1 reads a program's output in the console's code page).
+# -InFile is a file the command reads on its standard input.
 function Read-SetupCheck {
+  $words = @($args)
+  $in = ''
+  if ($words.Count -ge 2 -and $words[0] -eq '-InFile') { $in = ' <"' + $words[1] + '"'; $words = @($words | Select-Object -Skip 2) }
   $outFile = [IO.Path]::GetTempFileName()
-  $quoted = @($args | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }) -join ' '
-  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ' + $quoted + ' >"' + $outFile + '"'
+  $quoted = @($words | ForEach-Object { '"' + ("$_" -replace '"', '') + '"' }) -join ' '
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ' + $quoted + $in + ' >"' + $outFile + '"'
   & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
   $code = $LASTEXITCODE
   $out = [IO.File]::ReadAllText($outFile)
@@ -625,8 +629,6 @@ $url = Get-FirstUrl (Invoke-Ms -Read app play --no-browser)
 # part made (State: made, denied, missing or failed; the weekly check also declined or not-offered) and the one line the platform said
 # (Said). Every word a person reads about it comes from setup-check.mjs updates-words, from what was made.
 $Updates = @{ State = @{ files = 'made'; programs = 'made'; desktop = 'made'; weekly = 'not-offered' }; Said = @{} }
-# How long the Module gets to say the last step's words (milliseconds); then setup goes on with words that need no Module.
-$UpdatesWordsMilliseconds = 20000
 
 # The first line of an exception's message, which is what a person is shown of it.
 function Get-FirstLine($Exception) {
@@ -634,22 +636,34 @@ function Get-FirstLine($Exception) {
   return "$line".Trim()
 }
 
-# True when the exception, or one inside it, carries the access-denied number (0x80070005) as its HResult or native error code.
+# 0x80070005 (E_ACCESSDENIED), as Windows PowerShell holds it and as the unsigned number some exceptions carry.
+$AccessDeniedHResult = -2147024891
+$AccessDeniedUnsigned = $AccessDeniedHResult + 4294967296
+
+# True when the exception, or one inside it, carries the access-denied number (0x80070005): as its HResult, as its native error code, or,
+# for the CimException Register-ScheduledTask fails with (its HResult is a generic 0x80131500 and its NativeErrorCode the CIM enum, where
+# AccessDenied is 2), as that enum or the error_Code of its error data. Named by type name, so the CIM assembly need not be loaded.
 function Test-AccessDeniedNumber($Exception) {
   for ($e = $Exception; $e; $e = $e.InnerException) {
-    if ($e.HResult -eq -2147024891) { return $true }
-    $native = $e.PSObject.Properties['NativeErrorCode']
-    if ($native -and (($native.Value -as [long]) -in @(2147942405, -2147024891))) { return $true }
+    if ($e.HResult -eq $AccessDeniedHResult) { return $true }
+    if ($e.GetType().FullName -eq 'Microsoft.Management.Infrastructure.CimException') {
+      if ("$($e.NativeErrorCode)" -eq 'AccessDenied') { return $true }
+      $code = $null
+      try { $code = $e.ErrorData.CimInstanceProperties['error_Code'].Value } catch { }
+      if (($code -as [long]) -in @($AccessDeniedUnsigned, $AccessDeniedHResult)) { return $true }
+    } else {
+      $native = $e.PSObject.Properties['NativeErrorCode']
+      if ($native -and (($native.Value -as [long]) -in @($AccessDeniedUnsigned, $AccessDeniedHResult))) { return $true }
+    }
   }
   return $false
 }
 
-# What setup-check.mjs updates-words says (question, warning or closing) for what each part made, or $null when it can't run in time.
+# What setup-check.mjs updates-words says (question, warning or closing) for what each part made, or $null when it can't answer.
 # '' means there is nothing to say (no failure to warn about, or no question to ask). The states go in a UTF-8 file and the words
 # come back in one, so a localized message or an accented setup folder keeps every character (PowerShell 5.1 pipes text in ASCII).
 function Read-UpdatesWords([string]$Kind) {
   $inFile = [IO.Path]::GetTempFileName()
-  $outFile = [IO.Path]::GetTempFileName()
   try {
     $lines = @()
     foreach ($part in 'files', 'programs', 'desktop', 'weekly') {
@@ -657,30 +671,22 @@ function Read-UpdatesWords([string]$Kind) {
       if ($Updates.Said[$part]) { $lines += "$part.said=$($Updates.Said[$part])" }
     }
     [IO.File]::WriteAllText($inFile, (($lines -join "`n") + "`n"), (New-Object Text.UTF8Encoding $false))
-    $words = '"' + $SetupCheck + '" updates-words ' + $Kind + ' windows "' + $Tools.TrimEnd('\') + '" powershell.exe'
-    $p = Start-Process -FilePath 'node' -ArgumentList $words -RedirectStandardInput $inFile -RedirectStandardOutput $outFile -NoNewWindow -PassThru
-    $null = $p.Handle # Windows PowerShell 5.1 reads the exit code of a process it started only after its handle was taken
-    if (-not $p.WaitForExit($UpdatesWordsMilliseconds)) {
-      try { $p.Kill() } catch { }
-      return $null
-    }
-    $p.WaitForExit()
-    if ($p.ExitCode -eq 1) { return '' }
-    if ($p.ExitCode -ne 0) { return $null }
-    return ([IO.File]::ReadAllText($outFile)).Trim("`r", "`n")
+    $words = Read-SetupCheck -InFile $inFile updates-words $Kind windows $Tools.TrimEnd('\') powershell.exe
+    if ($LASTEXITCODE -eq 0) { return $words }
+    if ($LASTEXITCODE -eq 1) { return '' }
+    return $null
   } catch {
     return $null
   } finally {
-    Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue
   }
 }
 
-# The closing words as one dialog paragraph: a space between the sentences, a line break where one ends in a path on its own line.
-function Join-ClosingWords([string]$Words) {
-  $lines = @($Words -split '\r?\n')
-  if ($lines.Count -lt 2) { return ($lines -join '') }
-  $first = @($lines[0..($lines.Count - 2)])
-  return (($first -join "`r`n") + $(if ($first.Count -gt 1) { "`r`n" } else { ' ' }) + $lines[-1])
+# What a failed part of the last step says when the Module can't answer: only words that are true without it, so no place is named.
+function Get-UpdatesFallbackWarning {
+  $failed = @($Updates.State.Values | Where-Object { $_ -in 'denied', 'missing', 'failed' })
+  if ($failed.Count) { return "Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed." }
+  return ''
 }
 
 # Makes the Update and Uninstall Mordecai icons in one folder (the desktop or the Start menu). Returns the folder's state and, for a
@@ -814,8 +820,9 @@ function Read-Setting([string]$name) {
 
 Write-Step 'Setting up updates'
 try { Set-Updates } catch { Write-Host $_.Exception.Message }
-# What failed, in the Module's words (nothing when nothing did, or when the Module can't run: the lines above say what went wrong).
+# What failed, in the Module's words (nothing when nothing did). When the Module can't answer, words that need none, so a refusal is never silent.
 $warning = Read-UpdatesWords 'warning'
+if ($null -eq $warning) { $warning = Get-UpdatesFallbackWarning }
 if ($warning) { Show-Info ($warning -replace '\r?\n', "`r`n") }
 
 # ---- 8. Sharing ----
@@ -861,11 +868,9 @@ if ($GestaltOff) {
   $done += "`r`n`r`nMicrosoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $AppDir, then update Mordecai."
 }
 if ($url) { $done += "`r`n`r`nIts link is copied, so you can paste it into an email or chat:`r`n$url" }
-# Where Update Mordecai is comes from what was made. Without the Module, only what needs no Module: the folder, when its files were made.
+# Where Update Mordecai is comes from what was made. Without the Module, only words that are true without it.
 $closing = Read-UpdatesWords 'closing'
-if ($closing) { $closing = Join-ClosingWords $closing }
-elseif ($Updates.State['files'] -eq 'made') { $closing = "To update later, double-click Update Mordecai in this folder:`r`n$Tools" }
-else { $closing = 'To update later, update the way you installed.' }
+if ($closing) { $closing = $closing -replace '\r?\n', "`r`n" } else { $closing = 'To update later, update the way you installed.' }
 $done += "`r`n`r`nThe first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md." +
   "`r`n`r`n$closing" +
   "`r`n`r`nTip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon."
