@@ -692,8 +692,9 @@ export function gcmLiteralProblems(rel, text) {
 
 // The registration and sign-in stops' words rule (spec #281, tickets #291 and #294): the stop sentences of the register step's no-ID path and of the sign-in step are the Module's
 // (setup-check.mjs msStop, the command ms-stop), so every route says the same words and a new Microsoft wording is one change. A
-// shell holds only the fallback clause ("Microsoft didn't register the app.", "Sign-in didn't finish.") for when the Module cannot run. The pieces only those
-// sentences hold (the ID path's sentences stay in the shells until its own ticket). Comments are exempt, and so is the Module itself.
+// shell holds only the fallback clauses ("Microsoft didn't register the app.", "Sign-in didn't finish.") for when the Module cannot run. The pieces only
+// those sentences hold, on both register paths (the ID path's too, #293: the old "turned on for that environment" advice sent IT the wrong way) and on
+// the sign-in step (#294). Comments are exempt, and so is the Module itself.
 const REGISTER_WORDS = [
   /Ask your IT admin whether Copilot Managed Runtime is turned on for you/,
   /ask them for an environment ID for Mordecai/,
@@ -702,6 +703,9 @@ const REGISTER_WORDS = [
   /Microsoft refused the request/,
   /took too long to set up your developer environment/,
   /show them this message/,
+  // The ID path (#293): the old advice, which asked IT whether Copilot Managed Runtime was turned on for an environment IT had supplied.
+  /turned on for that environment/,
+  /Check the environment ID, or ask your IT admin/,
   // The sign-in step's two sentences (ticket #294): a shell holds only "Sign-in didn't finish.".
   /If your account was refused/,
   /Sign-in didn't finish: Microsoft refused it/,
@@ -3685,7 +3689,9 @@ function lint() {
     registerLiteral("a Node.js stop that holds the no-developer-environment words", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft couldn\'t give you a developer environment.");\n', 1);
     registerLiteral("a Node.js stop that holds the too-slow words", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft didn\'t register the app: it took too long to set up your developer environment.");\n', 1);
     registerLiteral("a stop that is the fallback clause alone", "scripts/install/install-windows.ps1", `Stop-Setup "${FALLBACK}" -Said $MsSaid\n`, 0);
-    registerLiteral("the ID path's own advice, which stays in the shells", "scripts/install/install-mac.sh", `register_stop "${FALLBACK}" "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."\n`, 0);
+    registerLiteral("the ID path's old advice (#293)", "scripts/install/install-mac.sh", `register_stop "${FALLBACK}" "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."\n`, 1);
+    registerLiteral("the ID path's old advice, as a Node.js stop's words", "scripts/install/install-windows.mjs", `stopSetup("Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.");\n`, 1);
+    registerLiteral("the ID path's nothing-placed sentence in the Module is not a shell's", "scripts/install/setup-check.mjs", `const S = "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.";\n`, 0);
     // The sign-in stop (ticket #294): its sentences are the Module's too; a shell holds only "Sign-in didn't finish."
     registerLiteral("a Mac sign-in stop that holds today's sentence", "scripts/install/install-mac.sh", `ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."\n`, 1);
     registerLiteral("a PowerShell sign-in stop that holds today's sentence", "scripts/install/install-windows.ps1", `Stop-Setup (Get-MsStop "Sign-in didn't finish." 'If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.') -Said $MsSaid\n`, 1);

@@ -19,7 +19,6 @@ import {
   errorLine,
   folderStopWords,
   gcmReading,
-  gcmSaid,
   gcmStateAnswer,
   gcmStop,
   gestaltNamed,
@@ -200,32 +199,25 @@ const toolRun = () => ({ env });
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
 
-// The registration stop after a failed app init: the Git Credential Manager stop (gcmSaid) when the tool refused with one of its Git
-// Credential Manager sentences, else toolStop's words from first and advice (a check that throws keeps those too).
-function registerStop(init, first, advice) {
-  const today = toolStop(first, advice, init.said, toolRun());
+// The registration stop after a failed app init, with an environment ID or without one (spec #281): msStop reads what the failed call
+// printed on its error stream and gives the whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop
+// and the certificate and connection leads are its first readings). The shell holds only the fallback clause, used when the check throws.
+function registerStop(init, withId) {
   try {
-    return gcmSaid(init.errors, "windows") || today;
-  } catch {
-    return today;
-  }
-}
-
-// A stop of the setup-check Module (spec #281): msStop reads what the failed call printed on its error stream and gives the whole stop, the
-// sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the check throws ("" is returned).
-function moduleStop(step, failed, fallback, options = {}) {
-  try {
-    return msStopText(msStop(step, failed.errors, { platform: "windows", fallback, ...options, ...toolRun() }));
+    return msStopText(msStop("register", init.errors, { withId, platform: "windows", fallback: "Microsoft didn't register the app.", ...toolRun() }));
   } catch {
     return "";
   }
 }
 
-// The registration stop of the path with no environment ID (ticket #291).
-const noIdRegisterStop = (init) => moduleStop("register", init, "Microsoft didn't register the app.", { withId: false });
-
-// The sign-in stop (ticket #294).
-const signInStop = (login) => moduleStop("sign-in", login, "Sign-in didn't finish.");
+// The sign-in stop (spec #281, ticket #294): the same Module, the step sign-in. The shell holds only the fallback clause, used when the check throws.
+function signInStop(login) {
+  try {
+    return msStopText(msStop("sign-in", login.errors, { platform: "windows", fallback: "Sign-in didn't finish.", ...toolRun() }));
+  } catch {
+    return "";
+  }
+}
 
 const git = (args, mode) => run("git", args, mode);
 const npm = (args, mode) => run("npm", args, mode);
@@ -528,15 +520,14 @@ if (!fs.existsSync("ms.config.json")) {
   if (envId) {
     const init = ms("app", "init", "--display-name", name, "--repo", "native", "--environment-id", envId);
     if (!init.ok) {
-      stopSetup(
-        registerStop(init, "Microsoft didn't register the app.", "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."),
-        { said: init.said },
-      );
+      const stop = registerStop(init, true);
+      if (stop) stopSetup(stop);
+      stopSetup("Microsoft didn't register the app.", { said: init.said });
     }
   } else {
     const init = ms("app", "init", "--display-name", name, "--repo", "native");
     if (!init.ok) {
-      const stop = noIdRegisterStop(init);
+      const stop = registerStop(init, false);
       if (stop) stopSetup(stop);
       stopSetup("Microsoft didn't register the app.", { said: init.said });
     }
