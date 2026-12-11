@@ -187,6 +187,7 @@ import {
   gestaltNamed,
   gitFloorStop,
   gitSaid,
+  joinStarter,
   GETTER_PROXY_WORDS,
   UPDATE_ICON_WORDS,
   iconWhere,
@@ -208,6 +209,7 @@ import {
   SDK_RENAMES,
   setupFolderShown,
   signedOut,
+  STARTER_JOIN_MESSAGE,
   TOOL_CERTIFICATE_LEAD,
   toolState,
   treeDrift,
@@ -1598,8 +1600,12 @@ function releasedGetterResumesFromTags() {
 export const UPDATE_ICON_WRITERS = { ps: "scripts/install/install-windows.ps1", node: "scripts/install/install-windows.mjs" };
 
 /** A file as a git revision has it (latin1, so every byte stays one character); null if the revision or file isn't there. */
+// The environment for Git reading this repository: without the repository a Git hook names (GIT_DIR and the rest), which `-C APP`
+// would otherwise lose to (tests/tools/git-env.test.mjs runs this lint with them aimed at a decoy).
+const REPO_GIT_ENV = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^GIT_(DIR|INDEX_FILE|WORK_TREE|COMMON_DIR|OBJECT_DIRECTORY|ALTERNATE_OBJECT_DIRECTORIES)$/i.test(name)));
+
 function gitShow(rev, rel) {
-  const read = spawnSync("git", ["-C", APP, "show", `${rev}:${rel}`], { maxBuffer: 1 << 26 });
+  const read = spawnSync("git", ["-C", APP, "show", `${rev}:${rel}`], { maxBuffer: 1 << 26, env: REPO_GIT_ENV });
   return read.status === 0 ? read.stdout.toString("latin1") : null;
 }
 
@@ -3219,6 +3225,24 @@ function lint() {
     const got = uploadRetry(gitText(n), tried);
     if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: uploadRetry (${n}, tried ${JSON.stringify(tried)}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
   }
+  // An upload refused as behind (#425): setup uploads once more, as "starter", only when the join onto Microsoft's starting commit
+  // happened, once a run; the join is asked only for that cause and only before a "starter" retry was made.
+  const STARTER_AGAIN = { kind: "starter", wait: 0, says: "Microsoft's copy of this app holds only the starting commit Microsoft made for it, so setup puts your copy on top of it and uploads once more." };
+  const JOIN_TESTS = [
+    ["Microsoft's copy has changes", [], true, STARTER_AGAIN, 1],
+    ["Microsoft's copy has other changes", ["sign-in"], true, STARTER_AGAIN, 1],
+    ["Microsoft's copy has changes", [], false, null, 1],
+    ["Microsoft's copy has changes", ["starter"], true, null, 0],
+    ["rejected by a check", [], true, null, 0],
+    ["refused after sign-in", [], true, SIGN_IN_AGAIN, 0],
+  ];
+  for (const [n, tried, joins, want, asked] of JOIN_TESTS) {
+    let calls = 0;
+    const got = uploadRetry(gitText(n), tried, { join: () => (calls++, joins) });
+    if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: uploadRetry (${n}, tried ${JSON.stringify(tried)}, join ${joins}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    if (calls !== asked) failures.push(`self-test: uploadRetry (${n}, tried ${JSON.stringify(tried)}) asked for the join ${calls} times, expected ${asked}`);
+  }
+  failures.push(...starterJoinFailures());
   // The words before the upload (setup-check.mjs uploadWords), for the window setup runs in and the account it signed in with: on a
   // first install the lead line and the advice (one line in the window, two paragraphs in a dialog), on an update one line.
   const UPLOAD_LEAD = "Next, setup uploads your copy to Microsoft.";
@@ -6338,4 +6362,92 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       process.exit(1);
     }
   } else lint();
+}
+
+/**
+ * joinStarter (setup-check.mjs, #425) on real Git repositories in a temporary folder, its Git run in the copy's folder with no system,
+ * global or signing settings of this computer: Microsoft's starting commit (one commit, no history in common, not a Mordecai copy)
+ * is joined with this copy's files unchanged and the upload goes on as a fast-forward; two commits there, shared history, another
+ * copy of Mordecai, an address that can't be fetched and Git words with no refused branch each leave the copy as it was.
+ */
+function starterJoinFailures() {
+  const failures = [];
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-starter-join-"));
+  const env = {
+    PATH: process.env.PATH,
+    SystemRoot: process.env.SystemRoot ?? "",
+    HOME: root,
+    USERPROFILE: root,
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: path.join(root, "no-global"),
+    GIT_AUTHOR_NAME: "Lint",
+    GIT_AUTHOR_EMAIL: "lint@example.invalid",
+    GIT_COMMITTER_NAME: "Lint",
+    GIT_COMMITTER_EMAIL: "lint@example.invalid",
+    GIT_TERMINAL_PROMPT: "0",
+  };
+  const runIn = (cwd) => (args) => {
+    const result = spawnSync("git", args, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    return { ok: result.status === 0, status: result.status, out: result.stdout ?? "" };
+  };
+  const git = (cwd, ...args) => runIn(cwd)(args).out.trim();
+  // A repository with one commit a file, each { path: text }, on main.
+  const repo = (name, ...commits) => {
+    const dir = path.join(root, name);
+    fs.mkdirSync(dir, { recursive: true });
+    git(dir, "init", "-q", "-b", "main");
+    commits.forEach((files, i) => {
+      for (const [file, text] of Object.entries(files)) {
+        fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+        fs.writeFileSync(path.join(dir, file), text);
+      }
+      git(dir, "add", "-A");
+      git(dir, "commit", "-q", "--no-gpg-sign", "-m", `commit ${i + 1}`);
+    });
+    return dir;
+  };
+  const refused = (address) => `To ${address}\n ! [rejected]        HEAD -> main (fetch first)\nerror: failed to push some refs to '${address}'\nhint: Updates were rejected because the remote contains work that you do not\n`;
+  const copyCommits = [{ "src/lib/versions.ts": 'version: "1.15.7"\n', "package.json": "{}\n" }, { "ms.config.json": "{}\n" }];
+  try {
+    const cases = [
+      ["Microsoft's starting commit", () => repo("starter", { "README.md": "# Starter\n" }), true],
+      ["two commits on Microsoft's side", () => repo("two", { "README.md": "# Starter\n" }, { "notes.md": "more\n" }), false],
+      ["another copy of Mordecai there", () => repo("other-copy", { "src/lib/versions.ts": 'version: "1.15.6"\n' }), false],
+      ["changes this copy doesn't have", (copy) => {
+        const dir = path.join(root, "shared");
+        git(root, "clone", "-q", copy, dir);
+        fs.writeFileSync(path.join(dir, "later.md"), "later\n");
+        git(dir, "add", "-A");
+        git(dir, "commit", "-q", "--no-gpg-sign", "-m", "later");
+        return dir;
+      }, false],
+      ["an address that can't be fetched", () => path.join(root, "no-such-repository"), false],
+    ];
+    for (const [what, there, joins] of cases) {
+      const copy = repo(`copy-${what.replace(/\W+/g, "-")}`, ...copyCommits);
+      const address = there(copy);
+      const head = git(copy, "rev-parse", "HEAD");
+      const tree = git(copy, "rev-parse", "HEAD^{tree}");
+      const joined = joinStarter(refused(address), { run: runIn(copy) });
+      if (joined !== joins) failures.push(`self-test: joinStarter (${what}) gave ${joined}, expected ${joins}`);
+      if (git(copy, "rev-parse", "HEAD^{tree}") !== tree) failures.push(`self-test: joinStarter (${what}) changed this copy's files`);
+      if (git(copy, "status", "--porcelain")) failures.push(`self-test: joinStarter (${what}) left changes in the folder: ${git(copy, "status", "--porcelain")}`);
+      if (joins) {
+        const starter = git(address, "rev-parse", "HEAD");
+        if (git(copy, "rev-parse", "HEAD^1") !== head || git(copy, "rev-parse", "HEAD^2") !== starter) failures.push(`self-test: joinStarter (${what}) didn't join this copy's commit and Microsoft's`);
+        if (git(copy, "log", "-1", "--format=%s") !== STARTER_JOIN_MESSAGE) failures.push(`self-test: joinStarter (${what}) wrote the message ${JSON.stringify(git(copy, "log", "-1", "--format=%s"))}`);
+        if (!runIn(copy)(["merge-base", "--is-ancestor", starter, "HEAD"]).ok) failures.push(`self-test: joinStarter (${what}) left an upload that isn't a fast-forward`);
+      } else if (git(copy, "rev-parse", "HEAD") !== head) failures.push(`self-test: joinStarter (${what}) moved this copy's branch`);
+    }
+    // Git words with no refused branch or no address: nothing is fetched.
+    const copy = repo("copy-no-words", ...copyCommits);
+    let calls = 0;
+    for (const text of ["", "To https://example.invalid/app.git\n ! [remote rejected] HEAD -> main (checks)\n", " ! [rejected]        HEAD -> main (fetch first)\n"]) {
+      if (joinStarter(text, { run: (args) => (calls++, runIn(copy)(args)) })) failures.push(`self-test: joinStarter joined on ${JSON.stringify(text)}`);
+    }
+    if (calls) failures.push(`self-test: joinStarter ran Git ${calls} times on words with no refused branch or no address`);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+  return failures;
 }

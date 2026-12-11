@@ -433,6 +433,7 @@ jobs:
           run_one upload-rejected 0
           run_one upload-check-timeout 0
           run_one upload-behind 0
+          run_one upload-starter 0
           run_one upload-cut-off 0
           run_one upload-update-expired 0
           run_one upload-update-closed 0

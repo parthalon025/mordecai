@@ -16,7 +16,10 @@
 //       upload-403                 forbid every signed-in request (403)
 //       upload-check               reject the upload with a check's reason (" ! [remote rejected] ... (reason)")
 //       upload-check-timeout-once  reject the first upload with a check that timed out, then accept
-//       upload-behind              the repository gets a commit this copy doesn't have before the upload ("fetch first")
+//       upload-behind              the repository gets a commit this copy doesn't have before the upload ("fetch first"): another
+//                                  copy's change, with the file every Mordecai copy holds (src/lib/versions.ts), so setup stops
+//       upload-starter             an empty repository gets the one starting commit Microsoft's side can make for a new app (a
+//                                  README.md) before the first upload: setup joins its copy onto it and uploads once more (#425)
 //       upload-drop                cut the connection while the upload is sent. Every answer then closes its connection, so the
 //                                  upload goes on a connection of its own: curl sends a request again when it failed on a
 //                                  connection an earlier request used, which a streamed upload can't be ("unable to rewind rpc
@@ -408,7 +411,7 @@ function hostMain(harness) {
     return { run: run.trim(), fail: words(fail), proxy: proxy.trim() };
   };
   const gitEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot ?? "", HOME: harness, GIT_CONFIG_NOSYSTEM: "1" };
-  const git = (args, cwd) => spawnSync("git", args, { cwd, encoding: "utf8", env: { ...gitEnv, GIT_AUTHOR_NAME: "Fake platform", GIT_AUTHOR_EMAIL: "platform@fake-ms.invalid", GIT_COMMITTER_NAME: "Fake platform", GIT_COMMITTER_EMAIL: "platform@fake-ms.invalid" } });
+  const git = (args, cwd, input) => spawnSync("git", args, { cwd, input, encoding: "utf8", env: { ...gitEnv, GIT_AUTHOR_NAME: "Fake platform", GIT_AUTHOR_EMAIL: "platform@fake-ms.invalid", GIT_COMMITTER_NAME: "Fake platform", GIT_COMMITTER_EMAIL: "platform@fake-ms.invalid" } });
   // The platform's own line on an accepted upload, from the repository's post-receive hook.
   const hookUp = (repo) => {
     const hook = path.join(repo, "hooks", "post-receive");
@@ -416,12 +419,30 @@ function hostMain(harness) {
     fs.mkdirSync(path.dirname(hook), { recursive: true });
     fs.writeFileSync(hook, '#!/bin/sh\necho "Your upload reached the stand-in Git host (fake)."\n', { mode: 0o755 });
   };
-  // A commit on main that this copy doesn't have: on top of what the repository holds, or the first.
+  // A tree holding one file at a path (folders a/b/file), written to the repository: its id.
+  const treeWith = (repo, file, text) => {
+    const parts = file.split("/");
+    let id = git(["hash-object", "-w", "--stdin"], repo, text).stdout.trim();
+    let mode = "100644 blob";
+    for (const name of parts.reverse()) {
+      id = git(["mktree"], repo, `${mode} ${id}\t${name}\n`).stdout.trim();
+      mode = "040000 tree";
+    }
+    return id;
+  };
+  // A commit on main that this copy doesn't have, from another copy of Mordecai: on top of what the repository holds, or the first.
   const seedBehind = (repo) => {
-    const tree = git(["hash-object", "-t", "tree", "-w", "--stdin"], repo);
+    const tree = treeWith(repo, "src/lib/versions.ts", 'version: "0.0.0" // another copy (fake)\n');
     const parent = git(["rev-parse", "--verify", "-q", "refs/heads/main"], repo).stdout.trim();
-    const commit = git(["commit-tree", tree.stdout.trim(), ...(parent ? ["-p", parent] : []), "-m", "Changed on the platform's side (fake, FAKE_MS_FAIL=upload-behind)"], repo).stdout.trim();
+    const commit = git(["commit-tree", tree, ...(parent ? ["-p", parent] : []), "-m", "Changed on the platform's side (fake, FAKE_MS_FAIL=upload-behind)"], repo).stdout.trim();
     git(["update-ref", "refs/heads/main", commit], repo);
+  };
+  // Microsoft's starting commit for a new app: the one commit an empty repository gets; a repository that holds anything keeps it.
+  const seedStarter = (repo) => {
+    if (git(["rev-parse", "--verify", "-q", "refs/heads/main"], repo).stdout.trim()) return false;
+    const commit = git(["commit-tree", treeWith(repo, "README.md", "# App (fake starting commit)\n"), "-m", "Starting commit (fake, FAKE_MS_FAIL=upload-starter)"], repo).stdout.trim();
+    git(["update-ref", "refs/heads/main", commit], repo);
+    return true;
   };
 
   const backend = (req, body, url, user) =>
@@ -510,6 +531,7 @@ function hostMain(harness) {
         seedBehind(repo);
         record.seeded = true;
       }
+      if (fail.has("upload-starter") && once(run, `upload-starter:${repoName}`) && seedStarter(repo)) record.seeded = "starter";
       const upload = req.method === "POST" && service === "git-receive-pack" && !(body.length === 4 && body.toString() === "0000");
       if (upload) {
         if (fail.has("upload-drop")) {

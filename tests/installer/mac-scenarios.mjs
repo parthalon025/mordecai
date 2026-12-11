@@ -491,6 +491,11 @@ export const UPLOAD_SCENARIOS = {
     expect: "green",
     phases: [uploadStop("upload-behind", `${UPLOAD_STOPPED} Microsoft's copy of this app already has changes this computer doesn't have`, ["Git said: ! \\[rejected\\] HEAD -> main \\(fetch first\\)"], { lastNotSaw: ["\\b[Ff]orc(e|ing)\\b"] })],
   },
+  "upload-starter": {
+    description: "Microsoft's copy starts with one commit of its own before the first upload (#425): setup says so, joins its copy onto that commit, uploads once more and publishes in one run.",
+    expect: "green",
+    phases: [{ entry: "package", env: { FAKE_MS_FAIL: "upload-starter" }, sawInWindow: ["holds only the starting commit Microsoft made for it[\\s\\S]*remote: Your upload reached the stand-in Git host"], notSaw: ["already has changes this computer doesn't have"], check: "fresh" }],
+  },
   "upload-cut-off": {
     description: "The connection is cut while the upload is sent: the stop says it couldn't finish sending and names the IT admin.",
     expect: "green",

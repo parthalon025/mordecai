@@ -1249,6 +1249,8 @@ Add-UploadScenario $Upload 'upload-check-timeout' 'A check on the platform''s si
   @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'upload-check-timeout-once' }; SawInWindow = @('timed out[\s\S]*remote: Your upload reached the stand-in Git host'); Check = 'fresh' })
 Add-UploadScenario $Upload 'upload-behind' 'Microsoft''s copy already has a commit this computer doesn''t: the stop says so and never says to force anything.' @(
   @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'upload-behind' }; ExpectStop = $StopBehind; LastSaw = @('Git said: ! \[rejected\] HEAD -> main \(fetch first\)') + $UploadStopWords; LastNotSaw = @('(?i)\bforc(e|ing)\b'); NoPrivateText = $true; NoMsCalls = $NothingAfterUpload })
+Add-UploadScenario $Upload 'upload-starter' 'Microsoft''s copy starts with one commit of its own before the first upload (#425): setup says so, joins its copy onto that commit, uploads once more and publishes in one run.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'upload-starter' }; SawInWindow = @('holds only the starting commit Microsoft made for it[\s\S]*remote: Your upload reached the stand-in Git host'); NotSaw = @('already has changes this computer doesn''t have'); Check = 'fresh' })
 Add-UploadScenario $Upload 'upload-cut-off' 'The connection is cut while the upload is sent: the stop says it couldn''t finish sending and names the IT admin.' @(
   @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'upload-drop' }; ExpectStop = $StopCutOff; LastSaw = @('IT admin', 'Git said: error: RPC failed; curl') + $UploadStopWords; NoPrivateText = $true; NoMsCalls = $NothingAfterUpload },
   $ResumeAfterUploadStop)

@@ -305,6 +305,18 @@ ok(
   !!v1156 && !v1156.items.some((i) => /\bteams?\b|Microsoft|Copilot|AADSTS|Conditional Access/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|Copilot/i.test(v1156.name + v1156.summary),
   "1.15.6 wording",
 );
+const v1157 = RELEASES.find((r) => r.version === "1.15.7")!;
+ok(!!v1157 && RELEASES[RELEASES.indexOf(v1157) + 1] === v1156, `release 1.15.7 follows 1.15.6 (got ${RELEASES[RELEASES.indexOf(v1157) + 1]?.version})`);
+ok(v1157?.items.map((i) => `${i.title} ${i.to}`).join("; ") === "The first upload goes through /handbook", `1.15.7 items (got ${v1157?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`);
+ok(/starting commit/.test(v1157?.summary ?? ""), "1.15.7's summary names the starting commit");
+ok(
+  /puts your copy on top of it and uploads once more/.test(v1157?.items[0]?.text ?? "") && /nothing already there is replaced/.test(v1157?.items[0]?.text ?? "") && /still stops setup/.test(v1157?.items[0]?.text ?? ""),
+  "1.15.7 says setup joins the starting commit, replaces nothing and still stops for any other change",
+);
+ok(
+  !!v1157 && !v1157.items.some((i) => /\bteams?\b|Microsoft|Copilot|\bforc(e|ing)\b/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|Copilot/i.test(v1157.name + v1157.summary),
+  "1.15.7 wording",
+);
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);
