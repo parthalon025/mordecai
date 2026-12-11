@@ -464,10 +464,10 @@ export const CONNECTOR_ACTION_SCENARIOS = {
 Object.assign(SCENARIOS, CONNECTOR_ACTION_SCENARIOS);
 
 // ---- The Git step (spec #361): Apple's Git that won't run, and Apple's request to install the command line tools ----
-// Each is recorded red on today's code with today's symptom: setup throws away what Git and Apple said, asks Apple anyway, and shows
-// "A window to install them should be open now" (exit 0) even when Git refuses over Xcode's licence and when Apple's request failed. The
-// phases name the fix's words (#363), so its ticket flips `expect` to green and the CI code to 0, with no phase edit. tools-install-window
-// is the working path: red today only for the one sentence the fix adds.
+// Recorded red by #362 on the code before the fix: setup threw away what Git and Apple said, asked Apple anyway, and showed "A window to
+// install them should be open now" (exit 0) even when Git refused over Xcode's licence and when Apple's request failed. The fix (#363)
+// keeps what they said and stops with it, so each is green. tools-install-window is the working path: today's two sentences and the one
+// the fix adds, exit 0, one request.
 const reEscape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const TOOLS_DIALOG_TODAY = "^Your Mac needs Apple's command line tools";
 const FALSE_WINDOW_DIALOG = "A window to install them should be open now";
@@ -489,39 +489,38 @@ const gitStop = (scenario, git, xcodeSelect, stop, calls, more = {}) => ({
   xcodeInstallCalls: calls,
   noMsCalls: ["app init", "app add data-source", "app deploy"],
 });
-const toolsRed = (description, phase) => ({ description, expect: "red", expectSymptom: TOOLS_DIALOG_TODAY, phases: [phase] });
+const toolsStop = (description, phase) => ({ description, expect: "green", phases: [phase] });
 
 export const TOOLS_SCENARIOS = {
-  "git-licence-window": toolsRed(
-    "Git refuses because Xcode's licence was never accepted (git licence: exit 69) and Apple's request would open a window (opens-window): setup stops with the licence words and Git's line, and never asks Apple (xcodeInstallCalls 0). Red today: the false \"a window should be open\" dialog.",
+  "git-licence-window": toolsStop(
+    "Git refuses because Xcode's licence was never accepted (git licence: exit 69) and Apple's request would open a window (opens-window): setup stops with the licence words and Git's line, and never asks Apple (xcodeInstallCalls 0).",
     gitStop("git-licence-window", "licence", "opens-window", `${LICENCE_STOP}${reEscape(APPLE_LICENCE)}`, 0),
   ),
-  "git-licence-no-window": toolsRed(
-    "Git refuses with Apple's second licence text (licence-admin: accepting needs an administrator) and Apple's request would refuse (refuses): the same stop with that Git line, and no request. Red today: the false dialog.",
+  "git-licence-no-window": toolsStop(
+    "Git refuses with Apple's second licence text (licence-admin: accepting needs an administrator) and Apple's request would refuse (refuses): the same stop with that Git line, and no request.",
     gitStop("git-licence-no-window", "licence-admin", "refuses", `${LICENCE_STOP}${reEscape(APPLE_LICENCE_ADMIN)}`, 0),
   ),
-  "git-licence-home": toolsRed(
-    "Git's licence line holds the home folder (licence-home): the stop quotes it with ~ and neither the stop nor the Terminal shows the home folder; no request. Red today: the false dialog.",
+  "git-licence-home": toolsStop(
+    "Git's licence line holds the home folder (licence-home): the stop quotes it with ~ and neither the stop nor the Terminal shows the home folder; no request.",
     gitStop("git-licence-home", "licence-home", "opens-window", `${LICENCE_STOP}${reEscape(LICENCE_HOME_LINE)}`, 0, { home: true }),
   ),
-  "tools-refused": toolsRed(
-    "Git says no developer tools are installed (no-tools) and Apple's request is refused as already installed (refuses): setup stops with Apple's sentence and Apple's line, one request. Red today: the false dialog.",
+  "tools-refused": toolsStop(
+    "Git says no developer tools are installed (no-tools) and Apple's request is refused as already installed (refuses): setup stops with Apple's sentence and Apple's line, one request.",
     gitStop("tools-refused", "no-tools", "refuses", `${APPLE_STOP}${reEscape(APPLE_REFUSAL)}`, 1),
   ),
-  "tools-refused-home": toolsRed(
-    "No developer tools (no-tools) and Apple's refusal holds the home folder (refuses-home): the stop quotes it with ~ and neither the stop nor the Terminal shows the home folder. Red today: the false dialog.",
+  "tools-refused-home": toolsStop(
+    "No developer tools (no-tools) and Apple's refusal holds the home folder (refuses-home): the stop quotes it with ~ and neither the stop nor the Terminal shows the home folder.",
     gitStop("tools-refused-home", "no-tools", "refuses-home", `${APPLE_STOP}${reEscape(APPLE_REFUSAL_HOME)}`, 1, { home: true }),
   ),
   "tools-install-window": {
-    description: "No developer tools (no-tools) and Apple's request opens its window (opens-window), the working path: the dialog says a window is open, click Install, double-click Install-Mordecai again, and (added by the fix) to ask the IT admin if Apple's window says it can't install them; exit 0, no stop, one request. Red today only for the added sentence.",
-    expect: "red",
-    expectSymptom: "^check failed: the last message never showed: If Apple's window says it can't install them",
+    description: "No developer tools (no-tools) and Apple's request opens its window (opens-window), the working path: the dialog says a window is open, click Install, double-click Install-Mordecai again, and (added by the fix) to ask the IT admin if Apple's window says it can't install them; exit 0, no stop, one request. ",
+    expect: "green",
     phases: [
       {
         entry: "package",
         git: "no-tools",
         xcodeSelect: "opens-window",
-        // The working path's dialog is today's symptom rule (it ends the run at a pause), so the run counts as the stop it is.
+        // The working path's dialog ends the run at a pause, so the run counts as the stop it is.
         expectStop: TOOLS_DIALOG_TODAY,
         lastSaw: [
           "A window to install them should be open now; click Install there\\.",
