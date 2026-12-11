@@ -23,6 +23,7 @@ import {
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins,
 } from "./mac-harness.mjs";
 import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS } from "./mac-scenarios.mjs";
+import { PATH_GIT_MODES } from "./fake-git.mjs";
 
 /** The verdict line, whether it is what the scenario expects, and the exit code. Pure, so the self-test can show it on fixtures. */
 export function verdictLines({ def, verdict, symptom }) {
@@ -46,6 +47,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
     // A phase that must stop (expectStop) names no check: it is held to what it showed and called.
     if (ph.check === undefined ? !ph.expectStop : !CHECKS.includes(ph.check)) throw new Error(`Unknown check '${ph.check}' (${CHECKS.join(", ")}), or no check and no expectStop.`);
     if (ph.before !== undefined && !BEFORES.includes(ph.before)) throw new Error(`Unknown set-up step '${ph.before}' (${BEFORES.join(", ")}).`);
+    if (ph.git !== undefined && !(ph.git in PATH_GIT_MODES)) throw new Error(`Unknown stand-in Git '${ph.git}' (${Object.keys(PATH_GIT_MODES).join(", ")}).`);
   }
   const started = Date.now();
   let sandbox = null;
@@ -81,7 +83,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
 
     for (let i = 0; i < def.phases.length; i++) {
       const ph = def.phases[i];
-      const bin = writeStandins(sandbox, { realBuild: real });
+      const bin = writeStandins(sandbox, { realBuild: real, git: ph.git });
       const recorded = setting(sandbox, "app-dir");
       let appDir;
       let file;

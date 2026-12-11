@@ -26,6 +26,8 @@
 //   upstream    the remote the copy's branch tracks afterwards
 //   keeps       files and folders of the app folder this phase must leave as they were, and its Git history
 //   noMsCalls   setup-tool verbs this run must never have reached
+//   git         a stand-in git first on PATH (fake-git.mjs path-git, mac-harness.mjs writeStandins): old = Git 2.20.1, which refuses
+//               `git init -b`. Every call its mode doesn't answer runs this Mac's Git
 // A scenario with realBuild = true always runs the real npm install and vite build (--real-build runs any scenario that way).
 // expect is what the scenario says today: green, or red with the symptom (expectSymptom, a regex) a Manager sees.
 // Every phase is also held to testMsConsole: signing in, registering and adding a connector ran with standard output on the Terminal;
@@ -108,6 +110,19 @@ export const SCENARIOS = {
     phases: [
       { entry: "get-mordecai", check: "fresh" },
       { entry: "uninstall", before: "weekly-check", check: "uninstalled" },
+    ],
+  },
+  "git-too-old": {
+    description: "Install-Mordecai.command on a Mac whose Git is 2.20.1 (the stand-in Git, old): git init -b main fails, and setup stops naming the Git found and the 2.28 Mordecai needs, and says to update Git or ask IT. Nothing is registered, connected or published.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package",
+        git: "old",
+        expectStop: "Couldn't prepare this folder with Git\\. Mordecai needs Git 2\\.28 or newer, and this computer has Git 2\\.20\\.1\\.",
+        lastSaw: ["Update Git \\(git-scm\\.com has the newest\\), or ask your IT admin to update it"],
+        noMsCalls: ["app init", "app add data-source", "app deploy"],
+      },
     ],
   },
   "fault-build": {

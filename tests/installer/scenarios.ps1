@@ -31,6 +31,8 @@
 #               installs nothing. The run must have asked winget for exactly those ids, one `install --id <id>` request each, and
 #               the Program Files folder must be as it was. The harness refuses a console answer of yes to "Install it now?" in a
 #               run where the first winget on PATH isn't the stand-in (Get-UnsafeWingetAnswer).
+#   Git         a stand-in git first on PATH (fake-git.mjs path-git, harness.psm1 New-Shims -Git): old = Git 2.20.1, which refuses
+#               `git init -b`. Every call its mode doesn't answer runs this computer's Git. Not with Bare (no Git there at all).
 #   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, ...)
 #   Check       fresh | update | resume | uninstalled: what must be true afterwards (harness.psm1: Test-Install,
 #               Test-Uninstalled). resume: a first install run again after it stopped, which registers and connects nothing
@@ -200,6 +202,10 @@ $CouldntSaveWords = @("Couldn't save your copy[^\n]*index\.lock")
 $NotTheUploadWords = @("Couldn't upload your copy")
 # Nothing is registered, connected or published after a failed save.
 $NothingAfterAFailedSave = @('app init', 'app add data-source', 'app deploy')
+# A Git older than 2.28 (the stand-in Git's old mode, 2.20.1) refuses `git init -b main`: the stop names the version found, the one
+# Mordecai needs, and the Manager's or IT's move, not Git's usage text alone. It comes before anything is registered.
+$GitTooOldStop = "Couldn't prepare this folder with Git\. Mordecai needs Git 2\.28 or newer, and this computer has Git 2\.20\.1\."
+$GitTooOldMove = @('Update Git \(git-scm\.com has the newest\), or ask your IT admin to update it')
 # The sentence a stop adds when running again would get further. A stop that says to start over must not carry it.
 $PicksUpWhereItStopped = @('picks up where it stopped')
 # A copy whose setup tool lock (scripts\install\cli\package-lock.json) is gone, or no longer pins the tool the installers
@@ -615,6 +621,16 @@ $Scenarios = @{
     Description = 'git-add-fails where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $GitIndexLocked; ExpectStop = "Couldn't save your copy"; Saw = $CouldntSaveWords; NotSaw = $NotTheUploadWords; NoMsCalls = $NothingAfterAFailedSave })
+  }
+  'git-too-old' = @{
+    Description = 'fresh-ps on a computer whose Git is 2.20.1 (the stand-in Git, old): git init -b main fails, and setup stops naming the Git found and the 2.28 Mordecai needs, and says to update Git or ask IT. Git is on PATH, so winget is never asked. Nothing is registered, connected or published.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NoMsCalls = $NothingAfterAFailedSave })
+  }
+  'git-too-old-node' = @{
+    Description = 'git-too-old where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NoMsCalls = $NothingAfterAFailedSave })
   }
   'cli-lock-missing' = @{
     Description = 'fresh-ps where the release''s setup tool lock (scripts\install\cli\package-lock.json) is missing: setup stops before installing anything, says which file, and says to get Mordecai again, not that running again picks up.'

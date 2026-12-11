@@ -281,7 +281,8 @@ jobs:
   # (with the real darwin npm install and build), update, gestalt-added, uninstall, and fault-build, which must come out red with "The app
   # didn't build" (exit 1; any other verdict exits 3). Then setup's upload scenarios (spec #214), each the Mac twin of a Windows one: the stand-in
   # Git host and Git Credential Manager (tests/installer/fake-git.mjs, on 127.0.0.1) fail the upload the ways the platform does, and each must
-  # come out green. tests/installer/mac-selftest.mjs first shows the runner's own guards red on fixtures.
+  # come out green. Then the Git scenarios (spec #320): a stand-in git first on PATH (fake-git.mjs path-git) plays a Git the Mac may have,
+  # and each must come out green. tests/installer/mac-selftest.mjs first shows the runner's own guards red on fixtures.
   # The runner image is pinned, not macos-latest, so a new image is a deliberate edit. release.yml cuts a release only after this workflow
   # passed, so this job also gates releases. It needs no secret and calls no Microsoft system; the public npm registry is its only network.
   mac-installer:
@@ -337,6 +338,27 @@ jobs:
           for s in upload-told-first upload-window-closed upload-window-closed-2.9 upload-code-window-closed upload-blocked \
             upload-browser-refused upload-refused upload-forbidden upload-refused-once upload-rejected upload-check-timeout upload-behind upload-cut-off \
             upload-update-expired upload-update-closed upload-update-shows-git upload-tracked-remote; do
+            echo "::group::$s"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$s" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != 0 ]; then
+              echo "::error::Mac scenario $s exited $code, not 0 (1 red, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          done
+          exit $status
+
+      # A step of its own as well: every scenario with a stand-in Git (a phase's git in mac-scenarios.mjs; mac-selftest.mjs holds this
+      # list to them).
+      - name: The Git scenarios (#320)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          for s in git-too-old; do
             echo "::group::$s"
             code=0
             node tests/installer/mac-run.mjs --scenario "$s" || code=$?
