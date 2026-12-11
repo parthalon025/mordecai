@@ -36,7 +36,12 @@
 //   FAKE_MS_FAIL        comma list of calls that fail: version, auth-status, login, init, data-source,
 //                       data-source:<connector>, deploy, play, share, link. A failure is printed the way the real tool prints
 //                       one (fail() below): the message in red on the error stream, for deploy a "Details:" line after it, then
-//                       a "Session ID" line.
+//                       a "Session ID" line. A word names the call first, then the kind of failure: init-gcm-missing and
+//                       init-gcm-start fail "app init --repo native" with the tool's Git Credential Manager sentence for not
+//                       found and for could not be started, whatever the computer holds.
+//   Git Credential Manager: "app init --repo native" runs the pinned tool's own check before it writes anything
+//                       (gcm-check.mjs, a copy of the tool's rules that never imports the installers' code), and refuses as the
+//                       tool does: its sentence in red, a "Session ID" line, exit 1. The log records the refusal (gcm).
 //   FAKE_MS_WINDOW      a folder the harness answers in (Invoke-Installer -WindowChecks). "auth login", "app init" and
 //                       "app add data-source" print a window check line on standard output and wait for the harness to
 //                       answer that it saw the line in the black window while the call was running. They record stdout:
@@ -56,6 +61,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { styleText } from "node:util";
+import { GCM_SENTENCES, gcmCheck } from "./gcm-check.mjs";
 
 const env = process.env;
 const argv = process.argv.slice(2);
@@ -307,6 +313,14 @@ if (verb === "auth login") {
 
 if (verb === "app init") {
   extra.stdout = stdoutIs();
+  // A platform-managed repository needs Git Credential Manager: the tool checks for it before it writes anything.
+  if (flags.repo === "native") {
+    const refused = fails.has("init-gcm-missing") ? GCM_SENTENCES.missing : fails.has("init-gcm-start") ? GCM_SENTENCES.noStart : gcmCheck();
+    if (refused) {
+      extra.gcm = refused;
+      fail(refused);
+    }
+  }
   needToken();
   if (fails.has("init")) fail("The environment is not enabled for Copilot Managed Runtime (fake, FAKE_MS_FAIL=init).");
   if (readConfig()) fail(`${CONFIG} already exists in this directory. Use a new directory or delete the existing config.`);
