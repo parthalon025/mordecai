@@ -30,7 +30,11 @@
 //              no real name in it. Nothing trusts it, so curl refuses the connection, as it refuses an inspecting device's
 //              certificate that Windows doesn't accept
 //       reset  it closes the connection when the secure handshake starts (a firewall or proxy that resets it)
+//       refuse  it refuses the request (403), as a proxy that blocks the site does (#380)
+//       sign-in it asks for a sign-in (407, Proxy-Authenticate Negotiate and NTLM), as a company proxy does (#380)
 //       (none) it refuses the request (403)
+//     A proxy settings fixture names this host too (#380, scenarios.ps1 ProxyAnswer), so a getter's retry through the computer's
+//     proxy reaches it; the log's path is the host:port each CONNECT asked for.
 //     No installer file and no other scenario names the test certificate (the installer lint holds it).
 //
 //   node fake-git.mjs credential <get|store|erase>        (Git runs it: the copy's credential.helper)
@@ -254,11 +258,15 @@ export function testCertificate(now = new Date()) {
 }
 
 /**
- * Answers one CONNECT request as an inspecting proxy in `mode` (cert, reset, or none), never connecting anywhere: `socket` is the
+ * Answers one CONNECT request as an inspecting proxy in `mode` (cert, reset, refuse, sign-in, or none), never connecting anywhere: `socket` is the
  * client's connection, `head` what it already sent past the request, `context` the secure context holding the test certificate.
  */
 export function answerConnect(mode, socket, head, context) {
   socket.on("error", () => {});
+  if (mode === "sign-in") {
+    socket.end("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Negotiate\r\nProxy-Authenticate: NTLM\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    return;
+  }
   if (mode !== "cert" && mode !== "reset") {
     socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     return;
@@ -447,7 +455,7 @@ function hostMain(harness) {
   const context = tls.createSecureContext(testCertificate());
   server.on("connect", (req, socket, head) => {
     const { run, proxy } = phase();
-    appendJson(logFile, { run, method: "CONNECT", path: req.url ?? "", service: "", auth: "none", status: proxy === "cert" || proxy === "reset" ? 200 : 403, outcome: proxy || "refused" });
+    appendJson(logFile, { run, method: "CONNECT", path: req.url ?? "", service: "", auth: "none", status: proxy === "cert" || proxy === "reset" ? 200 : proxy === "sign-in" ? 407 : 403, outcome: proxy || "refused" });
     answerConnect(proxy, socket, head, context);
   });
   server.listen(0, "127.0.0.1", () => {
