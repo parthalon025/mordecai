@@ -358,3 +358,77 @@ jobs:
             ${{ runner.temp }}/mordecai-mac-harness/*.evidence
           if-no-files-found: ignore
           retention-days: 7
+
+  # The Windows installers, run end to end on a GitHub-hosted Windows machine (spec #394, the tracer bullet #395). The harness
+  # (tests/installer/run.ps1) runs this working tree's installer files as a double-click does, in a sandbox, with Microsoft's setup
+  # tool swapped for tests/installer/fake-ms, and answers every dialog through UI Automation: this job is the proof that a hosted
+  # machine lets it. The harness's own entry is the only way in (run.ps1 -Scenario <name>), and its exit code and EXPECTED: line
+  # are the only pass rule, so CI and a local run never disagree. Nothing signs in or calls a Microsoft system; the public npm
+  # registry is its only network. release.yml cuts a release only after this workflow passed, so this job also gates releases.
+  windows-installer:
+    name: Windows installer runs end to end (Windows)
+    runs-on: windows-latest
+    # The harness ends a stuck installer run itself (3 minutes idle, 15 a run). The scenario step carries its own limit, so one that
+    # runs out counts as a failure and the logs are still uploaded; the job's limit is above it (the Mac job's pattern).
+    timeout-minutes: 140
+    steps:
+      # Full history and tags: the scenarios that install an older release (Release = '<tag>') read its tag.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      # The installers stop below Node.js 24, and the image's own Node.js is older.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      # The harness rebuilds the installers' environment from the registry, as Explorer does for a double-click, so the Node.js
+      # setup-node added to this job's PATH never reaches them. Put it first on the machine's own PATH there, and check that the
+      # first node.exe the registry's PATH finds is 24.
+      - name: Node.js 24 first on the machine's PATH (registry)
+        shell: pwsh
+        run: |
+          $dir = Split-Path -Parent (Get-Command node -CommandType Application | Select-Object -First 1).Source
+          $machine = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          [Environment]::SetEnvironmentVariable('Path', "$dir;$machine", 'Machine')
+          $first = ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';' | Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ 'node.exe')) } | Select-Object -First 1)
+          $version = & (Join-Path $first 'node.exe') --version
+          Write-Host "The machine's PATH finds node.exe first in $first ($version). PowerShell $($PSVersionTable.PSVersion)."
+          if ($version -notmatch '^v24\.') { Write-Host "::error::The machine's PATH finds Node.js $version first, not 24: the installers would stop at 'Mordecai needs Node.js'."; exit 1 }
+
+      - name: The harness's own guards hold (self-test; no installer runs)
+        timeout-minutes: 15
+        shell: pwsh
+        run: pwsh -NoProfile -File tests/installer/selftest.ps1
+
+      # The harness's temporary folder is the runner's, so its logs (mordecai-harness/<scenario>-<n>.log) land where the upload
+      # step reads them. A scenario passes when it exits 0 (green as expected), or 1 with a line that starts with EXPECTED: (red as
+      # expected); UNEXPECTED: holds the same letters, so only the start of a line counts.
+      - name: The scenario fresh-ps
+        timeout-minutes: 120
+        shell: pwsh
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: |
+          $ErrorActionPreference = 'Continue'   # the scenario's exit code decides, not a line on its error stream
+          $scenario = 'fresh-ps'
+          Write-Host "::group::$scenario"
+          & pwsh -NoProfile -File tests/installer/run.ps1 -Scenario $scenario *>&1 | Tee-Object -Variable out
+          $code = $LASTEXITCODE
+          Write-Host '::endgroup::'
+          $expected = @($out | Where-Object { "$_" -match '^EXPECTED:' }).Count -gt 0
+          if ($code -eq 0 -or ($code -eq 1 -and $expected)) { Write-Host "Windows scenario $scenario passed (exit $code)."; exit 0 }
+          $meaning = switch ($code) { 1 { 'red, with no EXPECTED: line' } 2 { 'the harness failed' } 3 { 'not what the scenario expects' } default { 'an exit code the harness never gives' } }
+          Write-Host "::error::Windows scenario $scenario exited $code ($meaning; 0 green, 1 red, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+          exit 1
+
+      - name: Upload the logs
+        if: ${{ failure() || cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-installer-logs
+          path: ${{ runner.temp }}/mordecai-harness/*.log
+          if-no-files-found: ignore
+          retention-days: 7
