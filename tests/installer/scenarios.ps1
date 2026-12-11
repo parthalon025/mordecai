@@ -84,7 +84,6 @@
 #               folder is still required, and an unknown name is refused (harness.psm1: Assert-IconFolders)
 #   A Before that calls Set-IconFolderDenied $Sandbox @('Desktop') denies the current user the right to create files in that sandbox
 #               icon folder (harness.psm1; it refuses any other folder, and Remove-Sandbox resets the rule before it deletes)
-
 #   NpmLogs     sandbox: npm's debug logs go to a folder of the run's own (npm_config_logs_dir), as a certificate scenario needs
 #   NpmInstalls 'plain' or 'trust' for each npm install and npm ci of the run, in order (trust: NODE_OPTIONS held --use-system-ca)
 #   TrustStays  $true: every npm and ms call from the first one with the trust option on carries it too (the rest of the run)
