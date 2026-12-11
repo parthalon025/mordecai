@@ -2,6 +2,9 @@
 # Mordecai setup for Mac. Double-click Install-Mordecai.command in the app folder, which runs this.
 # Questions come up in Mac dialog boxes; the Terminal window shows progress and the connector questions.
 # Safe to run again: steps that are already done are skipped. See INSTALL.md.
+# MORDECAI_ENTRY (set by get-mordecai.sh; frozen, docs/adr/0016) says how this run started: terminal-line (the pasted Terminal line) or
+# update-icon (the Update Mordecai icon). Every pause and recoverable stop that says how to run setup again names that way
+# (rerun_words, rerun_copy below); empty, unknown or no marker (Install-Mordecai.command) gives today's words.
 set -u
 
 APP_DIR="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -107,12 +110,35 @@ choose() {
 
 step() { printf '\n==== %s\n' "$1"; }
 
-# stop "text" [fresh]: with a second word, running again would stop at the same place (the text says to start over),
-# so the dialog doesn't say it picks up where it stopped.
+# The words that tell the Manager how to run setup again, in the way they came in (MORDECAI_ENTRY; spec #305). The one table is
+# setup-check.mjs RERUN_TABLE; rerun_words asks it (every stop after Node.js is known to work), and falls back to the copy below when Node.js
+# can't run it. The stops and pauses before Node.js is known to work (the Git stops, the Node.js question and its stops) use the copy
+# directly: tests/lint/installer-rerun.mjs runs it against the table for every entry. Nothing else in this file says how to run setup again.
+rerun_words() {
+  node "$SETUP_CHECK" rerun-words mac "${MORDECAI_ENTRY:-}" "$APP_DIR" 2>/dev/null || rerun_copy
+}
+# rerun-copy-begin
+rerun_copy() {
+  local entry
+  entry="$(printf '%s' "${MORDECAI_ENTRY:-}" | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+  case "$entry" in
+    terminal-line) printf 'paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("%s")' "$APP_DIR" ;;
+    update-icon) printf 'double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder ("%s")' "$APP_DIR" ;;
+    *) printf 'double-click Install-Mordecai again' ;;
+  esac
+}
+# rerun_first: the phrase with a capital first letter, for a sentence that starts with it.
+rerun_first() {
+  rerun_copy | awk '{ print toupper(substr($0, 1, 1)) substr($0, 2) }'
+}
+# rerun-copy-end
+
+# stop "text" [fresh]: with a second word, running again would stop at the same place (the text says to start over, or it names the way
+# in itself), so the dialog doesn't say it picks up where it stopped.
 stop() {
   printf '\nSetup stopped: %s\n' "$1"
-  AGAIN=" You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped."
-  [ -z "${2:-}" ] || AGAIN=""
+  AGAIN=""
+  [ -n "${2:-}" ] || AGAIN=" You can fix the problem and $(rerun_words): it picks up where it stopped."
   osascript -e 'on run argv' \
     -e 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"OK"} default button "OK" with icon caution' \
     -e 'end run' "Setup stopped.
@@ -459,11 +485,11 @@ Setup can download Git Credential Manager $PIN_VERSION from its makers' release 
 node_stop() {
   local words
   case "$1" in
-    download) words="Couldn't download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
-    mismatch) words="The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. Double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
-    unchecked) words="Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer, then double-click Install-Mordecai again." ;;
-    unpack) words="Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
-    wont-run | *) words="Node.js was downloaded, but this Mac wouldn't run it from your home folder. Installing Node.js for everyone on this computer needs an administrator: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version), then double-click Install-Mordecai again." ;;
+    download) words="Couldn't download Node.js from nodejs.org. Check your internet connection and $(rerun_copy). If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
+    mismatch) words="The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. $(rerun_first) to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
+    unchecked) words="Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer, then $(rerun_copy)." ;;
+    unpack) words="Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then $(rerun_copy). If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
+    wont-run | *) words="Node.js was downloaded, but this Mac wouldn't run it from your home folder. Installing Node.js for everyone on this computer needs an administrator: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version), then $(rerun_copy)." ;;
   esac
   stop "$words" fresh
 }
@@ -495,9 +521,11 @@ node_own() {
     if [ -z "$PIN_CHIP" ]; then chip_line="Setup couldn't tell which Node.js build fits this computer, so it can't offer to download Node.js."
     else chip_line="Setup couldn't check which Node.js build to download (its list of downloads is missing or damaged), so it can't offer to download Node.js."; fi
     printf '\n%s\n%s\n' "$chip_line" "If the download page's installer asks for an administrator's name and password and you don't have them, ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer."
-    if confirm "Mordecai needs Node.js, version $NODE_FLOOR or newer.
+    words="Mordecai needs Node.js, version $NODE_FLOOR or newer.
 
-Click Open download page, download the LTS version for Mac and install it. Then double-click Install-Mordecai again." "Open download page"; then
+Click Open download page, download the LTS version for Mac and install it. Then $(rerun_copy)."
+    printf '\n%s\n' "$words"
+    if confirm "$words" "Open download page"; then
       open "$page"
     fi
     exit 0
@@ -511,7 +539,7 @@ This computer has Node.js $NODE_MAJOR, and Mordecai needs $NODE_FLOOR or newer."
 
 Setup can download Node.js $version from nodejs.org into the setup folder and use it for Mordecai only. That needs no administrator and changes nothing else on this computer.
 
-Or choose the download page, download the LTS version for Mac and install it. Its installer needs an administrator's name and password: if you don't have them, choose Download Node.js for Mordecai only instead. Then double-click Install-Mordecai again."
+Or choose the download page, download the LTS version for Mac and install it. Its installer needs an administrator's name and password: if you don't have them, choose Download Node.js for Mordecai only instead. Then $(rerun_copy)."
   question="$words"
   # The announced line (the reader printed it in the Terminal) leads the dialog when MORDECAI_DOWNLOADS names the list.
   [ -z "$DOWNLOADS_LINE" ] || question="$DOWNLOADS_LINE
@@ -559,7 +587,7 @@ npm_call() {
       ;;
   esac
   if [ "$status" -ne 0 ]; then
-    NPM_STOP="$(node "$SETUP_CHECK" npm-stop mac "$kind" "$TOOLS" "$CLI_PACKAGE")"
+    NPM_STOP="$(node "$SETUP_CHECK" npm-stop mac "$kind" "$TOOLS" "$CLI_PACKAGE" "" "${MORDECAI_ENTRY:-}")"
     if [ -z "$NPM_STOP" ]; then
       if [ "$kind" = tool ]; then NPM_STOP="Microsoft's setup tool ($CLI_PACKAGE)"; else NPM_STOP="the parts the app is built from"; fi
       NPM_STOP="Couldn't download $NPM_STOP. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong."
@@ -611,14 +639,16 @@ if ! GIT_SAID="$(git --version 2>&1)"; then
   # Xcode's licence was never accepted: Git refuses to run, and an install request would open a window whose install can't clear it,
   # so the licence is checked first and Apple is not asked. Apple prints "license" and "licence" in different releases.
   if printf '%s\n' "$GIT_SAID" | grep -qi 'xcode' && printf '%s\n' "$GIT_SAID" | grep -Eqi 'licen[cs]e'; then
-    stop "Git won't run because Xcode's licence on this computer hasn't been accepted. Accepting it needs an administrator: if you are one, open Xcode once and click Agree; if not, ask your IT admin to accept it. Then double-click Install-Mordecai again.$(tool_said "Git said" "$GIT_SAID")" fresh
+    stop "Git won't run because Xcode's licence on this computer hasn't been accepted. Accepting it needs an administrator: if you are one, open Xcode once and click Agree; if not, ask your IT admin to accept it. Then $(rerun_copy).$(tool_said "Git said" "$GIT_SAID")" fresh
   fi
   if ! APPLE_SAID="$(xcode-select --install 2>&1)"; then
-    stop "Git doesn't run on this computer, and Apple's tool for installing its command line tools said it couldn't. Ask your IT admin to install or repair Apple's command line tools (they include Git), then double-click Install-Mordecai again.$(tool_said "Apple said" "$APPLE_SAID")" fresh
+    stop "Git doesn't run on this computer, and Apple's tool for installing its command line tools said it couldn't. Ask your IT admin to install or repair Apple's command line tools (they include Git), then $(rerun_copy).$(tool_said "Apple said" "$APPLE_SAID")" fresh
   fi
-  info "Your Mac needs Apple's command line tools, which include Git. A window to install them should be open now; click Install there. If Apple's window says it can't install them, close it and ask your IT admin to install them.
+  TOOLS_WORDS="Your Mac needs Apple's command line tools, which include Git. A window to install them should be open now; click Install there. If Apple's window says it can't install them, close it and ask your IT admin to install them.
 
-When it finishes, double-click Install-Mordecai again."
+When it finishes, $(rerun_copy)."
+  printf '\n%s\n' "$TOOLS_WORDS"
+  info "$TOOLS_WORDS"
   exit 0
 fi
 
@@ -664,7 +694,7 @@ case "$TOOL_CHECK" in
     mkdir -p "$TOOLS" || stop "Couldn't create the folder $TOOLS."
     npm_call tool install --prefix "$TOOLS" "$CLI_PACKAGE" --no-fund --no-audit || stop "$NPM_STOP"
     ;;
-  2) stop "Couldn't replace Microsoft's setup tool in $TOOLS. Close any other window that uses it, then double-click Install-Mordecai again." ;;
+  2) stop "Couldn't replace Microsoft's setup tool in $TOOLS. Close any other window that uses it, then $(rerun_words)." ;;
   3) npm_call tool ci --prefix "$TOOLS" --no-fund --no-audit --ignore-scripts || stop "$NPM_STOP" ;;
   *) stop "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts/install/cli is missing or was changed. The Terminal window says what is wrong.
 
@@ -707,7 +737,7 @@ if [ ! -d .git ]; then
   step "Preparing this folder"
   if ! git init -q -b main; then
     # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
-    # Anything else, a failure of that check included, keeps the plain words. That stop already ends "then run setup again", so it
+    # Anything else, a failure of that check included, keeps the plain words. That stop already says to run setup again, so it
     # takes no second re-run line (stop's second argument).
     TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor 2>/dev/null)" || TOO_OLD=""
     [ -z "$TOO_OLD" ] || stop "$TOO_OLD" fresh
@@ -827,7 +857,7 @@ step "Building the app (a few minutes)"
 # only way on is a fresh start.
 node "$SETUP_CHECK" sdk "$APP_DIR"
 SDK_CHECK=$?
-[ "$SDK_CHECK" -ne 2 ] || stop "Couldn't change the connector code in $APP_DIR. Close any program that has files in the Mordecai folder open, then double-click Install-Mordecai again."
+[ "$SDK_CHECK" -ne 2 ] || stop "Couldn't change the connector code in $APP_DIR. Close any program that has files in the Mordecai folder open, then $(rerun_words)."
 [ "$SDK_CHECK" -eq 0 ] || stop "This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.
 
 Delete this folder:

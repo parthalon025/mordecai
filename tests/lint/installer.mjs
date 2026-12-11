@@ -530,6 +530,9 @@ export const FROZEN_ENV = {
     "scripts/install/install-mac.sh",
     "scripts/install/uninstall-mac.sh",
   ],
+  // How this run of setup started (spec #305; #314): the Mac getter sets it from the Terminal line or the Update icon's exports, and the
+  // Mac installer's stops and pauses read it. The Windows shells join this list with their own tickets.
+  MORDECAI_ENTRY: ["scripts/install/get-mordecai.sh", "scripts/install/install-mac.sh"],
   MORDECAI_GESTALT: [
     "scripts/install/install-mac.sh",
     "scripts/install/install-windows.cmd",
@@ -4774,8 +4777,8 @@ function lint() {
       return realMac.mac.replace(from, to);
     };
     macCase("the real files, every Mac Node.js sentence the Windows twin's after the substitution table", realMac.mac, 0);
-    const unpackStop = "Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer";
-    const downloadStop = "Check your internet connection and double-click Install-Mordecai again.";
+    const unpackStop = "Mordecai setup, then $(rerun_copy). If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer";
+    const downloadStop = "Check your internet connection and $(rerun_copy).";
     const inFolder = ', or Install-Mordecai in your Mordecai folder (\\"/Users/example/Mordecai\\")';
     macCase("a Mac sentence one word different from its twin", macEdit("Setup uses it for Mordecai only.", "Setup runs it for Mordecai only."), 1);
     macCase("a Mac sentence with Windows left in it", macEdit("but this Mac wouldn't run it from your home folder", "but Windows wouldn't run it from your home folder"), 1);
