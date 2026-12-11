@@ -420,7 +420,6 @@ Object.assign(SCENARIOS, GCM_SCENARIOS);
 // does what a data policy does: an add for office365 leaves the listed method out of the connector's service file, prints the "Skipped"
 // line and exits 0, so setup finishes and publishes with nothing said. pristine: the stand-in can put a trimmed file back (later tickets).
 // connector-action-skipped is recorded red on today's code, on the words a later ticket adds; the other stays green.
-const words = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");
 const SKIPPED_LINE = words("Skipped 1 of");
 const BLOCKS_OUTLOOK_SEND = words("Your organization's data policy blocks Send an email (V2) on Office 365 Outlook, so sending email won't work.");
 const ASK_IT_ALLOW = words("Ask your IT admin to allow it, then update Mordecai.");
