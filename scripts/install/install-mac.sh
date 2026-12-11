@@ -214,6 +214,29 @@ register_stop() {
   ms_stop "$1" "$2"
 }
 
+# gcm_state: what setup-check.mjs gcm-state says, read the way every route reads it (gcmReading). GCM_KIND is ready, missing, wont-start or
+# not-set-up (GCM_HELPER then holds the helper value for the program it found), only on exit 0 with a known word; else GCM_KIND is
+# empty, which means go on as today (the check couldn't run; the setup tool's own check still stands behind it).
+gcm_state() {
+  local answer
+  GCM_KIND=""
+  GCM_HELPER=""
+  answer="$(node "$SETUP_CHECK" gcm-state 2>/dev/null)" || return 0
+  case "$answer" in
+    ready | missing | wont-start) GCM_KIND="$answer" ;;
+    "not-set-up !'"?*) GCM_KIND=not-set-up GCM_HELPER="${answer#not-set-up }" ;;
+  esac
+}
+
+# gcm_stop <missing|wont-start>: the Git Credential Manager stop for this Mac (setup-check.mjs gcm-stop), or, when the Module prints
+# nothing, a stop that names no program and asks for an issue (the maintainer's move).
+gcm_stop() {
+  local words
+  words="$(node "$SETUP_CHECK" gcm-stop mac "$1" 2>/dev/null)" || words=""
+  [ -n "$words" ] || words="Setup couldn't finish getting ready to sign in. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
+  stop "$words"
+}
+
 # Every npm install and npm ci goes through npm_call (tests/lint/installer-network.mjs holds the installer to it): npm_call <tool|app>
 # <npm's arguments>, tool for Microsoft's setup tool ($CLI_PACKAGE), app for the parts the app is built from. npm runs exactly as
 # written, its output on the Terminal window. When it fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause
@@ -311,6 +334,26 @@ Click Open download page, download the LTS version for Mac and install it. Then 
   exit 0
 fi
 
+# Git Credential Manager, checked the setup tool's way (gcm_state; spec #369): the tool won't register the app without it. Nothing is
+# shown when it is ready, and a check that couldn't run goes on as today. Found but not set up: setup's own Git calls use the program
+# found, for this run only, through two more per-process Git settings after the one above (an empty credential.helper, which clears
+# the helpers Git found before it, then the found program). Every Git run and setup tool call from here inherits them; no Git
+# settings file is written. Then it is checked once more: when it still isn't ready, setup goes on and the registration stop names
+# the cause. One that won't start stops here, before the setup tool and the sign-in: setup never works around it. Missing stops
+# here too, with where to get it.
+gcm_state
+case "$GCM_KIND" in
+  not-set-up)
+    GIT_SETTINGS="$GIT_CONFIG_COUNT"
+    export "GIT_CONFIG_KEY_$GIT_SETTINGS=credential.helper" "GIT_CONFIG_VALUE_$GIT_SETTINGS=" \
+      "GIT_CONFIG_KEY_$((GIT_SETTINGS + 1))=credential.helper" "GIT_CONFIG_VALUE_$((GIT_SETTINGS + 1))=$GCM_HELPER" \
+      "GIT_CONFIG_COUNT=$((GIT_SETTINGS + 2))"
+    printf '\n%s\n' "Git Credential Manager is on this Mac, but Git isn't set to use it, so setup has Git use it for Mordecai setup only."
+    gcm_state
+    ;;
+  wont-start | missing) gcm_stop "$GCM_KIND" ;;
+esac
+
 step "Getting Microsoft's setup tool"
 # The tool already in the setup folder must be the one this version needs, with every part it uses at the versions in
 # scripts/install/cli/package-lock.json (all old enough for a company package feed): a different one (an earlier Mordecai
@@ -374,9 +417,10 @@ if [ ! -d .git ]; then
   step "Preparing this folder"
   if ! git init -q -b main; then
     # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
-    # Anything else, a failure of that check included, keeps the plain words.
+    # Anything else, a failure of that check included, keeps the plain words. That stop already ends "then run setup again", so it
+    # takes no second re-run line (stop's second argument).
     TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor 2>/dev/null)" || TOO_OLD=""
-    [ -z "$TOO_OLD" ] || stop "$TOO_OLD"
+    [ -z "$TOO_OLD" ] || stop "$TOO_OLD" fresh
     stop "Couldn't prepare this folder with Git."
   fi
 fi

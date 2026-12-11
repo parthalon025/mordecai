@@ -22,6 +22,16 @@
 //                                  connection an earlier request used, which a streamed upload can't be ("unable to rewind rpc
 //                                  post data"), and Apple's Git 2.39 then hangs instead of stopping
 //     An upload it accepts prints one "remote:" line, as the platform's host does.
+//     It is also an inspecting proxy (#343), as a company network's device is: it answers every CONNECT request itself, never
+//     connects anywhere else, and logs each one (method CONNECT, the host:port asked for, the mode). The mode is the third line of
+//     fake-git-host.txt (scenarios.ps1 Proxy; the harness sets HTTPS_PROXY to this host's address for that phase):
+//       cert   it shows the test certificate (testCertificate, below): one self-signed leaf made at start, CA:FALSE, the one
+//              .invalid name PROXY_CERTIFICATE_NAME, valid for two hours. Not a certificate authority, so it signs nothing else;
+//              no real name in it. Nothing trusts it, so curl refuses the connection, as it refuses an inspecting device's
+//              certificate that Windows doesn't accept
+//       reset  it closes the connection when the secure handshake starts (a firewall or proxy that resets it)
+//       (none) it refuses the request (403)
+//     No installer file and no other scenario names the test certificate (the installer lint holds it).
 //
 //   node fake-git.mjs credential <get|store|erase>        (Git runs it: the copy's credential.helper)
 //     Git Credential Manager. get answers with the stored sign-in when there is one (it never checks its age, as the real one doesn't),
@@ -56,10 +66,12 @@
 //       runner          answers nothing: every call is the runner's own Git (a phase whose PATH holds no Node.js folder, where Git sits beside it)
 //     The names are shared with the harness's later Mac tickets (#314): a phase's `git` picks one.
 import { spawn, spawnSync } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import process from "node:process";
+import tls from "node:tls";
 import { fileURLToPath } from "node:url";
 
 export const FAKE_GIT = fileURLToPath(import.meta.url);
@@ -179,6 +191,91 @@ function credential(action) {
   process.exit(exit);
 }
 
+// ---- The inspecting proxy's test certificate ----
+
+/** The one name in the test certificate: a .invalid host, which never resolves. No other harness or installer file names it. */
+export const PROXY_CERTIFICATE_NAME = "inspecting-proxy.stand-in.invalid";
+
+// DER, by hand: Node.js makes keys and signs, but has no certificate builder, and the harness may not run another tool for it.
+const der = (tag, ...parts) => {
+  const body = Buffer.concat(parts.map((p) => (Buffer.isBuffer(p) ? p : Buffer.from(p))));
+  const n = body.length;
+  const size = n < 0x80 ? Buffer.from([n]) : n < 0x100 ? Buffer.from([0x81, n]) : Buffer.from([0x82, n >> 8, n & 0xff]);
+  return Buffer.concat([Buffer.from([tag]), size, body]);
+};
+const oid = (dotted) => {
+  const [a, b, ...rest] = dotted.split(".").map(Number);
+  const bytes = [40 * a + b];
+  for (const v of rest) {
+    const chunk = [v & 0x7f];
+    for (let x = v >> 7; x > 0; x >>= 7) chunk.unshift((x & 0x7f) | 0x80);
+    bytes.push(...chunk);
+  }
+  return der(0x06, Buffer.from(bytes));
+};
+const seq = (...parts) => der(0x30, ...parts);
+const utcTime = (d) => der(0x17, `${d.toISOString().slice(2, 19).replace(/[-T:]/g, "")}Z`);
+
+/**
+ * The test certificate the proxy shows in `cert` mode, made fresh each time: { key, cert } in PEM. One self-signed leaf for
+ * PROXY_CERTIFICATE_NAME alone (subject and subject alternative name), basic constraints CA:FALSE (marked critical), for servers
+ * only, valid from ten minutes ago for two hours, on a P-256 key that exists only in this process.
+ */
+export function testCertificate(now = new Date()) {
+  const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const ecdsaSha256 = seq(oid("1.2.840.10045.4.3.2"));
+  const name = seq(der(0x31, seq(oid("2.5.4.3"), der(0x0c, PROXY_CERTIFICATE_NAME))));
+  const extension = (id, critical, value) => seq(oid(id), ...(critical ? [der(0x01, Buffer.from([0xff]))] : []), der(0x04, value));
+  const extensions = der(
+    0xa3,
+    seq(
+      extension("2.5.29.19", true, seq()), // basic constraints: an empty sequence is CA:FALSE
+      extension("2.5.29.15", true, der(0x03, Buffer.from([0x07, 0x80]))), // key usage: digital signature only
+      extension("2.5.29.37", false, seq(oid("1.3.6.1.5.5.7.3.1"))), // extended key usage: a server
+      extension("2.5.29.17", false, seq(der(0x82, PROXY_CERTIFICATE_NAME))), // subject alternative name: the .invalid name
+    ),
+  );
+  const serial = crypto.randomBytes(16);
+  serial[0] &= 0x7f;
+  const tbs = seq(
+    der(0xa0, der(0x02, Buffer.from([2]))),
+    der(0x02, serial),
+    ecdsaSha256,
+    name,
+    seq(utcTime(new Date(now.getTime() - 10 * 60 * 1000)), utcTime(new Date(now.getTime() + 2 * 60 * 60 * 1000))),
+    name,
+    publicKey.export({ type: "spki", format: "der" }),
+    extensions,
+  );
+  const signature = crypto.sign("sha256", tbs, { key: privateKey, dsaEncoding: "der" });
+  const cert = seq(tbs, ecdsaSha256, der(0x03, Buffer.concat([Buffer.from([0]), signature])));
+  const pem = (label, data) => `-----BEGIN ${label}-----\n${data.toString("base64").match(/.{1,64}/g).join("\n")}\n-----END ${label}-----\n`;
+  return { key: privateKey.export({ type: "pkcs8", format: "pem" }), cert: pem("CERTIFICATE", cert) };
+}
+
+/**
+ * Answers one CONNECT request as an inspecting proxy in `mode` (cert, reset, or none), never connecting anywhere: `socket` is the
+ * client's connection, `head` what it already sent past the request, `context` the secure context holding the test certificate.
+ */
+export function answerConnect(mode, socket, head, context) {
+  socket.on("error", () => {});
+  if (mode !== "cert" && mode !== "reset") {
+    socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    return;
+  }
+  socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+  if (mode === "reset") {
+    const cut = () => (typeof socket.resetAndDestroy === "function" ? socket.resetAndDestroy() : socket.destroy());
+    if (head?.length) cut();
+    else socket.once("data", cut);
+    return;
+  }
+  if (head?.length) socket.unshift(head);
+  const secure = new tls.TLSSocket(socket, { isServer: true, secureContext: context });
+  secure.on("error", () => socket.destroy());
+  secure.on("data", () => secure.end("HTTP/1.1 502 Bad Gateway (stand-in proxy)\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"));
+}
+
 // ---- The Git host ----
 
 const pkt = (data) => {
@@ -218,8 +315,8 @@ function hostMain(harness) {
     return true;
   };
   const phase = () => {
-    const [run = "0", fail = ""] = fs.existsSync(wordsFile) ? fs.readFileSync(wordsFile, "utf8").split(/\r?\n/) : [];
-    return { run: run.trim(), fail: words(fail) };
+    const [run = "0", fail = "", proxy = ""] = fs.existsSync(wordsFile) ? fs.readFileSync(wordsFile, "utf8").split(/\r?\n/) : [];
+    return { run: run.trim(), fail: words(fail), proxy: proxy.trim() };
   };
   const gitEnv = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot ?? "", HOME: harness, GIT_CONFIG_NOSYSTEM: "1" };
   const git = (args, cwd) => spawnSync("git", args, { cwd, encoding: "utf8", env: { ...gitEnv, GIT_AUTHOR_NAME: "Fake platform", GIT_AUTHOR_EMAIL: "platform@fake-ms.invalid", GIT_COMMITTER_NAME: "Fake platform", GIT_COMMITTER_EMAIL: "platform@fake-ms.invalid" } });
@@ -346,6 +443,13 @@ function hostMain(harness) {
       return send(answer.status, answer.headers, answer.body);
     });
   });
+  // The inspecting proxy: every CONNECT is answered here and logged; nothing connects onward.
+  const context = tls.createSecureContext(testCertificate());
+  server.on("connect", (req, socket, head) => {
+    const { run, proxy } = phase();
+    appendJson(logFile, { run, method: "CONNECT", path: req.url ?? "", service: "", auth: "none", status: proxy === "cert" || proxy === "reset" ? 200 : 403, outcome: proxy || "refused" });
+    answerConnect(proxy, socket, head, context);
+  });
   server.listen(0, "127.0.0.1", () => {
     const { port } = server.address();
     const urlFile = path.join(harness, "fake-git-host.url");
@@ -411,8 +515,9 @@ export function pathGitAnswer(mode, args, platform = process.platform, env = pro
 function pathGit([mode, realGit, ...args]) {
   const answer = pathGitAnswer(mode, args);
   if (answer) {
-    process.stdout.write(answer.stdout);
-    process.stderr.write(answer.stderr);
+    // Written synchronously: process.stdout on a pipe is asynchronous on a Mac, and process.exit right after it can lose the text.
+    if (answer.stdout) fs.writeSync(1, answer.stdout);
+    if (answer.stderr) fs.writeSync(2, answer.stderr);
     process.exit(answer.exit);
   }
   const run = spawnSync(realGit, args, { stdio: "inherit" });

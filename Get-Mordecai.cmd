@@ -125,10 +125,50 @@ call "%DEST%\scripts\install\install-windows.cmd"
 goto done
 
 :download_failed
+rem The step's exit code, kept first: in a .cmd file set resets it, but the value is read before that.
+set "DOWNLOAD_CODE=%errorlevel%"
+rem One more try, once a run, only for a download (no MORDECAI_ARCHIVE) that ended with curl's certificate exit codes, 35 or
+rem 60. This line is the one rule that sends the getter there (tests/lint/installer-network.mjs holds it). Every other way in
+rem (a missing zip, tar failing, no source folder) keeps the stop below.
+if not defined MORDECAI_ARCHIVE if not defined GETTER_CERTIFICATE_RETRY for %%c in (35 60) do if "%DOWNLOAD_CODE%"=="%%c" goto certificate_retry
 rd /s /q "%WORK%" 2>nul
 echo.
 echo Setup stopped: couldn't download Mordecai.
 echo Check your internet connection and try again.
+goto done
+
+rem Windows' curl refuses a certificate whose list of withdrawn certificates it can't reach, as an inspecting device's often is
+rem on a company network. The second try accepts that, as the browser does, and still refuses a withdrawn certificate
+rem (--ssl-revoke-best-effort, only here; never --ssl-no-revoke or -k). The lookup is tried again too when it found no tag.
+:certificate_retry
+set "GETTER_CERTIFICATE_RETRY=%DOWNLOAD_CODE%"
+echo Windows didn't accept the certificate for this download. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused.
+if defined TAG goto certificate_retry_download
+if defined MORDECAI_BRANCH goto certificate_retry_download
+set "LATEST="
+for /f "delims=" %%u in ('%SystemRoot%\System32\curl.exe -fsSLI --ssl-revoke-best-effort -m 30 -o nul -w "%%{url_effective}" "https://github.com/%REPO%/releases/latest" 2^>nul') do set "LATEST=%%u"
+if defined LATEST set "TAG=%LATEST:*/releases/tag/=%"
+if defined TAG echo("%TAG%"| findstr /r /x /c:"\"v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\"" >nul || set "TAG="
+if defined TAG (set "URL=https://github.com/%REPO%/archive/refs/tags/%TAG%.zip") else (set "URL=https://github.com/%REPO%/archive/refs/heads/%BRANCH%.zip")
+:certificate_retry_download
+rem curl names its error (-S) into a file in the work folder, shown below.
+"%SystemRoot%\System32\curl.exe" -fsSL --ssl-revoke-best-effort -o "%WORK%\mordecai.zip" "%URL%" 2>"%WORK%\curl-error.txt"
+set "RETRY_CODE=%errorlevel%"
+if exist "%WORK%\curl-error.txt" type "%WORK%\curl-error.txt"
+if "%RETRY_CODE%"=="0" goto downloaded
+rem The certificate stop: the retry ended with 60; or with 35 and curl's line names a certificate; or curl is older than 7.70
+rem and refused the option (2) after a first try that ended with 60. Anything else (a 35 that names no certificate: a firewall
+rem or proxy that resets the handshake) is today's stop.
+set "CERTIFICATE_STOP="
+if "%RETRY_CODE%"=="60" set "CERTIFICATE_STOP=1"
+if "%RETRY_CODE%"=="2" if "%GETTER_CERTIFICATE_RETRY%"=="60" set "CERTIFICATE_STOP=1"
+if "%RETRY_CODE%"=="35" findstr /i /c:"CRYPT_E_" /c:"SEC_E_UNTRUSTED_ROOT" /c:"SEC_E_CERT" /c:"CERT_E_" /c:"certificate" "%WORK%\curl-error.txt" >nul 2>&1 && set "CERTIFICATE_STOP=1"
+if not defined CERTIFICATE_STOP goto download_failed
+rd /s /q "%WORK%" 2>nul
+echo.
+echo Setup stopped: couldn't download Mordecai.
+echo Windows didn't accept the certificate this network showed for the download. On a company network, this is for your IT admin: show them the curl line above. On any other network, don't download Mordecai over it.
+echo Until then, you can download https://github.com/%REPO%/releases/latest/download/Mordecai.zip in your browser and do what INSTALL.md says for this message (under If something goes wrong). If your browser warns that the connection isn't private, stop there and don't go past the warning.
 goto done
 
 :copy_failed

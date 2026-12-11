@@ -226,6 +226,21 @@ try {
     }
     $extra = @{ MORDECAI_DIR = $appDir }
     if ($ph.Entry -in 'get-mordecai', 'update-icon', 'app-getter') { $extra['MORDECAI_ARCHIVE'] = $phaseZip }
+    # Proxy = cert | reset: the stand-in host's inspecting proxy answers every curl call of this run (#343), and a getter runs with no
+    # archive, so it downloads through it. The run is refused below unless its environment reaches nothing else (Get-ProxyGuardRisk).
+    if ($ph.Proxy) {
+      if ($ph.Proxy -notin 'cert', 'reset') { throw "Unknown proxy mode '$($ph.Proxy)' (cert or reset)." }
+      $extra['MORDECAI_ARCHIVE'] = $null
+      $extra['HTTPS_PROXY'] = $sandbox.GitHost
+      $extra['https_proxy'] = $sandbox.GitHost
+    }
+    # Archive = broken: the getter's MORDECAI_ARCHIVE is a file that isn't a zip, so tar fails.
+    if ($ph.Archive) {
+      if ($ph.Archive -ne 'broken') { throw "Unknown archive '$($ph.Archive)' (broken)." }
+      $broken = Join-Path $sandbox.Harness 'broken.zip'
+      [IO.File]::WriteAllText($broken, "Not a zip (the installer harness, Archive = broken).`n")
+      $extra['MORDECAI_ARCHIVE'] = $broken
+    }
     if ($ph.Release) { $extra['MORDECAI_CLI_PACKAGE'] = $cliPackage }
     if ($bare) {
       # The Program Files folder install-windows.cmd looks in for Git and Node.js after an install is the run's own.
@@ -261,14 +276,19 @@ try {
     # trimmed for a data policy (FAKE_MS_SKIP) when a later add comes without the policy.
     if ($def.Pristine) { $extra['FAKE_MS_PRISTINE'] = Join-Path $RepoRoot 'generated' }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
-    Set-FakeGitHostRun $sandbox ($i + 1) "$($extra['FAKE_MS_FAIL'])"
+    Set-FakeGitHostRun $sandbox ($i + 1) "$($extra['FAKE_MS_FAIL'])" "$($ph.Proxy)"
     $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache -Bare:([bool]$bare) -BareKeep $(if ($ph.KeepGit) { @('git.exe') } else { @() })
     # A yes to "Install it now?" runs winget: refused here, before the installer starts, and again where Invoke-Installer types it,
     # unless the winget this run finds first is the stand-in.
     $unsafe = Get-UnsafeWingetAnswer $console $childEnv['Path'] $(if ($bare) { $bare.Winget.Dir } else { '' })
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
     # A yes to "Download it now?" downloads from nodejs.org unless MORDECAI_DOWNLOAD_DIR is the sandbox's folder.
-    $unsafe = Get-UnsafeDownloadAnswer $console "$($childEnv['MORDECAI_DOWNLOAD_DIR'])" (Get-DownloadDir $sandbox)
+    # A yes with no MORDECAI_DOWNLOAD_DIR is allowed only when the run's curl reaches nothing but the stand-in host's proxy (#343).
+    $proxyGuarded = -not (Get-ProxyGuardRisk $childEnv $sandbox.GitHost)
+    $unsafe = Get-UnsafeDownloadAnswer $console "$($childEnv['MORDECAI_DOWNLOAD_DIR'])" (Get-DownloadDir $sandbox) -ProxyGuarded:$proxyGuarded
+    if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
+    # A getter with no MORDECAI_ARCHIVE downloads with curl: only under the same guard.
+    $unsafe = Get-GetterArchiveRisk $ph.Entry $childEnv $sandbox.GitHost
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
     if ($ph.NoWinget -and ($found = Resolve-OnPath 'winget' $childEnv['Path'])) { throw "Refusing to run $($ph.Entry) with no winget: the run's PATH still finds $found." }
 
@@ -291,7 +311,7 @@ try {
     }
     $turn = Enter-ClipboardTurn
     try {
-      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) -DownloadDir $downloadDir `
+      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) -DownloadDir $downloadDir -ProxyAddress $sandbox.GitHost `
         -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
         -Say { param($line) Write-Host "   $line" } -Wow64:($ph.Window -eq 'wow64')
     } finally { Exit-ClipboardTurn $turn }
@@ -401,6 +421,11 @@ try {
     }
     # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust, MsTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-NpmTrust).
     $seen = @($seen) + @(Test-NpmTrust -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
+    # Connects: how many CONNECT requests the stand-in host's inspecting proxy answered in this run (each curl call through it is one).
+    if ($null -ne $ph.Connects) {
+      $connects = @($hostCalls | Where-Object { $_.method -eq 'CONNECT' }).Count
+      if ($connects -ne $ph.Connects) { $seen = @($seen) + @("the stand-in proxy answered $connects CONNECT request(s) in this run, not $($ph.Connects)") }
+    }
     # GlobalUnchanged: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, the home's .npmrc or .gitconfig).
     if ($ph.GlobalUnchanged) { $seen = @($seen) + @(Compare-GlobalSettings $globalBefore (Get-GlobalSettings $sandbox)) }
     if (-not $ph.ExpectStop -and -not $r.Symptom -and $r.Done) {

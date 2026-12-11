@@ -55,11 +55,18 @@ computer already trusts, as the browser does. It keeps that option for the rest 
 and only after such a failure. Nothing on the computer changes: no setting, no
 certificate store, no `npm config`. Setup never turns certificate checking off. If the second try
 fails too, give Node.js your company's root certificate with the `NODE_EXTRA_CA_CERTS` setting.
+On Windows, the one-file installer (Get-Mordecai.cmd, which the **Update Mordecai** icon also runs)
+and setup's own Node.js download use Windows' own curl, which refuses a certificate whose list of
+withdrawn certificates it can't reach. When a download fails on the certificate (curl's exit code 35
+or 60), setup says so in one line and tries that download once more with curl's
+`--ssl-revoke-best-effort` option, which accepts such a certificate, as the browser does, and still
+refuses a withdrawn one. Only that one second try uses it, and never `--ssl-no-revoke` or `-k`.
 
 **You need:**
 
 - A Microsoft 365 **work or school** account. A personal Microsoft account won't work.
 - A 64-bit Windows computer, or a Mac where you can install programs.
+- On a Mac: Git Credential Manager, the program Git signs in to Microsoft with.
 
 ## The quickest way
 
@@ -144,16 +151,48 @@ to run a small script that sits beside the setup script, the same way it would r
 and takes the Node.js route when PowerShell refuses it. Setup never removes the downloaded mark from a
 file and never hands a script's text to PowerShell as a command, so it doesn't work around your policy.
 
-On that route, when Windows can't install Node.js (the computer has no winget, or the Manager has no
-administrator to approve it), setup offers to download Node.js itself. It downloads the official ZIP
-from `https://nodejs.org/dist/` with Windows' own curl, at the version and SHA-256 checksum the
-release pins in `downloads.txt`, checks it with Windows' certutil before it unpacks anything, and
-unpacks it into its setup folder, `%OSDRIVE%\Users\*\AppData\Local\MordecaiSetup\*`. That copy is
-first on PATH for that one run: nothing is installed for the computer, no saved setting changes, and
-the Uninstall icon removes it. To allow it, let `https://nodejs.org/dist/` through your proxy and let
-programs run from the setup folder (an AppLocker or App Control rule for that path), or install
-Node.js 24 or newer yourself. Git must already be installed ([Step 1](#step-1-install-the-tools)):
-setup downloads only Node.js.
+**For your IT admin: the Node.js download.** On either Windows route, when Windows can't install
+Node.js (the computer has no winget, or the Manager has no administrator to approve it), setup
+offers to download Node.js itself. It downloads the official ZIP from `https://nodejs.org/dist/`
+with Windows' own curl, at the version and SHA-256 checksum the release pins in `downloads.txt`,
+checks it against that SHA-256 checksum (with Windows' certutil, or PowerShell's Get-FileHash)
+before it unpacks anything, and unpacks it into its setup folder,
+`%OSDRIVE%\Users\*\AppData\Local\MordecaiSetup\*`. That copy is first on PATH for that one run:
+nothing is installed for the computer, no saved setting changes, and the Uninstall icon removes it.
+To allow it, let `https://nodejs.org/dist/` through your proxy and let programs run from the setup
+folder (an AppLocker or App Control rule for that path), or install Node.js 24 or newer yourself.
+Git must already be installed ([Step 1](#step-1-install-the-tools)): setup downloads only Node.js.
+
+**For your IT admin: where AppLocker blocks scripts and programs.** With AppLocker script rules
+enforced, a Manager's double-click on a downloaded or unzipped `.cmd` file stops before any Mordecai
+line runs: the black window flashes and closes, or says "This program is blocked by group policy".
+Mordecai's files are not signed, so a publisher rule cannot match them and path rules fit. The places
+below are writable by the user, so a path rule on one lets anything placed there run: allow only what
+you accept. AppLocker reads its own path variables, not environment variables such as
+`%USERPROFILE%`, so each place is written the way AppLocker takes it. If your organization keeps user
+folders somewhere other than `%OSDRIVE%\Users`, use their real location. Git must already be
+installed ([Step 1](#step-1-install-the-tools)). Node.js too, unless place 3 is allowed: setup can
+then put its own copy there. Only AppLocker's script rules block `.cmd` files; App Control for
+Business does not control what `cmd.exe` runs, so it is not named as a cause. This paragraph is the
+one place this list is kept. The places, each with its rule collections:
+1. One-file way, Script rule only: `%OSDRIVE%\Users\*\Downloads\Get-Mordecai*.cmd` (the folder the file
+   was saved to). The getter starts no program from there, so it needs no Executable rule.
+2. The app folder, Script and Executable rules: `%OSDRIVE%\Users\*\Mordecai\*` for the one-file way;
+   for the ZIP way, the folder Mordecai was unzipped into. It holds the installer scripts and the
+   programs npm installs there and the build runs.
+3. The setup folder, Script and Executable rules: `%OSDRIVE%\Users\*\AppData\Local\MordecaiSetup\*`.
+   It holds Microsoft's setup tool and its programs, setup's own Node.js when winget can't install
+   it, the **Update Mordecai** and **Uninstall Mordecai** files and the weekly check.
+4. Script rule only: `%OSDRIVE%\Users\*\AppData\Local\Temp\mordecai-*.cmd`, the copies of the getter and
+   the uninstaller that the getters and the icons run.
+5. Script rule only, for the route without PowerShell, which a PC with AppLocker script rules always
+   takes: the two icon files `Update Mordecai.cmd` and `Uninstall Mordecai.cmd`, written to the Desktop
+   (wherever Windows keeps it, often in OneDrive) and to the Start menu's Programs folder:
+   `%OSDRIVE%\Users\*\Desktop\* Mordecai.cmd`, `%OSDRIVE%\Users\*\OneDrive*\Desktop\* Mordecai.cmd` and
+   `%OSDRIVE%\Users\*\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\* Mordecai.cmd`.
+6. The per-user Git folder, Executable rule only:
+   `%OSDRIVE%\Users\*\AppData\Local\Programs\Git\cmd\*` (`%LOCALAPPDATA%\Programs\Git\cmd`). Setup
+   starts Git from here when Git was installed for one user without administrator rights.
 
 The installer does exactly the steps below. Follow them by hand instead if you'd rather type the
 commands yourself.
@@ -164,7 +203,10 @@ Install these two programs with their normal installers:
 
 - **Node.js**, version 24 or newer: [nodejs.org](https://nodejs.org) (choose the LTS download).
 - **Git**: [git-scm.com](https://git-scm.com). On Windows, keep the default "Git Credential Manager"
-  option; it lets Git sign in for you.
+  option; it lets Git sign in for you. On a Mac, Git Credential Manager comes on its own: download
+  the .pkg file for your Mac from its
+  [release page](https://github.com/git-ecosystem/git-credential-manager/releases/latest) and open
+  it. Installing it asks for an administrator's name and password.
 
 Then open a terminal (**Terminal** on a Mac, **PowerShell** on Windows) and install Microsoft's
 command-line tool, called `ms`:
@@ -484,6 +526,7 @@ What stays:
 | A stop that goes on "This computer couldn't reach Microsoft's setup service" | Microsoft's setup tool couldn't connect to Microsoft at all (the line after "Microsoft said:" starts "Network request failed"). Yours first: check your internet connection and run setup again; it picks up where it stopped. If it stops here again, it is your IT admin's: a firewall or proxy on your company network may block the tool, so show them the whole message. |
 | "This folder was set up by a different version of Microsoft's setup tool" | The connector code in the folder imports a Microsoft package this version of Mordecai doesn't use, and that code stays when you update. (Code written under the earlier names of Microsoft's packages isn't this case: the installer converts it and says so.) Delete both folders the message names (your Mordecai app folder and the setup folder), then download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install Mordecai again the way you did the first time). It sets Mordecai up fresh and publishes it as a new app. |
 | "Smart App Control blocked a file that may be unsafe", with no **Run anyway** button | Yours. Windows 11's Smart App Control blocks a downloaded .cmd file (Get-Mordecai.cmd, Install-Mordecai.cmd or Uninstall-Mordecai.cmd) because Windows marked it as downloaded, and it gives no button to run it. Right-click the file, choose **Properties**, tick **Unblock**, click **OK**, and double-click it again. For the ZIP way, unblock **Mordecai.zip** before you unzip it, so no file in the folder carries the mark; if you already unzipped, delete that folder and unzip again. Only unblock a file you downloaded from a link in this guide. If **Properties** has no **Unblock** box, the mark isn't the cause: ask your IT admin, and [open an issue](../../issues/new/choose) that names the dialog's title. |
+| The black window flashes and closes the moment you double-click, or says "This program is blocked by group policy" | Your IT admin's. Your organization's rules (AppLocker) don't let scripts or programs run from your user folders, so setup can't start. Give your IT admin the list under "For your IT admin: where AppLocker blocks scripts and programs" in [The easy way](#the-easy-way-double-click-the-installer). Run the installer again once they have allowed them: it picks up where it stopped. |
 | "This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts/install/cli is missing or was changed" | A file of the release is missing or was edited (the black window or Terminal says which). Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it (on a Mac, install the newest Mordecai the same way as before). |
 | "Couldn't prepare this folder with Git. Mordecai needs Git 2.28 or newer, and this computer has Git ..." | The Git on this computer is too old to start your copy's history (Mordecai needs Git 2.28, from 2020, or newer), so setup stopped before it registered, connected or published anything. Yours, or your IT admin's if you can't install programs: update Git ([git-scm.com](https://git-scm.com) has the newest), then run setup again. The same stop without the second sentence means Git couldn't prepare the folder for another reason: the black window or Terminal shows Git's own words above it. |
 | "Couldn't save your copy. Close any other program that has the Mordecai folder open." and a line after "Git said:" | Git couldn't write to the Mordecai folder, so setup stopped there and published nothing. Setup saves your copy twice: a stop at the first save comes before anything was registered or connected, a stop at the second (after the build) comes after both, but before the upload and the publish. Git's own line names the cause. A file named `index.lock` is a leftover lock: close every program that has the Mordecai folder open (a code editor, a terminal, File Explorer, OneDrive's sync), and if none is running, delete the file Git names. "Filename too long" means the folder sits too deep for Git: ask IT whether `git config --global core.longpaths true` can be turned on. "Permission denied" or "unable to access" means a program holds a file, often antivirus or OneDrive: wait for it, or ask IT. Then double-click Install-Mordecai (or Get-Mordecai) again: it picks up where it stopped. |
@@ -496,7 +539,8 @@ What stays:
 | "... Microsoft's copy of this app already has changes this computer doesn't have" | Setup never replaces Microsoft's copy, and you shouldn't force the upload either: that would delete those changes. Ask whoever supports Mordecai to bring them into your copy first. |
 | "... The upload started but couldn't finish sending" or "... This computer couldn't reach Microsoft to upload." | The network's. Try again on another network if you can; if it happens again, give your IT admin the line after "Git said:" (a proxy or firewall may stop Git from uploading to Microsoft). |
 | A stop that ends with "Microsoft said: ..." | The sentence above it is Mordecai's. The line after "Microsoft said:" is what Microsoft's setup tool reported when its call failed, cut down to one line: no colour codes, spinner frames, build-log lines or session IDs. It tells a blocked connector (a data policy block: the stop names the connector, so ask IT to allow it) from a sign-in refusal (an error code such as `AADSTS...`), a registration the environment refused (a wrong environment ID, a missing licence, or Copilot Managed Runtime switched off) and a publish that didn't finish (with the server's details when Microsoft gave them). Show your IT admin the whole message. The black window (Terminal on a Mac) keeps everything the tool printed, session IDs included, for whoever supports you. A stop with no "Microsoft said:" line means the tool failed without saying why: the sentence alone is all there is. |
-| "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and ..." | Microsoft's setup tool refused to register the app because Git Credential Manager is missing, isn't set up for Git, or wouldn't start; the line after "Microsoft said:" is the tool's own reason. When the message says Git doesn't use it, this Mac doesn't have it, or Git on this Mac isn't set to use it, it is yours, or your IT admin's if you can't install programs: do what the message says (on Windows, install Git for Windows from [git-scm.com](https://git-scm.com) and keep its default choices; on a Mac, install Git Credential Manager from its release page, or run `git-credential-manager configure` in Terminal), then run setup again. When it says the computer wouldn't start the one it has, it is your IT admin's: ask whether security software blocks it (on a Mac, also whether it was built for another kind of Mac). |
+| "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and ..." | Git Credential Manager is missing, isn't set up for Git, or wouldn't start. Setup checks for it before you sign in, the way Microsoft's setup tool does; when the tool itself refused to register the app for it, the line after "Microsoft said:" is the tool's own reason. When the message says Git doesn't use it, this Mac doesn't have it, or Git on this Mac isn't set to use it, it is yours, or your IT admin's if you can't install programs: do what the message says (on Windows, install Git for Windows from [git-scm.com](https://git-scm.com) and keep its default choices; on a Mac, install Git Credential Manager from its release page, or run `git-credential-manager configure` in Terminal), then run setup again. When it says the computer wouldn't start the one it has, it is your IT admin's: ask whether security software blocks it (on a Mac, also whether it was built for another kind of Mac). |
+| "Setup couldn't finish getting ready to sign in." | Mordecai's. Setup found a problem with Git Credential Manager but couldn't say which: open an issue on Mordecai's GitHub page with the text in the window. |
 | On a Mac: "... setup couldn't put the Update Mordecai and Uninstall Mordecai icons on your desktop", and no icons on the Desktop | macOS asked "Terminal would like to access files in your Desktop folder" and the answer was Don't Allow, or a company profile denies it. Setup opened the folder that holds both icons (it is hidden, `.mordecai-setup` in your home folder, so setup opens it for you): double-click **Update Mordecai** there. To get the Desktop icons, open System Settings, Privacy & Security, Files & Folders, allow Terminal to use the Desktop Folder, and run setup again. If a company profile blocks it, ask your IT admin to allow it. |
 | No **Update Mordecai** icon on the desktop (Windows), and "... setup couldn't put the Update Mordecai and Uninstall Mordecai icons ..." | Windows refused to let setup change that folder, or the folder isn't there. Each place is set up on its own, so an icon that couldn't be put in one place doesn't take the other icons or the weekly question with it: the message names where the icons are (the desktop, the Start menu, or the setup folder, whose path it gives, where **Update Mordecai** always is). When Windows refused, a company setting such as Controlled folder access is blocking the folder: ask your IT admin to allow `powershell.exe` (or `node.exe`, when PowerShell is blocked on your computer) to change your desktop and Start menu folders, then run setup again. If your desktop is kept on a network drive that isn't connected, connect it and run setup again. |
 | On a Mac, double-clicking **Uninstall Mordecai** says "Apple could not verify ... is free of malware" | An older setup left Apple's download mark on that icon. Open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. Or open **Terminal**, type `bash ` (with a space), drag the icon into the window and press Return. The next update of Mordecai removes the mark, so the icon opens by itself after that. |
@@ -508,6 +552,8 @@ What stays:
 | On a Mac: "Git won't run because Xcode's licence on this computer hasn't been accepted ..." and a line after "Git said:" | Yours if you are an administrator of this Mac, otherwise your IT admin's. Xcode is installed but its licence was never accepted, so Git refuses to run, and Apple's window for the command line tools can't fix that. Accepting the licence needs an administrator: open Xcode once and click Agree, or ask your IT admin to accept it. Then double-click Install-Mordecai again. Give IT the line after "Git said:". |
 | On a Mac: "Git doesn't run on this computer, and Apple's tool for installing its command line tools said it couldn't ..." and a line after "Apple said:" | Your IT admin's. Git comes with Apple's command line tools. Git won't run here, and Apple's tool for installing them refused (for example because it reports them as already installed, or because a policy blocks it), so no window opened. Ask them to install or repair Apple's command line tools, then double-click Install-Mordecai again. Give IT the line after "Apple said:". |
 | On a Mac: "Your Mac needs Apple's command line tools ... A window to install them should be open now", and Apple's window says it can't install them | Your IT admin's. Setup asked Apple to install the command line tools (they include Git) and can't see what Apple's window then does. When the window says it can't install them (a network or a policy blocks Apple's update service), close it and ask your IT admin to install them, then double-click Install-Mordecai again. When the window does install them, click Install there and double-click Install-Mordecai again once it finishes. |
+| "Setup stopped: couldn't download Mordecai." then "Windows didn't accept the certificate this network showed for the download" on Windows | Get-Mordecai.cmd (or the **Update Mordecai** icon) already tried once more the way your browser does, and Windows still refused the certificate the network showed. On a company network that checks secure connections, this is your IT admin's: show them the line starting with `curl:` above the stop. Until IT has fixed it, get Mordecai with your browser instead: download [Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip). For a first install, unblock and extract it and double-click `Install-Mordecai.cmd` in the new folder, as [the easy way](#the-easy-way-double-click-the-installer) says. For an update, follow **Without the icon** in [Updating to a newer version](#updating-to-a-newer-version). If your browser warns that the connection isn't private, stop there: never go past a browser warning to get Mordecai. On any other network (at home, a hotel, a coffee shop), don't download Mordecai over that network. |
+| "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate this network showed for the download" on Windows | Setup already tried the Node.js download once more the way your browser does, and Windows still refused the certificate the network showed. On a company network that checks secure connections, this is your IT admin's: show them the line starting with `curl:` in the black window. They can make this computer trust the network's certificate, or install Node.js 24 or newer for you. On any other network, don't download Node.js over that network. |
 | "Couldn't download Node.js from nodejs.org" on Windows | Yours first: check your internet connection and double-click Install-Mordecai again. If it stops here again, it's your IT admin's: nodejs.org may be blocked (see [For your IT admin](#the-easy-way-double-click-the-installer)), or they can install Node.js 24 or newer for you. |
 | "The Node.js download didn't match the checksum nodejs.org published" on Windows | Setup deleted the download without running it. Yours first: double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: that's your IT admin's, so ask them to install Node.js 24 or newer for you. |
 | "Setup couldn't check the Node.js download against the checksum nodejs.org published" on Windows | Setup kept nothing and ran nothing, because the release's list of downloads (`downloads.txt`) or Windows' checksum tool gave no usable checksum. Your IT admin's: ask them to install Node.js 24 or newer, then double-click Install-Mordecai again. If you can, [open an issue](../../issues/new/choose) too. |

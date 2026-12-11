@@ -79,6 +79,15 @@
 //   node scripts/install/setup-check.mjs gcm-stop <windows|mac> <missing|not-set-up|wont-start>
 //     0  the Git Credential Manager stop for that platform and kind is printed (gcmStop below); it ends at whose move it is
 //     1  a platform or kind it doesn't know: nothing is printed
+//   node scripts/install/setup-check.mjs gcm-state
+//     Run on every run, after the Node.js check and before "Getting Microsoft's setup tool": is Git Credential Manager ready, the
+//     setup tool's way (gcmState below), in this run's environment (per-process Git settings count)?
+//     0  one word: ready, missing, wont-start, or not-set-up, a space and the helper value for the program found (never one it read)
+//     1  anything went wrong: no word. Every route acts only on exit 0 with a known word (gcmReading); anything else, node's own 1
+//        on a crash and the usage's 2 too, means go on as today (the setup tool's own check still stands behind it)
+//   node scripts/install/setup-check.mjs gcm-helper <full path>
+//     0  the helper value Git is given for that program is printed: !'<full path>', each ' written as '\''
+//     1  no path, or one on more than one line: nothing is printed
 //   <what ms printed on its error stream> | node scripts/install/setup-check.mjs gcm-said <windows|mac>
 //     Asked only after `app init` failed.
 //     0  the tool refused with one of its five Git Credential Manager sentences: the stop that replaces the Copilot Managed Runtime
@@ -960,6 +969,123 @@ export function gcmSaid(text, platform) {
   return hit ? gcmStop(platform, hit[1]) : "";
 }
 
+// ---- Git Credential Manager (spec #369 decision 1, #374): the check before the sign-in ----
+// The pinned setup tool's own check (cmr-cli 1.1.0, the one its `app init --repo native` runs before it writes anything), rule for rule,
+// so setup never stops a computer the tool would accept. The stand-in tool (tests/installer/fake-ms/bin/gcm-check.mjs) mirrors the
+// tool's code on its own and never imports this one.
+const GCM_NAMES = ["git-credential-manager", "git-credential-manager-core"];
+// A helper entry that names the program by file name (after the start or a slash; with or without .exe; then a quote, a space or the
+// end), or is exactly manager or manager-core.
+const GCM_HELPER = /(?:^|[\\/])git-credential-manager(?:-core)?(?:\.exe)?(?:["']|\s|$)/i;
+const GCM_BARE_HELPER = /^(?:manager|manager-core)$/i;
+const GCM_WORDS = ["ready", "missing", "wont-start"];
+
+/** One start of a program with --version, its output ignored: { success } or { success: false, error }. */
+function startVersion(file) {
+  const r = spawnSync(file, ["--version"], { stdio: "ignore" });
+  if (r.error) return { success: false, error: r.error };
+  if (r.status !== 0) return { success: false, error: Object.assign(new Error(`${file} --version exited ${r.status}`), { status: r.status }) };
+  return { success: true };
+}
+
+/** One Git run, its standard output read: { success, stdout }. */
+function runGitRead(args) {
+  const r = spawnSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] });
+  return { success: !r.error && r.status === 0, stdout: r.stdout ?? "" };
+}
+
+/** Whether a file is there as an executable file. */
+function isExecutableFile(file) {
+  try {
+    if (!fs.statSync(file).isFile()) return false;
+    if (process.platform !== "win32") fs.accessSync(file, fs.constants.X_OK);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** The helper value Git is given for a program: "!", then its full path in single quotes, each ' written as '\''. */
+export function gcmHelper(file) {
+  const text = String(file ?? "");
+  if (!text || /[\r\n\0]/.test(text)) throw new Error("gcm-helper needs one full path on one line");
+  return `!'${text.replaceAll("'", "'\\''")}'`;
+}
+
+/**
+ * Whether Git Credential Manager is ready, the tool's way: "ready", "missing", "wont-start", or "not-set-up " and the helper value
+ * for the program it found (gcmHelper of its full path: the exec-path file it found, or the first PATH folder holding an executable
+ * of that name). It never returns a helper value it read. Injected for the gate: `platform` (the Windows bin-folder lookup), `start`
+ * (one program start with --version), `git` (one Git run, read), `env` (PATH) and `isExecutable`. Throws when the found program's
+ * full path can't be told.
+ */
+export function gcmState({ platform = process.platform, start = startVersion, git = runGitRead, env = process.env, isExecutable = isExecutableFile } = {}) {
+  const paths = platform === "win32" ? path.win32 : path.posix;
+  const notFound = (error) => error?.code === "ENOENT";
+  const execRun = git(["--exec-path"]);
+  const execPath = execRun.success && execRun.stdout.trim() ? execRun.stdout.trim() : "";
+  // One name: by name first; when that is "not found", in the exec-path and (Windows) the bin folder two folders above it.
+  const lookup = (name) => {
+    const byName = start(name);
+    if (byName.success || !notFound(byName.error) || !execPath) return { ...byName, name, file: "" };
+    const up = paths.dirname(paths.dirname(execPath));
+    const files =
+      platform === "win32"
+        ? [paths.join(execPath, `${name}.exe`), paths.join(execPath, name), paths.join(up, "bin", `${name}.exe`), paths.join(up, "bin", name)]
+        : [paths.join(execPath, name)];
+    for (const file of files) {
+      const r = start(file);
+      if (r.success || !notFound(r.error)) return { ...r, name, file };
+    }
+    return { ...byName, name, file: "" };
+  };
+  const first = lookup(GCM_NAMES[0]);
+  const found = first.success ? first : lookup(GCM_NAMES[1]);
+  if (!found.success) {
+    // Every failure "not found" is missing; else the first that isn't (a first name that won't start counts when -core is missing too).
+    return [first, found].every((r) => notFound(r.error)) ? "missing" : "wont-start";
+  }
+  const helpers = git(["config", "--get-all", "credential.helper"]);
+  const setUp = helpers.success && helpers.stdout.split(/\r?\n/).some((line) => GCM_HELPER.test(line.trim()) || GCM_BARE_HELPER.test(line.trim()));
+  if (setUp) return "ready";
+  return `not-set-up ${gcmHelper(found.file || programOnPath(found.name, platform, env, isExecutable))}`;
+}
+
+/** The first PATH folder holding an executable of that name, as a full path (Windows: name.exe, then the bare name). Throws when none does. */
+function programOnPath(name, platform, env, isExecutable) {
+  const paths = platform === "win32" ? path.win32 : path.posix;
+  const key = Object.keys(env).find((k) => k.toUpperCase() === "PATH") ?? "PATH";
+  const folders = String(env[key] ?? "").split(platform === "win32" ? ";" : ":").filter(Boolean);
+  for (const folder of folders) {
+    for (const file of platform === "win32" ? [`${name}.exe`, name] : [name]) {
+      const full = paths.join(folder, file);
+      if (paths.isAbsolute(full) && isExecutable(full)) return full;
+    }
+  }
+  throw new Error(`no PATH folder holds ${name}`);
+}
+
+/** gcm-state's answer: { status: 0, text: the word } or, on any error, { status: 1, text: "" }: no word means "go on as today". */
+export function gcmStateAnswer(options) {
+  try {
+    return { status: 0, text: gcmState(options) };
+  } catch {
+    return { status: 1, text: "" };
+  }
+}
+
+/**
+ * How every route reads gcm-state: null ("go on as today") unless the exit is 0 with a known word; else { kind, helper }, the helper
+ * value only for not-set-up (its "!" form; anything else is no known word).
+ */
+export function gcmReading(status, text) {
+  if (status !== 0) return null;
+  const answer = String(text ?? "").replace(/\r?\n$/, "");
+  if (GCM_WORDS.includes(answer)) return { kind: answer, helper: "" };
+  const unset = /^not-set-up (!'.+)$/.exec(answer);
+  return unset ? { kind: "not-set-up", helper: unset[1] } : null;
+}
+
 /** The five states a part comes back in, and the parts. A part not given is not attempted (files, when absent, was made). */
 const PART_STATES = {
   files: ["made", "denied", "missing", "failed"],
@@ -1332,13 +1458,36 @@ function askNpm(key) {
   return result.status === 0 ? result.stdout.trim() : "";
 }
 
-// What was piped in; nothing when there is no input to read.
+// The longest readStdin waits for a writer that hasn't written yet, in milliseconds.
+const STDIN_WAIT = 60_000;
+
+/**
+ * What was piped in, to its end; nothing when there is no input to read. On a Mac the reading end of a pipe can come non-blocking, and
+ * then a read before the program on the other end has written (a `git --version` that is itself a Node.js program still starting)
+ * says EAGAIN: that waits a moment and reads again, up to STDIN_WAIT, instead of reading as nothing (which dropped the Git-floor stop).
+ */
 function readStdin() {
-  try {
-    return fs.readFileSync(0, "utf8");
-  } catch {
-    return "";
+  const chunks = [];
+  const chunk = Buffer.alloc(65536);
+  const pause = new Int32Array(new SharedArrayBuffer(4));
+  let waited = 0;
+  for (;;) {
+    let n = 0;
+    try {
+      n = fs.readSync(0, chunk, 0, chunk.length, null);
+    } catch (error) {
+      if (error.code === "EAGAIN" && waited < STDIN_WAIT) {
+        Atomics.wait(pause, 0, 0, 20);
+        waited += 20;
+        continue;
+      }
+      // EOF: Windows' word for a pipe whose writer has closed it. Anything else (no input at all) keeps what was read.
+      break;
+    }
+    if (n === 0) break;
+    chunks.push(Buffer.from(chunk.subarray(0, n)));
   }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /**
@@ -1437,6 +1586,20 @@ function main([command, ...args]) {
     if (stop) console.log(stop);
     return stop ? 0 : 1;
   }
+  if (command === "gcm-state") {
+    // The body is wrapped: any error is a non-zero exit with no word, and the installer goes on as today.
+    const { status, text } = gcmStateAnswer();
+    if (text) console.log(text);
+    return status;
+  }
+  if (command === "gcm-helper" && args.length === 1) {
+    try {
+      console.log(gcmHelper(args[0]));
+      return 0;
+    } catch {
+      return 1;
+    }
+  }
   if (command === "gcm-said") {
     // Any error is 1 with nothing printed, never a sentence: the installer keeps its own.
     try {
@@ -1497,7 +1660,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-said <windows|mac> (reads what ms printed on its error stream) | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [sign-in] | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-said <windows|mac> (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [sign-in] | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }
