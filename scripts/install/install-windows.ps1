@@ -37,6 +37,10 @@ $Title = 'Mordecai setup'
 # The oldest Node.js major Mordecai runs on: every Node.js check and sentence here uses this name, and install-windows.cmd
 # names the same floor (the gate's installer lint holds them equal).
 $NodeFloor = 24
+# The computer's chip, read once: the 64-bit architecture Windows names for a 32-bit window (PROCESSOR_ARCHITEW6432) when it is
+# set, else the processor architecture. x86 here is 32-bit Windows; AMD64 is win-x64 and ARM64 is win-arm64. install-windows.cmd
+# reads it the same way (CHIP).
+$Chip = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 $Repo = if ($env:MORDECAI_REPO) { $env:MORDECAI_REPO } else { 'parthalon025/mordecai' }   # where updates come from
 # Updates download the newest release; this branch is where the updater script comes from, and what
 # they download before the first release exists.
@@ -359,6 +363,10 @@ if ($Update) {
 }
 
 # ---- 2. Tools: Git and Node.js ----
+
+# 32-bit Windows: Node.js comes only for 64-bit Windows, so with no Node.js at or above the floor on PATH setup stops here, before
+# any winget request. The installer lint holds this check before the Git step, and its sentence the same as install-windows.cmd's.
+if ($Chip -eq 'x86' -and (Get-NodeMajor) -lt $NodeFloor) { Stop-Setup -FreshStart "Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node.js $NodeFloor, which Mordecai needs, comes only for 64-bit Windows. Set Mordecai up on a 64-bit Windows computer or a Mac." }
 
 Write-Step 'Checking for Git'
 if (-not (Test-Command 'git')) {
