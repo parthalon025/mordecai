@@ -7,8 +7,8 @@
 //   open        records what it was asked to open, opens nothing
 //   launchctl   records what it was asked to register, registers and removes nothing; a "print" of the weekly check's job
 //               answers "not loaded", as a Mac with no such job does
-//   curl        serves the one address a phase names (routes in rules.json) from a file of the working tree, and refuses every
-//               other address: nothing here reaches the network
+//   curl        answers the one address a phase names (routes in rules.json) from a file of the working tree, or as that route's mode says
+//               (CURL_MODES: unreachable, a 200 block page, a partial download), and refuses every other address: nothing here reaches the network
 //   xcode-select  records each call (xcode-select.jsonl); `--install` answers as the phase's xcodeSelect mode says (rules.json), and
 //               nothing is ever installed (spec #361)
 //   uname, sysctl  answer the chip reads (`uname -m`, `sysctl -n hw.optional.arm64`) as the phase's chip says (arm64, x64, unknown)
@@ -16,7 +16,7 @@
 //   sudo        records each call (sudo.jsonl) and fails: setup never uses an administrator, so a run that calls it is red
 // Everything is recorded in the harness folder (MAC_HARNESS_DIR): dialogs.jsonl, clipboard.jsonl, opens.jsonl,
 // launchctl.jsonl, curl.jsonl, xcode-select.jsonl, sudo.jsonl, and problems.jsonl for what the harness must turn red (a dialog no rule answers, a click the
-// plan may not make, a request nothing serves). rules.json holds the phase's rules: { dialogs: [...], curl: { url: file }, downloadDir }.
+// plan may not make, a request nothing serves). rules.json holds the phase's rules: { dialogs: [...], curl: { url: file | { mode, file } }, downloadDir }.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -119,12 +119,27 @@ export function answerDialog(rules, dialog, guard = {}) {
   return { exit: 0, stdout, stderr: "", record: seen, problem: null };
 }
 
-/** The curl stand-in's answer to one call: { url, serve: file | null }. Only a request a route names is served. */
+/**
+ * The ways a routed address answers (#315). A route's value is a file (serve, as always) or { mode, file }: serve the file; unreachable
+ * (curl's own line for a host that doesn't resolve, exit 6); block-page (HTTP 200 with an HTML page, as a company filter answers, exit
+ * 0); partial (the first 200 bytes of the file, then exit 18, a download that dropped part-way).
+ */
+export const CURL_MODES = ["serve", "unreachable", "block-page", "partial"];
+export const BLOCK_PAGE = "<html><head><title>Access blocked</title></head><body><h1>Access blocked</h1><p>This site is blocked by your company's web filter.</p></body></html>\n";
+export const PARTIAL_BYTES = 200;
+
+/**
+ * The curl stand-in's answer to one call: { url, out, serve: file | null, mode: one of CURL_MODES | "unknown" | null }. Only a request a
+ * route names is answered; mode null is an address no route names, which stays a problem.
+ */
 export function routeCurl(args, routes) {
   const url = args.find((a) => /^https?:\/\//.test(a)) ?? "";
   const out = args.includes("-o") ? args[args.indexOf("-o") + 1] : null;
-  const file = Object.prototype.hasOwnProperty.call(routes, url) ? routes[url] : null;
-  return { url, out, serve: file };
+  if (!Object.prototype.hasOwnProperty.call(routes, url)) return { url, out, serve: null, mode: null };
+  const route = routes[url];
+  if (typeof route === "string") return { url, out, serve: route, mode: "serve" };
+  const mode = CURL_MODES.includes(route?.mode) ? route.mode : "unknown";
+  return { url, out, serve: route?.file ?? null, mode };
 }
 
 // ---- xcode-select: Apple's request to install the command line tools (spec #361) ----
@@ -223,16 +238,34 @@ function main() {
       break;
     }
     case "curl": {
-      const { url, out, serve } = routeCurl(args, rules.curl ?? {});
-      append("curl.jsonl", { argv: args, url, served: serve !== null });
-      if (serve === null) {
+      const { url, out, serve, mode } = routeCurl(args, rules.curl ?? {});
+      append("curl.jsonl", { argv: args, url, served: mode === "serve", mode });
+      if (mode === null) {
         append("problems.jsonl", { kind: "curl", text: `curl asked for ${url || args.join(" ")}, which nothing here serves (the run must not reach the network)` });
         process.stderr.write(`curl: (22) The requested URL returned error: 404 (stand-in refused ${url})\n`);
         process.exit(22);
       }
+      // A modeled answer (#315) is a Manager's network misbehaving, not the harness's problem: recorded above, never in problems.jsonl.
+      const send = (body) => (out ? fs.writeFileSync(out, body) : process.stdout.write(body));
+      if (mode === "unknown") {
+        append("problems.jsonl", { kind: "curl", text: `the route for ${url} names a mode this stand-in doesn't know (${CURL_MODES.join(", ")})` });
+        process.exit(2);
+      }
+      if (mode === "unreachable") {
+        process.stderr.write(`curl: (6) Could not resolve host: ${new URL(url).hostname}\n`);
+        process.exit(6);
+      }
+      if (mode === "block-page") {
+        send(BLOCK_PAGE);
+        process.exit(0);
+      }
       const body = fs.readFileSync(serve);
-      if (out) fs.writeFileSync(out, body);
-      else process.stdout.write(body);
+      if (mode === "partial") {
+        send(body.subarray(0, PARTIAL_BYTES));
+        process.stderr.write("curl: (18) transfer closed with outstanding read data remaining\n");
+        process.exit(18);
+      }
+      send(body);
       process.exit(0);
       break;
     }

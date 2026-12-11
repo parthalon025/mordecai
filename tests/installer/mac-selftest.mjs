@@ -50,13 +50,15 @@ import path from "node:path";
 import process from "node:process";
 import tls from "node:tls";
 import {
-  NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
+  NODE_MODES, prepareDownloads, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
   writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   PROXY_ENV_NAMES, callRoute, canaryProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, withoutCredentials,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
-import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { linePhaseProblem } from "./mac-run.mjs";
+import { readGuide } from "../lint/installer.mjs";
+import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, LINE_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
 import { parseMacProxy, uploadWords } from "../../scripts/install/setup-check.mjs";
@@ -130,7 +132,7 @@ expect("the uninstaller's note reads as OK-only", unNote?.buttons.join() === "OK
 // The scenarios' own rules: each compiles, and none clicks a button the plan may not.
 const everyRule = [...SETUP_DIALOGS, ...UNINSTALL_DIALOGS, ...Object.values(SCENARIOS).flatMap((s) => s.phases.flatMap((p) => p.dialogs ?? []))];
 expect("every dialog rule compiles and avoids the buttons the plan may not click", everyRule.every((r) => new RegExp(r.match).source === r.match && !NEVER_CLICK.includes(r.click)));
-expect("every scenario phase names an entry, a check (or a stop it expects) and a set-up step this runner knows", Object.values(SCENARIOS).every((s) => s.phases.every((p) => ENTRIES.includes(p.entry) && (p.check === undefined ? Boolean(p.expectStop) : CHECKS.includes(p.check)) && (p.before === undefined || BEFORES.includes(p.before)))));
+expect("every scenario phase names an entry, a check (or a stop it expects, or a line that must fail) and a set-up step this runner knows", Object.values(SCENARIOS).every((s) => s.phases.every((p) => ENTRIES.includes(p.entry) && (p.check === undefined ? Boolean(p.expectStop) || (p.entry === "line" && p.exitStatus === "nonzero") : CHECKS.includes(p.check)) && (p.before === undefined || BEFORES.includes(p.before)))));
 expect("every phase's stand-in Git is a mode fake-git.mjs path-git has", Object.values(SCENARIOS).every((s) => s.phases.every((p) => p.git === undefined || p.git in PATH_GIT_MODES)));
 // The stand-in Git (fake-git.mjs path-git, old): Git 2.20.1 refuses init with a branch name, as every Git before 2.28 does, and leaves
 // every other call to the real Git.
@@ -303,6 +305,33 @@ expect("curl refuses any other address, exit 22", no.status === 22);
 expect("a refused request is recorded as a problem naming the address", problems.some((p) => p.kind === "curl" && p.text.includes("https://github.com/x/y/releases/latest")));
 expect("the run is red with that address as the reason", stopSymptom({ symptom: null, transcript: "Downloading the latest Mordecai...\n" }, { dialogs: [], problems: problems.map((p) => ({ ...p })) }).includes("https://github.com/x/y/releases/latest"));
 expect("routeCurl finds the address among the flags", routeCurl(["-fsSL", "-o", "z", "https://a.example/b"], { "https://a.example/b": "f" }).serve === "f");
+// The curl stand-in's modeled answers (#315): serve, unreachable, a 200 block page, partial. A modeled answer is recorded with `served`
+// and the mode, never as a problem (which turns a run red); an address nothing routes stays a problem.
+{
+  const address = "https://raw.githubusercontent.com/x/y/main/scripts/install/get-mordecai.sh";
+  const body = `#!/bin/bash\n${"echo a line of the getter that is long enough to cut\n".repeat(20)}`;
+  fs.writeFileSync(served, body);
+  const mode = (name, file) => runStandin("curl", ["-fsSL", address], { dialogs: [], curl: { [address]: { mode: name, file } } });
+  const before = readJsonLines(path.join(standinHome, "problems.jsonl")).length;
+  const asked = () => readJsonLines(path.join(standinHome, "curl.jsonl")).at(-1);
+  const gone = mode("unreachable");
+  expect("an unreachable address prints curl's own line (6, the host) on the error stream, nothing on the output, and exits 6", gone.status === 6 && gone.stdout === "" && gone.stderr === "curl: (6) Could not resolve host: raw.githubusercontent.com\n");
+  expect("it is recorded as asked and not served, with its mode", asked().url === address && asked().served === false && asked().mode === "unreachable");
+  const page = mode("block-page");
+  expect("a block page answers 200: an HTML body that does not start with #!, exit 0", page.status === 0 && /^<html>/.test(page.stdout) && !page.stdout.startsWith("#!"));
+  expect("a block page is recorded as asked, not served", asked().mode === "block-page" && asked().served === false);
+  const half = mode("partial", served);
+  expect("a partial answer is the first 200 bytes of the file, then curl's exit 18 and its line", half.status === 18 && half.stdout === body.slice(0, 200) && half.stdout.startsWith("#!") && /^curl: \(18\) /.test(half.stderr));
+  expect("a partial answer is recorded as asked, not served", asked().mode === "partial" && asked().served === false);
+  const whole = mode("serve", served);
+  expect("serve, named as a mode, answers the whole file and exit 0, and is recorded as served", whole.status === 0 && whole.stdout === body && asked().served === true && asked().mode === "serve");
+  expect("a modeled answer is never a problem", readJsonLines(path.join(standinHome, "problems.jsonl")).length === before);
+  const refused = runStandin("curl", ["-fsSL", "https://example.com/other"], { dialogs: [], curl: { [address]: { mode: "unreachable" } } });
+  expect("an address nothing routes is still a problem and exit 22", refused.status === 22 && readJsonLines(path.join(standinHome, "problems.jsonl")).length === before + 1);
+  const unknown = runStandin("curl", ["-fsSL", address], { dialogs: [], curl: { [address]: { mode: "sideways" } } });
+  expect("a mode the stand-in does not know is a problem, not a quiet success", unknown.status !== 0 && readJsonLines(path.join(standinHome, "problems.jsonl")).length === before + 2);
+  expect("routeCurl names the mode: a file route is serve, an object route its own mode, no route none", routeCurl(["-fsSL", address], { [address]: "f" }).mode === "serve" && routeCurl(["-fsSL", address], { [address]: { mode: "partial", file: "f" } }).mode === "partial" && routeCurl(["-fsSL", address], {}).mode === null);
+}
 const clip = runStandin("pbcopy", [], { dialogs: [], curl: {} }, "https://apps.fake-ms.invalid/play/1");
 expect("pbcopy records what it was given", clip.status === 0 && readJsonLines(path.join(standinHome, "clipboard.jsonl")).at(-1)?.text === "https://apps.fake-ms.invalid/play/1");
 runStandin("open", ["https://example.com"], { dialogs: [], curl: {} });
@@ -1305,16 +1334,40 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("setupNode listed reports a node that isn't the listed version (the stale one), and passes where it is", process.platform === "win32" || (setupNodeProblems("listed", path.join(stale, ".mordecai-setup"), "24.24.0").length === 1 && setupNodeProblems(undefined, path.join(stale, ".mordecai-setup")).length === 0));
 }
 
-// The no-icon uninstall line: every address in INSTALL.md's Mac line is one the curl stand-in routes or knows.
+// The Mac's documented lines (#315), read from INSTALL.md through the guide's reader: three kinds, each one line, each asking curl for the one address
+// the stand-in routes; every other address in a line's text is one it knows (Mordecai.zip).
 {
-  const line = macUninstallLine();
-  expect("INSTALL.md has the Mac no-icon uninstall line, one /bin/bash -c line", line !== null && /^\/bin\/bash -c "\$\(curl -fsSL https:\/\/[^)]+uninstall-mac\.sh\)"$/.test(line));
-  expect("every address in INSTALL.md's Mac uninstall line is one the curl stand-in routes or knows", uninstallLineProblems(line).length === 0 && addressesIn(line).join() === UNINSTALL_LINE_ADDRESS);
-  expect("the stand-in's address names the file of the working tree that it serves", UNINSTALL_LINE_ADDRESS.endsWith(`/${UNINSTALL_LINE_FILE}`) && fs.existsSync(path.join(REPO_ROOT, UNINSTALL_LINE_FILE)));
-  expect("a line whose address changed is red, naming it", /fetches https:\/\/example\.com\/x\.sh, which the curl stand-in neither routes nor knows/.test(uninstallLineProblems('/bin/bash -c "$(curl -fsSL https://example.com/x.sh)"').join()));
-  expect("a second address in the line is red too", uninstallLineProblems(`/bin/bash -c "$(curl -fsSL ${UNINSTALL_LINE_ADDRESS} https://example.com/y.sh)"`).length === 1);
-  expect("a guide with no such line, or two, is red", uninstallLineProblems(macUninstallLine("nothing here")).length === 1 && macUninstallLine(`${"  " + line}\n${line}\n`) === null);
-  expect("the uninstall-line entry is one every phase may name, and runs the uninstaller's own dialogs", ENTRIES.includes("uninstall-line"));
+  const guideOf = (...lines) => readGuide(["# Guide", "", "## The quickest way", "", "```bash", ...lines, "```", ""].join("\n"));
+  const install = macGuideLine("install", readGuide());
+  const gestalt = macGuideLine("gestalt", readGuide());
+  const uninstall = macGuideLine("uninstall", readGuide());
+  const shape = (kind, text) => text !== null && /^s="\$\(curl -fsSL https:\/\/[^)]+\)" \|\| s=""; case "\$s" in '#!'\*\) (MORDECAI_GESTALT=1 )?\/bin\/bash -c "\$s";; \*\) echo "[^"]*"; \(exit 1\);; esac$/.test(text) && text.includes(kind === "uninstall" ? "uninstall-mac.sh" : "get-mordecai.sh");
+  expect("INSTALL.md has the three Mac lines, each one line, in the documented shape (a download held in a variable, '#!' tested, (exit 1), never exit)", shape("install", install) && shape("gestalt", gestalt) && shape("uninstall", uninstall) && [install, gestalt, uninstall].every((l) => !/(^|[^(])\bexit\b(?! 1\))/.test(l)));
+  expect("the install line is the guide's first Mac line under The quickest way, and carries no Gestalt prefix; the Gestalt line carries it once", !install.includes("MORDECAI_GESTALT") && gestalt.split("MORDECAI_GESTALT=1").length === 2);
+  expect("every address a line asks curl for is one the curl stand-in routes, every other address one it knows", [["install", install], ["gestalt", gestalt], ["uninstall", uninstall]].every(([k, l]) => lineAddressProblems(l, k).length === 0) && addressesIn(uninstall).filter((u) => u === UNINSTALL_LINE_ADDRESS).length === 1);
+  expect("each kind's address names the file of the working tree that the stand-in serves", Object.values(LINE_ROUTES).every((r) => r.address.endsWith(`/${r.file}`) && fs.existsSync(path.join(REPO_ROOT, r.file))) && UNINSTALL_LINE_FILE === LINE_ROUTES.uninstall.file);
+  expect("a line whose address changed is red, naming it", /fetches https:\/\/example\.com\/x\.sh, which the curl stand-in neither routes nor knows/.test(lineAddressProblems('s="$(curl -fsSL https://example.com/x.sh)" || s=""', "uninstall").join()));
+  expect("a second address asked of curl is red too, and so is an address in the text that nothing knows", lineAddressProblems(`${uninstall.replace(")\" ||", ` https://example.com/y.sh)" ||`)}`, "uninstall").length === 1 && lineAddressProblems(`${uninstall} # https://example.com/z`, "uninstall").length === 1 && lineAddressProblems(install, "install").length === 0);
+  expect("today's form of a line (bash -c on the curl text) still names its address, so the harness runs it and shows today's failure instead of failing to start", lineAddressProblems('/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh)"', "install").length === 0);
+  expect("a guide with no such line is red, and so is one with two of a kind other than install", lineAddressProblems(macGuideLine("uninstall", guideOf("nothing here")), "uninstall").length === 1 && macGuideLine("uninstall", guideOf(uninstall, uninstall)) === null && macGuideLine("gestalt", guideOf(gestalt, gestalt)) === null);
+  expect("the install line is the first Mac line under The quickest way, not an earlier or later one", macGuideLine("install", readGuide(["# G", "", "```", install.replace("get-mordecai", "early"), "```", "", "## The quickest way", "", install, "", "## Later", "", install.replace("get-mordecai", "late")].join("\n"))) === install);
+  expect("the line entry is one every phase may name, with its own keys and shells", ENTRIES.includes("line") && !ENTRIES.includes("uninstall-line") && ["kind", "shell", "curl", "curlAsked", "exitStatus", "noAppFolder"].every((k) => PHASE_KEYS.includes(k)) && Object.keys(LINE_SHELLS).join() === "bash,zsh" && LINE_SHELLS.bash.join(" ") === "/bin/bash --norc -i -c" && LINE_SHELLS.zsh.join(" ") === "/bin/zsh -f -i -c");
+  expect("a route for a mode is the file alone to serve it, else { mode, file }; an unknown mode is refused", lineRoute("serve", "f") === "f" && lineRoute(undefined, "f") === "f" && lineRoute("partial", "f").mode === "partial" && lineRoute("unreachable", "f").file === "f" && (() => { try { lineRoute("sideways", "f"); return false; } catch { return true; } })());
+  expect("exitStatus: nonzero wants a failing status, zero wants 0, neither accepts a status never recorded", exitStatusProblems("nonzero", 1).length === 0 && exitStatusProblems("nonzero", 0).length === 1 && exitStatusProblems("zero", 0).length === 0 && exitStatusProblems("zero", 2).length === 1 && exitStatusProblems("nonzero", null).length === 1 && exitStatusProblems(undefined, 5).length === 0);
+  const home = fresh("no-app-folder");
+  expect("noAppFolder: a Mordecai folder that exists is red, one that doesn't is green, and a phase that names nothing is not held", noAppFolderProblems(true, path.join(home, "Mordecai")).length === 0 && noAppFolderProblems(true, home).length === 1 && noAppFolderProblems(undefined, home).length === 0);
+  expect("curlAsked: the addresses asked, exactly and in order", curlAskedProblems(["a"], [{ url: "a" }]).length === 0 && curlAskedProblems(["a"], []).length === 1 && curlAskedProblems(["a"], [{ url: "a" }, { url: "b" }]).length === 1 && curlAskedProblems(["a", "b"], [{ url: "b" }, { url: "a" }]).length === 1 && curlAskedProblems(undefined, [{ url: "a" }]).length === 0);
+  expect("job-control noise from an interactive shell is dropped from the transcript, and nothing else is", withoutJobControlNoise("bash: no job control in this shell\nzsh: no job control in this shell\nbash: cannot set terminal process group (123): Inappropriate ioctl for device\nSetup stopped: couldn't download\nbash: line 1: command not found") === "Setup stopped: couldn't download\nbash: line 1: command not found");
+  const lineScenarios = Object.keys(SCENARIOS).filter((n) => n.startsWith("line-"));
+  const lineGroup = CI_GROUPS.find((g) => g.step === "The Mac line scenarios (#315)");
+  expect("the nine line scenarios are one CI group, each green with exit code 0, and its phases name only what this runner knows", lineScenarios.join() === Object.keys(LINE_SCENARIOS).join() && lineScenarios.length === 9 && Object.keys(lineGroup?.scenarios ?? {}).join() === lineScenarios.join() && Object.values(lineGroup.scenarios).every((c) => c === 0) && lineScenarios.every((n) => SCENARIOS[n].expect === "green" && SCENARIOS[n].phases.every((p) => ENTRIES.includes(p.entry) && unknownPhaseKeys(p).length === 0 && linePhaseProblem(p) === null && phaseModeProblem(p) === null)));
+  expect("a line phase that must fail names no check and no expectStop, the others name a check", lineScenarios.every((n) => SCENARIOS[n].phases.every((p) => p.entry !== "line" || (p.exitStatus === "nonzero" ? p.check === undefined && p.expectStop === undefined : p.check !== undefined))));
+  expect("a line key on another entry, an unknown shell, kind or mode, and an exitStatus that is neither word are refused by name", /belongs to the line entry/.test(linePhaseProblem({ entry: "package", shell: "zsh" })) && /Unknown shell 'fish'/.test(linePhaseProblem({ entry: "line", shell: "fish" })) && /Unknown line kind 'x'/.test(linePhaseProblem({ entry: "line", kind: "x" })) && /Unknown curl mode 'x'/.test(linePhaseProblem({ entry: "line", curl: "x" })) && /Unknown exitStatus 'x'/.test(linePhaseProblem({ entry: "line", exitStatus: "x" })) && linePhaseProblem({ entry: "line", kind: "gestalt", shell: "zsh", curl: "partial", exitStatus: "zero" }) === null);
+  expect("the install stop of each failure scenario is the line's own words", lineScenarios.filter((n) => !["line-uninstall-blocked", "line-gestalt-works", "line-works-bash", "line-works-zsh"].includes(n)).every((n) => SCENARIOS[n].phases.some((p) => (p.sawInWindow ?? []).some((re) => new RegExp(re).test(echoedStop(install))))));
+  expect("the uninstall stop of line-uninstall-blocked is the uninstall line's own words", SCENARIOS["line-uninstall-blocked"].phases[1].sawInWindow.some((re) => new RegExp(re).test(echoedStop(uninstall))));
+}
+function echoedStop(line) {
+  return /echo "([^"]*)"/.exec(line)?.[1] ?? "";
 }
 
 // The Node.js scenarios: all green since #367, each in the one CI step with exit code 0, the choice guarded.
