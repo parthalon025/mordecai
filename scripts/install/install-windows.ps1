@@ -307,33 +307,16 @@ function Get-MsStop([string]$First, [string]$Advice) {
   return $First
 }
 
-# The registration stop after a failed app init: the Git Credential Manager stop (setup-check.mjs gcm-said) when the tool refused with
-# one of its Git Credential Manager sentences, else Get-MsStop's words from -First and -Advice (a failed or crashed check keeps those
-# too). Through files, so the text keeps every character, as for error-line.
-function Get-RegisterStop([string]$First, [string]$Advice) {
-  $today = Get-MsStop $First $Advice
-  if (-not $MsErrorText.Trim()) { return $today }
+# The registration stop after a failed app init, for the path with an environment ID or without one (-Path with-id | no-id; spec #281):
+# setup-check.mjs ms-stop reads the failed call's error text ($MsErrorText, which may be empty) and gives the whole stop, the sentence and
+# its "Microsoft said:" paragraph, with the line breaks the dialog shows (it holds the Git Credential Manager stop and the certificate and
+# connection leads too, as the first of its readings). The shell holds only the fallback clause, used when the Module cannot run ('' is
+# returned and the caller stops with the clause and $MsSaid). Through files, so the text keeps every character, as for error-line.
+function Get-RegisterStop([string]$Path, [string]$Fallback) {
   $inFile = [IO.Path]::GetTempFileName()
   $outFile = [IO.Path]::GetTempFileName()
   [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
-  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" gcm-said windows <"' + $inFile + '" >"' + $outFile + '"'
-  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
-  $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() } else { '' }
-  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
-  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
-  if ($stop) { return $stop }
-  return $today
-}
-
-# The registration stop of the path with no environment ID (spec #281): setup-check.mjs ms-stop reads the failed call's error text
-# ($MsErrorText, which may be empty) and gives the whole stop, the sentence and its "Microsoft said:" paragraph, with the line breaks the
-# dialog shows. The shell holds only the fallback clause, used when the Module cannot run ('' is returned and the caller stops with the
-# clause and $MsSaid). Through files, as Get-RegisterStop's.
-function Get-NoIdRegisterStop([string]$Fallback) {
-  $inFile = [IO.Path]::GetTempFileName()
-  $outFile = [IO.Path]::GetTempFileName()
-  [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
-  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ms-stop register no-id windows "' + $Fallback + '" <"' + $inFile + '" >"' + $outFile + '"'
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ms-stop register ' + $Path + ' windows "' + $Fallback + '" <"' + $inFile + '" >"' + $outFile + '"'
   & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
   $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() -replace "`r?`n", "`r`n" } else { '' }
   Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
@@ -986,11 +969,15 @@ if (-not (Test-Path 'ms.config.json')) {
   Write-Step "Registering $name in your Microsoft 365"
   if ($envId) {
     Invoke-Ms app init --display-name "$name" --repo native --environment-id "$envId"
-    if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app." 'Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.') -Said $MsSaid }
+    if ($LASTEXITCODE -ne 0) {
+      $registerStop = Get-RegisterStop 'with-id' "Microsoft didn't register the app."
+      if ($registerStop) { Stop-Setup $registerStop }
+      Stop-Setup "Microsoft didn't register the app." -Said $MsSaid
+    }
   } else {
     Invoke-Ms app init --display-name "$name" --repo native
     if ($LASTEXITCODE -ne 0) {
-      $registerStop = Get-NoIdRegisterStop "Microsoft didn't register the app."
+      $registerStop = Get-RegisterStop 'no-id' "Microsoft didn't register the app."
       if ($registerStop) { Stop-Setup $registerStop }
       Stop-Setup "Microsoft didn't register the app." -Said $MsSaid
     }

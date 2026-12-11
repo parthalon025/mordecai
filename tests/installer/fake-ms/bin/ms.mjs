@@ -62,6 +62,10 @@
 //                       AADSTS53003 Conditional Access sentence (made-up trace and correlation ids and a timestamp), one red print and the session
 //                       line. init-accounts fails "app init", with or without an ID, as the tool does when more than one account is cached and none
 //                       is chosen: two made-up addresses on indented lines, then the tool's "Run `ms auth switch` ..." line, in one red print.
+//                       init-creation-off (#293) fails "app init" as the tool is assumed to when app creation with the command line is off
+//                       for the environment, only when an --environment-id is passed (with none the tool goes its own way and registers as
+//                       usual): one red print, "App creation with the command line interface is not allowed in the environment", marked as
+//                       assumed wording (Microsoft's real text is not documented; spec #281, Further Notes 1), and the session line.
 //                       init-remote-proxy (#377, #382) is not a failure: "app init" links the copy to an https:// address on a .invalid
 //                       host (https://git.fake-ms.invalid/<app id>.git) instead of the stand-in Git host, so the upload goes to the run's
 //                       proxy, the only way it can get anywhere: through a closed port the harness holds it reaches nothing, and
@@ -181,6 +185,10 @@ const AADSTS_REFUSED =
 // More than one account cached and none chosen (#291): the tool's message, the two made-up addresses on indented lines, then its next step.
 const ACCOUNTS_CACHED =
   "Multiple accounts are cached and no active account is selected.\n  ana@contoso.example\n  ben@fabrikam.example\nRun `ms auth switch` to choose the account to use (fake, FAKE_MS_FAIL=init-accounts).";
+
+// App creation with the command line is off for the environment an ID names (#293). The wording is assumed: Microsoft documents the setting,
+// not the text the tool prints when it is off, so the sentence says so.
+const CREATION_OFF = "App creation with the command line interface is not allowed in the environment (assumed wording, fake, FAKE_MS_FAIL=init-creation-off).";
 
 // CI=true makes the real 1.1.0 sign in as a service principal, and without its three credentials every call but --version
 // fails with this sentence, exit 4 (checked on 2026-12-10 with an empty profile). See CI in the environment list above.
@@ -510,6 +518,7 @@ if (verb === "app init") {
   }
   if (fails.has("init-aadsts")) fail(AADSTS_REFUSED);
   if (fails.has("init-accounts")) fail(ACCOUNTS_CACHED);
+  if (fails.has("init-creation-off") && typeof flags["environment-id"] === "string") fail(CREATION_OFF);
   if (fails.has("init")) fail("The environment is not enabled for Copilot Managed Runtime (fake, FAKE_MS_FAIL=init).");
   if (readConfig()) fail(`${CONFIG} already exists in this directory. Use a new directory or delete the existing config.`);
   const appId = crypto.randomUUID();

@@ -252,21 +252,13 @@ ms_stop() {
   stop "$words$(ms_said)"
 }
 
-# register_stop "first sentence" "advice": the stop after a failed app init. When the tool refused with one of its Git Credential Manager
-# sentences, the Git Credential Manager stop (setup-check.mjs gcm-said reads ms-error.txt) replaces the words; anything else, a failed or
-# crashed check too, is ms_stop's. "Microsoft said:" follows either way.
+# register_stop with-id|no-id: the stop after a failed app init, with an environment ID or without one (spec #281): setup-check.mjs ms-stop
+# reads ms-error.txt and gives the whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop and the
+# certificate and connection leads are its first readings). The shell holds only the fallback clause, used when the Module cannot run
+# (the "Microsoft said:" line follows it, as for any stop).
 register_stop() {
   local words
-  if words="$(node "$SETUP_CHECK" gcm-said mac 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words$(ms_said)"; fi
-  ms_stop "$1" "$2"
-}
-
-# register_stop_no_id: the stop after a failed app init with no environment ID (spec #281): setup-check.mjs ms-stop reads ms-error.txt and
-# gives the whole stop, the sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the Module
-# cannot run (the "Microsoft said:" line follows it, as for any stop).
-register_stop_no_id() {
-  local words
-  if words="$(node "$SETUP_CHECK" ms-stop register no-id mac "Microsoft didn't register the app." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
+  if words="$(node "$SETUP_CHECK" ms-stop register "$1" mac "Microsoft didn't register the app." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
   stop "Microsoft didn't register the app.$(ms_said)"
 }
 
@@ -730,9 +722,9 @@ If not, leave this empty: Mordecai goes in your own developer environment." "")"
 
   step "Registering $NAME in your Microsoft 365"
   if [ -n "$ENV_ID" ]; then
-    ms_with_retry app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || register_stop "Microsoft didn't register the app." "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."
+    ms_with_retry app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || register_stop with-id
   else
-    ms_with_retry app init --display-name "$NAME" --repo native || register_stop_no_id
+    ms_with_retry app init --display-name "$NAME" --repo native || register_stop no-id
   fi
 fi
 

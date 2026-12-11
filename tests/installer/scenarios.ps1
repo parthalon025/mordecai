@@ -339,6 +339,13 @@ $StopRefusedCode = "Microsoft didn't register the app: Microsoft refused the req
 $StopAccounts = "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen\. It is your move: send the line below to whoever supports Mordecai, who can clear the extra accounts\."
 $SaidTimeout = 'Microsoft said: Failed to resolve a developer environment\. Timed out waiting for a Developer environment to provision\. Try again\. To retry, run the same command again\. Alternatively, pass --environment-id <id> to use a known environment\.'
 $SaidRefusedCode = 'Microsoft said: AADSTS53003: Access has been blocked by Conditional Access policies\. The access policy does not allow token issuance\. Timestamp: 2026-12-10 09:41:07Z \(fake, FAKE_MS_FAIL=init-aadsts\)'
+# With an environment ID typed (#293): the nothing-placed words that name the setting and the organization, and the creation-refused stop, whose
+# line is the stand-in's assumed wording (FAKE_MS_FAIL=init-creation-off, which only an --environment-id call hits).
+$CreationSetting = 'Allow app creation with the Copilot Managed Runtime command line interface \(CLI\)'
+$StopNothingPlacedId = @("Microsoft didn't register the app\. Check the environment ID first", $CreationSetting, 'is available to your organization')
+$NoOldIdAdvice = @('turned on for that environment')
+$StopCreationOff = "Microsoft didn't register the app: that environment doesn't let people create apps with the setup tool\. This is for your IT admin: ask them to turn on `"$CreationSetting`" for that environment \(in the admin center, under Copilot > Settings > Managed apps\), or to make you an admin of that environment\."
+$SaidCreationOff = 'Microsoft said: App creation with the command line interface is not allowed in the environment \(assumed wording, fake, FAKE_MS_FAIL=init-creation-off\)\.'
 $SaidAccounts = 'Microsoft said: Multiple accounts are cached and no active account is selected\. <email> <email> Run `ms auth switch` to choose the account to use \(fake, FAKE_MS_FAIL=init-accounts\)\.'
 $NoGuid = @('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 $NoSessionId = @('Session ID', 'Operation ID')
@@ -486,14 +493,18 @@ $Scenarios = @{
       @{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' })
   }
   'fault-register-env-id' = @{
-    Description = 'fault-register with a made-up environment ID typed in: the call carries it, and the stop says to check it and adds what Microsoft said.'
+    Description = 'fault-register with a made-up environment ID typed in: the call carries it, and the stop says to check it, names the setting IT checks and that Copilot Managed Runtime is available to the organization (never "turned on for that environment"), and adds what Microsoft said. Run again with the fault gone: one registration, with the ID.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') })
+    Phases = @(
+      @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit) + $StopNothingPlacedId; LastNotSaw = $NoSessionId + $NoOldIdAdvice; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+      @{ Entry = 'package'; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); MsCallCounts = @{ '^app init' = 1 }; Check = 'fresh' })
   }
   'fault-register-env-id-node' = @{
     Description = 'fault-register-env-id where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') })
+    Phases = @(
+      @{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit) + $StopNothingPlacedId; LastNotSaw = $NoSessionId + $NoOldIdAdvice; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); MsCallCounts = @{ '^app init' = 1 }; Check = 'fresh' })
   }
   'fault-signin' = @{
     Description = 'fresh-ps where Microsoft refuses the sign-in (FAKE_MS_FAIL=login): setup stops asking about Copilot Managed Runtime, adds what Microsoft said, and registers nothing.'
@@ -1118,6 +1129,9 @@ Add-RouteScenario $Register 'fault-register-refused-code' 'Microsoft refuses reg
 Add-RouteScenario $Register 'fault-register-accounts' 'Microsoft''s setup tool holds several accounts and none is chosen (FAKE_MS_FAIL=init-accounts): setup stops with the several-accounts sentence (the Manager''s move), the line after "Microsoft said:" shows both addresses as <email> and never in full, and nothing is connected. Run again with the fault gone: one registration.' @(
   @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-accounts' }; ExpectStop = $StopAccounts; LastSaw = @($SaidAccounts); LastNotSaw = $NoSessionId + $NoGuid + @('ana@contoso\.example', 'ben@fabrikam\.example'); Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
   @{ Entry = 'package'; Check = 'fresh' }) -BarePs
+Add-RouteScenario $Register 'fault-register-id-creation-off' 'An environment ID typed in for an environment where app creation with the command line is off (FAKE_MS_FAIL=init-creation-off): the call carries the ID, setup stops with the creation-refused sentence that names the setting and is for the IT admin (never "turned on for that environment"), the line after "Microsoft said:" is the tool''s, and nothing is connected. Run again with the fault gone: one registration, with the ID.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-creation-off' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = $StopCreationOff; LastSaw = @($SaidCreationOff); LastNotSaw = $NoSessionId + $NoGuid + $NoOldIdAdvice; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); MsCallCounts = @{ '^app init' = 1 }; Check = 'fresh' }) -BarePs
 foreach ($k in $Register.Keys) { $Scenarios[$k] = $Register[$k] }
 
 # ---- Sharing (spec #295): who can open the link, and the question an update asks only when sharing is open ----
