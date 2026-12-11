@@ -800,6 +800,70 @@ for (const [answer, code, want] of [
   expect(`the Mac's gcm-state reader: exit ${code} with ${JSON.stringify(answer)} reads as ${JSON.stringify(want)}`, gcmReader(answer, code) === want);
 }
 
+// ---- The Mac installer's chip and downloads-list reader (mac_chip, read_pin; #375), run from the installer's own text ----
+
+const macFn = (name) => {
+  const text = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
+  return text.match(new RegExp(`^${name}\\(\\) \\{[\\s\\S]*?^\\}`, "m"))?.[0] ?? `${name}() { return 7; }`;
+};
+const pinDir = fresh("read-pin");
+// Runs mac_chip, then read_pin <program> `reads` times, with sysctl and uname answering as given; prints chip|version|hash|file|results.
+const pinRun = ({ sysctl = "", uname = "arm64", list = null, announced = false, reads = 1, program = "git-credential-manager" }) => {
+  const file = list === null ? path.join(REPO_ROOT, "scripts/install/downloads.txt") : path.join(pinDir, `list-${Math.random().toString(36).slice(2)}.txt`);
+  if (list !== null) fs.writeFileSync(file, list);
+  const script = [
+    `sysctl() { [ "$1 $2" = "-n hw.optional.arm64" ] && [ -n "$STUB_SYSCTL" ] && printf '%s\\n' "$STUB_SYSCTL"; }`,
+    `uname() { [ "$1" = -m ] && printf '%s\\n' "$STUB_UNAME"; }`,
+    'DOWNLOADS="$LIST"; DOWNLOADS_ANNOUNCED=""',
+    macFn("mac_chip"),
+    macFn("read_pin"),
+    'chip="$(mac_chip)"; results=""',
+    `for i in ${Array.from({ length: reads }, (_, i) => i + 1).join(" ")}; do read_pin "$PROGRAM"; results="$results$?"; done`,
+    'printf "%s|%s|%s|%s|%s" "$chip" "$PIN_VERSION" "$PIN_HASH" "$PIN_FILE" "$results"',
+  ].join("\n");
+  const env = { ...process.env, STUB_SYSCTL: sysctl, STUB_UNAME: uname, LIST: file.replaceAll("\\", "/"), PROGRAM: program };
+  if (announced) env.MORDECAI_DOWNLOADS = env.LIST;
+  else delete env.MORDECAI_DOWNLOADS;
+  const r = spawnSync("bash", ["-c", script], { encoding: "utf8", env });
+  const [chip, version, hash, name, results] = (r.stdout.split("\n").at(-1) ?? "").split("|");
+  return { chip, version, hash, name, results, said: r.stdout };
+};
+const HASH = "a".repeat(64);
+const gcmLine = (chip, v = "3.0.2", h = HASH, f = `gcm-osx-${chip.replace("darwin-", "")}-${v}.tar.gz`) => `git-credential-manager ${v} ${chip} ${h} ${f}`;
+for (const [sysctl, uname, want, what] of [
+  ["1", "x86_64", "darwin-arm64", "Apple silicon under Rosetta (sysctl 1, uname x86_64)"],
+  ["", "arm64", "darwin-arm64", "Apple silicon without the sysctl answer"],
+  ["0", "x86_64", "darwin-x64", "an Intel Mac"],
+  ["", "i386", "", "a chip it can't tell"],
+]) expect(`mac_chip reads ${what} as ${JSON.stringify(want)}`, pinRun({ sysctl, uname, list: "" }).chip === want);
+{
+  const real = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/downloads.txt"), "utf8").split("\n").map((l) => l.trim().split(/\s+/)).find((f) => f[0] === "git-credential-manager" && f[2] === "darwin-arm64");
+  const r = pinRun({ list: null });
+  expect("read_pin reads this copy's downloads.txt line for git-credential-manager darwin-arm64, with no announcement", !!real && r.results === "0" && r.version === real[1] && r.hash === real[3] && r.name === real[4] && !/MORDECAI_DOWNLOADS/.test(r.said));
+}
+{
+  const r = pinRun({ sysctl: "1", uname: "x86_64", list: `# a comment\n${gcmLine("darwin-x64")}\n${gcmLine("darwin-arm64", "3.0.2", "b".repeat(64))}\n` });
+  expect("read_pin under Rosetta takes the darwin-arm64 line", r.results === "0" && r.hash === "b".repeat(64) && r.name === "gcm-osx-arm64-3.0.2.tar.gz");
+}
+{
+  const r = pinRun({ list: `${gcmLine("darwin-arm64")}\n`, announced: true, reads: 2 });
+  expect("a list MORDECAI_DOWNLOADS names is announced once across two reads", r.results === "00" && (r.said.match(/Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own\./g) ?? []).length === 1);
+}
+for (const [list, what, more = {}] of [
+  [`${gcmLine("darwin-x64")}\n`, "no line for this chip"],
+  [`${gcmLine("darwin-arm64")}\n${gcmLine("darwin-arm64")}\n`, "two lines for this chip"],
+  [`${gcmLine("darwin-arm64", "3.0.2", "a".repeat(63))}\n`, "a 63-character hash"],
+  [`${gcmLine("darwin-arm64", "3.0.2", "A".repeat(64))}\n`, "an upper-case hash"],
+  [`${gcmLine("darwin-arm64", "3.0")}\n`, "a version of two numbers"],
+  [`${gcmLine("darwin-arm64", "3.0.2", HASH, "gcm-osx-x64-3.0.2.tar.gz")}\n`, "another chip's file name"],
+  [`${gcmLine("darwin-arm64")} extra\n`, "a sixth field"],
+  [`${gcmLine("darwin-arm64")}\n`, "a chip it can't tell", { uname: "i386" }],
+  [`node 22.12.0 darwin-arm64 ${HASH} node-v22.12.0-darwin-arm64.tar.gz\n`, "a program it has no file name for", { program: "node" }],
+]) {
+  const r = pinRun({ list, ...more });
+  expect(`read_pin refuses ${what}, and sets no pin`, r.results === "1" && r.version === "" && r.hash === "" && r.name === "");
+}
+
 // ---- A gcm none phase refuses to run where a Git Credential Manager is reachable ----
 
 const reachDir = fresh("gcm-reachable");

@@ -511,7 +511,6 @@ const GCM_USING = `Using Git Credential Manager ${GCM_VERSION} ${words("from the
 const GCM_SETUP_NAMES = ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz"];
 const GCM_FINISHED = { setupHas: ["gcm/git-credential-manager", "gcm-version"], setupLacks: ["gcm-unpack", "gcm-download.tar.gz"], setupGcm: "listed" };
 // What the code before #375 showed: the missing stop, before any question.
-const GCM_RED_MISSING_STOP = "this\\s+Mac\\s+doesn't\\s+have\\s+it";
 // A phase on a Mac with no Git Credential Manager: the sandbox's Git settings file stays absent, and nothing shows the home folder or a helper value.
 const gcmNonePhase = (more) => ({ entry: "package", gcm: "none", globalUnchanged: true, gcmStep: true, ...more });
 const GCM_DOWNLOADED = gcmNonePhase({
@@ -633,22 +632,8 @@ export const GCM_SCENARIOS = {
   "gcm-own-broken": gcmReplace("own-gcm-broken", "Setup's own copy in the setup folder won't start"),
   "gcm-own-outdated": gcmReplace("own-gcm-outdated", "Setup's own copy in the setup folder reports another version than the pin"),
 };
-// Recorded red first (#375): every scenario setup's own copy changes, as the code before it ran them, with the symptom it showed then.
-const GCM_RED = {
-  "gcm-none": GCM_RED_MISSING_STOP,
-  "gcm-none-tool-fails": GCM_RED_MISSING_STOP,
-  "gcm-declined": "never shown: Setup",
-  "gcm-fetch-missing": "never shown: Setup",
-  "gcm-fetch-mismatch": "never shown: Setup",
-  "gcm-fetch-no-chip-line": "never showed: Setup",
-  "gcm-fetch-short-hash": "never showed: Setup",
-  "gcm-fetch-bad-archive": "never shown: Setup",
-  "gcm-fetch-not-a-program": "never shown: Setup",
-  "gcm-fetch-other-version": "never shown: Setup",
-  "gcm-own-broken": GCM_RED_MISSING_STOP,
-  "gcm-own-outdated": GCM_RED_MISSING_STOP,
-};
-for (const [name, symptom] of Object.entries(GCM_RED)) Object.assign(GCM_SCENARIOS[name], { expect: "red", expectSymptom: symptom });
+// Recorded red first (#375, CI run on the red commit): gcm-none, gcm-none-tool-fails and gcm-own-* with the missing stop, gcm-declined and
+// the after-question fetch failures never showing the question, no-chip-line and short-hash never showing the announced line. Green since.
 Object.assign(SCENARIOS, GCM_SCENARIOS);
 
 // ---- A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped" ----

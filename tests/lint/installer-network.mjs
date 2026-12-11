@@ -22,6 +22,10 @@
 //     result deletes the download and stops before any tar line. The Mac installer holds no 64-hex literal, no Node.js version, no
 //     global change (GLOBAL_CHANGES' Mac forms), and names the Node.js floor and the download constants once, as the Windows shells do.
 //     Every rule passes vacuously until the installer has the routine. MAC_FETCH_SHAPE says the shape the rules read.
+//     Its first caller, the Mac's own Git Credential Manager (#375, spec #369), turns on its own presence: the routine, the downloads
+//     list read, a fetch_pinned call for git-credential-manager naming the four setup-folder names (GCM_SETUP_NAMES), the mark
+//     written before the download (curl, or the MORDECAI_DOWNLOAD_DIR copy), no Git Credential Manager version literal, and the three
+//     download constants named once with the Windows values.
 // It also proves the setup Module's npm pieces on fixtures every run: reading npm's debug log (the samples are the harness's own,
 // tests/installer/npm-samples.mjs), the trust option, retry-env, the words and npm-stop. Each rule is red on its fixture every run.
 import { spawnSync } from "node:child_process";
@@ -633,14 +637,57 @@ export function macFetchProblems(rel, text, presence = false) {
   return problems;
 }
 
+// ---- The Mac's own Git Credential Manager (#375, spec #369 decision 10): the first caller of fetch_pinned ----
+
+/** The names setup's own Git Credential Manager keeps in the setup folder: the mark, the program's folder, the unpack folder, the file. */
+export const GCM_SETUP_NAMES = ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz"];
+/** The constants the Git Credential Manager download needs today (the Node.js floor is #367's, behind MAC_FETCH_PRESENCE). */
+export const MAC_DOWNLOAD_CONSTANTS = ["DOWNLOAD_CONNECT_WAIT", "DOWNLOAD_LOW_SPEED", "DOWNLOAD_LOW_SPEED_TIME"];
+// A line that writes the mark inside the routine: a redirect into the mark the routine was handed ($mark, or $TOOLS/$mark).
+const MARK_WRITE = />\s*"?(?:\$\{?TOOLS\}?\/)?\$\{?mark\}?"?(?:\s|$|;|\|)/;
+// The download inside the routine: the curl call, or the MORDECAI_DOWNLOAD_DIR copy in its place.
+const DOWNLOAD_LINE = /(?<![\w$.-])(\/usr\/bin\/)?curl(?![\w.-])|(?<![\w-])cp\s[^\n]*MORDECAI_DOWNLOAD_DIR/;
+
 /**
- * The Mac installer's constants (`want`: name -> the Windows shells' value, or null when not known): each named once at most (exactly
- * once with `presence`), a whole number, the Windows value.
+ * The Mac installer's own Git Credential Manager download (`rel`, `text`): it has fetch_pinned and reads the downloads list; it calls
+ * the routine for git-credential-manager with the four setup-folder names; inside the routine the mark is written before the download
+ * (curl, or the MORDECAI_DOWNLOAD_DIR copy); and no line holds a Git Credential Manager version of its own.
  */
-export function macConstantProblems(rel, text, want, presence = false) {
+export function macGcmFetchProblems(rel, text) {
   const problems = [];
   const lines = bashLines(rel, text);
-  for (const name of MAC_CONSTANTS) {
+  const routines = fetchRoutines(lines);
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the twenty-seventh rule, spec #369).`);
+  if (!routines.length) say(0, `has no ${MAC_FETCH_ROUTINE}, the one routine that fetches a pinned program (${MAC_FETCH_SHAPE})`);
+  if (!lines.some(({ line }) => /downloads\.txt\b/.test(line))) say(0, "doesn't read the downloads list (downloads.txt): the pin comes from that one file");
+  const calls = lines.filter(({ line }) => FETCH_CALL.test(line) && !SAYS_ONLY.test(line) && /(?<![\w-])git-credential-manager(?![\w-])/.test(line));
+  if (!calls.length) say(0, "never calls fetch_pinned for git-credential-manager");
+  for (const { line, n } of calls) {
+    const args = words(line.slice(FETCH_CALL.exec(line).index)).map(plain);
+    const missing = GCM_SETUP_NAMES.filter((name) => !args.includes(name));
+    if (missing.length) say(n, `the Git Credential Manager fetch doesn't name ${missing.join(", ")}; it uses the setup folder's names ${GCM_SETUP_NAMES.join(", ")}`);
+  }
+  for (const routine of routines) {
+    const body = routine.lines;
+    const mark = body.findIndex(({ line }) => MARK_WRITE.test(line));
+    const download = body.findIndex(({ line }) => DOWNLOAD_LINE.test(line) && !SAYS_ONLY.test(line));
+    if (download >= 0 && mark < 0) say(body[download].n, "downloads without writing the mark first (a line that writes \"$mark\" in the setup folder): the uninstaller counts the folder by it, even if the run stops");
+    else if (download >= 0 && mark > download) say(body[mark].n, `writes the mark after the download (line ${body[download].n}); it comes before it`);
+  }
+  for (const { line, n } of lines) {
+    if (/gcm|credential/i.test(line) &&/(?<![\w.])v?\d+\.\d+\.\d+(?![\w.])/.test(line)) say(n, "holds a Git Credential Manager version literal; the version comes from the downloads list only");
+  }
+  return problems;
+}
+
+/**
+ * The Mac installer's constants (`want`: name -> the Windows shells' value, or null when not known): each named once at most (exactly
+ * once with `presence`), a whole number, the Windows value. `names`: the constants to check (all of MAC_CONSTANTS by default).
+ */
+export function macConstantProblems(rel, text, want, presence = false, names = MAC_CONSTANTS) {
+  const problems = [];
+  const lines = bashLines(rel, text);
+  for (const name of names) {
     const defs = lines.flatMap(({ line, n }) => {
       const m = new RegExp(String.raw`^\s*(?:readonly\s+)?${name}=(.*)$`).exec(line);
       return m ? [{ n, value: m[1].replace(/^(["'])(.*)\1$/, "$2") }] : [];
@@ -1155,6 +1202,26 @@ export function networkFailures(app, files, harness) {
     fetchCase("the presence rules on, a routine and no list read", installer().replace("downloads.txt", "pins.txt"), 1, true);
     fetchCase("the presence rules on, the whole routine", installer(), 0, true);
 
+    // The Git Credential Manager download (#375): the routine, the list, its call with the four names, the mark before the download, no version of its own.
+    const markLine = '  printf \'%s\\n\' "$PIN_VERSION" > "$TOOLS/$mark" || return 1';
+    const gcmCall = 'fetch_pinned git-credential-manager gcm-unpack --version "Git Credential Manager" gcm-version gcm gcm-download.tar.gz "$GCM_REDIRECT_HOST" "$GCM_MOST_REDIRECTS"';
+    const gcmRoutine = (mark = markLine, curl = curlLine) => ["fetch_pinned() {", mark, '  step "Downloading $1"', curl, shaLine, hexCheck, compare, tarLine, "}"].filter((l) => l !== null).join("\n");
+    const gcmInstaller = (r = gcmRoutine(), call = gcmCall) => [constants, "DOWNLOADS=\"$APP_DIR/scripts/install/downloads.txt\"", r, call, ""].join("\n");
+    const gcmCase = (what, text, count) => expect(`Mac Git Credential Manager fetch: ${what}`, macGcmFetchProblems(MAC, text), count);
+    gcmCase("the fetch as the rules read it", gcmInstaller(), 0);
+    gcmCase("a Mac installer with no routine, no list and no call", 'echo "hello"\n', 3);
+    gcmCase("no list read", gcmInstaller().replace("downloads.txt", "pins.txt"), 1);
+    gcmCase("no call for git-credential-manager", gcmInstaller(gcmRoutine(), 'fetch_pinned node node-unpack --version "Node.js" 0'), 1);
+    gcmCase("a call that names another download file", gcmInstaller(gcmRoutine(), gcmCall.replace("gcm-download.tar.gz", "gcm.tar.gz")), 1);
+    gcmCase("a call that names another mark", gcmInstaller(gcmRoutine(), gcmCall.replace("gcm-version", "gcm-pin")), 1);
+    gcmCase("the mark after the download", gcmInstaller(["fetch_pinned() {", curlLine, markLine, shaLine, hexCheck, compare, tarLine, "}"].join("\n")), 1);
+    gcmCase("the mark after the MORDECAI_DOWNLOAD_DIR copy", gcmInstaller(["fetch_pinned() {", '  cp "$MORDECAI_DOWNLOAD_DIR/$PIN_FILE" "$download" || return 1', markLine, shaLine, hexCheck, compare, tarLine, "}"].join("\n")), 1);
+    gcmCase("no mark at all", gcmInstaller(gcmRoutine(null)), 1);
+    gcmCase("a mark written as $mark alone", gcmInstaller(gcmRoutine('  echo "$PIN_VERSION" > "$mark"')), 0);
+    gcmCase("a Git Credential Manager version of its own", gcmInstaller(gcmRoutine(), `${gcmCall}\nGCM_VERSION="3.0.2" # git-credential-manager`), 1);
+    gcmCase("a gcm version in a line", gcmInstaller(gcmRoutine(), `${gcmCall}\n[ "$v" = "3.0.2" ] || rm -rf gcm`), 1);
+    gcmCase("Git's own version is not one", gcmInstaller(gcmRoutine(), `${gcmCall}\necho "Git 2.28.0 is the oldest"`), 0);
+    gcmCase("a 64-hex literal is the fetch rule's, not this one's", gcmInstaller(gcmRoutine(), `${gcmCall}\nWANT="${"ab12".repeat(16)}"`), 0);
     // The constants: once each, whole numbers, the Windows values.
     const want = { NODE_FLOOR: 24, DOWNLOAD_CONNECT_WAIT: 30, DOWNLOAD_LOW_SPEED: 1000, DOWNLOAD_LOW_SPEED_TIME: 60 };
     const constCase = (what, text, count, presence = true) => expect(`Mac constants: ${what}`, macConstantProblems(MAC, text, want, presence), count);
@@ -1169,6 +1236,9 @@ export function networkFailures(app, files, harness) {
     constCase("a constant that isn't a number", constants.replace("DOWNLOAD_LOW_SPEED=1000", "DOWNLOAD_LOW_SPEED='fast'"), 1);
     constCase("a constant written readonly and quoted", constants.replace("NODE_FLOOR=24", 'readonly NODE_FLOOR="24"'), 0);
     constCase("a constant in a comment", `# NODE_FLOOR=22\n${constants}\n`, 0);
+    const downloadCase = (what, text, count) => expect(`Mac download constants: ${what}`, macConstantProblems(MAC, text, want, true, MAC_DOWNLOAD_CONSTANTS), count);
+    downloadCase("the three, with no Node.js floor yet", `${constants.replace(/^NODE_FLOOR=.*\n/m, "")}\n`, 0);
+    downloadCase("the low-speed time missing", constants.replace(/^DOWNLOAD_LOW_SPEED_TIME=.*$/m, ""), 1);
 
     // The Mac's global-change forms (the twenty-fourth rule's own list).
     for (const line of [
@@ -1214,6 +1284,8 @@ export function networkFailures(app, files, harness) {
   const winValue = (name) => Number(new RegExp(String.raw`^\s*set\s+"${name}=(\d+)"\s*$`, "im").exec(winCmd)?.[1] ?? NaN);
   const macWant = Object.fromEntries(MAC_CONSTANTS.map((name) => [name, winValue(name)]));
   failures.push(...macFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER), MAC_FETCH_PRESENCE), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, MAC_FETCH_PRESENCE));
+  // The Git Credential Manager download (#375) is on: the routine, the list, its call and its constants must be there.
+  failures.push(...macGcmFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, true, MAC_DOWNLOAD_CONSTANTS));
   for (const [rel, helpers] of Object.entries(RETRY_HELPERS)) failures.push(...nodeOptionsProblems(rel, read(rel), helpers));
   for (const [rel, helper] of Object.entries(NPM_HELPERS)) {
     const text = read(rel);

@@ -79,6 +79,9 @@
 //   node scripts/install/setup-check.mjs gcm-stop <windows|mac> <missing|not-set-up|wont-start>
 //     0  the Git Credential Manager stop for that platform and kind is printed (gcmStop below); it ends at whose move it is
 //     1  a platform or kind it doesn't know: nothing is printed
+//   node scripts/install/setup-check.mjs gcm-ask <mac> <missing|replace>
+//     0  the first paragraph of the Mac's Git Credential Manager download question for that cause is printed (gcmAsk below)
+//     1  a platform or cause it doesn't know: nothing is printed
 //   node scripts/install/setup-check.mjs gcm-state
 //     Run on every run, after the Node.js check and before "Getting Microsoft's setup tool": is Git Credential Manager ready, the
 //     setup tool's way (gcmState below), in this run's environment (per-process Git settings count)?
@@ -918,6 +921,14 @@ export function gitFloorStop(text) {
 const GCM_NEEDS = "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and";
 const GCM_YOURSELF =
   "install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.";
+// The first paragraph of the Mac's download question (#375), by its cause: missing (none is on this Mac) or replace (setup's own copy in
+// the setup folder won't start or reports another version than the pin). The missing line is also the Mac missing stop's first sentence.
+const GCM_ASKS = {
+  mac: {
+    missing: `${GCM_NEEDS} this Mac doesn't have it.`,
+    replace: `${GCM_NEEDS} the copy in the setup folder is out of date or won't start.`,
+  },
+};
 const GCM_WINDOWS_MISSING = `${GCM_NEEDS} the Git on this computer doesn't use it. Install Git for Windows from git-scm.com and keep its default choices, which include Git Credential Manager, or ask your IT admin to.`;
 const GCM_STOPS = {
   windows: {
@@ -929,7 +940,7 @@ const GCM_STOPS = {
   },
   mac: {
     // Yours, then your IT admin's.
-    missing: `${GCM_NEEDS} this Mac doesn't have it. To go on, ${GCM_YOURSELF}`,
+    missing: `${GCM_ASKS.mac.missing} To go on, ${GCM_YOURSELF}`,
     "not-set-up": `${GCM_NEEDS} Git on this Mac isn't set to use it. To go on, open Terminal, type git-credential-manager configure and press Return, or ask your IT admin to set it up.`,
     // Your IT admin's.
     "wont-start": `${GCM_NEEDS} this Mac wouldn't start the one it has. Ask your IT admin whether security software blocks it or whether it was built for another kind of Mac.`,
@@ -940,6 +951,12 @@ const GCM_STOPS = {
 export function gcmStop(platform, kind) {
   const stops = Object.hasOwn(GCM_STOPS, platform) ? GCM_STOPS[platform] : {};
   return Object.hasOwn(stops, kind) ? stops[kind] : "";
+}
+
+/** The first paragraph of the download question for a platform (mac) and a cause (missing, replace); "" for any other. */
+export function gcmAsk(platform, cause) {
+  const asks = Object.hasOwn(GCM_ASKS, platform) ? GCM_ASKS[platform] : {};
+  return Object.hasOwn(asks, cause) ? asks[cause] : "";
 }
 
 // The pinned tool's five Git Credential Manager sentences (cmr-cli 1.1.0), each by its first sentence, and the kind of stop it gives.
@@ -1549,6 +1566,11 @@ function main([command, ...args]) {
     if (stop) console.log(stop);
     return stop ? 0 : 1;
   }
+  if (command === "gcm-ask") {
+    const ask = gcmAsk(args[0], args[1]);
+    if (ask) console.log(ask);
+    return ask ? 0 : 1;
+  }
   if (command === "gcm-state") {
     // The body is wrapped: any error is a non-zero exit with no word, and the installer goes on as today.
     const { status, text } = gcmStateAnswer();
@@ -1623,7 +1645,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-said <windows|mac> (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [sign-in] | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [sign-in] | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }

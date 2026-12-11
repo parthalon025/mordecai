@@ -23,6 +23,21 @@ trap 'rm -f "$MS_ERRORS" "$GIT_ERRORS" "$NPM_ERRORS"' EXIT   # the setup folder 
 GIT_SETTINGS="${GIT_CONFIG_COUNT:-0}"
 case "$GIT_SETTINGS" in '' | *[!0-9]*) GIT_SETTINGS=0 ;; esac
 export "GIT_CONFIG_KEY_$GIT_SETTINGS=commit.gpgsign" "GIT_CONFIG_VALUE_$GIT_SETTINGS=false" "GIT_CONFIG_COUNT=$((GIT_SETTINGS + 1))"
+# The pinned downloads (docs/adr/0021): program, version, platform-chip, SHA-256 and the publisher's file name, one per line, in this
+# copy's scripts/install/downloads.txt, or the list MORDECAI_DOWNLOADS names. MORDECAI_DOWNLOAD_DIR (the installer harness, tests/installer)
+# stands in for the publisher: the listed file is copied from that folder in place of curl; the hash, unpack and run checks run either way.
+DOWNLOADS="${MORDECAI_DOWNLOADS:-$APP_DIR/scripts/install/downloads.txt}"
+DOWNLOADS_ANNOUNCED=""   # read_pin says once per run that MORDECAI_DOWNLOADS named the list
+# A download gives up when it can't connect within DOWNLOAD_CONNECT_WAIT seconds, or when the transfer stays below DOWNLOAD_LOW_SPEED
+# bytes a second for DOWNLOAD_LOW_SPEED_TIME seconds. The two Windows shells name the same three; the installer lint holds them equal.
+DOWNLOAD_CONNECT_WAIT=30
+DOWNLOAD_LOW_SPEED=1000
+DOWNLOAD_LOW_SPEED_TIME=60
+# Git Credential Manager's releases on GitHub (spec #369). GitHub answers a release download with one redirect to its download host, so
+# the fetch follows redirects over HTTPS only, at most this many, and must end there (docs/adr/0021).
+GCM_RELEASES="https://github.com/git-ecosystem/git-credential-manager/releases/download"
+GCM_REDIRECT_HOST="release-assets.githubusercontent.com"
+GCM_MOST_REDIRECTS=1
 # The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 ORIGINAL_APP_ID="ae965b09-e8d9-4df7-838a-94b9628c18d7"
 # The six connectors every copy needs. Microsoft Copilot Studio is optional: only an organization with its own Gestalt adds it
@@ -237,6 +252,145 @@ gcm_stop() {
   stop "$words"
 }
 
+# gcm_use_helper <helper value>: setup's own Git calls, and every setup tool call, use that Git Credential Manager for this run only,
+# through two more per-process Git settings after the ones above: an empty credential.helper, which clears the helpers Git found
+# before it, then the helper value (setup-check.mjs gcm-helper's !'<full path>' form). Every Git run and setup tool call from here
+# inherits them; no Git settings file is written. The caller checks once more (gcm_state): when it still isn't ready, setup goes
+# on and the registration stop names the cause.
+gcm_use_helper() {
+  GIT_SETTINGS="$GIT_CONFIG_COUNT"
+  export "GIT_CONFIG_KEY_$GIT_SETTINGS=credential.helper" "GIT_CONFIG_VALUE_$GIT_SETTINGS=" \
+    "GIT_CONFIG_KEY_$((GIT_SETTINGS + 1))=credential.helper" "GIT_CONFIG_VALUE_$((GIT_SETTINGS + 1))=$1" \
+    "GIT_CONFIG_COUNT=$((GIT_SETTINGS + 2))"
+}
+
+# mac_chip: this Mac's chip as the downloads list names it (darwin-arm64, darwin-x64), or nothing when it can't be told. sysctl
+# comes first: it says 1 on Apple silicon, under Rosetta too, where uname -m says x86_64.
+mac_chip() {
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+    printf darwin-arm64
+    return 0
+  fi
+  case "$(uname -m 2>/dev/null)" in
+    arm64) printf darwin-arm64 ;;
+    x86_64) printf darwin-x64 ;;
+  esac
+}
+
+# read_pin <program>: the one reader of the downloads list. This chip's line for the program goes into PIN_VERSION, PIN_HASH and
+# PIN_FILE only when the list has exactly one such line, of five fields, whose version is three dot-separated numbers, whose SHA-256
+# is exactly 64 lowercase hex characters and whose file name is the publisher's for that version and chip; else it fails and nothing
+# is fetched. The first time it reads a list MORDECAI_DOWNLOADS names, one Terminal line says so (once per run).
+read_pin() {
+  local chip found want p v c h f extra
+  PIN_VERSION="" PIN_HASH="" PIN_FILE=""
+  [ -n "${MORDECAI_DOWNLOADS:-}" ] && [ -z "$DOWNLOADS_ANNOUNCED" ] && printf '\n%s\n' "Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own." && DOWNLOADS_ANNOUNCED=yes
+  chip="$(mac_chip)"
+  [ -n "$chip" ] && [ -f "$DOWNLOADS" ] || return 1
+  found="$(awk -v p="$1" -v c="$chip" '$1 !~ /^#/ && $1 == p && $3 == c' "$DOWNLOADS" 2>/dev/null)" || return 1
+  [ -n "$found" ] && [ "$(printf '%s\n' "$found" | wc -l | tr -d ' ')" = 1 ] || return 1
+  read -r p v c h f extra <<< "$found"
+  [ -n "$f" ] && [ -z "$extra" ] || return 1
+  case "$1" in
+    git-credential-manager) want="gcm-osx-${chip#darwin-}-$v.tar.gz" ;;
+    *) return 1 ;;
+  esac
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$h" =~ ^[0-9a-f]{64}$ ]] && [ "$f" = "$want" ] || return 1
+  PIN_VERSION="$v" PIN_HASH="$h" PIN_FILE="$f"
+}
+
+# fetch_pinned <program> <unpack folder> <version switch> <words> <mark> <folder> <download file> <redirect host> <most redirects>:
+# the one way setup gets a pinned program into the setup folder (docs/adr/0021), with the pin read_pin read. It writes the mark (the
+# version being fetched) first, so the uninstaller counts the setup folder as Mordecai's even if the run stops; downloads the listed
+# file from the publisher's release (or copies it from MORDECAI_DOWNLOAD_DIR); checks it against the pinned SHA-256; unpacks it into a
+# fresh unpack folder; runs the program there with its version switch, whose first line, up to any "+", must be the pinned version;
+# and only then puts it in place of the folder and deletes the download. curl is /usr/bin/curl with -q first (no personal settings
+# file) and the certificate and settings variables unset for the call: HTTPS only, a failed HTTP answer a failure, the connect wait
+# and the low-speed limit, redirects HTTPS only, at most the most, ending at the redirect host. No certificate check is weakened.
+# curl, shasum and tar work in the setup folder on bare file names, and what shasum and tar print is never shown. The result is 0
+# (finished), or 1 with FETCH_STOP the kind of stop (download, unchecked, mismatch, unpack, wont-run); every stop removes the
+# download and the unpack folder and keeps the mark.
+FETCH_STOP=""
+fetch_pinned() {
+  local program="$1" unpack="$2" switch="$3" what="$4" mark="$5" folder="$6" download="$7" host="$8" most="$9"
+  local url source checksum got said final
+  case "$program" in
+    git-credential-manager) url="$GCM_RELEASES/v$PIN_VERSION/$PIN_FILE" source=GitHub checksum="the checksum GitHub lists for it" ;;
+    *) FETCH_STOP=unchecked; return 1 ;;
+  esac
+  FETCH_STOP=""
+  mkdir -p "$TOOLS" 2>/dev/null && printf '%s\n' "$PIN_VERSION" > "$TOOLS/$mark" || { FETCH_STOP=unpack; return 1; }
+  rm -rf "${TOOLS:?}/${download:?}" "${TOOLS:?}/${unpack:?}"
+  step "Downloading $what $PIN_VERSION from $source"
+  if [ -n "${MORDECAI_DOWNLOAD_DIR:-}" ]; then
+    cp "$MORDECAI_DOWNLOAD_DIR/$PIN_FILE" "$TOOLS/$download" 2>/dev/null || { rm -f "${TOOLS:?}/${download:?}"; FETCH_STOP=download; return 1; }
+  else
+    final="$(cd "$TOOLS" && /usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl -q --proto =https --fail --show-error --progress-bar --connect-timeout "$DOWNLOAD_CONNECT_WAIT" --speed-limit "$DOWNLOAD_LOW_SPEED" --speed-time "$DOWNLOAD_LOW_SPEED_TIME" -L --proto-redir =https --max-redirs "$most" -w '%{url_effective}' -o "$download" "$url")" || final=""
+    case "$final" in
+      "$url" | "https://$host/"*) ;;
+      *) rm -f "${TOOLS:?}/${download:?}"; FETCH_STOP=download; return 1 ;;
+    esac
+  fi
+  [ -f "$TOOLS/$download" ] || { FETCH_STOP=download; return 1; }
+  step "Checking the download against $checksum"
+  got="$(cd "$TOOLS" && /usr/bin/shasum -a 256 "$download" 2>/dev/null | awk '{ print tolower($1) }')"
+  if ! [[ "$got" =~ ^[0-9a-f]{64}$ ]]; then
+    rm -f "${TOOLS:?}/${download:?}"
+    FETCH_STOP=unchecked
+    return 1
+  fi
+  [ "$got" = "$PIN_HASH" ] || { rm -f "${TOOLS:?}/${download:?}"; FETCH_STOP=mismatch; return 1; }
+  step "Unpacking $what into the setup folder"
+  (cd "$TOOLS" && mkdir "$unpack" && /usr/bin/tar -xzf "$download" -C "$unpack") >/dev/null 2>&1 ||
+    { rm -rf "${TOOLS:?}/${download:?}" "${TOOLS:?}/${unpack:?}"; FETCH_STOP=unpack; return 1; }
+  said="$("$TOOLS/$unpack/$program" "$switch" 2>/dev/null | head -1)"
+  said="${said%%+*}"
+  if [ "$(printf '%s' "$said" | tr -d '[:space:]')" != "$PIN_VERSION" ]; then
+    rm -rf "${TOOLS:?}/${download:?}" "${TOOLS:?}/${unpack:?}"
+    FETCH_STOP=wont-run
+    return 1
+  fi
+  rm -rf "${TOOLS:?}/${folder:?}" 2>/dev/null
+  if [ -e "$TOOLS/$folder" ] || ! mv "$TOOLS/$unpack" "$TOOLS/$folder" 2>/dev/null; then
+    rm -rf "${TOOLS:?}/${download:?}" "${TOOLS:?}/${unpack:?}"
+    FETCH_STOP=unpack
+    return 1
+  fi
+  rm -f "${TOOLS:?}/${download:?}"
+  return 0
+}
+
+# gcm_own: setup's own Git Credential Manager, for a Mac that has none (spec #369 decision 3). It reads this chip's pin. The copy an
+# earlier run put in the setup folder (gcm) is used, with one line and no question, when it runs and reports the pinned version; else
+# setup asks (missing, or replace when that copy won't start or reports another version), downloads it with fetch_pinned, and uses
+# it: gcm goes first on PATH for this run, so Microsoft's setup tool finds it by name, and setup's Git calls get its helper value
+# (gcm_use_helper). It needs no administrator and writes no Git settings file. Cancel, and every failure until each has its own stop
+# (#376), give the missing stop.
+gcm_own() {
+  local own="$TOOLS/gcm/git-credential-manager" cause=missing said ask helper
+  read_pin git-credential-manager || gcm_stop missing
+  if [ -e "$own" ]; then
+    said="$("$own" --version 2>/dev/null | head -1)"
+    said="${said%%+*}"
+    if [ "$(printf '%s' "$said" | tr -d '[:space:]')" = "$PIN_VERSION" ]; then cause=""; else cause=replace; fi
+  fi
+  if [ -n "$cause" ]; then
+    ask="$(node "$SETUP_CHECK" gcm-ask mac "$cause" 2>/dev/null)" || ask=""
+    [ -n "$ask" ] || gcm_stop ""
+    confirm "$ask
+
+Setup can download Git Credential Manager $PIN_VERSION from its makers' release page on GitHub into the setup folder and use it for Mordecai setup only. That needs no administrator password and changes none of your Git settings." "Download" || gcm_stop missing
+    fetch_pinned git-credential-manager gcm-unpack --version "Git Credential Manager" gcm-version gcm gcm-download.tar.gz "$GCM_REDIRECT_HOST" "$GCM_MOST_REDIRECTS" || gcm_stop missing
+    printf '\n%s\n' "Git Credential Manager $PIN_VERSION is ready in the setup folder. Setup uses it for Mordecai setup only."
+  else
+    printf '\n%s\n' "Using Git Credential Manager $PIN_VERSION from the setup folder, where setup put it earlier."
+  fi
+  PATH="$TOOLS/gcm:$PATH"
+  export PATH
+  helper="$(node "$SETUP_CHECK" gcm-helper "$own" 2>/dev/null)" || helper=""
+  [ -z "$helper" ] || gcm_use_helper "$helper"
+}
+
 # Every npm install and npm ci goes through npm_call (tests/lint/installer-network.mjs holds the installer to it): npm_call <tool|app>
 # <npm's arguments>, tool for Microsoft's setup tool ($CLI_PACKAGE), app for the parts the app is built from. npm runs exactly as
 # written, its output on the Terminal window. When it fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause
@@ -336,22 +490,20 @@ fi
 
 # Git Credential Manager, checked the setup tool's way (gcm_state; spec #369): the tool won't register the app without it. Nothing is
 # shown when it is ready, and a check that couldn't run goes on as today. Found but not set up: setup's own Git calls use the program
-# found, for this run only, through two more per-process Git settings after the one above (an empty credential.helper, which clears
-# the helpers Git found before it, then the found program). Every Git run and setup tool call from here inherits them; no Git
-# settings file is written. Then it is checked once more: when it still isn't ready, setup goes on and the registration stop names
-# the cause. One that won't start stops here, before the setup tool and the sign-in: setup never works around it. Missing stops
-# here too, with where to get it.
+# found, for this run only (gcm_use_helper). One that won't start stops here, before the setup tool and the sign-in: setup never works
+# around it and downloads nothing. Missing: setup's own copy in the setup folder, after a question (gcm_own).
 gcm_state
 case "$GCM_KIND" in
   not-set-up)
-    GIT_SETTINGS="$GIT_CONFIG_COUNT"
-    export "GIT_CONFIG_KEY_$GIT_SETTINGS=credential.helper" "GIT_CONFIG_VALUE_$GIT_SETTINGS=" \
-      "GIT_CONFIG_KEY_$((GIT_SETTINGS + 1))=credential.helper" "GIT_CONFIG_VALUE_$((GIT_SETTINGS + 1))=$GCM_HELPER" \
-      "GIT_CONFIG_COUNT=$((GIT_SETTINGS + 2))"
     printf '\n%s\n' "Git Credential Manager is on this Mac, but Git isn't set to use it, so setup has Git use it for Mordecai setup only."
+    gcm_use_helper "$GCM_HELPER"
     gcm_state
     ;;
-  wont-start | missing) gcm_stop "$GCM_KIND" ;;
+  wont-start) gcm_stop wont-start ;;
+  missing)
+    gcm_own
+    gcm_state
+    ;;
 esac
 
 step "Getting Microsoft's setup tool"
