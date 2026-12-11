@@ -730,11 +730,22 @@ export function macAnnouncementProblems(rel, text) {
 }
 
 // The Mac uninstaller's lists (#375, docs/adr/0016's amendment): what it removes from the setup folder (SETUP_FILES) and what makes it
-// count the folder as Mordecai's (SETUP_MARKS) include setup's own Git Credential Manager: the four names, and the mark and the program.
-export const MAC_UNINSTALL_NAMES = { SETUP_FILES: ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz"], SETUP_MARKS: ["gcm-version", "gcm/git-credential-manager"] };
-/** The names a Mac uninstaller's SETUP_FILES and SETUP_MARKS lists lack, as one problem each. */
+// count the folder as Mordecai's (SETUP_MARKS) include setup's own Git Credential Manager: the four names, and the mark and the program; and
+// setup's own Node.js (#367): the four names, and the mark alone (a folder named node is not a mark: the Manager's own folder of that
+// name must not make a folder count as Mordecai's, and the mark is written before any node folder exists).
+export const MAC_UNINSTALL_NAMES = {
+  SETUP_FILES: ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz", "node-version", "node", "node-unpack", "node-download.tar.gz"],
+  SETUP_MARKS: ["gcm-version", "gcm/git-credential-manager", "node-version"],
+};
+// What the Mac uninstaller never counts as a mark: the Node.js program or its folder.
+export const MAC_NOT_MARKS = ["node", "node/bin/node"];
+/** The names a Mac uninstaller's SETUP_FILES and SETUP_MARKS lists lack (or, for MAC_NOT_MARKS, hold wrongly), as one problem each. */
 export function macUninstallNameProblems(rel, text, want = MAC_UNINSTALL_NAMES) {
   const problems = [];
+  const marks = new RegExp(String.raw`^SETUP_MARKS=\(([^)]*)\)`, "m").exec(String(text));
+  for (const name of marks ? (marks[1].match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"(.*)"$/, "$1")).filter((w) => MAC_NOT_MARKS.includes(w)) : []) {
+    problems.push(`${rel}: SETUP_MARKS holds ${name}; the Node.js program is never a mark, only node-version is (a folder of the Manager's own named node must not make a folder Mordecai's).`);
+  }
   for (const [list, names] of Object.entries(want)) {
     const m = new RegExp(String.raw`^${list}=\(([^)]*)\)`, "m").exec(String(text));
     const items = m ? (m[1].match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"(.*)"$/, "$1")) : [];
@@ -3810,9 +3821,14 @@ function lint() {
   const lists = (files, marks) => `SETUP_FILES=(app-dir ${files.join(" ")} node_modules)\nSETUP_MARKS=(app-dir "Update Mordecai.command" ${marks.join(" ")})\n`;
   const allFiles = MAC_UNINSTALL_NAMES.SETUP_FILES;
   const allMarks = MAC_UNINSTALL_NAMES.SETUP_MARKS;
-  expectProblems("the Mac uninstaller lists the four names and two marks", macUninstallNameProblems(UNINSTALL, lists(allFiles, allMarks)), 0);
+  expectProblems("the Mac uninstaller lists the eight names and three marks", macUninstallNameProblems(UNINSTALL, lists(allFiles, allMarks)), 0);
+  expectProblems("the Mac uninstaller without node-unpack", macUninstallNameProblems(UNINSTALL, lists(allFiles.filter((n) => n !== "node-unpack"), allMarks)), 1);
+  expectProblems("the Mac uninstaller without node-download.tar.gz", macUninstallNameProblems(UNINSTALL, lists(allFiles.filter((n) => n !== "node-download.tar.gz"), allMarks)), 1);
+  expectProblems("the Mac uninstaller without node-version as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, allMarks.filter((n) => n !== "node-version"))), 1);
+  expectProblems("the Mac uninstaller with node/bin/node as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, [...allMarks, "node/bin/node"])), 1);
+  expectProblems("the Mac uninstaller with the node folder as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, [...allMarks, "node"])), 1);
   expectProblems("the Mac uninstaller without gcm-unpack", macUninstallNameProblems(UNINSTALL, lists(allFiles.filter((n) => n !== "gcm-unpack"), allMarks)), 1);
-  expectProblems("the Mac uninstaller without the program as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, ["gcm-version"])), 1);
+  expectProblems("the Mac uninstaller without the program as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, ["gcm-version", "node-version"])), 1);
   expectProblems("the Mac uninstaller with no lists", macUninstallNameProblems(UNINSTALL, "echo hello\n"), 2);
   failures.push(...macUninstallNameProblems(UNINSTALL, readApp(UNINSTALL) ?? ""));
   failures.push(...frozenEnvProblems(FROZEN_ENV, readApp));

@@ -841,6 +841,11 @@ for (const [sysctl, uname, want, what] of [
   const r = pinRun({ list: null });
   expect("read_pin reads this copy's downloads.txt line for git-credential-manager darwin-arm64, with no announcement", !!real && r.results === "0" && r.version === real[1] && r.hash === real[3] && r.name === real[4] && !/MORDECAI_DOWNLOADS/.test(r.said));
 }
+for (const chip of ["darwin-arm64", "darwin-x64"]) {
+  const real = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/downloads.txt"), "utf8").split("\n").map((l) => l.trim().split(/\s+/)).find((f) => f[0] === "node" && f[2] === chip);
+  const r = pinRun({ program: "node", sysctl: chip === "darwin-arm64" ? "1" : "0", uname: chip === "darwin-arm64" ? "arm64" : "x86_64", list: null });
+  expect(`read_pin reads this copy's downloads.txt line for node ${chip}, file name node-v<version>-${chip}.tar.gz`, !!real && r.results === "0" && r.version === real[1] && r.hash === real[3] && r.name === `node-v${real[1]}-${chip}.tar.gz`);
+}
 {
   const r = pinRun({ sysctl: "1", uname: "x86_64", list: `# a comment\n${gcmLine("darwin-x64")}\n${gcmLine("darwin-arm64", "3.0.2", "b".repeat(64))}\n` });
   expect("read_pin under Rosetta takes the darwin-arm64 line", r.results === "0" && r.hash === "b".repeat(64) && r.name === "gcm-osx-arm64-3.0.2.tar.gz");
@@ -858,7 +863,10 @@ for (const [list, what, more = {}] of [
   [`${gcmLine("darwin-arm64", "3.0.2", HASH, "gcm-osx-x64-3.0.2.tar.gz")}\n`, "another chip's file name"],
   [`${gcmLine("darwin-arm64")} extra\n`, "a sixth field"],
   [`${gcmLine("darwin-arm64")}\n`, "a chip it can't tell", { uname: "i386" }],
-  [`node 22.12.0 darwin-arm64 ${HASH} node-v22.12.0-darwin-arm64.tar.gz\n`, "a program it has no file name for", { program: "node" }],
+  [`ripgrep 14.1.0 darwin-arm64 ${HASH} ripgrep-14.1.0-aarch64-apple-darwin.tar.gz\n`, "a program it has no file name for", { program: "ripgrep" }],
+  [`node 24.1.0 darwin-arm64 ${HASH} node-v24.1.0-darwin-x64.tar.gz\n`, "Node.js with another chip's file name", { program: "node" }],
+  [`node 24.1.0 darwin-arm64 ${HASH} node-v24.0.0-darwin-arm64.tar.gz\n`, "Node.js with another version's file name", { program: "node" }],
+  [`node 24.1.0 darwin-arm64 ${"a".repeat(63)} node-v24.1.0-darwin-arm64.tar.gz\n`, "a Node.js line with a 63-character hash", { program: "node" }],
 ]) {
   const r = pinRun({ list, ...more });
   expect(`read_pin refuses ${what}, and sets no pin`, r.results === "1" && r.version === "" && r.hash === "" && r.name === "");
@@ -1224,31 +1232,30 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("the uninstall-line entry is one every phase may name, and runs the uninstaller's own dialogs", ENTRIES.includes("uninstall-line"));
 }
 
-// The Node.js scenarios: all red today on the symptom the ticket names, each in the one CI step with exit code 1, the choice guarded.
+// The Node.js scenarios: all green since #367, each in the one CI step with exit code 0, the choice guarded.
 {
   const names = ["node-fallback", "node-fallback-x64", "node-fallback-older-node", "node-chip-unknown", "node-pin-missing-line", "node-pin-short-hash", "node-cancel", "node-open-page", "node-update-icon", "node-stale-own", "node-stop-download", "node-stop-mismatch", "node-stop-unpack", "node-stop-wont-run", "node-stop-other-version", "node-uninstall", "node-both-fallbacks", "node-stop-uninstall"];
   expect("the Node.js scenarios are the eighteen the tickets name", Object.keys(NODE_SCENARIOS).join() === names.join());
   const group = CI_GROUPS.find((g) => g.step === "The Node.js scenarios (#364)");
-  expect("they are one CI group, each with exit code 1", Object.keys(group?.scenarios ?? {}).join() === names.join() && Object.values(group.scenarios).every((c) => c === 1));
-  expect("each is recorded red with the symptom it gives today", names.every((n) => SCENARIOS[n].expect === "red" && Boolean(SCENARIOS[n].expectSymptom)));
-  expect("the finishing, stop, update and uninstall scenarios are red for the missing download choice, cancel and the page for the choice shown, the unknown chip and the bad pins for the Terminal line", names.every((n) => (/^node-(cancel|open-page)$/.test(n) ? /never shown: Download Node/ : /^node-(chip-unknown|pin-)/.test(n) ? /never showed/ : /no choice 'Download Node/).test(SCENARIOS[n].expectSymptom.replace(/\\/g, ""))));
+  expect("they are one CI group, each with exit code 0", Object.keys(group?.scenarios ?? {}).join() === names.join() && Object.values(group.scenarios).every((c) => c === 0));
+  expect("each is green: no red verdict and no symptom is recorded", names.every((n) => SCENARIOS[n].expect === "green" && SCENARIOS[n].expectSymptom === undefined));
   expect("node-cancel and node-open-page carry a saw for the new choice", ["node-cancel", "node-open-page"].every((n) => SCENARIOS[n].phases[0].saw.includes("Download Node\\.js for Mordecai only")));
   expect("every Node.js scenario phase names only modes, keys and entries this runner knows", names.every((n) => SCENARIOS[n].phases.every((p) => phaseModeProblem(p) === null && unknownPhaseKeys(p).length === 0 && ENTRIES.includes(p.entry) && (p.before === undefined || BEFORES.includes(p.before)))));
   expect("no Node.js phase names a git mode (the noNode wrapper is the one stand-in git)", names.every((n) => SCENARIOS[n].phases.every((p) => p.git === undefined)));
   expect("a fallback scenario's phases keep the Terminal's words in their saw lists (the announced line, the choice, the download, the ready line)", ["downloads list named by MORDECAI_DOWNLOADS", "Download Node.js for Mordecai only", "Downloading Node.js", "is ready in the setup folder"].every((w) => SCENARIOS["node-fallback"].phases[0].saw.join("\n").replace(/\\s\+/g, " ").replace(/\\(.)/g, "$1").includes(w)));
-  // The new question's rule is first among those about Node.js, as the spec says, and the refused-button list keeps "Open download page".
+  // The new question's rule is first among those about Node.js, as the spec says, and the refused-button list no longer names "Open download page" (the page choice is a list item).
   const question = "Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.\n\nMordecai needs Node.js, version 24 or newer.";
   const rule = SETUP_DIALOGS.find((r) => new RegExp(r.match).test(question));
-  expect("the question's rule is before today's rule, with or without the announced line, and answers with the download choice", rule?.choose === "Download Node.js for Mordecai only" && SETUP_DIALOGS.indexOf(rule) < SETUP_DIALOGS.findIndex((r) => r.match === "^Mordecai needs ") && new RegExp(rule.match).test("Mordecai needs Node.js, version 24 or newer.") && NEVER_CLICK.includes("Open download page"));
+  expect("the question's rule is before today's rule, with or without the announced line, and answers with the download choice", rule?.choose === "Download Node.js for Mordecai only" && SETUP_DIALOGS.indexOf(rule) < SETUP_DIALOGS.findIndex((r) => r.match === "^Mordecai needs ") && new RegExp(rule.match).test("Mordecai needs Node.js, version 24 or newer.") && !NEVER_CLICK.includes("Open download page"));
   const list = dialog("choose", question, ["Cancel", "OK"], ["Download Node.js for Mordecai only", "Open the download page"]);
   const good = { leverDir: "/sb/downloads", sandboxDir: "/sb/downloads" };
   expect("the Download choice is answered when MORDECAI_DOWNLOAD_DIR names the sandbox's folder, printed as the real osascript prints it", answerDialog(SETUP_DIALOGS, list, good).problem === null && answerDialog(SETUP_DIALOGS, list, good).stdout === "Download Node.js for Mordecai only\n");
   for (const guard of [{ sandboxDir: "/sb/downloads" }, { leverDir: "/elsewhere", sandboxDir: "/sb/downloads" }]) expect("the Download choice is refused when MORDECAI_DOWNLOAD_DIR isn't the sandbox's folder", /isn't the sandbox's folder/.test(answerDialog(SETUP_DIALOGS, list, guard).problem ?? ""));
   expect("the page choice needs no levers and Cancel ends the run quietly", answerDialog([{ match: "^", choose: "Open the download page", click: "OK" }], list, {}).problem === null && answerDialog([{ match: "^", click: "Cancel" }], list, {}).exit === 1);
-  // Today's dialog, which has no download choice: a rule that names the choice is a problem the red scenarios show as their symptom.
+  // Today's dialog (shown where the chip or the pin can't be read), which has no download choice: a rule that names the choice is a problem; those scenarios answer Cancel with a rule of their own.
   const today = dialog("dialog", "Mordecai needs Node.js, version 24 or newer.\n\nClick Open download page, download the LTS version for Mac and install it. Then double-click Install-Mordecai again.", ["Cancel", "Open download page"]);
   const asked = answerDialog(SETUP_DIALOGS, today, good);
-  expect("today's dialog gives the red symptom the finishing scenarios expect: no choice 'Download Node.js for Mordecai only'", /^no choice 'Download Node\.js for Mordecai only' in: Mordecai needs Node\.js/.test(asked.problem ?? ""));
+  expect("today's dialog has no choice 'Download Node.js for Mordecai only', so the question's rule is a problem on it", /^no choice 'Download Node\.js for Mordecai only' in: Mordecai needs Node\.js/.test(asked.problem ?? ""));
   const shown = stopSymptom({ symptom: null, transcript: "" }, { dialogs: [{ ...asked.record, at: "2026-01-01T00:00:00.000Z" }], problems: [{ kind: "dialog", text: asked.problem, at: "2026-01-01T00:00:00.001Z" }] });
   expect("the run's reason is that problem", shown === asked.problem);
   expect("a scenario's own rule takes today's dialog word for word, flattened as the stand-in flattens it", new RegExp(SCENARIOS["node-chip-unknown"].phases[0].expectStop).test("Mordecai needs Node.js, version 24 or newer. | Click Open download page, download the LTS version for Mac and install it. Then double-click Install-Mordecai again.") && new RegExp(SCENARIOS["node-chip-unknown"].phases[0].dialogs[0].match).test(today.text));

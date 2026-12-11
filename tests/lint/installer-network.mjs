@@ -701,10 +701,10 @@ export function downloadConstantProblems(texts) {
 // ---- Twenty-seventh rule: the Mac's fetch (#366, spec #361 decision 9) ----
 
 /**
- * Whether the presence rules are on: the Mac installer must have fetch_pinned, the three constants and the downloads list read. They
- * stay off until the Node.js step (#367) is in; every other rule here passes while the routine is missing and holds once it is there.
+ * Whether the presence rules are on: the Mac installer must have fetch_pinned, the Node.js floor and the three download constants, and
+ * read the downloads list. On since the Node.js step (#367) is in.
  */
-export const MAC_FETCH_PRESENCE = false;
+export const MAC_FETCH_PRESENCE = true;
 /** The routine #375 builds, and the constants the Mac installer names once each (the floor is #367's; the others #375's), as the Windows shells name theirs. */
 export const MAC_FETCH_ROUTINE = "fetch_pinned";
 export const MAC_CONSTANTS = ["NODE_FLOOR", "DOWNLOAD_CONNECT_WAIT", "DOWNLOAD_LOW_SPEED", "DOWNLOAD_LOW_SPEED_TIME"];
@@ -900,7 +900,7 @@ export function macFetchProblems(rel, text, presence = false) {
 
 /** The names setup's own Git Credential Manager keeps in the setup folder: the mark, the program's folder, the unpack folder, the file. */
 export const GCM_SETUP_NAMES = ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz"];
-/** The constants the Git Credential Manager download needs today (the Node.js floor is #367's, behind MAC_FETCH_PRESENCE). */
+/** The constants the Git Credential Manager download needs (the Node.js floor is #367's, with the presence rules). */
 export const MAC_DOWNLOAD_CONSTANTS = ["DOWNLOAD_CONNECT_WAIT", "DOWNLOAD_LOW_SPEED", "DOWNLOAD_LOW_SPEED_TIME"];
 // A line that writes the mark inside the routine: a redirect into the mark the routine was handed ($mark, or $TOOLS/$mark).
 const MARK_WRITE = />\s*"?(?:\$\{?TOOLS\}?\/)?\$\{?mark\}?"?(?:\s|$|;|\|)/;
@@ -1926,6 +1926,8 @@ export function networkFailures(app, files, harness) {
   failures.push(...macFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER), MAC_FETCH_PRESENCE), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, MAC_FETCH_PRESENCE));
   // The Git Credential Manager download (#375) is on: the routine, the list, its call and its constants must be there.
   failures.push(...macGcmFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, true, MAC_DOWNLOAD_CONSTANTS));
+  // The Node.js download (#367) is on: its call names the setup folder's four names.
+  failures.push(...macNodeFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   // Every installer file: a file outside RETRY_HELPERS has no helper, so any retry variable it sets is red.
   for (const rel of files) failures.push(...retryVariableProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []), ...fullPathProblems(rel, read(rel)), ...appliedNamesProblems(rel, read(rel), RETRY_NAMES));
   for (const rel of Object.keys(RETRY_HELPERS)) if (!files.includes(rel)) failures.push(`${rel}: is in RETRY_HELPERS but not in the installer files the lint reads (the twenty-fifth rule).`);

@@ -109,7 +109,7 @@
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN } from "./fake-git.mjs";
 
 // Dialog answers (install-mac.sh, window title "Mordecai setup"): the first rule whose match fits the dialog's text. `match` is a
-// regex source; the osascript stand-in reads them from the phase's rules file. Never "Open Mordecai", "Open download page" or
+// regex source; the osascript stand-in reads them from the phase's rules file. Never "Open Mordecai" or
 // "Check weekly": the stand-in refuses them. These are the Windows harness's rules (scenarios.ps1 $SetupDialogs) for the same words.
 export const SETUP_DIALOGS = [
   { match: "^Setup stopped\\.", click: "OK", symptom: true },
@@ -828,10 +828,10 @@ export const TOOLS_SCENARIOS = {
 Object.assign(SCENARIOS, TOOLS_SCENARIOS);
 
 // ---- The Node.js step on a Mac with no Node.js and no administrator (spec #361, ticket #364) ----
-// Recorded red on today's code, whose Node.js step shows a dialog with one Open download page button and ends with exit code 0: it never
-// offers Node.js for this Mac alone. The fix tickets (#367 and the downloads-list reader of #375) turn each green with the words below,
-// which are the spec's, written out here: the harness never imports the installer. Every phase sets both levers (MORDECAI_DOWNLOADS the
-// sandbox's list, so the announced line leads the question; MORDECAI_DOWNLOAD_DIR its download folder).
+// Recorded red first (#364) on the code whose Node.js step showed a dialog with one Open download page button and ended with exit code 0:
+// it never offered Node.js for this Mac alone. Each is green since #367, with the words below, which are the spec's, written out here: the
+// harness never imports the installer. Every phase sets both levers (MORDECAI_DOWNLOADS the sandbox's list, so the announced line leads the
+// question; MORDECAI_DOWNLOAD_DIR its download folder).
 const ANNOUNCED = words("Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.");
 // The announced line exactly once in the Terminal (the downloads-list reader says it once per run, whichever fetch reads first).
 const ANNOUNCED_ONCE = `^(?![\\s\\S]*${ANNOUNCED}[\\s\\S]*${ANNOUNCED})[\\s\\S]*${ANNOUNCED}`;
@@ -858,10 +858,8 @@ NODE_STOPS.wontRun = "Node.js was downloaded, but this Mac wouldn't run it from 
 const NODE_NAMES = ["node", "node-version", "node-unpack", "node-download.tar.gz"];
 const NODE_FINISHED = { setupHas: ["node/bin/node", "node-version"], setupLacks: ["node-unpack", "node-download.tar.gz"] };
 const NODE_LEFT_NOTHING = { setupLacks: NODE_NAMES };
-// Today the question has no download choice: the dialog is one button and Open download page, so the choice the rule names isn't there.
-const TODAY_NO_CHOICE = "no choice 'Download Node\\.js for Mordecai only'";
 const nodePhase = (more) => ({ entry: "package", noNode: true, chip: "arm64", noHomePathInNodeStep: true, ...more });
-const nodeScenario = (description, phases, expectSymptom = TODAY_NO_CHOICE) => ({ description: `${description} Recorded red on today's code.`, expect: "red", expectSymptom, phases });
+const nodeScenario = (description, phases) => ({ description, expect: "green", phases });
 // A phase that must stop with a Node.js stop: the stop's words (exact, in the Terminal and in the dialog, which has no generic tail), the mark
 // and nothing else of the download left, no home folder and no private text, nothing registered or published.
 const nodeStop = (variant, stop, more = {}) => nodePhase({
@@ -904,20 +902,17 @@ export const NODE_SCENARIOS = {
   "node-chip-unknown": nodeScenario(
     "A Mac whose chip can't be told (chip unknown: sysctl and uname answer nothing useful): the Terminal says setup can't tell which build fits and the shared line, then today's dialog word for word; nothing is downloaded and nothing is in the setup folder.",
     [nodeToday(NODE_LINE_UNKNOWN_CHIP, { chip: "unknown" })],
-    "check failed: the Terminal window never showed",
   ),
   "node-pin-missing-line": nodeScenario(
     "A downloads list with no Node.js line for this chip (nodeDownload no-chip-line): the Terminal says the list is missing or damaged and the shared line, then today's dialog; nothing is downloaded.",
     [nodeToday(NODE_LINE_BAD_LIST, { nodeDownload: "no-chip-line" })],
-    "check failed: the Terminal window never showed",
   ),
   "node-pin-short-hash": nodeScenario(
     "A downloads list whose Node.js hash has 63 characters (nodeDownload short-hash): the same Terminal line and today's dialog; nothing is downloaded.",
     [nodeToday(NODE_LINE_BAD_LIST, { nodeDownload: "short-hash" })],
-    "check failed: the Terminal window never showed",
   ),
   "node-cancel": nodeScenario(
-    "The Manager cancels the question: today's quiet exit, nothing opened, nothing downloaded or written in the setup folder. The question must offer the download choice (today it can't), so this is red until the fix.",
+    "The Manager cancels the question: today's quiet exit, nothing opened, nothing downloaded or written in the setup folder. The question offers the download choice beside it.",
     [nodePhase({
       dialogs: [{ match: NODE_QUESTION, click: "Cancel", symptom: true }],
       expectStop: NODE_QUESTION,
@@ -925,10 +920,9 @@ export const NODE_SCENARIOS = {
       opened: [],
       ...NODE_LEFT_NOTHING,
     })],
-    "check failed: the Manager was never shown: Download Node",
   ),
   "node-open-page": nodeScenario(
-    "The Manager chooses the download page: today's action (the page is opened, nothing else) and exit, nothing downloaded or written in the setup folder. The question must offer the download choice beside it (today it can't), so this is red until the fix.",
+    "The Manager chooses the download page: today's action (the page is opened, nothing else) and exit, nothing downloaded or written in the setup folder. The question offers the download choice beside it.",
     [nodePhase({
       dialogs: [{ match: NODE_QUESTION, choose: "Open the download page", click: "OK", symptom: true }],
       expectStop: NODE_QUESTION,
@@ -936,7 +930,6 @@ export const NODE_SCENARIOS = {
       opened: ["https://nodejs.org/en/download"],
       ...NODE_LEFT_NOTHING,
     })],
-    "check failed: the Manager was never shown: Download Node",
   ),
   "node-update-icon": nodeScenario(
     "node-fallback, then the Update Mordecai icon with no downloads list and no download folder set: no question, no download, the Using Node.js line (setup's own Node.js, found in the setup folder) and the announced line absent, and a finished update.",
