@@ -81,6 +81,10 @@
 //   <the typed addresses on line 1> | node scripts/install/setup-check.mjs share-closing <link|people|just-me|failed|update|update-people|update-failed> <1|0> <before|after>
 //     0  the sentence before the link (before) or the paragraph after it (after) is printed (shareClosing); nothing is printed when that
 //        part is empty. <1|0> says whether there is any link at all: with 0 the sentence before is empty. 2  an unknown state or word
+//   node scripts/install/setup-check.mjs share-state <made|none> <people|none> <failed|ok> <first|update>
+//     0  the state of the run is printed (shareState): link when a link was made, else people when people were shared with, else failed
+//        when a share was refused, else just-me (first install) or update; an update adds the "update-" prefix to people and failed.
+//        The four words are what the run did: a link made, people shared with, a share refused, a first install or an update. 2  usage
 //   Everything a Manager or Microsoft can type travels on standard input, never on the command line, and never as JSON; the command
 //   lines hold fixed words and digits only.
 //   node scripts/install/setup-check.mjs updates-words <question|warning|closing> <windows|mac> <setup folder> <program>
@@ -2614,6 +2618,19 @@ const SHARE_CLOSINGS = {
 export const SHARE_STATES = Object.keys(SHARE_CLOSINGS);
 
 /**
+ * The state of a run's sharing (one of SHARE_STATES), from what the run did: a share `linkMade` for the whole organization, else
+ * people it `sharedWith` (the cleaned list, empty when none), else a share that was refused (`failed`); an `update` run with none of
+ * these says what an update can know (it opens for whoever already has access), a first install says "just-me". The one place the
+ * mapping lives: the three routes pass the facts (the share-state command) and never decide it.
+ */
+export function shareState({ linkMade = false, sharedWith = "", failed = false, update = false } = {}) {
+  if (linkMade) return "link";
+  if (sharedWith) return update ? "update-people" : "people";
+  if (failed) return update ? "update-failed" : "failed";
+  return update ? "update" : "just-me";
+}
+
+/**
  * What the closing words say about who can open the link, by the state of the run (SHARE_STATES): { before, after }, the sentence that
  * goes before the link and the paragraph after it (either may be empty). With no link at all (`hasLink` false: the app's own link
  * was not read and no share link was made) there is no sentence before; the paragraph after still appears. "Only you" is said for
@@ -2635,6 +2652,7 @@ const inputLines = (text) => String(text ?? "").split(/\r\n|\r|\n/);
  *   share-stop <link|people> <ps|node|mac> standard input: the typed addresses, then Microsoft's line
  *   share-offer                            the question, then the button's label, a line each
  *   share-closing <state> <1|0> <before|after>   standard input: the typed addresses. <1|0> says whether there is any link
+ *   share-state <made|none> <people|none> <failed|ok> <first|update>   the state of the run from what it did (shareState); no standard input
  */
 export function shareCommand(command, args, input = "") {
   const usage = { status: 2, text: "" };
@@ -2648,6 +2666,9 @@ export function shareCommand(command, args, input = "") {
     return { status: 0, text: shareStop(first, line2, line1, second) };
   }
   if (command === "share-offer" && !args.length) return { status: 0, text: `${SHARE_OFFER_QUESTION}\n${SHARE_OFFER_BUTTON}` };
+  if (command === "share-state" && args.length === 4 && ["made", "none"].includes(first) && ["people", "none"].includes(second) && ["failed", "ok"].includes(third) && ["first", "update"].includes(args[3])) {
+    return { status: 0, text: shareState({ linkMade: first === "made", sharedWith: second === "people" ? "people" : "", failed: third === "failed", update: args[3] === "update" }) };
+  }
   if (command === "share-closing" && args.length === 3 && Object.hasOwn(SHARE_CLOSINGS, first) && ["1", "0"].includes(second) && ["before", "after"].includes(third)) {
     return { status: 0, text: shareClosing(first, line1, second === "1")[third] };
   }
@@ -2798,10 +2819,10 @@ function main([command, ...args]) {
     for (const paragraph of uploadWords(kind, window, account)) console.log(paragraph);
     return 0;
   }
-  if (["share-link", "share-stop", "share-offer", "share-closing"].includes(command)) {
-    const { status, text } = shareCommand(command, args, command === "share-offer" ? "" : readStdin());
+  if (["share-link", "share-stop", "share-offer", "share-closing", "share-state"].includes(command)) {
+    const { status, text } = shareCommand(command, args, ["share-offer", "share-state"].includes(command) ? "" : readStdin());
     if (text) console.log(text);
-    if (status === 2) console.log("Usage: node setup-check.mjs share-link <exit-code> | share-stop <link|people> <ps|node|mac> | share-offer | share-closing <state> <1|0> <before|after> (read their text on standard input)");
+    if (status === 2) console.log("Usage: node setup-check.mjs share-link <exit-code> | share-stop <link|people> <ps|node|mac> | share-offer | share-closing <state> <1|0> <before|after> | share-state <made|none> <people|none> <failed|ok> <first|update> (read their text on standard input)");
     return status;
   }
   if (command === "mac-line") {

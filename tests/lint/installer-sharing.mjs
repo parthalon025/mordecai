@@ -1,19 +1,22 @@
 // The installer lint's proof of the sharing words and the link test (spec #295, ticket #297), run by tests/lint/installer.mjs in the
 // gate. The setup Module (scripts/install/setup-check.mjs) decides, for all three routes, whether a share link was made (shareLink),
 // what a refused share says (shareStop), what the closing words say about who can open the link (shareClosing), and the setting and
-// the offer's words. Nothing calls them yet; these fixtures hold every sentence, character for character, so a reworded one turns the
-// gate red, not a Manager's inbox. Each fixture is shown on the Module's own functions, then the four commands (share-link,
-// share-stop, share-offer, share-closing) are run as child processes with hostile text on standard input.
+// the offer's words. The three installers call them; these fixtures hold every sentence, character for character, so a reworded one turns the
+// gate red, not a Manager's inbox. Each fixture is shown on the Module's own functions, then the five commands (share-link,
+// share-stop, share-offer, share-closing, share-state) are run as child processes with hostile text on standard input.
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { GCM_SETUP_NAMES, NODE_SETUP_NAMES } from "./installer-network.mjs";
 import {
   ROUTE_WORDS,
   SHARE_LATER,
   SHARE_OFFER_BUTTON,
   SHARE_OFFER_QUESTION,
+  SHARE_STATES,
   shareClosing,
   shareLink,
+  shareState,
   shareStop,
 } from "../../scripts/install/setup-check.mjs";
 
@@ -127,6 +130,22 @@ export function sharingFailures({ codeLines, readGuide, read, files }) {
     }
   })());
 
+  // ---- shareState: the state of a run from what it did (the one mapping the three routes share) ----
+  same("the Module's sharing states are the fixtures' states", SHARE_STATES, STATES);
+  for (const [what, facts, want] of [
+    ["a link made", { linkMade: true }, "link"],
+    ["a link made on an update", { linkMade: true, update: true }, "link"],
+    ["a link made and a refusal after it (the link wins)", { linkMade: true, failed: true }, "link"],
+    ["people shared with", { sharedWith: EMAILS }, "people"],
+    ["people shared with on an update", { sharedWith: EMAILS, update: true }, "update-people"],
+    ["people shared with after a refusal (the people win)", { sharedWith: EMAILS, failed: true }, "people"],
+    ["a refused share", { failed: true }, "failed"],
+    ["a refused share on an update", { failed: true, update: true }, "update-failed"],
+    ["nothing shared on a first install", {}, "just-me"],
+    ["nothing shared on an update", { update: true }, "update"],
+  ]) same(`shareState: ${what}`, shareState(facts), want);
+  same("shareState: every state of the Module is reachable", [...new Set([true, false].flatMap((linkMade) => ["", EMAILS].flatMap((sharedWith) => [true, false].flatMap((failed) => [true, false].map((update) => shareState({ linkMade, sharedWith, failed, update }))))))].sort(), [...SHARE_STATES].sort());
+
   // ---- Properties of the Module's own words ----
   const everything = [];
   for (const route of ["ps", "node", "mac"]) for (const said of ["", "x"]) for (const kind of ["link", "people"]) everything.push(shareStop(kind, said, EMAILS, route));
@@ -144,7 +163,7 @@ export function sharingFailures({ codeLines, readGuide, read, files }) {
   holds("an accented Microsoft line comes out unchanged", shareStop("link", HOSTILE_SAID, "", "ps").includes(`Microsoft said: ${HOSTILE_SAID}`));
   holds("hostile typed addresses come out unchanged", shareStop("people", "", HOSTILE_ADDRESS, "ps").includes(`Sharing with ${HOSTILE_ADDRESS} didn't work`) && shareClosing("people", HOSTILE_ADDRESS, true).before.includes(`(${HOSTILE_ADDRESS})`));
 
-  // ---- The four commands, run as child processes ----
+  // ---- The five commands, run as child processes ----
   // Everything on the command line is a fixed word or digits; whatever a Manager or Microsoft typed travels on standard input.
   const run = (args, input = "") => {
     holds(`the command line is only fixed words and digits (${args.join(" ")})`, args.every((word) => /^[A-Za-z0-9-]+$/.test(word)), args);
@@ -181,6 +200,12 @@ export function sharingFailures({ codeLines, readGuide, read, files }) {
   same("share-closing with an unknown state is usage, exit 2", run(["share-closing", "other", "1", "before"], "\n").status, 2);
   same("share-closing with an unknown part is usage, exit 2", run(["share-closing", "link", "1", "middle"], "\n").status, 2);
   same("share-closing with an unknown has-link is usage, exit 2", run(["share-closing", "link", "maybe", "before"], "\n").status, 2);
+  // share-state <made|none> <people|none> <failed|ok> <first|update>: the facts of the run, no standard input.
+  for (const [made, people, failed, when] of [["made", "none", "ok", "first"], ["none", "people", "ok", "update"], ["none", "none", "failed", "first"], ["none", "none", "failed", "update"], ["none", "none", "ok", "update"], ["none", "none", "ok", "first"]]) {
+    ok(`share-state ${made} ${people} ${failed} ${when}`, run(["share-state", made, people, failed, when]), shareState({ linkMade: made === "made", sharedWith: people === "people" ? EMAILS : "", failed: failed === "failed", update: when === "update" }));
+  }
+  same("share-state with an unknown word is usage, exit 2", run(["share-state", "made", "none", "ok", "later"]).status, 2);
+  same("share-state with too few words is usage, exit 2", run(["share-state", "made"]).status, 2);
 
   // ---- The rules of ticket #303: each is red on its fixture, and green on the real tree ----
   const problemsCount = (what, problems, want) => same(what, problems.length, want);
@@ -205,6 +230,19 @@ export function sharingFailures({ codeLines, readGuide, read, files }) {
   problemsCount("a bash comment that names a command", toolWords(MAC, "# the old advice was ms app share their@email\n"), 0);
   problemsCount("a Command Prompt comment that names a command", toolWords(CMD, "rem the old advice was ms app share their@email\r\n"), 0);
   problemsCount("a real call and the old advice on two lines", toolWords(PS, `Invoke-Ms app share "$emails"\r\nShow-Message "try ms app share $emails"\r\n`), 1);
+
+  // No installer decides the closing state or writes the setting with a line break.
+  const stateBytes = (rel, text) => stateAndBytesProblems(rel, text, codeLines);
+  problemsCount("a state named in PowerShell", stateBytes(PS, "$s = if ($x) { 'update-people' } else { 'people' }\r\n"), 1);
+  problemsCount("a state named in Node.js", stateBytes(MJS, 'const s = x ? "update-failed" : "failed";\n'), 1);
+  problemsCount("a state named in bash", stateBytes(MAC, "SHARE_STATE=just-me\n"), 1);
+  problemsCount("a state named only in a comment", stateBytes(PS, "# update-people is the Module's\r\n"), 0);
+  problemsCount("the setting written with CRLF in PowerShell", stateBytes(PS, 'Write-Setting \'share-later\' "yes`r`n"\r\n'), 1);
+  problemsCount("the setting written with a line break in Node.js", stateBytes(MJS, 'fs.writeFileSync(shareLaterFile, "yes\\r\\n");\n'), 1);
+  problemsCount("the setting written with a line break in bash", stateBytes(MAC, "printf 'yes\\n' > \"$SHARE_LATER_FILE\"\n"), 1);
+  problemsCount("the setting written bare in PowerShell", stateBytes(PS, "Write-Setting 'share-later' 'yes'\r\n"), 0);
+  problemsCount("the setting written bare in Node.js", stateBytes(MJS, 'fs.writeFileSync(shareLaterFile, "yes");\n'), 0);
+  problemsCount("the setting written bare in bash", stateBytes(MAC, "printf 'yes' > \"$SHARE_LATER_FILE\"\n"), 0);
 
   // The sentence "Its link is copied" is in the Module and in no installer.
   const linkOf = (files) => linkSentenceProblems(files, codeLines);
@@ -245,9 +283,7 @@ export function sharingFailures({ codeLines, readGuide, read, files }) {
   // Every name of the table of settings is in the list of each uninstaller of its platforms.
   const TABLE = [{ name: "gestalt", platform: "both" }, { name: "Update Mordecai.cmd", platform: "windows" }, { name: "Update Mordecai.command", platform: "mac" }];
   const lists = (over = {}) => ({ windows: 'set SETUP_FILES="gestalt" "Update Mordecai.cmd"\r\n', mac: 'SETUP_FILES=(gestalt "Update Mordecai.command")\n', ...over });
-  problemsCount("a table with every name in its platforms' lists", settingsUninstallProblems(lists(), TABLE), 0);
-  problemsCount("a Windows-only name absent from the Mac list", settingsUninstallProblems(lists(), TABLE), 0);
-  problemsCount("a Mac-only name absent from the Windows list", settingsUninstallProblems(lists(), TABLE), 0);
+  problemsCount("a table with every name in its platforms' lists; a one-platform name absent from the other platform's list passes", settingsUninstallProblems(lists(), TABLE), 0);
   problemsCount("a both name missing from the Windows list", settingsUninstallProblems(lists({ windows: 'set SETUP_FILES="Update Mordecai.cmd"\r\n' }), TABLE), 1);
   problemsCount("a both name missing from the Mac list", settingsUninstallProblems(lists({ mac: 'SETUP_FILES=("Update Mordecai.command")\n' }), TABLE), 1);
   problemsCount("a Windows-only name missing from the Windows list", settingsUninstallProblems(lists({ windows: 'set SETUP_FILES="gestalt"\r\n' }), TABLE), 1);
@@ -278,8 +314,8 @@ export const SHARE_LATER_HEADING = "Share it later";
 export const QUICK_WAY_HEADINGS = ["The quickest way", "The easy way: double-click the installer", SHARE_LATER_HEADING];
 export const LINK_SENTENCE = "Its link is copied";
 
-// The table of setup-folder settings: every name the installers write into the setup folder that the uninstallers' lists carry, with the
-// platforms that write it (windows, mac or both). Each name must be in the list of every uninstaller of its platforms, so the next
+// The table of setup-folder settings: every name the installers write into the setup folder that the uninstallers' lists carry (the files,
+// the Node.js and Git Credential Manager fallbacks' names and node_modules too), with the platforms that write it (windows, mac or both). Each name must be in the list of every uninstaller of its platforms, so the next
 // setting cannot strand an uninstall (docs/adr/0016's amendment). A new name joins this table in the change that first writes it.
 export const SETUP_SETTINGS = [
   { name: "app-dir", platform: "both" },
@@ -300,6 +336,14 @@ export const SETUP_SETTINGS = [
   { name: "Update Mordecai.command", platform: "mac" },
   { name: "Uninstall Mordecai.command", platform: "mac" },
   { name: "check-update.sh", platform: "mac" },
+  { name: "node_modules", platform: "both" },
+  { name: "node-version", platform: "windows" },
+  { name: "node", platform: "windows" },
+  { name: "node-unpack", platform: "windows" },
+  { name: "node-download.zip", platform: "windows" },
+  // The Mac's own Git Credential Manager and Node.js: the names the Mac installer's fetch calls use (installer-network.mjs), so the lists can't drift.
+  ...GCM_SETUP_NAMES.map((name) => ({ name, platform: "mac" })),
+  ...NODE_SETUP_NAMES.map((name) => ({ name, platform: "mac" })),
 ];
 
 const quoted = (list) => (list.match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"(.*)"$/, "$1"));
@@ -340,6 +384,20 @@ export function linkSentenceProblems(files, codeLines, module = MODULE_REL) {
     if (rel === module) {
       if (!holders.length) problems.push(`${rel}: the Module holds no "${LINK_SENTENCE}" sentence; every route's closing words come from it.`);
     } else for (const { n } of holders) problems.push(`${rel}:${n}: holds "${LINK_SENTENCE}"; that sentence lives in the Module (${module}), which says it for every route.`);
+  }
+  return problems;
+}
+
+// The two ways an installer can drift from the Module: deciding the closing state itself (it names a state only the Module's shareState
+// picks), and writing the `share-later` setting with a line break (the setup folder's settings are one trimmed line, no newline at the end).
+export const STATE_WORDS = /(?<![\w-])(?:update-people|update-failed|just-me)(?![\w-])/;
+export const SETTING_BREAK = /["']yes(?:`r`n|`n|\\r\\n|\\n)["']/;
+/** The code lines of an installer that decide the closing state (a state word only the Module's shareState picks) or write `yes` with a line break. */
+export function stateAndBytesProblems(rel, text, codeLines) {
+  const problems = [];
+  for (const { n, line } of codeLines(rel, text)) {
+    if (STATE_WORDS.test(line)) problems.push(`${rel}:${n}: names a closing state itself; the Module's shareState decides it from what the run did (setup-check.mjs share-state).`);
+    if (SETTING_BREAK.test(line)) problems.push(`${rel}:${n}: writes yes with a line break; the settings in the setup folder are one trimmed line with no newline at the end (docs/adr/0016).`);
   }
   return problems;
 }
@@ -391,6 +449,7 @@ export function sharingRuleProblems({ read, files, codeLines, guide }) {
   const problems = [];
   const texts = Object.fromEntries(files.map((rel) => [rel, read(rel)]));
   for (const rel of files) problems.push(...toolWordsProblems(rel, texts[rel], codeLines));
+  for (const rel of INSTALLER_RELS) problems.push(...stateAndBytesProblems(rel, texts[rel] ?? read(rel), codeLines));
   problems.push(...linkSentenceProblems(texts, codeLines));
   const uninstallers = { windows: read(UNINSTALLER_RELS.windows), mac: read(UNINSTALLER_RELS.mac) };
   problems.push(...shareLaterProblems({ installers: Object.fromEntries(INSTALLER_RELS.map((rel) => [rel, texts[rel] ?? read(rel)])), uninstallers, guide, codeLines }));
