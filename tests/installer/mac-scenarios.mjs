@@ -82,6 +82,10 @@
 //               to null, which unsets them
 //   msCallCounts  a map from a call pattern (a regex on the call's arguments joined by spaces) to the exact number of setup-tool
 //               calls this run must have made that match it, as { "^app deploy$": 1 }; a different count fails, naming it
+//   msCalls     (#293) a list of call patterns, beside the presence-only msCallCounts' counts: each regex (on the call's arguments joined by
+//               spaces, as the Windows harness's MsCalls) must match at least one setup-tool call this run made, as
+//               ["^app init --display-name Mordecai --repo native --environment-id <id>$"] (the call carried the ID the phase typed);
+//               a pattern no call matched fails, naming it. noMsCalls is the other presence key: verbs never reached
 //   fileCounts  a map from a file of the app folder to a map from a regex to the number of times it must match the file's text after the run,
 //               as { "ms.config.json": { "apis/shared_office365\"": 1 } }
 //   npmLogs     sandbox: npm's debug logs go to a folder of the run's own (npm_config_logs_dir), as a certificate scenario needs
@@ -141,7 +145,8 @@
 //               question at the next update). The before step share-later writes yes and a line break into it, as INSTALL.md's Terminal line does
 //   clipboard   a regex (its source) the last text copied must match: /share/ for a share link, /play/ for the app's own link
 //   dialogs     rules for this phase's dialogs, tried before the global ones, in their shape ({ match, choose, fill, click }): the sharing question
-//               and the addresses it asks for are answered here
+//               and the addresses it asks for are answered here, and so is the environment ID question (the global rule answers it with an
+//               empty string, which is no ID; a phase that types one names its own rule, #293, and msCalls then shows the call carried it)
 //   setupHas/setupLacks  names in the setup folder that must (not) be there after the phase
 //   setupNode   listed: the setup folder's node/bin/node reports the version the downloads list names
 //   ownNode     true: setup ran a program of its own Node.js (the stand-in in the setup folder records each call but its version switch)
@@ -203,7 +208,7 @@ export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstall
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
-  "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
+  "keeps", "noMsCalls", "msCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
   "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged", "curlMode", "curlProxied", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
   "kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder",
@@ -1120,8 +1125,13 @@ const SAID_TLS_TRUST = "Microsoft said: TLS certificate trust failed\\. Configur
 const SAID_TLS_PRESENTED = "Microsoft said: The service presented a TLS certificate that could not be validated\\. Try again later\\.";
 const SAID_OFFLINE = "Microsoft said: Network request failed for POST https://api\\.fake-ms\\.invalid/apps\\. DNS lookup failed - unable to resolve hostname\\.";
 const MADE_UP_ENV_ID = "11111111-2222-4333-8444-555555555555";
-const ENV_ID_PHASE = {
+// A phase that types the made-up ID at the environment ID question and shows the setup tool's call carried it (#293).
+const TYPED_ENV_ID = {
   dialogs: [{ match: "^Did your IT admin give you an environment ID", fill: MADE_UP_ENV_ID, click: "OK" }],
+  msCalls: [`^app init --display-name Mordecai --repo native --environment-id ${MADE_UP_ENV_ID}$`],
+};
+const ENV_ID_PHASE = {
+  dialogs: TYPED_ENV_ID.dialogs,
   msCallCounts: { [`^app init --display-name Mordecai --repo native --environment-id ${MADE_UP_ENV_ID}$`]: 2, "^app add data-source": 0 },
 };
 // A phase that stops at registration with the setup tool's certificate stop: one retry with the trust option, the whole stop dialog,
@@ -1504,32 +1514,57 @@ const STOP_ACCOUNTS = "Microsoft didn't register the app: more than one account 
 const SAID_TIMEOUT = "Microsoft said: Failed to resolve a developer environment\\. Timed out waiting for a Developer environment to provision\\. Try again\\. To retry, run the same command again\\. Alternatively, pass --environment-id <id> to use a known environment\\.";
 const SAID_REFUSED_CODE = "Microsoft said: AADSTS53003: Access has been blocked by Conditional Access policies\\. The access policy does not allow token issuance\\. Timestamp: 2026-12-10 09:41:07Z \\(fake, FAKE_MS_FAIL=init-aadsts\\)";
 const SAID_ACCOUNTS = "Microsoft said: Multiple accounts are cached and no active account is selected\\. <email> <email> Run `ms auth switch` to choose the account to use \\(fake, FAKE_MS_FAIL=init-accounts\\)\\.";
+// The sign-in stops (spec #281, ticket #294), as the Module words them (the same words as the Windows scenarios' $StopSignIn*).
+const STOP_SIGN_IN_REFUSED = "Sign-in didn't finish: Microsoft refused it\\. Check that you signed in with your Microsoft 365 work or school account\\. If you did, this is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs\\.";
+const STOP_SIGN_IN_PLAIN = "Sign-in didn't finish\\. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you\\.";
+const CREATION_SETTING = "Allow app creation with the Copilot Managed Runtime command line interface \\(CLI\\)";
+const STOP_NOTHING_PLACED_ID = `Microsoft didn't register the app\\. Check the environment ID first\\. If it is right, this is for your IT admin: ask them to check that "${CREATION_SETTING}" is on for that environment \\(in the admin center, under Copilot > Settings > Managed apps\\), and that Copilot Managed Runtime is available to your organization\\.`;
+const STOP_CREATION_OFF = `Microsoft didn't register the app: that environment doesn't let people create apps with the setup tool\\. This is for your IT admin: ask them to turn on "${CREATION_SETTING}" for that environment \\(in the admin center, under Copilot > Settings > Managed apps\\), or to make you an admin of that environment\\.`;
+const SAID_CREATION_OFF = "Microsoft said: App creation with the command line interface is not allowed in the environment \\(assumed wording, fake, FAKE_MS_FAIL=init-creation-off\\)\\.";
 const NO_GUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
 // A register fault on the Mac: the stop dialog (the stop, then the "Microsoft said:" paragraph), nothing connected or published, and a second
 // phase that removes the fault, uses the fresh check and so asserts exactly one registration in that phase.
-const registerFault = (description, fail, stop, said, { notSaw = [] } = {}) => ({
+// With `typed` (#293) the phases answer the environment ID question with the made-up ID, and msCalls shows the call carried it (the second
+// phase registers with it too, once).
+const registerFault = (description, fail, stop, said, { notSaw = [], typed = false } = {}) => ({
   description,
   expect: "green",
   phases: [
     {
       entry: "package", env: { FAKE_MS_FAIL: fail },
+      ...(typed ? TYPED_ENV_ID : {}),
       stopDialog: [`^Setup stopped\\.\\n\\n${stop}\\n\\n${said}\\n\\nThe Terminal window shows the details\\.`],
       expectStop: stop, lastNotSaw: ["Session ID", NO_GUID, ...notSaw], sawInWindow: ["Session ID: [0-9a-f-]{36}"],
       msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
     },
-    { entry: "package", check: "fresh" },
+    { entry: "package", check: "fresh", ...(typed ? TYPED_ENV_ID : {}) },
   ],
 });
 export const FAULT_SCENARIOS = {
+  // The sign-in stops (#294): an AADSTS code names whose move it is; a failure with no cause in it keeps today's sentence. Each runs again with the
+  // fault gone (the fresh check, one registration); app init was never called before.
   "fault-signin": {
-    description: "Microsoft refuses the sign-in (FAKE_MS_FAIL=login): setup stops asking about Copilot Managed Runtime, adds what Microsoft said, and registers nothing.",
+    description: "Microsoft refuses the sign-in with a Microsoft error code (FAKE_MS_FAIL=login): setup stops with the AADSTS sentence (check the account, then the IT admin), adds what Microsoft said (the code), and registers nothing. Run again with the fault gone: one registration.",
     expect: "green",
     phases: [
       {
         entry: "package", env: { FAKE_MS_FAIL: "login" },
-        stopDialog: ["^Setup stopped\\.\\n\\nSign-in didn't finish\\. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you\\.\\n\\nMicrosoft said: AADSTS50020: User account from identity provider does not exist in tenant \\(fake, FAKE_MS_FAIL=login\\)\\.\\n\\nThe Terminal window shows the details\\."],
-        expectStop: "Sign-in didn't finish\\. If your account was refused", lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], noMsCalls: ["app init", "app add data-source", "app deploy"],
+        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_SIGN_IN_REFUSED}\\n\\nMicrosoft said: AADSTS50020: User account from identity provider does not exist in tenant \\(fake, FAKE_MS_FAIL=login\\)\\.\\n\\nThe Terminal window shows the details\\.`],
+        expectStop: STOP_SIGN_IN_REFUSED, lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], noMsCalls: ["app init", "app add data-source", "app deploy"],
       },
+      { entry: "package", check: "fresh" },
+    ],
+  },
+  "fault-signin-plain": {
+    description: "Microsoft refuses the sign-in with no cause in it (FAKE_MS_FAIL=login-plain): setup stops with today's sentence exactly (ask your IT admin whether Copilot Managed Runtime is turned on for you), adds what Microsoft said, and registers nothing. Run again with the fault gone: one registration.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_MS_FAIL: "login-plain" },
+        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_SIGN_IN_PLAIN}\\n\\nMicrosoft said: Sign-in failed \\(fake, FAKE_MS_FAIL=login-plain\\)\\.\\n\\nThe Terminal window shows the details\\.`],
+        expectStop: STOP_SIGN_IN_PLAIN, lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], noMsCalls: ["app init", "app add data-source", "app deploy"],
+      },
+      { entry: "package", check: "fresh" },
     ],
   },
   "fault-register": {
@@ -1557,6 +1592,16 @@ export const FAULT_SCENARIOS = {
   "fault-register-refused-code": registerFault(
     "Microsoft refuses registering with a Microsoft error code (FAKE_MS_FAIL=init-aadsts): setup stops with the AADSTS sentence, the code whole in the line after \"Microsoft said:\" (no trace or correlation id, no session id), and nothing is connected. Run again with the fault gone: one registration.",
     "init-aadsts", STOP_REFUSED_CODE, SAID_REFUSED_CODE, { notSaw: ["Trace ID", "Correlation ID"] },
+  ),
+  // An environment ID typed in (#293): the call carries it (msCalls), and the stop names the setting IT checks. The words of a refusal setup cannot place
+  // never say "turned on for that environment". Run again with the fault gone: one registration, with the ID.
+  "fault-register-env-id": registerFault(
+    "fault-register with a made-up environment ID typed in: the call carries it, and the stop says to check it, names the setting IT checks and that Copilot Managed Runtime is available to the organization (never \"turned on for that environment\"), and adds what Microsoft said. Run again with the fault gone: one registration, with the ID.",
+    "init", STOP_NOTHING_PLACED_ID, "Microsoft said: The environment is not enabled for Copilot Managed Runtime \\(fake, FAKE_MS_FAIL=init\\)\\.", { notSaw: ["turned on for that environment"], typed: true },
+  ),
+  "fault-register-id-creation-off": registerFault(
+    "An environment ID typed in for an environment where app creation with the command line is off (FAKE_MS_FAIL=init-creation-off): the call carries the ID, setup stops with the creation-refused sentence that names the setting and is for the IT admin (never \"turned on for that environment\"), the line after \"Microsoft said:\" is the tool's, and nothing is connected. Run again with the fault gone: one registration, with the ID.",
+    "init-creation-off", STOP_CREATION_OFF, SAID_CREATION_OFF, { notSaw: ["turned on for that environment"], typed: true },
   ),
   "fault-register-accounts": registerFault(
     "Microsoft's setup tool holds several accounts and none is chosen (FAKE_MS_FAIL=init-accounts): setup stops with the several-accounts sentence (the Manager's move), the line after \"Microsoft said:\" shows both addresses as <email> and never in full, and nothing is connected. Run again with the fault gone: one registration.",

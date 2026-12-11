@@ -55,7 +55,7 @@ import process from "node:process";
 import tls from "node:tls";
 import {
   NODE_MODES, prepareDownloads, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems,
-  writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
+  writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msCallProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   HELD_PROXY, PROXY_ENV_NAMES, callRoute, canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun, withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
@@ -701,6 +701,17 @@ expect("one app deploy, as the phase names, passes", msCallCountProblems({ "^app
 expect("two app deploys (an update that ran twice) are red, naming the count", /asked 2 time\(s\) for \/\^app deploy\$\/, not 1/.test(msCallCountProblems({ "^app deploy$": 1 }, [deploy, play, deploy]).join()));
 expect("no app deploy is red too", msCallCountProblems({ "^app deploy$": 1 }, [play]).length === 1);
 expect("a phase with no msCallCounts is held to none", msCallCountProblems(undefined, [deploy, deploy]).length === 0);
+
+// ---- msCalls: the setup-tool calls a run must have made (#293) ----
+
+const initWithId = { argv: ["app", "init", "--display-name", "Mordecai", "--repo", "native", "--environment-id", "11111111-2222-4333-8444-555555555555"] };
+expect("a call the phase names, made once, passes", msCallProblems(["^app init --display-name Mordecai --repo native --environment-id 11111111-2222-4333-8444-555555555555$"], [initWithId, play]).length === 0);
+expect("a call the phase names that was not made is reported, naming it", /never asked for \/\^app init --display-name Mordecai --repo native --environment-id 99999999\$\//.test(msCallProblems(["^app init --display-name Mordecai --repo native --environment-id 99999999$"], [initWithId, play]).join()));
+expect("an init that carried no ID does not stand for one that did", msCallProblems(["--environment-id"], [{ argv: ["app", "init", "--display-name", "Mordecai", "--repo", "native"] }]).length === 1);
+expect("every pattern the phase names is checked", msCallProblems(["^app deploy$", "^app play"], [deploy]).length === 1);
+expect("a call made twice still passes (msCalls is presence only; msCallCounts counts)", msCallProblems(["^app deploy$"], [deploy, deploy]).length === 0);
+expect("a phase with no msCalls is held to none", msCallProblems(undefined, [deploy]).length === 0);
+expect("msCalls is a phase key", PHASE_KEYS.includes("msCalls"));
 expect(
   "every phase that runs the Update icon to the end is held to one app deploy",
   Object.values(SCENARIOS).every((s) => s.phases.every((p) => p.entry !== "update-icon" || p.expectStop || p.msCallCounts?.["^app deploy$"] === 1)),
@@ -813,9 +824,7 @@ expect("a scenario in no group is reported", ciGroupProblems(CI_GROUPS, { ...SCE
 expect("a Windows twin with no Mac one is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText, `${windowsScenarios}\nAdd-UploadScenario $Upload 'upload-new-one' 'x' @()\n`).some((p) => /upload-new-one/.test(p)));
 // Every Windows register and sign-in fault scenario has its Mac twin in FAULT_SCENARIOS (#284), or is on this commented waiting list until the ticket that
 // gives the Mac its twin lands. A Windows name is the scenario's key or the name a route helper is given, its route suffix (-ps, -node) dropped.
-const FAULT_WAITING = [
-  "fault-register-env-id", // #293 (the Mac's msCalls option and the typed-ID twin) clears this
-];
+const FAULT_WAITING = [];
 function faultTwinProblems(macFaults, windowsText, waiting) {
   const problems = [];
   const names = new Set(

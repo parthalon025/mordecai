@@ -278,22 +278,23 @@ ms_stop() {
   stop "$words$(ms_said)"
 }
 
-# register_stop "first sentence" "advice": the stop after a failed app init. When the tool refused with one of its Git Credential Manager
-# sentences, the Git Credential Manager stop (setup-check.mjs gcm-said reads ms-error.txt) replaces the words; anything else, a failed or
-# crashed check too, is ms_stop's. "Microsoft said:" follows either way.
+# register_stop with-id|no-id: the stop after a failed app init, with an environment ID or without one (spec #281): setup-check.mjs ms-stop
+# reads ms-error.txt and gives the whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop and the
+# certificate and connection leads are its first readings). The shell holds only the fallback clause, used when the Module cannot run
+# (the "Microsoft said:" line follows it, as for any stop).
 register_stop() {
   local words
-  if words="$(node "$SETUP_CHECK" gcm-said mac 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words$(ms_said)"; fi
-  ms_stop "$1" "$2"
+  if words="$(node "$SETUP_CHECK" ms-stop register "$1" mac "Microsoft didn't register the app." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
+  stop "Microsoft didn't register the app.$(ms_said)"
 }
 
-# register_stop_no_id: the stop after a failed app init with no environment ID (spec #281): setup-check.mjs ms-stop reads ms-error.txt and
-# gives the whole stop, the sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the Module
-# cannot run (the "Microsoft said:" line follows it, as for any stop).
-register_stop_no_id() {
+# sign_in_stop: the stop after a failed sign-in (spec #281, ticket #294): setup-check.mjs ms-stop reads ms-error.txt and gives the whole stop, the
+# sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the Module cannot run (the "Microsoft said:"
+# line follows it, as for any stop).
+sign_in_stop() {
   local words
-  if words="$(node "$SETUP_CHECK" ms-stop register no-id mac "Microsoft didn't register the app." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
-  stop "Microsoft didn't register the app.$(ms_said)"
+  if words="$(node "$SETUP_CHECK" ms-stop sign-in mac "Sign-in didn't finish." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
+  stop "Sign-in didn't finish.$(ms_said)"
 }
 
 # gcm_state: what setup-check.mjs gcm-state says, read the way every route reads it (gcmReading). GCM_KIND is ready, missing, wont-start or
@@ -720,7 +721,7 @@ if [ "$SIGNED_OUT" = no ]; then
 fi
 if [ "$SIGNED_OUT" = yes ]; then
   info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
-  ms_with_retry auth login || ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."
+  ms_with_retry auth login || sign_in_stop
   AUTH_TEXT="$(ms_read auth status --json)"
 fi
 # The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
@@ -760,9 +761,9 @@ If not, leave this empty: Mordecai goes in your own developer environment." "")"
 
   step "Registering $NAME in your Microsoft 365"
   if [ -n "$ENV_ID" ]; then
-    ms_with_retry app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || register_stop "Microsoft didn't register the app." "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."
+    ms_with_retry app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || register_stop with-id
   else
-    ms_with_retry app init --display-name "$NAME" --repo native || register_stop_no_id
+    ms_with_retry app init --display-name "$NAME" --repo native || register_stop no-id
   fi
 fi
 

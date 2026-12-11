@@ -573,10 +573,13 @@ jobs:
             fi
           }
           run_one fault-signin 0
+          run_one fault-signin-plain 0
           run_one fault-register 0
           run_one fault-register-no-environment 0
           run_one fault-register-timeout 0
           run_one fault-register-refused-code 0
+          run_one fault-register-env-id 0
+          run_one fault-register-id-creation-off 0
           run_one fault-register-accounts 0
           exit $status
 
