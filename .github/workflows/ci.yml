@@ -380,8 +380,11 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
+      # bash with pipefail (GitHub's default run shell has none), so a not-on-hosted list the split refuses fails this job
+      # through the tee, not only the six machines after it.
       - name: The machine numbers and the not-on-hosted list
         id: plan
+        shell: bash
         run: |
           machines=$(node tests/installer/ci-split.mjs machines)
           echo "machines=$machines" >> "$GITHUB_OUTPUT"
@@ -401,8 +404,9 @@ jobs:
     # Measured on hosted machines (#396): 25 s a scenario on average, at most 107 s (the real builds), so a share of 18 or 19 takes
     # 7 to 9 minutes. The harness ends a stuck installer run itself (3 minutes idle, 15 a run; 15 and 60 with the real build). The
     # share step's 60 minutes cover a share with three runs stuck until the idle limit of a real build; one that runs out counts as
-    # a failure and the logs are still uploaded, because the job's limit is above it (the Mac job's pattern).
-    timeout-minutes: 75
+    # a failure and the logs are still uploaded, because the job's limit is above the step limits together (self-test 15, share
+    # 60, and the checkout and setup before them; the Mac job's pattern).
+    timeout-minutes: 85
     steps:
       # Full history and tags: the scenarios that install an older release (Release = '<tag>') read its tag.
       - uses: actions/checkout@v7

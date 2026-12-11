@@ -27,6 +27,9 @@ const RUN_PS1 = path.join(HERE, "run.ps1");
 /** The scenarios that cannot run on a hosted machine, each with its reason. The landing runs them locally. */
 export const NOT_ON_HOSTED_FILE = path.join(HERE, "not-on-hosted.json");
 
+/** run.ps1's exit codes at a glance, for the failure line; exitMeaning below says each one in the same words. Keep the two together. */
+const EXIT_LEGEND = "0 green, 1 red, 2 the harness failed, 3 not what the scenario expects";
+
 /** What each of the harness's exit codes means, in the words the failure line uses. */
 export function exitMeaning(code) {
   switch (code) {
@@ -136,7 +139,7 @@ async function runShare(k) {
     if (passed(code, output)) console.log(`Windows scenario ${name} passed (exit ${code}).`);
     else {
       failed.push(`${name} (exit ${code})`);
-      console.log(`::error::Windows scenario ${name} exited ${code} (${exitMeaning(code)}; 0 green, 1 red, 2 the harness failed, 3 not what the scenario expects). Its log is in this machine's artifact.`);
+      console.log(`::error::Windows scenario ${name} exited ${code} (${exitMeaning(code)}; ${EXIT_LEGEND}). Its log is in this machine's artifact.`);
     }
   }
   console.log(`Machine ${k} of ${MACHINES}: ${mine.length} scenarios, ${mine.length - failed.length} passed, ${failed.length} failed${failed.length ? `: ${failed.join(", ")}` : ""}.`);
