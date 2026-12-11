@@ -37,8 +37,9 @@
 //     store keeps the password Git hands it; erase forgets it (the way to renew stays). State: <FAKE_MS_STATE>/fake-gcm.json; every call
 //     is logged to <FAKE_MS_STATE>/fake-gcm.jsonl, with whether a window opened.
 //
-//   node fake-git.mjs other-helpers <GIT_TRACE file>
-//     Prints every credential helper Git ran that isn't this stand-in, one per line; exit 1 when there is one, 0 when none.
+//   node fake-git.mjs other-helpers <GIT_TRACE file> [<sandbox folder> ...]
+//     Prints every credential helper Git ran that isn't this stand-in, one per line; exit 1 when there is one, 0 when none. A launcher the
+//     harness wrote under a sandbox folder named here (git-credential-manager, tests/README.md) counts as the stand-in.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import http from "node:http";
@@ -57,13 +58,20 @@ const appendJson = (file, record) => {
 /**
  * The credential helpers a GIT_TRACE file shows Git ran that aren't this stand-in: what each was started as. Git starts a helper with
  * its action last (get, store or erase): "git credential-manager get", a path ("C:/tools/creds.bat get"), or a shell command in quotes
- * ('"node" "fake-git.mjs" credential get'). "git config --add credential.helper ..." is not a helper.
+ * ('"node" "fake-git.mjs" credential get'). "git config --add credential.helper ..." is not a helper. A launcher the harness wrote
+ * inside the sandbox (a program named git-credential-manager, with -core or .exe or neither, under one of `sandboxDirs`, which hands
+ * get, store and erase to this stand-in) counts as the stand-in; a Git Credential Manager anywhere else is flagged.
  */
-export function otherHelpers(trace) {
+export function otherHelpers(trace, sandboxDirs = []) {
+  const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const launchers = sandboxDirs
+    .filter(Boolean)
+    .flatMap((d) => [...new Set([d, d.replaceAll("\\", "/")])])
+    .map((d) => new RegExp(`${escape(d.replace(/[\\/]+$/, ""))}[\\\\/](?:[^\\\\/'"]+[\\\\/])*git-credential-manager(?:-core)?(?:\\.exe)?(?=['"\\s]|$)`, "i"));
   const helpers = new Set();
   for (const line of String(trace ?? "").split(/\r?\n/)) {
     const command = /\btrace: (?:run_command|exec|built-in): (.*)$/.exec(line)?.[1]?.trim();
-    if (!command || /\bfake-git\.mjs\b/.test(command)) continue;
+    if (!command || /\bfake-git\.mjs\b/.test(command) || launchers.some((re) => re.test(command))) continue;
     if (/\s(?:get|store|erase)'?$/.test(command) || /\bgit[ -]credential-/.test(command)) helpers.add(command);
   }
   return [...helpers];
@@ -336,11 +344,11 @@ if (process.argv[1] && path.resolve(process.argv[1]) === FAKE_GIT) {
   if (command === "credential") credential(arg);
   else if (command === "host" && arg) hostMain(path.resolve(arg));
   else if (command === "other-helpers" && arg) {
-    const found = otherHelpers(fs.existsSync(arg) ? fs.readFileSync(arg, "utf8") : "");
+    const found = otherHelpers(fs.existsSync(arg) ? fs.readFileSync(arg, "utf8") : "", process.argv.slice(4));
     for (const h of found) console.log(h);
     process.exit(found.length ? 1 : 0);
   } else {
-    console.log("Usage: node fake-git.mjs host <harness folder> | credential <get|store|erase> | other-helpers <GIT_TRACE file>");
+    console.log("Usage: node fake-git.mjs host <harness folder> | credential <get|store|erase> | other-helpers <GIT_TRACE file> [<sandbox folder> ...]");
     process.exit(2);
   }
 }

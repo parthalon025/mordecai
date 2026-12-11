@@ -281,7 +281,9 @@ jobs:
   # (with the real darwin npm install and build), update, gestalt-added, uninstall, and fault-build, which must come out red with "The app
   # didn't build" (exit 1; any other verdict exits 3). Then setup's upload scenarios (spec #214), each the Mac twin of a Windows one: the stand-in
   # Git host and Git Credential Manager (tests/installer/fake-git.mjs, on 127.0.0.1) fail the upload the ways the platform does, and each must
-  # come out green. tests/installer/mac-selftest.mjs first shows the runner's own guards red on fixtures.
+  # come out green. Then the Git Credential Manager scenarios (spec #369), recorded red until their fix tickets land. Which step runs which
+  # scenario, with which exit code, is tests/installer/mac-scenarios.mjs CI_GROUPS; tests/installer/mac-selftest.mjs first shows the runner's
+  # own guards red on fixtures, and holds every step here to its group.
   # The runner image is pinned, not macos-latest, so a new image is a deliberate edit. release.yml cuts a release only after this workflow
   # passed, so this job also gates releases. It needs no secret and calls no Microsoft system; the public npm registry is its only network.
   mac-installer:
@@ -289,9 +291,9 @@ jobs:
     runs-on: macos-15
     # The harness's own limits add up to 80 minutes in the worst case for the five (40 for fresh with the real build, 10 for each of the
     # other four). The scenarios step carries that limit, so one that runs out counts as a failure and the logs are still uploaded; the
-    # upload scenarios' step has a limit of its own (each takes well under a minute with the fake build). The job's own limit is above
-    # both, so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too.
-    timeout-minutes: 130
+    # upload and Git Credential Manager steps have limits of their own (each scenario takes well under a minute with the fake build). The
+    # job's own limit is above all three, so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too.
+    timeout-minutes: 150
     steps:
       - uses: actions/checkout@v7
 
@@ -326,7 +328,8 @@ jobs:
           run_one fault-build 1
           exit $status
 
-      # A step of its own, so a red among the five never hides these (and theirs never hides the five).
+      # Each group of mac-scenarios.mjs CI_GROUPS is a step of its own, so a red in one never hides another; every step is run_one lines
+      # with each scenario's expected exit code, exactly its group's (tests/installer/mac-selftest.mjs holds the two to each other).
       - name: The upload scenarios (#214)
         if: ${{ !cancelled() }}
         timeout-minutes: 30
@@ -334,18 +337,59 @@ jobs:
           MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
         run: |
           status=0
-          for s in upload-told-first upload-window-closed upload-window-closed-2.9 upload-code-window-closed upload-blocked \
-            upload-browser-refused upload-refused upload-forbidden upload-refused-once upload-rejected upload-check-timeout upload-behind upload-cut-off \
-            upload-update-expired upload-update-closed upload-update-shows-git upload-tracked-remote; do
-            echo "::group::$s"
+          run_one() {
+            echo "::group::$1"
             code=0
-            node tests/installer/mac-run.mjs --scenario "$s" || code=$?
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
             echo "::endgroup::"
-            if [ "$code" != 0 ]; then
-              echo "::error::Mac scenario $s exited $code, not 0 (1 red, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
               status=1
             fi
-          done
+          }
+          run_one upload-told-first 0
+          run_one upload-window-closed 0
+          run_one upload-window-closed-2.9 0
+          run_one upload-code-window-closed 0
+          run_one upload-blocked 0
+          run_one upload-browser-refused 0
+          run_one upload-refused 0
+          run_one upload-forbidden 0
+          run_one upload-refused-once 0
+          run_one upload-rejected 0
+          run_one upload-check-timeout 0
+          run_one upload-behind 0
+          run_one upload-cut-off 0
+          run_one upload-update-expired 0
+          run_one upload-update-closed 0
+          run_one upload-update-shows-git 0
+          run_one upload-tracked-remote 0
+          exit $status
+
+      # Git Credential Manager (spec #369): the stand-in setup tool refuses registration without it, as the real one does. Each is recorded
+      # red (exit 1) on today's code with today's symptom; its fix ticket moves it to green (exit 0) here and in mac-scenarios.mjs.
+      - name: The Git Credential Manager scenarios (#369)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one gcm-none 1
+          run_one gcm-not-set-up 1
+          run_one gcm-wont-run 1
+          run_one gcm-said-missing 1
+          run_one gcm-said-start 1
           exit $status
 
       - name: Upload the logs

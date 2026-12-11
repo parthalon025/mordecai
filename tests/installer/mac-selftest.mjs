@@ -11,20 +11,25 @@
 //   - the stand-in osascript reads the dialogs the installers really make (their functions, run in bash with osascript recorded)
 //   - the verdict and exit codes of a scenario that must come out red
 //   - Git runs cut off from the Mac's own Git settings, and a run where Git asked any credential helper but the stand-in is red
-//   - an upload stop that shows the stand-in host's address, an id or the home folder is red; every Windows upload scenario has its Mac twin
+//   - an upload stop that shows the stand-in host's address, an id or the home folder is red
+//   - the one Mac listing (CI_GROUPS): every scenario in exactly one group, every Mac CI step exactly its group's run_one lines, every
+//     group tied to its Windows twins
+//   - the stand-in setup tool's Git Credential Manager check, rule for rule; the sandbox's launcher counts as the stand-in helper and any
+//     other Git Credential Manager is flagged; a gcm none phase refuses to run where one is reachable
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import {
-  GETTER_FILE, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, invokeEntry, lastMessage, msVerb, npmCliPath, pinnedCli, platformProblem,
+  GETTER_FILE, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, gcmNoneRefusal, invokeEntry, lastMessage, msVerb, npmCliPath, pinnedCli, platformProblem,
   prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote,
 } from "./mac-harness.mjs";
 import { NEVER_CLICK, answerDialog, parseOsascript, routeCurl } from "./mac-standin.mjs";
-import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, UPLOAD_SCENARIOS } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { uploadWords } from "../../scripts/install/setup-check.mjs";
+import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
 
 const failures = [];
 const expect = (what, ok) => {
@@ -292,15 +297,54 @@ gitIn("config", "branch.trunk.remote", "origin");
 const trunk = trackedRemote(onTrunk);
 expect("a copy on a branch not named main is read as tracking its remote", trunk.branch === "trunk" && trunk.remote === "origin");
 
-// ---- The upload: the Mac has every Windows scenario, and the dialog before it is answered ----
+// ---- The one Mac listing (CI_GROUPS): every scenario in one CI step, each step its group's run_one lines, each group tied to its twins ----
 
-const windowsUpload = [...fs.readFileSync(path.join(REPO_ROOT, "tests/installer/scenarios.ps1"), "utf8").matchAll(/^Add-UploadScenario \$Upload '([^']+)'/gm)].map((m) => m[1]);
-expect("the scan finds the Windows upload scenarios", windowsUpload.length >= 10);
-// The macOS CI job runs them by name (.github/workflows/ci.yml, "The upload scenarios"): a scenario left off that list would never run.
-const ciUploadStep = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").match(/- name: The upload scenarios[\s\S]*?\bdone\b/)?.[0] ?? "";
-const ciUploadNames = ciUploadStep.match(/for s in ([\s\S]*?); do/)?.[1].split(/[\s\\]+/).filter(Boolean) ?? [];
-expect("the macOS CI job runs every Mac upload scenario, and nothing that isn't one", ciUploadNames.length > 0 && Object.keys(UPLOAD_SCENARIOS).every((n) => ciUploadNames.includes(n)) && ciUploadNames.every((n) => UPLOAD_SCENARIOS[n]));
-expect("every Windows upload scenario has its Mac twin", windowsUpload.every((n) => UPLOAD_SCENARIOS[n]) && Object.keys(UPLOAD_SCENARIOS).every((n) => windowsUpload.includes(n)));
+/**
+ * What is wrong between the groups, the scenarios, the macOS CI job and the Windows scenarios file: every scenario in exactly one group;
+ * every scenario-running step of the job is a group's, and holds exactly its group's `run_one <name> <code>` lines, in order, and no
+ * other scenario run; a group with Windows twins has a twin for each of its scenarios but its Mac-only ones, and each twin a scenario.
+ */
+function ciGroupProblems(groups, scenarios, ciText, windowsText) {
+  const problems = [];
+  const names = groups.flatMap((g) => Object.keys(g.scenarios));
+  for (const n of Object.keys(scenarios)) if (names.filter((x) => x === n).length !== 1) problems.push(`scenario ${n} is in ${names.filter((x) => x === n).length} groups, not 1`);
+  for (const n of names) if (!scenarios[n]) problems.push(`group scenario ${n} is no scenario`);
+  const job = ciText.match(/^ {2}mac-installer:\n[\s\S]*?(?=^ {2}[a-z][\w-]*:\n|(?![\s\S]))/m)?.[0] ?? "";
+  const steps = job.split(/^ {6}- /m).slice(1).map((text) => ({ name: text.match(/^name: (.*)$/m)?.[1]?.trim() ?? "", text }));
+  for (const step of steps.filter((st) => /mac-run\.mjs --scenario/.test(st.text) && !groups.some((g) => g.step === st.name))) problems.push(`CI step '${step.name}' runs scenarios but is no group's`);
+  for (const g of groups) {
+    const step = steps.find((st) => st.name === g.step);
+    if (!step) {
+      problems.push(`group '${g.step}' has no CI step of that name`);
+      continue;
+    }
+    const lines = [...step.text.matchAll(/^\s*run_one (\S+) (\d+)\s*$/gm)].map((m) => `${m[1]} ${m[2]}`);
+    const want = Object.entries(g.scenarios).map(([n, code]) => `${n} ${code}`);
+    if (lines.join("|") !== want.join("|")) problems.push(`CI step '${g.step}' runs [${lines.join(", ")}], not its group's [${want.join(", ")}]`);
+    if ((step.text.match(/mac-run\.mjs --scenario/g) ?? []).length !== 1 || !/run_one\(\) \{[\s\S]*mac-run\.mjs --scenario "\$1"/.test(step.text)) problems.push(`CI step '${g.step}' runs a scenario other than through its one run_one`);
+    if (g.windows) {
+      const escape = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const twins = [...windowsText.matchAll(new RegExp(`^${escape(g.windows.helper)} ${escape(g.windows.list)} '([^']+)'`, "gm"))].map((m) => m[1]);
+      for (const n of Object.keys(g.scenarios)) if (!g.windows.macOnly.includes(n) && !twins.includes(n)) problems.push(`Mac scenario ${n} has no Windows twin (${g.windows.helper})`);
+      for (const t of twins) if (!(t in g.scenarios)) problems.push(`Windows scenario ${t} (${g.windows.helper}) has no Mac twin in '${g.step}'`);
+      if (!twins.length) problems.push(`the scan finds no Windows twin of '${g.step}' (${g.windows.helper})`);
+    }
+  }
+  return problems;
+}
+// Read with Unix line ends: a Windows checkout may have turned them into CRLF.
+const ciText = fs.readFileSync(path.join(REPO_ROOT, ".github/workflows/ci.yml"), "utf8").replace(/\r\n/g, "\n");
+const windowsScenarios = fs.readFileSync(path.join(REPO_ROOT, "tests/installer/scenarios.ps1"), "utf8").replace(/\r\n/g, "\n");
+const groupProblems = ciGroupProblems(CI_GROUPS, SCENARIOS, ciText, windowsScenarios);
+expect(`every Mac scenario is in one group, every Mac CI step runs exactly its group, and every group has its twins${groupProblems.length ? `: ${groupProblems.join("; ")}` : ""}`, groupProblems.length === 0);
+expect("every group's exit code is its scenario's verdict (0 green, 1 red)", CI_GROUPS.every((g) => Object.entries(g.scenarios).every(([n, code]) => code === (SCENARIOS[n]?.expect === "red" ? 1 : 0))));
+// The same check shown red on fixtures: a scenario left out of its step, a step that runs one twice, a Windows twin with no Mac one.
+const firstGroup = CI_GROUPS[0];
+const [dropped] = Object.keys(firstGroup.scenarios);
+expect("a scenario left off its CI step is reported, naming it", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText.replace(new RegExp(`^\\s*run_one ${dropped} \\d+\\n`, "m"), ""), windowsScenarios).some((p) => p.includes(dropped)));
+expect("a CI step that loops over names instead of run_one lines is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText.replace(new RegExp(`^(\\s*)run_one ${dropped} \\d+$`, "m"), `$1for s in ${dropped}; do node tests/installer/mac-run.mjs --scenario "$s"; done`), windowsScenarios).some((p) => /other than through its one run_one/.test(p)));
+expect("a scenario in no group is reported", ciGroupProblems(CI_GROUPS, { ...SCENARIOS, "left-out": { expect: "green" } }, ciText, windowsScenarios).some((p) => /left-out is in 0 groups/.test(p)));
+expect("a Windows twin with no Mac one is reported", ciGroupProblems(CI_GROUPS, SCENARIOS, ciText, `${windowsScenarios}\nAdd-UploadScenario $Upload 'upload-new-one' 'x' @()\n`).some((p) => /upload-new-one/.test(p)));
 // The words come from setup-check.mjs upload-words (uploadWords), which the installer shows in a dialog as paragraphs.
 const uploadDialog = uploadWords("first", "the Terminal window").join("\n\n");
 const macInstaller = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
@@ -327,6 +371,79 @@ try {
 }
 expect("no npm at all says so", /No npm next to/.test(none));
 expect("the pinned setup tool is read from the Mac installer", /^@microsoft\/[a-z-]+$/.test(pinnedCli().name) && /^\d+\.\d+\.\d+$/.test(pinnedCli().version));
+
+// ---- The stand-in setup tool's Git Credential Manager check (fake-ms/bin/gcm-check.mjs), on fixtures ----
+// What each program start and each Git call answers: a program by name or path starts, or fails with an error code (ENOENT not found,
+// EACCES not permitted, EBADARCH another chip, UNKNOWN won't start) or a non-zero exit; Git answers --exec-path and the helper entries.
+const startError = (code, errno) => Object.assign(new Error(code), { code, errno });
+const gcmFixture = ({ programs = {}, execPath = "/git/libexec/git-core", helpers = null, platform = "darwin" }) => {
+  const started = [];
+  const check = gcmCheck({
+    platform,
+    start: (file) => {
+      started.push(file);
+      const answer = programs[file] ?? "ENOENT";
+      if (answer === "ok") return { success: true };
+      if (answer === "exit-1") return { success: false, error: Object.assign(new Error("exit 1"), { status: 1 }) };
+      return { success: false, error: startError(answer, answer === "EBADARCH" ? -86 : undefined) };
+    },
+    git: (args) => {
+      if (args[0] === "--exec-path") return execPath === null ? { success: false, stdout: "" } : { success: true, stdout: `${execPath}\n` };
+      return helpers === null ? { success: false, stdout: "" } : { success: true, stdout: helpers.map((h) => `${h}\n`).join("") };
+    },
+  });
+  return { check, started };
+};
+const launcherHelper = "!'/sb/harness/gcm/git-credential-manager'";
+expect("the check passes for a program on PATH that Git is set to use", gcmFixture({ programs: { "git-credential-manager": "ok" }, helpers: ["", launcherHelper] }).check === null);
+expect("both names missing everywhere gives the not-found sentence", gcmFixture({}).check === GCM_SENTENCES.missing);
+expect("a program Git isn't set to use gives the not-configured sentence", gcmFixture({ programs: { "git-credential-manager": "ok" }, helpers: ["osxkeychain"] }).check === GCM_SENTENCES.notConfigured);
+expect("a failing git config is not set up", gcmFixture({ programs: { "git-credential-manager": "ok" }, helpers: null }).check === GCM_SENTENCES.notConfigured);
+expect("a program not permitted to run gives the not-permitted sentence", gcmFixture({ programs: { "git-credential-manager": "EACCES" } }).check === GCM_SENTENCES.notPermitted);
+expect("a program built for another chip gives the incompatible sentence", gcmFixture({ programs: { "git-credential-manager": "EBADARCH" } }).check === GCM_SENTENCES.badArch);
+expect("a program that fails to start gives the could-not-be-started sentence", gcmFixture({ programs: { "git-credential-manager": "UNKNOWN" } }).check === GCM_SENTENCES.noStart);
+expect("a --version that exits non-zero gives the could-not-be-started sentence", gcmFixture({ programs: { "git-credential-manager": "exit-1" } }).check === GCM_SENTENCES.noStart);
+expect("the first name missing and -core won't start gives the -core's failure", gcmFixture({ programs: { "git-credential-manager-core": "EACCES" } }).check === GCM_SENTENCES.notPermitted);
+const coreStarts = gcmFixture({ programs: { "git-credential-manager": "UNKNOWN", "git-credential-manager-core": "ok" }, helpers: ["manager-core"] });
+expect("the first name failing and -core starting passes", coreStarts.check === null && coreStarts.started.join() === "git-credential-manager,git-credential-manager-core");
+const inExecPath = gcmFixture({ programs: { "/git/libexec/git-core/git-credential-manager": "ok" }, helpers: ["/git/libexec/git-core/git-credential-manager"] });
+expect("a program only in Git's exec-path is found there, after the name", inExecPath.check === null && inExecPath.started[0] === "git-credential-manager");
+const winBin = gcmFixture({ platform: "win32", execPath: "C:\\Git\\mingw64\\libexec\\git-core", programs: { "C:\\Git\\mingw64\\bin\\git-credential-manager.exe": "ok" }, helpers: ['"C:\\Git\\mingw64\\bin\\git-credential-manager.exe"'] });
+expect("on Windows a program only in the bin folder two above the exec-path is found there", winBin.check === null);
+expect("on the Mac that bin folder is never tried", gcmFixture({ execPath: "/git/libexec/git-core", programs: { "/git/bin/git-credential-manager": "ok" } }).check === GCM_SENTENCES.missing);
+const noExecPath = gcmFixture({ execPath: null });
+expect("a failing git --exec-path skips that lookup", noExecPath.check === GCM_SENTENCES.missing && noExecPath.started.join() === "git-credential-manager,git-credential-manager-core");
+for (const h of ["manager", "manager-core", "/usr/local/bin/git-credential-manager", '"C:/Program Files/Git/mingw64/bin/git-credential-manager.exe"', launcherHelper]) {
+  expect(`the helper entry ${h} counts as set up`, gcmFixture({ programs: { "git-credential-manager": "ok" }, helpers: [h] }).check === null);
+}
+for (const h of ["osxkeychain", "", "!f() { echo password=fixture-not-a-secret; }; f", "git-credential-managerx"]) {
+  expect(`the helper entry ${JSON.stringify(h)} does not count`, gcmFixture({ programs: { "git-credential-manager": "ok" }, helpers: [h] }).check === GCM_SENTENCES.notConfigured);
+}
+
+// ---- Git ran a launcher the harness wrote in the sandbox: the stand-in; any other Git Credential Manager is flagged ----
+
+const sandboxDir = "/Users/runner/work/_temp/mordecai-mac-harness/gcm-x-1";
+const launcherTrace = (line) => {
+  const file = path.join(traceDir, `launcher-${Math.random().toString(36).slice(2)}.txt`);
+  fs.writeFileSync(file, line);
+  return credentialHelperProblems({ gitTrace: file, dir: sandboxDir });
+};
+expect("the sandbox's own launcher counts as the stand-in", launcherTrace(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm/git-credential-manager'\\'' get'`).length === 0);
+expect("a launcher in a sandbox folder whose name has a space counts too", launcherTrace(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm launcher/git-credential-manager'\\'' store'`).length === 0);
+expect("a Git Credential Manager outside the sandbox is flagged", launcherTrace("12:00:00.000000 run-command.c:674 trace: run_command: ''\\''/usr/local/bin/git-credential-manager'\\'' get'").length === 1);
+expect("a program of another name in the sandbox is flagged", launcherTrace(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm/creds.sh'\\'' get'`).length === 1);
+
+// ---- A gcm none phase refuses to run where a Git Credential Manager is reachable ----
+
+const reachDir = fresh("gcm-reachable");
+fs.mkdirSync(path.join(reachDir, "bin"), { recursive: true });
+fs.mkdirSync(path.join(reachDir, "git-core"), { recursive: true });
+expect("a PATH and an exec-path with no Git Credential Manager pass", gcmNoneRefusal({ PATH: [path.join(reachDir, "bin"), path.join(reachDir, "nowhere")].join(path.delimiter) }, path.join(reachDir, "git-core")) === null);
+fs.writeFileSync(path.join(reachDir, "bin", "git-credential-manager"), "");
+expect("one on the phase's PATH is refused, naming it", (gcmNoneRefusal({ PATH: path.join(reachDir, "bin") }, null) ?? "").includes(path.join(reachDir, "bin", "git-credential-manager")));
+fs.rmSync(path.join(reachDir, "bin", "git-credential-manager"));
+fs.writeFileSync(path.join(reachDir, "git-core", "git-credential-manager-core"), "");
+expect("one in Git's exec-path is refused, naming it", (gcmNoneRefusal({ PATH: path.join(reachDir, "bin") }, path.join(reachDir, "git-core")) ?? "").includes("git-credential-manager-core"));
 
 // ---- A run that waits for ever ends red, naming what it waited on ----
 

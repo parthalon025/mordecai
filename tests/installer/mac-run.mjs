@@ -17,8 +17,9 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
-  GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gitHistory, invokeEntry, keepEvidence,
-  lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msVerb, newSandbox, pinnedCli, platformProblem, prepareBefore, privateTextProblems, readFootprint,
+  GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
+  gitHistory, invokeEntry, keepEvidence, lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msVerb, newSandbox, pinnedCli, platformProblem, prepareBefore,
+  prepareGcm, privateTextProblems, readFootprint,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins,
 } from "./mac-harness.mjs";
@@ -46,6 +47,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
     // A phase that must stop (expectStop) names no check: it is held to what it showed and called.
     if (ph.check === undefined ? !ph.expectStop : !CHECKS.includes(ph.check)) throw new Error(`Unknown check '${ph.check}' (${CHECKS.join(", ")}), or no check and no expectStop.`);
     if (ph.before !== undefined && !BEFORES.includes(ph.before)) throw new Error(`Unknown set-up step '${ph.before}' (${BEFORES.join(", ")}).`);
+    if (ph.gcm !== undefined && !GCM_MODES.includes(ph.gcm)) throw new Error(`Unknown gcm mode '${ph.gcm}' (${GCM_MODES.join(", ")}).`);
   }
   const started = Date.now();
   let sandbox = null;
@@ -134,8 +136,14 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       if (["get-mordecai", "update-icon"].includes(ph.entry)) extra.MORDECAI_ARCHIVE = zip;
       Object.assign(extra, ph.env ?? {});
       setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "");
-      const env = buildEnvironment({ sandbox, extra, pathFirst: [bin], toolContract });
-      const label = `run ${i + 1} of ${def.phases.length}: ${ph.entry}`;
+      // gcm: the phase's Git Credential Manager (the launcher's folder on PATH and the sandbox's own Git settings, or neither).
+      const gcm = ph.gcm ?? "set-up";
+      const env = buildEnvironment({ sandbox, extra, pathFirst: [bin, ...prepareGcm(sandbox, gcm)], toolContract });
+      if (gcm === "none") {
+        const refusal = gcmNoneRefusal(env, gitExecPath(env));
+        if (refusal) throw new Error(refusal);
+      }
+      const label = `run ${i + 1} of ${def.phases.length}: ${ph.entry}${gcm === "set-up" ? "" : `, Git Credential Manager ${gcm}`}`;
       say(`\n== ${label}`);
       log(`\n## ${label}\nFile: ${file}\nApp folder: ${appDir}\nExtra environment: ${Object.keys(extra).sort().map((k) => `${k}=${extra[k]}`).join("; ")}`);
       const msBefore = countLines(sandbox.msLog);
@@ -173,6 +181,11 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           say(`   stopped as expected: ${ph.expectStop}`);
         }
       } else if (hasSymptom || !done) symptom = stopSymptom(r, records);
+      // Git's trace, read on every phase, a stopped one too: a credential helper but the stand-in would have signed in for real, so it is
+      // the verdict whatever else the run did.
+      const helpers = credentialHelperProblems(sandbox);
+      log(`\n### Credential helpers Git ran (Git's trace)\n${helpers.length ? helpers.join("\n") : "none but the stand-in"}`);
+      if (symptom && helpers.length) symptom = `check failed: ${helpers[0]}`;
       if (!symptom) {
         const shown = `${r.events.join("\n")}\n${r.transcript}`;
         const windows = records.gcm.filter((c) => c.window).length;

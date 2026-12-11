@@ -26,6 +26,11 @@
 //   upstream    the remote the copy's branch tracks afterwards
 //   keeps       files and folders of the app folder this phase must leave as they were, and its Git history
 //   noMsCalls   setup-tool verbs this run must never have reached
+//   gcm         the Mac's Git Credential Manager in this phase (mac-harness.mjs prepareGcm): set-up (default) the stand-in's launcher
+//               on PATH and the sandbox's own Git settings set to use it; not-set-up the launcher on PATH, in a folder whose name has a
+//               space, and no helper setting; wont-run a launcher on PATH without execute permission; none no launcher and no setting
+//               (the runner first looks, the setup tool's way, for any Git Credential Manager the phase could reach, and ends the run
+//               as harness-failed, exit 2, naming it)
 // A scenario with realBuild = true always runs the real npm install and vite build (--real-build runs any scenario that way).
 // expect is what the scenario says today: green, or red with the symptom (expectSymptom, a regex) a Manager sees.
 // Every phase is also held to testMsConsole: signing in, registering and adding a connector ran with standard output on the Terminal;
@@ -290,3 +295,32 @@ export const UPLOAD_SCENARIOS = {
   },
 };
 Object.assign(SCENARIOS, UPLOAD_SCENARIOS);
+
+// ---- Git Credential Manager (spec #369): the stand-in setup tool refuses registration without it, as the real one does ----
+// The Windows twins are scenarios.ps1's Add-GcmScenario block (<name>-ps and <name>-node); gcm-none is the Mac's own (Apple's Git has no
+// Git Credential Manager; Git for Windows has one). Each is recorded red on today's code with today's symptom: the registration stop that
+// sends the Manager to IT about Copilot Managed Runtime, after the sign-in and both questions. Its fix ticket moves it to green.
+const REGISTER_STOP_TODAY = "^Setup stopped: Microsoft didn't register the app\\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\\.";
+const gcmRed = (description, phase) => ({ description, expect: "red", expectSymptom: REGISTER_STOP_TODAY, phases: [{ entry: "package", check: "fresh", ...phase }] });
+
+export const GCM_SCENARIOS = {
+  "gcm-none": gcmRed("A Mac with Apple's Git only, no Git Credential Manager (gcm none): today the setup tool refuses registration with its not-found sentence, under the Copilot Managed Runtime stop.", { gcm: "none" }),
+  "gcm-not-set-up": gcmRed("Git Credential Manager on PATH, in a folder whose name has a space, but Git isn't set to use it (gcm not-set-up): today the tool refuses registration as not configured, under the Copilot Managed Runtime stop.", { gcm: "not-set-up" }),
+  "gcm-wont-run": gcmRed("A Git Credential Manager on PATH without execute permission (gcm wont-run): today the tool refuses registration as not permitted to run, under the Copilot Managed Runtime stop.", { gcm: "wont-run" }),
+  "gcm-said-missing": gcmRed("The default Mac, where the tool still refuses registration with its not-found sentence (FAKE_MS_FAIL=init-gcm-missing): today the stop names Copilot Managed Runtime, not Git Credential Manager.", { env: { FAKE_MS_FAIL: "init-gcm-missing" } }),
+  "gcm-said-start": gcmRed("The default Mac, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): today the stop names Copilot Managed Runtime, not Git Credential Manager.", { env: { FAKE_MS_FAIL: "init-gcm-start" } }),
+};
+Object.assign(SCENARIOS, GCM_SCENARIOS);
+
+// ---- The one Mac listing: which macOS CI step runs which scenarios, and with which exit code ----
+// Every Mac CI step is `run_one <name> <code>` lines, exactly its group's, in this order (.github/workflows/ci.yml, job mac-installer); a
+// group of its own is a step of its own, so a red one never hides another. The exit code follows the scenario's verdict (0 green, 1 red),
+// so a fix ticket that turns a scenario green changes its code here and its line in ci.yml. `windows` ties a group to its Windows twins in
+// scenarios.ps1 (the helper and list that make them, and the Mac scenarios that have none). mac-selftest.mjs holds all of it in one check;
+// a later ticket adds a group entry here, its step in ci.yml, and writes no check.
+const ciCodes = (names) => Object.fromEntries(names.map((n) => [n, SCENARIOS[n].expect === "red" ? 1 : 0]));
+export const CI_GROUPS = [
+  { step: "The five scenarios", scenarios: ciCodes(["fresh", "update", "gestalt-added", "uninstall", "fault-build"]), windows: null },
+  { step: "The upload scenarios (#214)", scenarios: ciCodes(Object.keys(UPLOAD_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$Upload", macOnly: [] } },
+  { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none"] } },
+];
