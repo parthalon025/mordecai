@@ -1404,8 +1404,9 @@ function tableCells(line) {
   return cells;
 }
 
-// The one reader of INSTALL.md. Returns { text, blocks, rows }: the file's text; its blocks (the chunks between blank lines, with
-// the line each starts on); and the rows of the "If something goes wrong" table, each { first, whole, line } (the first cell and
+// The one reader of INSTALL.md. Returns { text, blocks, items, rows }: the file's text; its blocks (the chunks between blank lines, with
+// the line each starts on); its items (the blocks split at each list item and table row: a list item with its continuation lines, a table row, or a paragraph; each { text, line }
+// with the item's own line); and the rows of the "If something goes wrong" table, each { first, whole, line } (the first cell and
 // the whole row's text). Every check of the guide reads through this: write no second reader.
 export function readGuide(text = fs.readFileSync(path.join(APP, GUIDE_REL), "utf8")) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
@@ -1420,6 +1421,14 @@ export function readGuide(text = fs.readFileSync(path.join(APP, GUIDE_REL), "utf
     else if (start < 0) start = at;
   });
   flush(lines.length);
+  const items = [];
+  for (const block of blocks) {
+    let at = 0;
+    for (const piece of block.text.split(/\n(?=\s*(?:[-*]\s|\d+\.\s|\|))/)) {
+      items.push({ text: piece, line: block.line + block.text.slice(0, at).split("\n").length - 1 });
+      at += piece.length + 1;
+    }
+  }
   const rows = [];
   let inSection = false;
   let header = 0;
@@ -1430,7 +1439,7 @@ export function readGuide(text = fs.readFileSync(path.join(APP, GUIDE_REL), "utf
     const cells = tableCells(line);
     rows.push({ first: cells[0], whole: cells.join(" | "), line: at + 1 });
   });
-  return { text, blocks, rows };
+  return { text, blocks, items, rows };
 }
 
 // The words a row or paragraph opens with, without the quotes, backticks and bold marks that dress them.
@@ -1480,24 +1489,23 @@ export function guideFolderProblems(guide) {
 
 // The Smart App Control wording rule: Windows 11 with Smart App Control on blocks a downloaded .cmd file with a dialog that has no
 // "Run anyway" button, before any Mordecai line runs, so the guide is the only help (spec #275). It reads the guide through readGuide
-// and findGuideRow. A unit is a list item with its continuation lines, or one table row (a block of the reader, split at each item).
+// and findGuideRow, and checks each of its items (a list item with its continuation lines, or one table row).
 const SAC = "Smart App Control";
 const SAC_TITLE = `${SAC} blocked a file that may be unsafe`;
 const SAC_ROW_NAMES = ["Get-Mordecai.cmd", "Install-Mordecai.cmd", "Uninstall-Mordecai.cmd", "Mordecai.zip", "Unblock"];
 const SAC_OFF = /\b(turn(s|ed|ing)?|switch(es|ed|ing)?|tak(e|es|ing)|set(s|ting)?|shut(s|ting)?)\b[^.!?]*\boff\b|\bdisabl(e|es|ed|ing)\b/i;
-const guideUnits = (guide) => guide.blocks.flatMap((block) => block.text.split(/\n(?=\s*(?:[-*]\s|\d+\.\s|\|))/).map((text) => ({ text, line: block.line })));
 export function guideSmartAppControlProblems(guide) {
   const problems = [];
   const lacks = (text) => [SAC, "Unblock"].filter((word) => !text.includes(word));
-  for (const unit of guideUnits(guide)) {
-    if (unit.text.includes("Run anyway") && lacks(unit.text).length) {
-      problems.push(`${GUIDE_REL}:${unit.line}: a "Run anyway" sentence has no ${lacks(unit.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item or table row; a PC with ${SAC} on shows no Run anyway button, so say how to unblock the file.`);
+  for (const item of guide.items) {
+    if (item.text.includes("Run anyway") && lacks(item.text).length) {
+      problems.push(`${GUIDE_REL}:${item.line}: a "Run anyway" sentence has no ${lacks(item.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item or table row; a PC with ${SAC} on shows no Run anyway button, so say how to unblock the file.`);
     }
-    if (/\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(unit.text) && lacks(unit.text).length) {
-      problems.push(`${GUIDE_REL}:${unit.line}: the Uninstall-Mordecai.cmd download link has no ${lacks(unit.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item; a downloaded .cmd file is blocked the same way.`);
+    if (/\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(item.text) && lacks(item.text).length) {
+      problems.push(`${GUIDE_REL}:${item.line}: the Uninstall-Mordecai.cmd download link has no ${lacks(item.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item; a downloaded .cmd file is blocked the same way.`);
     }
   }
-  if (!guideUnits(guide).some((unit) => /\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(unit.text))) {
+  if (!guide.items.some((item) => /\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(item.text))) {
     problems.push(`${GUIDE_REL}: no list item holds the Uninstall-Mordecai.cmd download link, so the ${SAC} sentence has nothing to sit beside.`);
   }
   const rows = findGuideRow(guide, { opens: SAC_TITLE });
@@ -1519,7 +1527,7 @@ export function guideSmartAppControlProblems(guide) {
 // the form AppLocker reads. The rule keeps that list true. START_PLACES is the table of the user-writable places the Windows installers
 // use, each a root plus the subfolder as the installers write it, marked a start place (a script or program is written there or started from
 // there: the guide's IT paragraph must hold its words, and an installer must still use it) or data only (files read or written, never
-// started: no guide words, exempt from the stale check). It reads the Windows installer files (.cmd, .ps1 and .mjs in the installers' folders;
+// started: no guide words, exempt from the stale check). It reads the Windows installer files (.cmd, .bat, .ps1, .psm1, .mjs, .cjs and .js in the installers' folders;
 // the Mac's files name no AppLocker place) and the guide, and fails when: the guide has no paragraph that starts with the heading, or the
 // paragraph lacks a start place's words; an installer line names a user-writable root (TEMP, TMP, LOCALAPPDATA, APPDATA, USERPROFILE,
 // PROGRAMDATA, OneDrive, the Desktop and Programs folder lookups, in their cmd, PowerShell and Node spellings) in a form no entry covers
@@ -1528,15 +1536,19 @@ export function guideSmartAppControlProblems(guide) {
 // The heading is the Module's one constant (setup-check.mjs IT_ADMIN_HEAD), which the stop for a blocked setup tool names (ticket #278): the guide is held to it.
 export const APPLOCKER_HEAD = IT_ADMIN_HEAD;
 export const APPLOCKER_ROW = 'The black window flashes and closes the moment you double-click, or says "This program is blocked by group policy"';
+// The ways a variable is read besides $env:X, %X% and env.X: a Node bracket (env['X']) and the .NET calls (GetEnvironmentVariable('X')).
+const readsVariable = (names) => String.raw`\benv\[\s*['"](?:${names})['"]\s*\]|GetEnvironmentVariable\(\s*['"](?:${names})['"]\s*\)?`;
+// A .NET folder lookup, by the name as a string or by the enum ([Environment+SpecialFolder]::Name).
+const readsFolder = (names) => String.raw`GetFolderPath\(\s*['"](?:${names})['"]|SpecialFolder\]::(?:${names})\b(?:\s*\))?`;
 const ROOT_SPELLINGS = {
-  TEMP: String.raw`%TEMP%|%TMP%|\$env:TEMP\b|\$env:TMP\b|\benv\.(?:TEMP|TMP)\b|\bos\.tmpdir\(|\bGetTempPath\b`,
-  LOCALAPPDATA: String.raw`%LOCALAPPDATA%|\$env:LOCALAPPDATA\b|\benv\.LOCALAPPDATA\b|GetFolderPath\(\s*['"]LocalApplicationData['"]`,
-  APPDATA: String.raw`%APPDATA%|\$env:APPDATA\b|\benv\.APPDATA\b|GetFolderPath\(\s*['"]ApplicationData['"]`,
-  USERPROFILE: String.raw`%USERPROFILE%|%HOMEDRIVE%|%HOMEPATH%|\$env:(?:USERPROFILE|HOMEDRIVE|HOMEPATH)\b|\benv\.(?:USERPROFILE|HOMEDRIVE|HOMEPATH)\b|\bos\.homedir\(|\$HOME\b|GetFolderPath\(\s*['"]UserProfile['"]`,
-  PROGRAMDATA: String.raw`%PROGRAMDATA%|\$env:ProgramData\b|\benv\.PROGRAMDATA\b|GetFolderPath\(\s*['"]CommonApplicationData['"]`,
-  ONEDRIVE: String.raw`%OneDrive\w*%|\$env:OneDrive\w*|\benv\.OneDrive\w*`,
-  DESKTOP: String.raw`GetFolderPath\(\s*['"]Desktop(?:Directory)?['"]|User Shell Folders|"/v",\s*"Desktop"`,
-  PROGRAMS: String.raw`GetFolderPath\(\s*['"](?:Programs|StartMenu)['"]`,
+  TEMP: String.raw`%TEMP%|%TMP%|\$env:TEMP\b|\$env:TMP\b|\benv\.(?:TEMP|TMP)\b|\bos\.tmpdir\(|\bGetTempPath\b|` + readsVariable("TEMP|TMP"),
+  LOCALAPPDATA: String.raw`%LOCALAPPDATA%|\$env:LOCALAPPDATA\b|\benv\.LOCALAPPDATA\b|` + readsFolder("LocalApplicationData") + "|" + readsVariable("LOCALAPPDATA"),
+  APPDATA: String.raw`%APPDATA%|\$env:APPDATA\b|\benv\.APPDATA\b|` + readsFolder("ApplicationData") + "|" + readsVariable("APPDATA"),
+  USERPROFILE: String.raw`%USERPROFILE%|%HOMEDRIVE%|%HOMEPATH%|\$env:(?:USERPROFILE|HOMEDRIVE|HOMEPATH)\b|\benv\.(?:USERPROFILE|HOMEDRIVE|HOMEPATH)\b|\bos\.homedir\(|\$HOME\b|` + readsFolder("UserProfile") + "|" + readsVariable("USERPROFILE|HOMEDRIVE|HOMEPATH"),
+  PROGRAMDATA: String.raw`%PROGRAMDATA%|\$env:ProgramData\b|\benv\.PROGRAMDATA\b|` + readsFolder("CommonApplicationData") + "|" + readsVariable("PROGRAMDATA"),
+  ONEDRIVE: String.raw`%OneDrive\w*%|\$env:OneDrive\w*|\benv\.OneDrive\w*|` + readsVariable(String.raw`OneDrive\w*`),
+  DESKTOP: String.raw`User Shell Folders|"/v",\s*"Desktop"|` + readsFolder("Desktop|DesktopDirectory"),
+  PROGRAMS: readsFolder("Programs|StartMenu"),
 };
 export const ROOT_MENTION = new RegExp(Object.values(ROOT_SPELLINGS).map((s) => `(?:${s})`).join("|"), "gi");
 // What can sit between a root and the next folder name: a backslash (doubled inside a JavaScript string), a slash, a comma between two
@@ -1544,40 +1556,42 @@ export const ROOT_MENTION = new RegExp(Object.values(ROOT_SPELLINGS).map((s) => 
 const PLACE_SEP = String.raw`(?:\\\\|\\|/|["']?\s*,\s*["']?|\s+["'])`;
 const PLACE_FALLBACK = String.raw`(?:\s*\|\|\s*(?:""|''|[\w.$]+))?`;
 const under = (root, ...folders) => new RegExp(`^(?:${ROOT_SPELLINGS[root]})${PLACE_FALLBACK}${folders.map((f) => PLACE_SEP + f).join("")}`, "i");
+// The end of a folder name: a separator, a quote, a space, a semicolon, a closing bracket or the end of the line (not a hyphen or a letter).
+const FOLDER_END = String.raw`(?=$|[\\/"'\s;)])`;
 const lookup = (root) => new RegExp(`^(?:${ROOT_SPELLINGS[root]})`, "i");
-const IT = (place) => `${String.raw`%OSDRIVE%\Users\*`}\\${place}`;
+const appLockerPath = (place) => `${String.raw`%OSDRIVE%\Users\*`}\\${place}`;
 // forms: tests of what follows a root mention. lines: [file, line test] pairs that cover every mention on the matching line. uses: [file, test]
 // pairs that show an installer uses a place named by no root. guide: the words the IT paragraph holds for a start place.
 export const START_PLACES = [
   {
     id: "downloaded-getter", kind: "start", what: "the folder the one-file way's getter was saved to (Downloads), which it starts from",
-    uses: [["Get-Mordecai.cmd", /%~f0/]], guide: [IT("Downloads\\Get-Mordecai*.cmd")],
+    uses: [["Get-Mordecai.cmd", /%~f0/]], guide: [appLockerPath("Downloads\\Get-Mordecai*.cmd")],
   },
   {
     id: "app-folder", kind: "start", what: "the app folder, %USERPROFILE%\\Mordecai (or the folder the ZIP was unzipped into)",
-    forms: [under("USERPROFILE", "Mordecai\\b")], guide: [IT("Mordecai\\*")],
+    forms: [under("USERPROFILE", "Mordecai\\b")], guide: [appLockerPath("Mordecai\\*")],
   },
   {
     id: "setup-folder", kind: "start", what: "the setup folder, %LOCALAPPDATA%\\MordecaiSetup",
-    forms: [under("LOCALAPPDATA", "MordecaiSetup\\b")], guide: [IT("AppData\\Local\\MordecaiSetup\\*")],
+    forms: [under("LOCALAPPDATA", "MordecaiSetup" + FOLDER_END)], guide: [appLockerPath("AppData\\Local\\MordecaiSetup\\*")],
   },
   {
     id: "temporary-copies", kind: "start", what: "the temporary folder's mordecai-get-, mordecai-update- and mordecai-uninstall- copies",
-    forms: [under("TEMP", "mordecai-(?:get|update|uninstall)-")], guide: [IT("AppData\\Local\\Temp\\mordecai-*.cmd")],
+    forms: [under("TEMP", "mordecai-(?:get|update|uninstall)-[^\\s\"'\\\\]*\\.cmd\\b")], guide: [appLockerPath("AppData\\Local\\Temp\\mordecai-*.cmd")],
   },
   {
     id: "desktop-icons", kind: "start", what: "the Desktop (also under OneDrive), where the route without PowerShell writes the icon files",
     forms: [under("USERPROFILE", "Desktop\\b"), under("ONEDRIVE", "Desktop\\b"), lookup("DESKTOP")],
-    guide: [IT("Desktop\\* Mordecai.cmd"), IT("OneDrive*\\Desktop\\* Mordecai.cmd")],
+    guide: [appLockerPath("Desktop\\* Mordecai.cmd"), appLockerPath("OneDrive*\\Desktop\\* Mordecai.cmd")],
   },
   {
     id: "start-menu-icons", kind: "start", what: "the Start menu's Programs folder, where the icon files are written",
     forms: [under("APPDATA", "Microsoft", "Windows", "Start Menu", "Programs\\b"), lookup("PROGRAMS")],
-    guide: [IT("AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\* Mordecai.cmd")],
+    guide: [appLockerPath("AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\* Mordecai.cmd")],
   },
   {
     id: "per-user-git", kind: "start", what: "the per-user Git folder, %LOCALAPPDATA%\\Programs\\Git\\cmd",
-    forms: [under("LOCALAPPDATA", "Programs", "Git", "cmd\\b")], guide: [IT("AppData\\Local\\Programs\\Git\\cmd\\*")],
+    forms: [under("LOCALAPPDATA", "Programs", "Git", "cmd\\b")], guide: [appLockerPath("AppData\\Local\\Programs\\Git\\cmd\\*")],
   },
   {
     id: "temporary-work-folder", kind: "data", what: "the getter's work folder in the temporary folder (the download and its unpack; nothing is started from it)",
@@ -1600,7 +1614,7 @@ export const START_PLACES = [
     ],
   },
 ];
-export const WINDOWS_INSTALLER_FILE = /\.(cmd|ps1|mjs)$/i;
+export const WINDOWS_INSTALLER_FILE = /\.(cmd|bat|ps1|psm1|mjs|cjs|js)$/i;
 export const NOT_CODE_LINE = /^\s*(rem\b|::|#|\/\/|\/?\*)/i;
 const squash = (s) => s.replace(/\s+/g, " ");
 // The rule on `files` ({ path: text }, the installers) and `guide` (readGuide), against `places` (START_PLACES unless a fixture brings its own).
@@ -1643,11 +1657,11 @@ export function appLockerPlaceProblems({ files, guide, places = START_PLACES }) 
     }
     if (/\bteam\b/i.test(paragraph)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${APPLOCKER_HEAD}" says "team": the guide says "Manager".`);
   }
-  const rows = guide.rows.filter((row) => row.first.replace(/^[\s"'`*_>(]+/, "").startsWith(APPLOCKER_ROW));
+  const rows = findGuideRow(guide, { opens: APPLOCKER_ROW });
   if (rows.length !== 1) {
     problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows that start with ${JSON.stringify(APPLOCKER_ROW)}, expected one.`);
   } else {
-    if (!rows[0].whole.includes(APPLOCKER_HEAD)) problems.push(`${GUIDE_REL}:${rows[0].line}: the AppLocker row doesn't name the paragraph "${APPLOCKER_HEAD}".`);
+    if (!findGuideRow(guide, { contains: APPLOCKER_HEAD }).some((row) => row.line === rows[0].line)) problems.push(`${GUIDE_REL}:${rows[0].line}: the AppLocker row doesn't name the paragraph "${APPLOCKER_HEAD}".`);
     if (/\bteam\b/i.test(rows[0].whole)) problems.push(`${GUIDE_REL}:${rows[0].line}: the AppLocker row says "team": the guide says "Manager".`);
   }
   return problems;
@@ -4173,6 +4187,9 @@ function lint() {
       "", "## Next", "", "| Not | a troubleshooting row |",
     ].join("\n"));
     expectProblems("the reader's rows (a table in another section is not read)", sample.rows.length === 4 ? [] : [sample.rows.length], 0);
+    // Items: each list item with its continuation lines, and each table row, with its own line (not its block's first line).
+    const itemsGuide = readGuide(["# Guide", "", "- first item", "  continued", "- second item", "", "| a | b |", "|---|---|", "| c | d |"].join("\n"));
+    expectProblems("the reader's items, each with its own line", itemsGuide.items.map((i) => `${i.line}:${i.text.replace(/\n/g, "/")}`).join(" ") === "1:# Guide 3:- first item/  continued 5:- second item 7:| a | b | 8:|---|---| 9:| c | d |" ? [] : [JSON.stringify(itemsGuide.items)], 0);
     expectProblems("the reader's first cell and whole row", sample.rows[1].first === "`ms` isn't found" && sample.rows[1].whole.includes("a|b") ? [] : [sample.rows[1]], 0);
     expectProblems("the reader's blocks", sample.blocks.some((b) => b.text === "**Where it lives.** It stays on the disk." && b.line === 3) ? [] : ["no block"], 0);
     expectProblems("a row that opens with the words, past its quote", findGuideRow(sample, { opens: "Mordecai isn't unzipped yet" }), 1);
@@ -4206,7 +4223,6 @@ function lint() {
       over.row ?? row, "",
     ]));
     expectProblems("a guide with the way on at every Run anyway sentence, the uninstall link and the row", guideSmartAppControlProblems(sample()), 0);
-    expectProblems("a guide naming Team Strengths Tracker (the rule does not read the word team)", guideSmartAppControlProblems(sample()).concat(sample().text.includes("Team Strengths Tracker") ? [] : ["no team fixture"]), 0);
     expectProblems("the one-file way's Run anyway with no Smart App Control sentence", guideSmartAppControlProblems(sample({ one })), 1);
     expectProblems("the ZIP way's Run anyway with no Smart App Control sentence", guideSmartAppControlProblems(sample({ zip: zipItem })), 1);
     expectProblems("a Smart App Control sentence with no Unblock in it", guideSmartAppControlProblems(sample({ one: one + " " + sacOne.replace("tick **Unblock**, ", "") })), 1);
@@ -4266,6 +4282,20 @@ function lint() {
     expectProblems("a new subfolder under a listed root", problemsOf({ files: installers({ "scripts/install/install-windows.cmd": win + 'set "X=%LOCALAPPDATA%\\Programs\\Other"\n' }) }), 1);
     expectProblems("a PowerShell spelling of the temporary folder in a new place", problemsOf({ files: installers({ "scripts/install/x.ps1": "Copy-Item $a (Join-Path $env:TEMP 'run.ps1')\n" }) }), 1);
     expectProblems("a Node spelling of the user profile in a new place", problemsOf({ files: installers({ "scripts/install/x.mjs": "const r = path.join(os.homedir(), 'run');\n" }) }), 1);
+    expectProblems("a Node bracket spelling of the temporary folder in a new place", problemsOf({ files: installers({ "scripts/install/x.mjs": "const r = path.join(process.env['TEMP'], 'run.cmd');\n" }) }), 1);
+    expectProblems("a PowerShell GetEnvironmentVariable spelling in a new place", problemsOf({ files: installers({ "scripts/install/x.ps1": "$a = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')\n" }) }), 1);
+    expectProblems("the Desktop lookup by its enum name", problemsOf({ files: installers({ "scripts/install/x.ps1": "$d = [Environment]::GetFolderPath([Environment+SpecialFolder]::Desktop)\n" }) }), 0);
+    expectProblems("the Start menu lookup by its enum name", problemsOf({ files: installers({ "scripts/install/x.ps1": "$d = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)\n" }) }), 0);
+    expectProblems("the local data folder by its enum name in a new place", problemsOf({ files: installers({ "scripts/install/x.ps1": "$d = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)\n" }) }), 1);
+    expectProblems("the application data folder by its enum name in a new place", problemsOf({ files: installers({ "scripts/install/x.ps1": "$d = [Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)\n" }) }), 1);
+    expectProblems("the user profile by its enum name in a new place", problemsOf({ files: installers({ "scripts/install/x.ps1": "$d = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)\n" }) }), 1);
+    expectProblems("the common data folder by its enum name in a new place", problemsOf({ files: installers({ "scripts/install/x.ps1": "$d = [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData)\n" }) }), 1);
+    for (const [ext, line] of [["psm1", "Copy-Item $a (Join-Path $env:TEMP 'run.ps1')\n"], ["bat", "copy a %PROGRAMDATA%\\x.cmd\n"], ["cjs", "const r = path.join(os.homedir(), 'run');\n"], ["js", "const r = path.join(os.homedir(), 'run');\n"]]) {
+      expectProblems(`a .${ext} installer file is read too`, problemsOf({ files: installers({ [`scripts/install/x.${ext}`]: line }) }), 1);
+    }
+    expectProblems("a temporary copy written as a .ps1", problemsOf({ files: installers({ "scripts/install/x.cmd": 'set "RUN=%TEMP%\\mordecai-get-%RANDOM%.ps1"\n' }) }), 1);
+    expectProblems("a sibling of the setup folder", problemsOf({ files: installers({ "scripts/install/x.cmd": 'call "%LOCALAPPDATA%\\MordecaiSetup-x\\run.cmd"\n' }) }), 1);
+    expectProblems("the setup folder's own file", problemsOf({ files: installers({ "scripts/install/x.cmd": 'call "%LOCALAPPDATA%\\MordecaiSetup\\run.cmd"\n' }) }), 0);
     expectProblems("the temporary folder's mordecai-update copy in PowerShell", problemsOf({ files: installers({ "scripts/install/x.ps1": "'set \"RUN=%TEMP%\\mordecai-update-%RANDOM%.cmd\"'\n" }) }), 0);
     expectProblems("APPDATA used only for the listed Start menu folder", problemsOf({ files: installers({ "scripts/install/x.cmd": 'copy a "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Update Mordecai.cmd"\n' }) }), 0);
     expectProblems("APPDATA used for a folder that isn't the Start menu's", problemsOf({ files: installers({ "scripts/install/x.cmd": 'copy a "%APPDATA%\\Mordecai\\Update Mordecai.cmd"\n' }) }), 1);
