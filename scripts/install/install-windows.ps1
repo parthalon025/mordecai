@@ -325,6 +325,22 @@ function Get-RegisterStop([string]$First, [string]$Advice) {
   return $today
 }
 
+# The registration stop of the path with no environment ID (spec #281): setup-check.mjs ms-stop reads the failed call's error text
+# ($MsErrorText, which may be empty) and gives the whole stop, the sentence and its "Microsoft said:" paragraph, with the line breaks the
+# dialog shows. The shell holds only the fallback clause, used when the Module cannot run ('' is returned and the caller stops with the
+# clause and $MsSaid). Through files, as Get-RegisterStop's.
+function Get-NoIdRegisterStop([string]$Fallback) {
+  $inFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ms-stop register no-id windows "' + $Fallback + '" <"' + $inFile + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() -replace "`r?`n", "`r`n" } else { '' }
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+  return $stop
+}
+
 # The stop for a tool Windows refused to start (an AppLocker rule on the setup folder): setup-check.mjs blocked-tool on the failed call's
 # error text, or '' when the tool's error isn't that refusal. Through files, as Get-RegisterStop's. blocked-tool reads MORDECAI_SETUP_DIR
 # from this run's environment for the setup folder it shows (else the default, as $Tools is). Its line breaks are the Module's.
@@ -973,7 +989,11 @@ if (-not (Test-Path 'ms.config.json')) {
     if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app." 'Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.') -Said $MsSaid }
   } else {
     Invoke-Ms app init --display-name "$name" --repo native
-    if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app." 'Ask your IT admin whether Copilot Managed Runtime is turned on for you.') -Said $MsSaid }
+    if ($LASTEXITCODE -ne 0) {
+      $registerStop = Get-NoIdRegisterStop "Microsoft didn't register the app."
+      if ($registerStop) { Stop-Setup $registerStop }
+      Stop-Setup "Microsoft didn't register the app." -Said $MsSaid
+    }
   }
 }
 

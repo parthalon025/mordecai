@@ -192,6 +192,8 @@ import {
   MAC_LINE_KINDS,
   macLine,
   microsoftImports,
+  msStop,
+  msStopText,
   parseSpec,
   prepareSdk,
   prepareTool,
@@ -203,6 +205,7 @@ import {
   SDK_RENAMES,
   setupFolderShown,
   signedOut,
+  TOOL_CERTIFICATE_LEAD,
   toolState,
   treeDrift,
   updatesWords,
@@ -682,6 +685,27 @@ export function gcmLiteralProblems(rel, text) {
   return codeLines(rel, text)
     .filter(({ line }) => GCM_WORDS.some((re) => re.test(line)))
     .map(({ n }) => `${rel}:${n}: holds a Git Credential Manager stop's words. Take them from the Module (setup-check.mjs gcm-stop or gcm-said; install-windows.mjs imports gcmStop and gcmSaid), so every route says the same.`);
+}
+
+// The registration stop's words rule (spec #281, ticket #291): the stop sentences of the register step's no-ID path are the Module's
+// (setup-check.mjs msStop, the command ms-stop), so every route says the same words and a new Microsoft wording is one change. A
+// shell holds only the fallback clause "Microsoft didn't register the app." for when the Module cannot run. The pieces only those
+// sentences hold (the ID path's sentences stay in the shells until its own ticket). Comments are exempt, and so is the Module itself.
+const REGISTER_WORDS = [
+  /Ask your IT admin whether Copilot Managed Runtime is turned on for you/,
+  /ask them for an environment ID for Mordecai/,
+  /couldn't give you a developer environment/,
+  /more than one account is signed in/,
+  /Microsoft refused the request/,
+  /took too long to set up your developer environment/,
+  /show them this message/,
+];
+/** The code lines of an installer file (not the Module) that hold a no-ID registration stop's words, as one problem each. */
+export function registerLiteralProblems(rel, text) {
+  if (rel === "scripts/install/setup-check.mjs") return [];
+  return codeLines(rel, text)
+    .filter(({ line }) => REGISTER_WORDS.some((re) => re.test(line)))
+    .map(({ n }) => `${rel}:${n}: holds a registration stop's words. Take them from the Module (setup-check.mjs ms-stop; install-windows.mjs imports msStop), so every route says the same; the shell keeps only the fallback clause.`);
 }
 
 // The Git Credential Manager check's place (spec #369 decision 10, #374): on every route it comes after the Node.js check, at its place
@@ -3475,6 +3499,121 @@ function lint() {
     literal("a comment that names the sentence", "scripts/install/install-mac.sh", `# the stop says "${STOPS.mac.missing}"\n`, 0);
     literal("the Module itself", "scripts/install/setup-check.mjs", `const S = "${STOPS.windows.missing}";\n`, 0);
     for (const rel of files) failures.push(...gcmLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
+  }
+  // The registration stop (setup-check.mjs msStop, msStopText, the command ms-stop; spec #281, ticket #291): one table reads what the
+  // setup tool printed on its error stream after a failed `app init` and picks the stop; the first row that matches the reason wins. The
+  // sentences are written out here in full, as the spec has them: a change to the words is a change to these fixtures too. All the text is made up.
+  {
+    const FALLBACK = "Microsoft didn't register the app.";
+    const SETTING = '"Allow app creation with the Copilot Managed Runtime command line interface (CLI)"';
+    const WHERE = "(in the admin center, under Copilot > Settings > Managed apps)";
+    const SENTENCE = {
+      accounts:
+        "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen. It is your move: send the line below to whoever supports Mordecai, who can clear the extra accounts.",
+      aadsts:
+        "Microsoft didn't register the app: Microsoft refused the request. This is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs.",
+      timeout:
+        "Microsoft didn't register the app: it took too long to set up your developer environment. It is your move: wait a few minutes, then run setup again. If it stops here again, this is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks.",
+      noEnvironment:
+        "Microsoft didn't register the app: it couldn't give you a developer environment. This is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks. If your organization uses environment routing, they can also add you to a group that a routing rule covers, so that you get an environment of your own.",
+      creation: `Microsoft didn't register the app: that environment doesn't let people create apps with the setup tool. This is for your IT admin: ask them to turn on ${SETTING} for that environment ${WHERE}, or to make you an admin of that environment.`,
+      nothingId: `Microsoft didn't register the app. Check the environment ID first. If it is right, this is for your IT admin: ask them to check that ${SETTING} is on for that environment ${WHERE}, and that Copilot Managed Runtime is available to your organization.`,
+      nothingNoId:
+        "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you. If it is, ask them for an environment ID for Mordecai, then run setup again and paste it when it asks. This is for your IT admin: show them this message.",
+    };
+    const ACCOUNTS = red("Multiple accounts are cached and no active account is selected.\n  ana@contoso.example\n  ben@fabrikam.example\nRun `ms auth switch` to choose the account to use.") + SESSION;
+    const ACCOUNTS_SAID = "Multiple accounts are cached and no active account is selected. <email> <email> Run `ms auth switch` to choose the account to use.";
+    const AADSTS_53003 =
+      "AADSTS53003: Access has been blocked by Conditional Access policies. The access policy does not allow token issuance. Trace ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b Correlation ID: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d Timestamp: 2026-12-10 09:41:07Z";
+    const AADSTS_53003_SAID = "AADSTS53003: Access has been blocked by Conditional Access policies. The access policy does not allow token issuance. Timestamp: 2026-12-10 09:41:07Z";
+    const TIMEOUT =
+      red("Failed to resolve a developer environment.\n  Timed out waiting for a Developer environment to provision. Try again.\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.") +
+      red("Command failed: app init.") + SESSION;
+    const NOT_PLACED = red("The environment is not enabled for Copilot Managed Runtime (fake).") + SESSION;
+    const CREATION = red("App creation with the Copilot Managed Runtime command line interface (CLI) is disabled for this environment (assumed wording).") + SESSION;
+    const stopWith = (sentence, line) => (line ? `${sentence}\n\nMicrosoft said: ${line}` : sentence);
+    const REGISTER_TESTS = [
+      // one per row, on text of that wording
+      ["several cached accounts, no ID", ACCOUNTS, false, "accounts", SENTENCE.accounts, ACCOUNTS_SAID],
+      ["several cached accounts, with an ID", ACCOUNTS, true, "accounts", SENTENCE.accounts, ACCOUNTS_SAID],
+      ["an AADSTS code, no ID", red(AADSTS_53003) + SESSION, false, "aadsts", SENTENCE.aadsts, AADSTS_53003_SAID],
+      ["an AADSTS code, with an ID", red(AADSTS_53003) + SESSION, true, "aadsts", SENTENCE.aadsts, AADSTS_53003_SAID],
+      ["too slow, no ID", TIMEOUT, false, "timeout", SENTENCE.timeout, "Failed to resolve a developer environment. Timed out waiting for a Developer environment to provision. Try again. To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment."],
+      ["no developer environment, no ID", NO_ENVIRONMENT, false, "no-environment", SENTENCE.noEnvironment, NO_ENVIRONMENT_SAID],
+      ["app creation refused (assumed wording), with an ID", CREATION, true, "creation-refused", SENTENCE.creation, "App creation with the Copilot Managed Runtime command line interface (CLI) is disabled for this environment (assumed wording)."],
+      ["nothing placed, no ID", NOT_PLACED, false, "nothing", SENTENCE.nothingNoId, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+      ["nothing placed, with an ID", NOT_PLACED, true, "nothing", SENTENCE.nothingId, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+      // the order: accounts, then AADSTS, then too slow, then no environment
+      ["accounts text that also says developer environment", red("Multiple accounts are cached and no active account is selected. Could not provision a Developer environment (status 400).") + SESSION, false, "accounts", SENTENCE.accounts,
+        "Multiple accounts are cached and no active account is selected. Could not provision a Developer environment (status 400)."],
+      ["AADSTS text that also says developer environment", red("AADSTS50076: Could not provision a developer environment (fake).") + SESSION, false, "aadsts", SENTENCE.aadsts, "AADSTS50076: Could not provision a developer environment (fake)."],
+      // the capital D alone is the no-environment row (matched ignoring case)
+      ["only a capital D developer environment", red("Could not provision a Developer environment for your tenant (status 400).") + SESSION, false, "no-environment", SENTENCE.noEnvironment, "Could not provision a Developer environment for your tenant (status 400)."],
+      // the path limits: with an ID the tool skips the lookup, so these words cannot be the cause there
+      ["too slow text, with an ID", TIMEOUT, true, "nothing", SENTENCE.nothingId, "Failed to resolve a developer environment. Timed out waiting for a Developer environment to provision. Try again. To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment."],
+      ["no developer environment text, with an ID", NO_ENVIRONMENT, true, "nothing", SENTENCE.nothingId, NO_ENVIRONMENT_SAID],
+      ["the creation-refused text, no ID", CREATION, false, "nothing", SENTENCE.nothingNoId, "App creation with the Copilot Managed Runtime command line interface (CLI) is disabled for this environment (assumed wording)."],
+      // a code in an earlier print or a warning is not the reason
+      ["an AADSTS code only in an earlier print", red("AADSTS50020: an earlier problem (fake).") + "Retrying\n" + red("The environment is not enabled for Copilot Managed Runtime (fake).") + SESSION, false, "nothing", SENTENCE.nothingNoId, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+      ["an AADSTS code only in a yellow warning", yellow("AADSTS50076 asks for more (fake).") + red("The environment is not enabled for Copilot Managed Runtime (fake).") + SESSION, false, "nothing", SENTENCE.nothingNoId, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+      // a 400-character print with the code after character 300: the AADSTS stop, the code whole in the line
+      ["an AADSTS code after character 300", red(AADSTS_LATE) + SESSION, false, "aadsts", SENTENCE.aadsts, `${AADSTS_LATE.slice(0, 300 - "... AADSTS50076".length).trimEnd()}... AADSTS50076`],
+      // nothing the tool said: the sentence for the path, no "Microsoft said" part
+      ["no text, no ID", "", false, "nothing", SENTENCE.nothingNoId, ""],
+      ["no text, with an ID", "", true, "nothing", SENTENCE.nothingId, ""],
+      ["only a session line", SESSION, false, "nothing", SENTENCE.nothingNoId, ""],
+    ];
+    for (const [what, text, withId, cause, sentence, line] of REGISTER_TESTS) {
+      const got = msStop("register", text, { withId, platform: "windows" });
+      const want = { cause, sentence, line };
+      if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: msStop register (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      // the command prints the sentence, then a blank line and "Microsoft said: <line>" when there is a line
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", "register", withId ? "with-id" : "no-id", "windows", FALLBACK], { input: text, encoding: "utf8" });
+      if (run.status !== 0 || run.stdout !== `${stopWith(sentence, line)}\n`) failures.push(`self-test: setup-check.mjs ms-stop register (${what}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+      if (msStopText(got) !== stopWith(sentence, line)) failures.push(`self-test: msStopText (${what}) gave ${JSON.stringify(msStopText(got))}`);
+    }
+    // a 150-character service message: the cut drops "--environment-id" from the line, and the stop's own sentence still says what to ask for
+    {
+      const got = msStop("register", LONG_PRINT, { withId: false, platform: "windows" });
+      if (got.line.includes("--environment-id")) failures.push("self-test: msStop register (a 150-character service message) kept --environment-id in the line");
+      if (got.cause !== "no-environment" || !msStopText(got).includes("environment ID for Mordecai")) failures.push(`self-test: msStop register (a 150-character service message) gave ${JSON.stringify(got)}`);
+    }
+    // the first row's readings come first and stay theirs: Git Credential Manager (each platform's stop alone, as gcm-said gives it), and a certificate
+    {
+      const gcmText = red("Git Credential Manager is required for the native app flow but was not found. Install Git Credential Manager, then run `git-credential-manager configure` and retry.") + SESSION;
+      for (const platform of ["windows", "mac"]) {
+        const got = msStop("register", gcmText, { withId: false, platform });
+        if (got.cause !== "gcm" || got.sentence !== gcmSaid(gcmText, platform)) failures.push(`self-test: msStop register (Git Credential Manager, ${platform}) gave ${JSON.stringify(got)}`);
+      }
+      const certificate = red("TLS certificate trust failed. Configure your operating system and Node.js to trust your organization's certificate authority, then try again.") + SESSION;
+      const got = msStop("register", certificate, { withId: false, platform: "windows", fallback: FALLBACK });
+      if (got.cause !== "tool" || got.sentence !== `${FALLBACK} ${TOOL_CERTIFICATE_LEAD}`) failures.push(`self-test: msStop register (a certificate the network showed) gave ${JSON.stringify(got)}`);
+      // an unreachable service with a run that carries a proxy: the proxy sentence (package 4), in the Module's order
+      const offline = red("Network request failed for POST https://api.fake-ms.invalid/apps. DNS lookup failed - unable to resolve hostname.") + SESSION;
+      const viaProxy = msStop("register", offline, { withId: false, platform: "windows", fallback: FALLBACK, env: { HTTPS_PROXY: "http://proxy.fake-ms.invalid:8080" } });
+      if (viaProxy.cause !== "tool" || viaProxy.sentence !== `${FALLBACK} ${proxySentence("Microsoft's setup service", "the line below")}`) failures.push(`self-test: msStop register (unreachable through a proxy) gave ${JSON.stringify(viaProxy)}`);
+    }
+    // an unknown step, or a path that is neither with-id nor no-id: null, and exit 2 from the command
+    if (msStop("frobnicate", "", { withId: false }) !== null) failures.push("self-test: msStop for an unknown step gave something");
+    for (const args of [["frobnicate", "no-id", "windows"], ["register", "maybe-id", "windows"], ["register"], ["sign-in", "no-id", "windows"]]) {
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", ...args], { input: "", encoding: "utf8" });
+      if (run.status !== 2) failures.push(`self-test: setup-check.mjs ms-stop ${args.join(" ")} gave exit ${run.status}, expected 2 (usage)`);
+    }
+    // The registration words rule: red on a fixture that puts a no-ID stop sentence back in a shell, then the installers on the repository.
+    const registerLiteral = (what, rel, text, count) => {
+      const got = registerLiteralProblems(rel, text);
+      if (got.length !== count) failures.push(`self-test: registration words rule, ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
+    };
+    registerLiteral("a PowerShell stop that holds the no-ID sentence", "scripts/install/install-windows.ps1", `Stop-Setup "${SENTENCE.nothingNoId}"\n`, 1);
+    registerLiteral("a Mac stop that holds the no-ID advice", "scripts/install/install-mac.sh", `register_stop "Microsoft didn't register the app." "Ask your IT admin whether Copilot Managed Runtime is turned on for you."\n`, 1);
+    registerLiteral("a Node.js stop that holds the no-developer-environment words", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft couldn\'t give you a developer environment.");\n', 1);
+    registerLiteral("a Node.js stop that holds the too-slow words", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft didn\'t register the app: it took too long to set up your developer environment.");\n', 1);
+    registerLiteral("a stop that is the fallback clause alone", "scripts/install/install-windows.ps1", `Stop-Setup "${FALLBACK}" -Said $MsSaid\n`, 0);
+    registerLiteral("the ID path's own advice, which stays in the shells", "scripts/install/install-mac.sh", `register_stop "${FALLBACK}" "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."\n`, 0);
+    registerLiteral("the sign-in sentence, which keeps today's words", "scripts/install/install-mac.sh", `ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."\n`, 0);
+    registerLiteral("a comment that names the sentence", "scripts/install/install-windows.ps1", `# the stop says "${SENTENCE.accounts}"\n`, 0);
+    registerLiteral("the Module itself", "scripts/install/setup-check.mjs", `const S = "${SENTENCE.accounts}";\n`, 0);
+    for (const rel of files) failures.push(...registerLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
   }
   // The stop for a blocked setup tool (setup-check.mjs blockedToolStop, setupFolderShown, the command blocked-tool; spec #275, ticket #278):
   // Windows' refusal "This program is blocked by group policy" on the tool's error stream gives the stop that says Windows blocked it and

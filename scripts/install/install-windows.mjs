@@ -26,6 +26,8 @@ import {
   gitFloorStop,
   gitNetworkCause,
   keepNpmLog,
+  msStop,
+  msStopText,
   NPM_ERRORS,
   npmStop,
   prepareSdk,
@@ -203,6 +205,16 @@ function registerStop(init, first, advice) {
     return gcmSaid(init.errors, "windows") || today;
   } catch {
     return today;
+  }
+}
+
+// The registration stop of the path with no environment ID (spec #281): msStop reads what the failed call printed on its error stream and
+// gives the whole stop, the sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the check throws.
+function noIdRegisterStop(init) {
+  try {
+    return msStopText(msStop("register", init.errors, { withId: false, platform: "windows", fallback: "Microsoft didn't register the app.", ...toolRun() }));
+  } catch {
+    return "";
   }
 }
 
@@ -502,7 +514,9 @@ if (!fs.existsSync("ms.config.json")) {
   } else {
     const init = ms("app", "init", "--display-name", name, "--repo", "native");
     if (!init.ok) {
-      stopSetup(registerStop(init, "Microsoft didn't register the app.", "Ask your IT admin whether Copilot Managed Runtime is turned on for you."), { said: init.said });
+      const stop = noIdRegisterStop(init);
+      if (stop) stopSetup(stop);
+      stopSetup("Microsoft didn't register the app.", { said: init.said });
     }
   }
 }

@@ -787,11 +787,20 @@ function cleanSaid(line) {
  *    user name or password and keeps the service's address, which is what IT looks up (#381).
  */
 export function errorLine(text) {
+  const reason = errorReason(text);
+  return cutLine(toolCause(reason) === "unreachable" ? hidePrivate(reason) : cleanSaid(reason));
+}
+
+/**
+ * The reason errorLine quotes, whole (not yet cleaned or cut): the last run of red prints' first print that isn't a session line (with the
+ * next print added when it starts "Details:"), its non-blank lines joined in order with single spaces; with no red print, the one line setup
+ * picks. The registration stop's rows match on it, so an AADSTS code in an earlier print or a warning never gives the AADSTS stop.
+ */
+function errorReason(text) {
   const all = String(text ?? "");
   const red = redReason(all);
   const lines = linesOf(all).filter((line) => !SESSION_LINE.test(line) && !CMD_REFUSAL.test(line));
-  const reason = red ?? lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
-  return cutLine(toolCause(reason) === "unreachable" ? hidePrivate(reason) : cleanSaid(reason));
+  return red ?? lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
 }
 
 /**
@@ -1658,6 +1667,109 @@ export function toolStop(first, advice, line, run = {}) {
   return [first, toolLead(line, run) || advice].filter(Boolean).join(" ");
 }
 
+// ---- The registration stop (spec #281, ticket #291) ----
+
+/** The clause a shell holds for when the Module cannot run, and the first sentence of the stops that keep a lead after it. */
+export const REGISTER_FALLBACK = "Microsoft didn't register the app.";
+const CREATION_SETTING = `"Allow app creation with the Copilot Managed Runtime command line interface (CLI)"`;
+const CREATION_WHERE = "(in the admin center, under Copilot > Settings > Managed apps)";
+// The environment ID way past, the one sentence three stops share.
+const ASK_FOR_ID = "ask them for an environment ID for Mordecai, then run setup again and paste it when it asks.";
+
+// The two stops that read the same on both paths.
+const ACCOUNTS_STOP =
+  "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen. It is your move: send the line below to whoever supports Mordecai, who can clear the extra accounts.";
+const AADSTS_STOP =
+  "Microsoft didn't register the app: Microsoft refused the request. This is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs.";
+
+/**
+ * The registration stop's table (the rows after the tool's own readings), first match wins. Each row: its cause word, the pattern on the
+ * reason (errorReason; every pattern ignores case, which only matters where it names a developer environment), the paths it applies to
+ * (with-id, no-id), the stop sentence for each of those paths, and the guide key (the clause that tells the stop apart in INSTALL.md's
+ * troubleshooting table). The creation-refused wording is an assumption (spec #281, Further Notes 1); a miss falls to "nothing placed", which
+ * names the same setting. Every sentence names whose move it is.
+ */
+export const REGISTER_TABLE = Object.freeze([
+  {
+    cause: "accounts",
+    pattern: /Multiple accounts are cached/i,
+    key: "more than one account is signed in to Microsoft's setup tool",
+    sentences: { "with-id": ACCOUNTS_STOP, "no-id": ACCOUNTS_STOP },
+  },
+  {
+    cause: "aadsts",
+    pattern: /AADSTS\d+/i,
+    key: "Microsoft refused the request",
+    sentences: { "with-id": AADSTS_STOP, "no-id": AADSTS_STOP },
+  },
+  {
+    cause: "timeout",
+    // With an ID the tool skips the developer-environment lookup, so this text cannot occur there.
+    pattern: /Timed out waiting for a Developer environment to provision/i,
+    key: "it took too long to set up your developer environment",
+    sentences: {
+      "no-id": `Microsoft didn't register the app: it took too long to set up your developer environment. It is your move: wait a few minutes, then run setup again. If it stops here again, this is for your IT admin: ${ASK_FOR_ID}`,
+    },
+  },
+  {
+    cause: "no-environment",
+    pattern: /developer environment/i,
+    key: "it couldn't give you a developer environment",
+    sentences: {
+      "no-id": `Microsoft didn't register the app: it couldn't give you a developer environment. This is for your IT admin: ${ASK_FOR_ID} If your organization uses environment routing, they can also add you to a group that a routing rule covers, so that you get an environment of your own.`,
+    },
+  },
+  {
+    cause: "creation-refused",
+    // Assumed wording, built from Microsoft's governance page: the setting's own name, or "creating apps ... not allowed".
+    pattern: /\b(?:app creation|creat(?:e|ing) apps?)\b.{0,120}\b(?:disabled|not allowed|not enabled|not permitted|turned off|blocked)\b/i,
+    key: "that environment doesn't let people create apps with the setup tool",
+    sentences: {
+      "with-id": `Microsoft didn't register the app: that environment doesn't let people create apps with the setup tool. This is for your IT admin: ask them to turn on ${CREATION_SETTING} for that environment ${CREATION_WHERE}, or to make you an admin of that environment.`,
+    },
+  },
+]);
+
+/** The stop for a refusal the table cannot place, one sentence per path, and the guide key of each. */
+export const REGISTER_NOTHING = Object.freeze({
+  "with-id": {
+    key: "Check the environment ID first",
+    sentence: `Microsoft didn't register the app. Check the environment ID first. If it is right, this is for your IT admin: ask them to check that ${CREATION_SETTING} is on for that environment ${CREATION_WHERE}, and that Copilot Managed Runtime is available to your organization.`,
+  },
+  "no-id": {
+    key: "Ask your IT admin whether Copilot Managed Runtime is turned on for you. If it is",
+    sentence: `Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you. If it is, ${ASK_FOR_ID} This is for your IT admin: show them this message.`,
+  },
+});
+
+/**
+ * The stop after a failed setup tool call, picked from what the tool printed on its error stream (`text`, colour codes and all): { cause,
+ * sentence, line }, or null for a step this Module doesn't read (only "register" so far). `withId`: whether an environment ID was given.
+ * `fallback`: the shell's clause, the first sentence of a stop that keeps the tool's lead after it. `platform`: windows or mac (the Git
+ * Credential Manager stop is the platform's). `env` and `reading`: the run's variables and the computer's proxy settings, as toolLead takes them.
+ * The first row is the readings of the packages before this one, called as they are (their words and retry rule stay theirs): the tool
+ * refusing for Git Credential Manager ("gcm"), then a certificate, an unreachable service or a proxy (toolLead, "tool"). Then the table's rows
+ * on the reason, then "nothing" (a refusal setup cannot place). `line` is the "Microsoft said:" line (errorLine), "" when the tool said
+ * nothing a person can use.
+ */
+export function msStop(step, text, { withId = false, fallback = REGISTER_FALLBACK, platform = "windows", env = {}, reading = NO_PROXY_SETTING } = {}) {
+  if (step !== "register") return null;
+  const all = String(text ?? "");
+  const line = errorLine(all);
+  const gcm = gcmSaid(all, platform);
+  if (gcm) return { cause: "gcm", sentence: gcm, line };
+  const lead = toolLead(line, { env, reading });
+  if (lead) return { cause: "tool", sentence: toolStop(fallback, "", line, { env, reading }), line };
+  const path = withId ? "with-id" : "no-id";
+  const reason = errorReason(all);
+  const row = REGISTER_TABLE.find((r) => r.sentences[path] !== undefined && r.pattern.test(reason));
+  if (row) return { cause: row.cause, sentence: row.sentences[path], line };
+  return { cause: "nothing", sentence: REGISTER_NOTHING[path].sentence, line };
+}
+
+/** A stop (msStop's answer) as the window shows it: the sentence, then a blank line and "Microsoft said: <line>" when there is a line. */
+export const msStopText = ({ sentence, line }) => (line ? `${sentence}\n\nMicrosoft said: ${line}` : sentence);
+
 // ---- Networks that need a proxy (#377; docs/adr/0022: one more try through the computer's proxy, never a sign-in) ----
 
 /**
@@ -2477,6 +2589,21 @@ function main([command, ...args]) {
       return 1;
     }
   }
+  if (command === "ms-stop") {
+    // ms-stop register with-id|no-id [windows|mac [<fallback clause>]], the tool's error text on standard input. An unknown step or path is
+    // usage, exit 2. Any other error is exit 1 with nothing printed: the shell keeps its fallback clause and the "Microsoft said:" line.
+    const [step, path, platform = "windows", fallback = REGISTER_FALLBACK] = args;
+    if (step !== "register" || !["with-id", "no-id"].includes(path)) {
+      console.log("Usage: node setup-check.mjs ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream)");
+      return 2;
+    }
+    try {
+      console.log(msStopText(msStop(step, readStdin(), { withId: path === "with-id", platform, fallback, env: process.env, reading: () => readProxy() })));
+      return 0;
+    } catch {
+      return 1;
+    }
+  }
   if (command === "blocked-tool") {
     // Any error is 1 with nothing printed, never a sentence: the stop keeps its own words.
     try {
@@ -2571,7 +2698,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }

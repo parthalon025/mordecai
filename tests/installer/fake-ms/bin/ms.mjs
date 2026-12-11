@@ -57,6 +57,11 @@
 //                       only when no --environment-id is passed (with one, "app init" registers as usual): a first red print of three parts
 //                       (the message, the service's reason on an indented line, the retry sentence), a second red print, and the session line.
 //                       The kind follows the call, hyphenated; a colon marks a target only.
+//                       init-timeout (#291) fails "app init" the same way when the Developer environment took too long ("Timed out waiting for a
+//                       Developer environment to provision. Try again."), only with no --environment-id. init-aadsts fails "app init" with a made-up
+//                       AADSTS53003 Conditional Access sentence (made-up trace and correlation ids and a timestamp), one red print and the session
+//                       line. init-accounts fails "app init", with or without an ID, as the tool does when more than one account is cached and none
+//                       is chosen: two made-up addresses on indented lines, then the tool's "Run `ms auth switch` ..." line, in one red print.
 //                       init-remote-proxy (#377, #382) is not a failure: "app init" links the copy to an https:// address on a .invalid
 //                       host (https://git.fake-ms.invalid/<app id>.git) instead of the stand-in Git host, so the upload goes to the run's
 //                       proxy, the only way it can get anywhere: through a closed port the harness holds it reaches nothing, and
@@ -164,6 +169,18 @@ const NO_ENVIRONMENT = [
   "Failed to resolve a developer environment.\n  Could not provision a Developer environment for your tenant (status 403): Routing is off (fake, FAKE_MS_FAIL=init-no-environment).\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.",
   "Command failed: app init.",
 ];
+
+// The same two prints when the Developer environment took too long (#291): the reason after the wrapper message is the tool's timeout sentence.
+const NO_ENVIRONMENT_TIMEOUT = [
+  "Failed to resolve a developer environment.\n  Timed out waiting for a Developer environment to provision. Try again.\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.",
+  "Command failed: app init.",
+];
+// A made-up Conditional Access refusal with an AADSTS code (#291), as the Microsoft sign-in library words one; the ids are made up.
+const AADSTS_REFUSED =
+  "AADSTS53003: Access has been blocked by Conditional Access policies. The access policy does not allow token issuance. Trace ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b Correlation ID: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d Timestamp: 2026-12-10 09:41:07Z (fake, FAKE_MS_FAIL=init-aadsts)";
+// More than one account cached and none chosen (#291): the tool's message, the two made-up addresses on indented lines, then its next step.
+const ACCOUNTS_CACHED =
+  "Multiple accounts are cached and no active account is selected.\n  ana@contoso.example\n  ben@fabrikam.example\nRun `ms auth switch` to choose the account to use (fake, FAKE_MS_FAIL=init-accounts).";
 
 // CI=true makes the real 1.1.0 sign in as a service principal, and without its three credentials every call but --version
 // fails with this sentence, exit 4 (checked on 2026-12-10 with an empty profile). See CI in the environment list above.
@@ -486,6 +503,13 @@ if (verb === "app init") {
     red(`Session ID: ${crypto.randomUUID()}`);
     finish(1);
   }
+  if (fails.has("init-timeout") && typeof flags["environment-id"] !== "string") {
+    for (const print of NO_ENVIRONMENT_TIMEOUT) red(print);
+    red(`Session ID: ${crypto.randomUUID()}`);
+    finish(1);
+  }
+  if (fails.has("init-aadsts")) fail(AADSTS_REFUSED);
+  if (fails.has("init-accounts")) fail(ACCOUNTS_CACHED);
   if (fails.has("init")) fail("The environment is not enabled for Copilot Managed Runtime (fake, FAKE_MS_FAIL=init).");
   if (readConfig()) fail(`${CONFIG} already exists in this directory. Use a new directory or delete the existing config.`);
   const appId = crypto.randomUUID();
