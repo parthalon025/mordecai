@@ -2390,8 +2390,8 @@ export function iconStates(platform, env = process.env) {
  * setup tool is fetched: null when this run isn't about to register (aboutToRegister) or the setup folder records no earlier publish
  * (neither installed-version nor app-dir), else { text, answers }. The text is one of four variants: the recorded folder is still there
  * (with where Update Mordecai is now, from the icon files that exist: iconStates through updateWhere), it is gone, no folder is
- * recorded, or the recorded folder is this one (its ms.config.json was replaced or removed). Folders are compared by real path, without
- * case. `route` is ps, node or mac; `icons` stands in for the icon states (iconStates reads them from `env` otherwise).
+ * recorded, or the recorded folder is this one (its ms.config.json was replaced or removed; how to run setup again is rerunWords', for
+ * the way the Manager came in, MORDECAI_ENTRY). Folders are compared by real path, without case. `route` is ps, node or mac; `icons` stands in for the icon states (iconStates reads them from `env` otherwise).
  */
 export function earlierPublish({ setupFolder, appFolder, originalAppId, route, env = process.env, icons } = {}) {
   if (!Object.hasOwn(EARLIER_PUBLISH_PLATFORM, route)) throw new Error(`No route ${route}`);
@@ -2419,7 +2419,7 @@ export function earlierPublish({ setupFolder, appFolder, originalAppId, route, e
   if (there === realFolder(appFolder)) {
     return paragraphs(
       `This computer already published Mordecai from this folder, but its ms.config.json, the file that says which app it is, was replaced or removed. ${SECOND_APP}`,
-      `If you have a copy of that file, choose Stop here, put it back in this folder, then ${rerunWords(platform, "", "")}.`,
+      `If you have a copy of that file, choose Stop here, put it back in this folder, then ${rerunWords(platform, env.MORDECAI_ENTRY, appFolder)}.`,
     );
   }
   const update = updateWhere(icons ?? iconStates(platform, env), setupFolder);

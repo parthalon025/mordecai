@@ -3320,6 +3320,13 @@ function lint() {
         eqText(`the recorded folder is this one, its ms.config.json absent, ${route}`, ask(setUp({ record: "this", config: "none" }), route)?.text, thisFolder);
         eqText(`the recorded folder is this one, its ms.config.json the original author's, ${route}`, ask(setUp({ record: "this" }), route)?.text, thisFolder);
       }
+      // Variant 4's way to run setup again is rerunWords', for the way the Manager came in (MORDECAI_ENTRY): the Mac's Terminal line here.
+      const lineCase = setUp({ record: "this" });
+      eqText(
+        "the recorded folder is this one, from the Mac's Terminal line",
+        earlierPublish({ setupFolder: lineCase.setup, appFolder: lineCase.app, originalAppId: ORIGINAL, route: "mac", env: { ...lineCase.env, MORDECAI_ENTRY: "terminal-line" } })?.text,
+        thisFolder.replace("then double-click Install-Mordecai again.", `then paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("${lineCase.app}").`),
+      );
       // app-dir alone records a publish too, and installed-version alone gives the no-folder variant.
       const appDirOnly = setUp({ installed: false, record: "gone" });
       eqText("app-dir with no installed-version", ask(appDirOnly, "ps")?.text, folderGone(appDirOnly));
