@@ -13,6 +13,14 @@
 //     retry. Each fallback shell (FALLBACK_SHELLS) reads its pin from downloads.txt and holds none of its own, runs certutil and
 //     tar from the system folder, checks for curl and tar before the download and the hash before the unpack. The two Windows
 //     shells name the same download constants.
+//   Twenty-seventh rule, the Mac's fetch (#366, spec #361 decision 9): the Mac installer's one fetch routine, fetch_pinned (#375 builds
+//     it; #367 turns the presence rules on with MAC_FETCH_PRESENCE), runs curl as `/usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE
+//     -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl -q ...`, with `--proto =https`, `--fail` and the named connect wait and low-speed
+//     limit, and with no weakening, revocation switch, certificate file, redirect to nodejs.org, or verbose or trace output; it
+//     checks the hash (/usr/bin/shasum -a 256, 64 hex characters) before it unpacks (/usr/bin/tar), and a failed shasum or a bad
+//     result deletes the download and stops before any tar line. The Mac installer holds no 64-hex literal, no Node.js version, no
+//     global change (GLOBAL_CHANGES' Mac forms), and names the Node.js floor and the download constants once, as the Windows shells do.
+//     Every rule passes vacuously until the installer has the routine. MAC_FETCH_SHAPE says the shape the rules read.
 // It also proves the setup Module's npm pieces on fixtures every run: reading npm's debug log (the samples are the harness's own,
 // tests/installer/npm-samples.mjs), the trust option, retry-env, the words and npm-stop. Each rule is red on its fixture every run.
 import { spawnSync } from "node:child_process";
@@ -97,7 +105,11 @@ export function weakeningProblems(rel, text) {
 const NETWORK_VARIABLES = String.raw`NODE_OPTIONS|NODE_EXTRA_CA_CERTS|NODE_USE_SYSTEM_CA|NODE_TLS_REJECT_UNAUTHORIZED|SSL_CERT_FILE|NODE_USE_ENV_PROXY|(?:HTTPS?|ALL|NO|FTP)_PROXY|npm_config_(?:https_)?proxy`;
 const SHELL_PROFILES = String.raw`\.(?:bashrc|bash_profile|bash_login|profile|zshrc|zprofile|zshenv|zlogin)\b`;
 
-/** Every form that writes a setting outside the run, by name. A later ticket adds the forms of its own scope here. */
+/** The Mac installer, the one file the Mac-only global-change forms read. */
+export const MAC_INSTALLER = "scripts/install/install-mac.sh";
+const MAC_INSTALLER_ONLY = /(^|\/)install-mac\.sh$/;
+
+/** Every form that writes a setting outside the run, by name ([name, pattern] or [name, pattern, the files it reads]). A later ticket adds the forms of its own scope here. */
 export const GLOBAL_CHANGES = [
   ["setx", /(^|[\s&|;(])setx(\.exe)?\s/i],
   ["SetEnvironmentVariable with User or Machine scope for a certificate or proxy variable", new RegExp(String.raw`SetEnvironmentVariable\(\s*['"](${NETWORK_VARIABLES})['"][^)]*\b(User|Machine)\b`, "i")],
@@ -116,13 +128,26 @@ export const GLOBAL_CHANGES = [
   // A command, not words that name it in backticks (the setup tool's own sentences, which its stand-in quotes) or after "type" (the
   // Mac stop that asks the Manager to type it in Terminal, setup-check.mjs gcmStop).
   ["git-credential-manager configure", /(?<!`|\btype )\bgit-credential-manager(\.exe)?\s+configure\b/i],
+  // The Mac installer's own forms (#366, spec #361 decision 8): it never uses an administrator, never writes a shell profile or a
+  // saved setting, never sets an npm global setting and never writes outside the setup folder. The third word limits an entry to
+  // the files it names (the harness's stand-in sudo and the uninstaller may name these).
+  ["sudo", /(?<![\w-])sudo(?![\w-])/, MAC_INSTALLER_ONLY],
+  ["administrator privileges", /administrator privileges/i, MAC_INSTALLER_ONLY],
+  ["launchctl setenv", /\blaunchctl\s+(setenv|unsetenv)\b/, MAC_INSTALLER_ONLY],
+  ["a shell profile file", new RegExp(String.raw`(?<!\w)${SHELL_PROFILES}`), MAC_INSTALLER_ONLY],
+  ["an npm global setting or install", /\bnpm(\.cmd)?\b[^\n]*\s(-g|--global|--location[= ]global)(\s|$)|\bnpm_config_(global|prefix|location)\b/i, MAC_INSTALLER_ONLY],
+  [
+    "a write under /usr/local",
+    new RegExp(String.raw`(>>?|\b(?:tee|cp|mv|mkdir|ln|install|rm|touch|chmod|chown|curl|tar|ditto|unzip|rsync)\b)[^\n]*(?<![\w.-])/usr/local\b|--prefix[= ]\S*/usr/local|\b(?:PREFIX|prefix)=\S*/usr/local`),
+    MAC_INSTALLER_ONLY,
+  ],
 ];
 
 /** The lines of one installer or harness file that write a setting outside the run. */
 export function globalChangeProblems(rel, text) {
   const problems = [];
   for (const { line, n } of codeLinesOf(rel, text)) {
-    const hit = GLOBAL_CHANGES.find(([, re]) => re.test(line));
+    const hit = GLOBAL_CHANGES.find(([, re, only]) => (!only || only.test(rel)) && re.test(line));
     if (hit) problems.push(`${rel}:${n}: changes a setting outside the run (${hit[0]}). Setup changes nothing on the computer: what a retry needs it sets for the run only (the twenty-fourth rule).`);
   }
   return problems;
@@ -350,15 +375,237 @@ export function downloadConstantProblems(texts) {
   return problems;
 }
 
+// ---- Twenty-seventh rule: the Mac's fetch (#366, spec #361 decision 9) ----
+
+/**
+ * Whether the presence rules are on: the Mac installer must have fetch_pinned, the three constants and the downloads list read. They
+ * stay off until the Node.js step (#367) is in; every other rule here passes while the routine is missing and holds once it is there.
+ */
+export const MAC_FETCH_PRESENCE = false;
+/** The routine #375 builds, and the constants the Mac installer names once each (the floor is #367's; the others #375's), as the Windows shells name theirs. */
+export const MAC_FETCH_ROUTINE = "fetch_pinned";
+export const MAC_CONSTANTS = ["NODE_FLOOR", "DOWNLOAD_CONNECT_WAIT", "DOWNLOAD_LOW_SPEED", "DOWNLOAD_LOW_SPEED_TIME"];
+/** The shape the rules read, for whoever builds the routine. */
+export const MAC_FETCH_SHAPE =
+  "a bash function `fetch_pinned() {` ... `}` (closing brace alone in its first column's indent) holding the curl call, the shasum line, " +
+  "the 64-hex check (a pattern with {64} and a hex class, as `if ! ... ; then ... fi` or `... || { ...; }`) and the tar line, in that order; " +
+  "constants written as NAME=number at the start of a line, used as \"$NAME\"";
+
+// The curl options a Mac fetch never carries: a trusted redirect, certificate checking weakened or pinned to a file, revocation checking softened, or curl's own reports.
+const MAC_BANNED = ["--location-trusted", "-k", "--insecure", "--ssl-no-revoke", "--ssl-revoke-best-effort", "--cacert", "--capath", "--proxy-insecure", "--doh-insecure", "-v", "--verbose", "--trace", "--trace-ascii"];
+const NODE_RELEASE_FOLDER = "https://nodejs.org/dist/v";
+
+// A line of bash without its trailing comment (a # at the start of a word, outside quotes).
+function noComment(line) {
+  let quote = "";
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (c === "\\" && quote !== "'") i++;
+    else if (quote) quote = c === quote ? "" : quote;
+    else if (c === "'" || c === '"') quote = c;
+    else if (c === "#" && (i === 0 || /\s/.test(line[i - 1]))) return line.slice(0, i);
+  }
+  return line;
+}
+
+// The code of one bash file as logical lines: comments dropped, a line that ends in a backslash joined to the next; as { line, n } (n: the first line's number).
+function bashLines(rel, text) {
+  const out = [];
+  let open = null;
+  for (const { line, n } of codeLinesOf(rel, text)) {
+    const code = noComment(line).replace(/\s+$/, "");
+    if (open) {
+      open.line += ` ${code.trim()}`;
+      if (!code.endsWith("\\")) {
+        out.push(open);
+        open = null;
+      } else open.line = open.line.replace(/\\$/, "").trimEnd();
+    } else if (code.endsWith("\\")) open = { line: code.replace(/\\$/, "").trimEnd(), n };
+    else out.push({ line: code, n });
+  }
+  if (open) out.push(open);
+  return out;
+}
+
+// The routines of one file named fetch_pinned, as { lines } (the logical lines between the definition and its closing brace).
+function fetchRoutines(lines) {
+  const routines = [];
+  lines.forEach(({ line }, i) => {
+    const m = /^(\s*)(?:function\s+)?fetch_pinned\w*\s*(?:\(\s*\))?\s*\{\s*$/.exec(line);
+    if (!m) return;
+    let end = lines.length;
+    for (let j = i + 1; j < lines.length; j++) {
+      if (lines[j].line === `${m[1]}}`) {
+        end = j;
+        break;
+      }
+    }
+    routines.push({ start: i, lines: lines.slice(i + 1, end) });
+  });
+  return routines;
+}
+
+const CURL_COMMAND = /(?<![\w$.-])(\/usr\/bin\/)?curl(?![\w.-])/;
+const SAYS_ONLY = /^\s*(printf|echo)\b/;
+// A call of the routine: fetch_pinned followed by its arguments (not its definition).
+const FETCH_CALL = /(?:^|[\s;&|(!]|\$\()fetch_pinned\s+(?!\(|\{)/;
+
+/**
+ * The problems of the Mac installer's fetch (`rel`, `text`): each curl call of the routine, each call of the routine, the unpack's
+ * order and the presence rules. `presence` turns the presence rules on (MAC_FETCH_PRESENCE).
+ */
+export function macFetchProblems(rel, text, presence = false) {
+  const problems = [];
+  const lines = bashLines(rel, text);
+  const routines = fetchRoutines(lines);
+  const say = (n, what) => problems.push(`${rel}:${n}: ${what} (the twenty-seventh rule, spec #361).`);
+  const sayAll = (what) => problems.push(`${rel}: ${what} (the twenty-seventh rule, spec #361).`);
+
+  // Each curl call: in the routine, or anywhere naming a pinned download's file.
+  const inRoutine = new Set(routines.flatMap((r) => r.lines.map((l) => l.n)));
+  for (const { line, n } of lines) {
+    const curl = CURL_COMMAND.exec(line);
+    if (!curl || SAYS_ONLY.test(line) || !(inRoutine.has(n) || /-download\.tar\.gz/.test(line))) continue;
+    const args = words(line.slice(curl.index + curl[0].length)).map(plain);
+    const before = line.slice(0, curl.index);
+    const value = (flag) => {
+      const k = args.findIndex((a) => a === flag || a.startsWith(`${flag}=`));
+      return k < 0 ? null : args[k].includes("=") && args[k].startsWith(`${flag}=`) ? args[k].slice(flag.length + 1) : (args[k + 1] ?? "");
+    };
+    if (!curl[1]) say(n, "runs curl by name; the Mac fetch runs /usr/bin/curl by its full path");
+    else {
+      const unset = [...before.matchAll(/\s-u\s+(\w+)/g)].map((m) => m[1]);
+      const viaEnv = /\/usr\/bin\/env\b(\s+-u\s+\w+)+\s*$/.test(before);
+      for (const name of CURL_VARIABLES) {
+        if (!viaEnv || !unset.includes(name)) say(n, `keeps ${name} for curl; it runs as /usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl -q`);
+      }
+    }
+    if (args[0] !== "-q") say(n, `doesn't take -q as curl's first argument (it has ${args[0] ?? "none"}): without it curl reads a personal settings file (.curlrc) first`);
+    if (value("--proto") !== "=https") say(n, "doesn't carry --proto =https: it fetches over HTTPS only");
+    if (!args.includes("--fail")) say(n, "doesn't carry --fail: a failed HTTP answer is a failure");
+    for (const [flag, name] of [["--connect-timeout", "DOWNLOAD_CONNECT_WAIT"], ["--speed-limit", "DOWNLOAD_LOW_SPEED"], ["--speed-time", "DOWNLOAD_LOW_SPEED_TIME"]]) {
+      const v = value(flag);
+      if (v === null) say(n, `doesn't carry ${flag}: the connect wait and the low-speed limit end a download that can't connect or stalls`);
+      else if (!new RegExp(String.raw`^\$\{?${name}\}?$`).test(v)) say(n, `gives ${flag} ${v}, not the named constant ($${name})`);
+    }
+    for (const a of args) {
+      if (MAC_BANNED.includes(a.split("=")[0]) || /^-[A-Za-z]*[kv][A-Za-z]*$/.test(a) || a.startsWith("--trace")) {
+        say(n, `carries ${a}: no certificate check is weakened or pinned to a file, revocation checking isn't softened, and curl prints no -v, --verbose or trace output`);
+      }
+    }
+    // Redirects are per host: nodejs.org none; the GitHub release, HTTPS only with a named most.
+    const redirects = args.some((a) => a === "-L" || a === "--location" || /^-[A-Za-z]*L[A-Za-z]*$/.test(a));
+    const urls = args.filter((a) => /^https?:\/\//i.test(a));
+    const node = /nodejs\.org|node-download\./.test(line);
+    if (redirects && node) say(n, "the nodejs.org call follows a redirect (-L or --location); it follows none");
+    else if (redirects) {
+      if (value("--proto-redir") !== "=https") say(n, "follows redirects without --proto-redir =https: a redirect may only go to HTTPS");
+      const most = value("--max-redirs");
+      if (most === null || most === "") say(n, "follows redirects without --max-redirs: the most redirects is named");
+    }
+    if (node && urls.length && (urls.length !== 1 || !urls[0].startsWith(NODE_RELEASE_FOLDER))) say(n, `the Node.js fetch names ${urls.join(", ")}; it names nodejs.org's release folder only, ${NODE_RELEASE_FOLDER}<version>/<file name>`);
+    else if (!node && urls.some((u) => !u.startsWith(NODE_RELEASE_FOLDER) && !u.startsWith("https://github.com/"))) say(n, `fetches ${urls.join(", ")}; a pinned program comes from nodejs.org's release folder or its GitHub release, over https`);
+  }
+
+  // Each call of the routine: the nodejs.org call grants no redirect and names only nodejs.org's release folder.
+  for (const { line, n } of lines) {
+    if (!FETCH_CALL.test(line) || SAYS_ONLY.test(line)) continue;
+    const call = FETCH_CALL.exec(line);
+    const args = words(line.slice(call.index + call[0].length)).map(plain);
+    const urls = args.filter((a) => /^https?:\/\//i.test(a));
+    const node = /nodejs\.org/.test(line) || args[0] === "node";
+    if (!node) continue;
+    if (args.some((a) => a === "-L" || a === "--location" || a === "--proto-redir" || a === "--max-redirs")) say(n, "the nodejs.org call grants a redirect; it follows none");
+    if (urls.length && (urls.length !== 1 || !urls[0].startsWith(NODE_RELEASE_FOLDER))) say(n, `the Node.js fetch names ${urls.join(", ")}; it names nodejs.org's release folder only, ${NODE_RELEASE_FOLDER}<version>/<file name>`);
+  }
+
+  // The hash check before the unpack, inside the routine.
+  for (const routine of routines) {
+    const body = routine.lines.filter(({ line }) => !SAYS_ONLY.test(line));
+    const at = (re) => body.findIndex(({ line }) => re.test(line));
+    const SHASUM = /(?<![\w$.-])(\/usr\/bin\/)?shasum(?![\w.-])/;
+    const TAR = /(?<![\w$.-])(\/usr\/bin\/)?tar(?![\w.-])/;
+    for (const { line, n } of body) {
+      const s = SHASUM.exec(line);
+      if (s && !s[1]) say(n, "runs shasum by name; it runs /usr/bin/shasum by its full path");
+      else if (s && !/\/usr\/bin\/shasum\s+-a\s+256\b/.test(line)) say(n, "doesn't run /usr/bin/shasum -a 256");
+      const t = TAR.exec(line);
+      if (t && !t[1]) say(n, "runs tar by name; it runs /usr/bin/tar by its full path");
+    }
+    const sha = at(SHASUM);
+    const tar = at(TAR);
+    if (tar >= 0 && sha < 0) say(body[tar].n, "unpacks without ever checking the download's hash with /usr/bin/shasum -a 256");
+    else if (sha >= 0 && tar >= 0 && sha > tar) say(body[sha].n, `checks the hash after the unpack (line ${body[tar].n}): nothing is unpacked before its hash matches`);
+    else if (sha >= 0) {
+      const stop = tar < 0 ? body.length : tar;
+      const check = body.findIndex(({ line }, i) => i > sha && i < stop && /\{64\}/.test(line) && /0-9a-f|xdigit/i.test(line));
+      if (check < 0) say(body[sha].n, "falls through to the comparison: the computed hash isn't checked to be 64 hex characters (a pattern with {64}) before it is compared, so a failed shasum or a bad result is never the couldn't-check stop");
+      else {
+        const first = body[check];
+        const indent = /^\s*/.exec(first.line)[0];
+        let branch = first.line;
+        let ends = check;
+        if (/\bthen\s*$/.test(first.line)) {
+          ends = body.findIndex(({ line }, i) => i > check && line === `${indent}fi`);
+          if (ends < 0) ends = body.length - 1;
+          branch = body.slice(check, ends + 1).map((l) => l.line).join("\n");
+        } else if (!/\|\|/.test(first.line)) branch = "";
+        if (!branch) say(first.n, "the 64-hex check has no branch that stops (an `if ...; then ... fi` or `... || { ...; }`)");
+        else {
+          if (!/(?<![\w-])rm\s/.test(branch)) say(first.n, "a failed shasum or a bad result doesn't delete the download before the unpack");
+          if (!/(?<![\w-])(return|exit|stop)\b/.test(branch)) say(first.n, "a failed shasum or a bad result falls through to the unpack: its branch doesn't return or stop");
+          if (tar >= 0 && ends >= tar) say(first.n, "the unpack sits inside the 64-hex check's branch");
+        }
+      }
+    }
+  }
+
+  // The routine is the one place for a pin: no 64-hex literal and no Node.js version of its own anywhere in the Mac installer.
+  for (const { line, n } of lines) {
+    if (/(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])/i.test(line)) say(n, "holds a 64-hex literal; the checksum comes from the downloads list only");
+    if (/node/i.test(line) && /(?<![\w.])v?\d+\.\d+\.\d+(?![\w.])/.test(line)) say(n, "holds a Node.js version literal; the version comes from the downloads list only");
+  }
+
+  if (presence) {
+    if (!routines.length) sayAll(`has no ${MAC_FETCH_ROUTINE}, the one routine that fetches a pinned program (${MAC_FETCH_SHAPE})`);
+    if (!lines.some(({ line }) => /downloads\.txt\b/.test(line))) sayAll("doesn't read the downloads list (downloads.txt): the pin comes from that one file");
+  }
+  return problems;
+}
+
+/**
+ * The Mac installer's constants (`want`: name -> the Windows shells' value, or null when not known): each named once at most (exactly
+ * once with `presence`), a whole number, the Windows value.
+ */
+export function macConstantProblems(rel, text, want, presence = false) {
+  const problems = [];
+  const lines = bashLines(rel, text);
+  for (const name of MAC_CONSTANTS) {
+    const defs = lines.flatMap(({ line, n }) => {
+      const m = new RegExp(String.raw`^\s*(?:readonly\s+)?${name}=(.*)$`).exec(line);
+      return m ? [{ n, value: m[1].replace(/^(["'])(.*)\1$/, "$2") }] : [];
+    });
+    if (defs.length > 1) problems.push(`${rel}: names ${name} ${defs.length} times; it names it exactly once (the twenty-seventh rule).`);
+    else if (!defs.length) {
+      if (presence) problems.push(`${rel}: never names ${name}; it names it once, with the Windows shells' value (the twenty-seventh rule).`);
+    } else if (!/^\d+$/.test(defs[0].value)) problems.push(`${rel}:${defs[0].n}: ${name} is ${defs[0].value}; it is a whole number, written plainly (the twenty-seventh rule).`);
+    else if (want[name] != null && Number(defs[0].value) !== Number(want[name])) problems.push(`${rel}:${defs[0].n}: ${name} is ${defs[0].value}, but the Windows shells' is ${want[name]}; they name the same value (the twenty-seventh rule).`);
+  }
+  return problems;
+}
+
 // ---- The rules, and the setup Module's npm pieces, proven every run ----
 
 /** The failures of the network rules on this repository (`files`: the installer files; `harness`: the harness files), and of their fixtures. */
 export function networkFailures(app, files, harness) {
   const failures = [];
+  let fixtures = 0;
   const expect = (what, got, count) => {
+    fixtures++;
     if (got.length !== count) failures.push(`self-test: ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
   };
   const same = (what, got, want) => {
+    fixtures++;
     if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: ${what}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
   };
 
@@ -734,6 +981,130 @@ export function networkFailures(app, files, harness) {
   expect("no global change, allowed: PATH for the run", globalChangeProblems("x.cmd", 'set "PATH=%TOOLS%\\node;%PATH%"\n'), 0);
   expect("no global change, allowed: a Process-scope variable", globalChangeProblems("x.ps1", "[Environment]::SetEnvironmentVariable('Path', $p, 'Process')\n"), 0);
 
+  // Twenty-seventh rule: the Mac's fetch (#366). Each fixture is a made-up Mac installer; the good one passes.
+  {
+    const MAC = "scripts/install/install-mac.sh";
+    const envCurl = "/usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl";
+    const flags = '--proto =https --fail --connect-timeout "$DOWNLOAD_CONNECT_WAIT" --speed-limit "$DOWNLOAD_LOW_SPEED" --speed-time "$DOWNLOAD_LOW_SPEED_TIME"';
+    const nodeUrl = '"https://nodejs.org/dist/v$VERSION/$NAME"';
+    const curlLine = `  ${envCurl} -q ${flags} -o "$FILE" ${nodeUrl} || { rm -f "$FILE"; return 2; }`;
+    const shaLine = `  got="$(/usr/bin/shasum -a 256 "$FILE" 2>/dev/null | cut -d' ' -f1)" || got=""`;
+    const hexCheck = ["  if ! printf '%s' \"$got\" | /usr/bin/grep -Eq '^[0-9a-f]{64}$'; then", '    rm -f "$FILE"', "    return 3", "  fi"].join("\n");
+    const compare = '  [ "$got" = "$WANT" ] || { rm -f "$FILE"; return 4; }';
+    const tarLine = '  /usr/bin/tar -xzf "$FILE" -C "$UNPACK" --strip-components=1 || return 5';
+    const constants = ["NODE_FLOOR=24", "DOWNLOAD_CONNECT_WAIT=30", "DOWNLOAD_LOW_SPEED=1000", "DOWNLOAD_LOW_SPEED_TIME=60"].join("\n");
+    const routine = (curl = curlLine, sha = shaLine, check = hexCheck, cmp = compare, tar = tarLine) => ["fetch_pinned() {", '  step "Downloading $1"', curl, sha, check, cmp, tar, "}"].join("\n");
+    const installer = (r = routine(), tail = 'fetch_pinned node node-unpack --version "Node.js" 0') => [constants, "DOWNLOADS=\"$APP_DIR/scripts/install/downloads.txt\"", r, tail, ""].join("\n");
+    const fetchCase = (what, text, count, presence = false) => expect(`Mac fetch: ${what}`, macFetchProblems(MAC, text, presence), count);
+    const withCurl = (change) => installer(routine(curlLine.replace(...change)));
+
+    fetchCase("the fetch as the rules read it", installer(), 0);
+    fetchCase("no routine yet, nothing to read (vacuous)", "echo hello\n", 0);
+    fetchCase("the guide's printf of a curl line is not a fetch", "printf 'if script=\"$(curl -fsSL %q)\"; then' \"$url\"\n", 0);
+    // The curl call's form.
+    fetchCase("a bare curl", withCurl(["/usr/bin/curl", "curl"]), 1);
+    fetchCase("a fetch without -q", withCurl([" -q ", " "]), 1);
+    fetchCase("-q later in the line", withCurl([" -q --proto =https", " --proto =https -q"]), 1);
+    fetchCase("a fetch that keeps CURL_CA_BUNDLE", withCurl(["-u CURL_CA_BUNDLE ", ""]), 1);
+    fetchCase("a fetch that keeps CURL_HOME", withCurl([" -u CURL_HOME", ""]), 1);
+    fetchCase("a fetch with no env at all", withCurl(["/usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR -u CURL_HOME ", ""]), 4);
+    for (const flag of ["-v", "--verbose", "--trace curl.log", "--trace-ascii curl.log", "-k", "--insecure", "--ssl-no-revoke", "--ssl-revoke-best-effort", "--cacert root.pem", "--capath /certs", "--proxy-insecure", "--doh-insecure", "--location-trusted"]) {
+      fetchCase(`a fetch carrying ${flag}`, withCurl([" --fail ", ` --fail ${flag} `]), 1);
+    }
+    fetchCase("a revocation switch in the retry", installer(`${routine()}\nfetch_pinned_retry() {\n${curlLine.replace(" -q ", " -q --ssl-revoke-best-effort ")}\n}`), 1);
+    // The options every call carries.
+    fetchCase("no --proto =https", withCurl([" --proto =https", ""]), 1);
+    fetchCase("--proto allowing http", withCurl(["--proto =https", "--proto =http,https"]), 1);
+    fetchCase("no --fail", withCurl([" --fail", ""]), 1);
+    fetchCase("no connect wait", withCurl([' --connect-timeout "$DOWNLOAD_CONNECT_WAIT"', ""]), 1);
+    fetchCase("no low-speed limit", withCurl([' --speed-limit "$DOWNLOAD_LOW_SPEED" --speed-time "$DOWNLOAD_LOW_SPEED_TIME"', ""]), 2);
+    fetchCase("a connect wait written as a number, not the constant", withCurl(['"$DOWNLOAD_CONNECT_WAIT"', "30"]), 1);
+    // Redirects, per host.
+    fetchCase("a redirect flag on the nodejs.org call", withCurl([" --fail ", " --fail -L "]), 1);
+    fetchCase("--location on the nodejs.org call", withCurl([" --fail ", " --fail --location "]), 1);
+    const gitHubUrl = '"https://github.com/example/tool/releases/download/v$VERSION/$NAME"';
+    const gitHub = (extra) => withCurl([nodeUrl, `${extra} ${gitHubUrl}`.trim()]);
+    fetchCase("the GitHub call with no redirect", gitHub(""), 0);
+    fetchCase("the GitHub call with redirects, HTTPS only and a named most", gitHub('-L --proto-redir =https --max-redirs "$MOST"'), 0);
+    fetchCase("the GitHub call without --proto-redir =https", gitHub('-L --max-redirs "$MOST"'), 1);
+    fetchCase("the GitHub call with --proto-redir allowing http", gitHub('-L --proto-redir =http,https --max-redirs "$MOST"'), 1);
+    fetchCase("the GitHub call without a most redirects", gitHub("-L --proto-redir =https"), 1);
+    fetchCase("the GitHub call over http", gitHub("").replace("https://github.com", "http://github.com"), 1);
+    fetchCase("the nodejs.org call from another host", withCurl(["https://nodejs.org/dist/", "https://mirror.example/dist/"]), 1);
+    fetchCase("the nodejs.org call over http", withCurl(["https://nodejs.org/dist/", "http://nodejs.org/dist/"]), 1);
+    fetchCase("the nodejs.org call that names a download page", withCurl(["https://nodejs.org/dist/v$VERSION/$NAME", "https://nodejs.org/en/download"]), 1);
+    fetchCase("a call of the routine for nodejs.org", installer(routine(), 'fetch_pinned node node-unpack --version "Node.js" 0'), 0);
+    fetchCase("a call of the routine in a command substitution", installer(routine(), 'kind="$(fetch_pinned node node-unpack --version "Node.js" 0)"'), 0);
+    fetchCase("a redirect flag on the nodejs.org call of the routine", installer(routine(), 'fetch_pinned node node-unpack --version "Node.js" -L'), 1);
+    fetchCase("a redirect allowance on the nodejs.org call of the routine", installer(routine(), 'fetch_pinned node node-unpack --version "Node.js" --max-redirs 5'), 1);
+    fetchCase("the nodejs.org call of the routine naming another host", installer(routine(), 'fetch_pinned node node-unpack --version "Node.js" https://mirror.example/dist/v$VERSION/x.tar.gz'), 1);
+    // The hash check and the unpack.
+    fetchCase("shasum by name", installer(routine(curlLine, shaLine.replace("/usr/bin/shasum", "shasum"))), 1);
+    fetchCase("shasum without -a 256", installer(routine(curlLine, shaLine.replace(" -a 256", ""))), 1);
+    fetchCase("shasum -a 512", installer(routine(curlLine, shaLine.replace("256", "512"))), 1);
+    fetchCase("tar by name", installer(routine(curlLine, shaLine, hexCheck, compare, tarLine.replace("/usr/bin/tar", "tar"))), 1);
+    fetchCase("the unpack before the hash check", installer(["fetch_pinned() {", curlLine, tarLine, shaLine, hexCheck, compare, "}"].join("\n")), 1);
+    fetchCase("a failed shasum that falls through to the comparison", installer(routine(curlLine, shaLine, "")), 1);
+    fetchCase("a failed shasum that falls through to tar", installer(routine(curlLine, shaLine, hexCheck.replace("    return 3\n", ""))), 1);
+    fetchCase("a bad result that keeps the download", installer(routine(curlLine, shaLine, hexCheck.replace('    rm -f "$FILE"\n', ""))), 1);
+    fetchCase("a result check with no branch", installer(routine(curlLine, shaLine, `  [[ "$got" =~ ^[0-9a-f]{64}$ ]] && ok=yes`)), 1);
+    fetchCase("a result check in one line that stops", installer(routine(curlLine, shaLine, `  [[ "$got" =~ ^[0-9a-f]{64}$ ]] || { rm -f "$FILE"; return 3; }`)), 0);
+    fetchCase("a result check after the unpack", installer(routine(curlLine, shaLine, "", compare, `${tarLine}\n${hexCheck}`)), 1);
+    fetchCase("an unpack inside the check's branch", installer(routine(curlLine, shaLine, hexCheck.replace("  fi", `${tarLine}\n  fi`), compare, "")), 1);
+    fetchCase("an unpack with no hash check at all", installer(["fetch_pinned() {", curlLine, tarLine, "}"].join("\n")), 1);
+    // The pin comes from the list.
+    fetchCase("a 64-hex literal", installer(routine(), `WANT="${"ab12".repeat(16)}"`), 1);
+    fetchCase("a Node.js version of its own", installer(routine(), 'NODE_VERSION="24.1.0"'), 1);
+    fetchCase("another program's version", installer(routine(), 'echo "Git 2.28.0 is the oldest"'), 0);
+    // The presence rules, off until #367.
+    fetchCase("the presence rules on, a Mac installer with no routine", 'echo "hello"\n', 2, true);
+    fetchCase("the presence rules on, a routine and no list read", installer().replace("downloads.txt", "pins.txt"), 1, true);
+    fetchCase("the presence rules on, the whole routine", installer(), 0, true);
+
+    // The constants: once each, whole numbers, the Windows values.
+    const want = { NODE_FLOOR: 24, DOWNLOAD_CONNECT_WAIT: 30, DOWNLOAD_LOW_SPEED: 1000, DOWNLOAD_LOW_SPEED_TIME: 60 };
+    const constCase = (what, text, count, presence = true) => expect(`Mac constants: ${what}`, macConstantProblems(MAC, text, want, presence), count);
+    constCase("each once, the Windows values", `${constants}\n`, 0);
+    constCase("none yet, presence off", "echo hello\n", 0, false);
+    constCase("none, presence on", "echo hello\n", 4);
+    constCase("a constant missing", constants.replace(/^DOWNLOAD_LOW_SPEED=.*\n/m, ""), 1);
+    constCase("a constant named twice", `${constants}\nNODE_FLOOR=24\n`, 1);
+    constCase("a constant named twice, presence off", `${constants}\nNODE_FLOOR=24\n`, 1, false);
+    constCase("the floor differs from the Windows shells'", constants.replace("NODE_FLOOR=24", "NODE_FLOOR=22"), 1);
+    constCase("the connect wait differs", constants.replace("DOWNLOAD_CONNECT_WAIT=30", "DOWNLOAD_CONNECT_WAIT=20"), 1);
+    constCase("a constant that isn't a number", constants.replace("DOWNLOAD_LOW_SPEED=1000", "DOWNLOAD_LOW_SPEED='fast'"), 1);
+    constCase("a constant written readonly and quoted", constants.replace("NODE_FLOOR=24", 'readonly NODE_FLOOR="24"'), 0);
+    constCase("a constant in a comment", `# NODE_FLOOR=22\n${constants}\n`, 0);
+
+    // The Mac's global-change forms (the twenty-fourth rule's own list).
+    for (const line of [
+      "sudo /usr/sbin/installer -pkg node.pkg -target /",
+      'osascript -e \'do shell script "x" with administrator privileges\'',
+      "launchctl setenv PATH \"$node:$PATH\"",
+      'source ~/.zprofile',
+      '. "$HOME/.bash_profile"',
+      "npm install -g @microsoft/cmr-cli",
+      "npm i --global typescript",
+      'export npm_config_prefix="$HOME/.npm-global"',
+      "cp node /usr/local/bin/node",
+      'tar -xzf "$FILE" -C /usr/local',
+      'echo 24 > /usr/local/share/node-version',
+    ]) {
+      expect(`no global change on the Mac: ${line}`, globalChangeProblems(MAC, `${line}\n`), 1);
+    }
+    for (const [rel, line] of [
+      [MAC, 'launchctl bootstrap "gui/$(id -u)" "$plist"'],
+      [MAC, 'PATH="/usr/local/bin:$PATH"'],
+      [MAC, 'npm install --prefix "$TOOLS" "$CLI_PACKAGE"'],
+      [MAC, 'stop "Accepting it needs an administrator: if you are one, open Xcode once."'],
+      [MAC, "# never sudo: setup uses no administrator"],
+      ["scripts/install/uninstall-mac.sh", "sudo -k"],
+      ["tests/installer/mac-standin.mjs", 'const sudo = "records and fails";'],
+    ]) {
+      expect(`no global change on the Mac, allowed: ${line}`, globalChangeProblems(rel, `${line}\n`), 0);
+    }
+  }
+
   // The rules on this repository.
   const read = (rel) => fs.readFileSync(path.join(app, rel), "utf8");
   for (const rel of files) failures.push(...pinnedCurlProblems(rel, read(rel)), ...bestEffortProblems(rel, read(rel)));
@@ -744,6 +1115,11 @@ export function networkFailures(app, files, harness) {
     failures.push(...weakeningProblems(rel, text), ...globalChangeProblems(rel, text), ...trustOptionProblems(rel, text));
   }
   for (const rel of harness) failures.push(...globalChangeProblems(rel, read(rel)));
+  // The Mac installer: the fetch rules and the constants, with the Windows shells' values.
+  const winCmd = read(DOWNLOAD_CONSTANT_SHELLS.cmd);
+  const winValue = (name) => Number(new RegExp(String.raw`^\s*set\s+"${name}=(\d+)"\s*$`, "im").exec(winCmd)?.[1] ?? NaN);
+  const macWant = Object.fromEntries(MAC_CONSTANTS.map((name) => [name, winValue(name)]));
+  failures.push(...macFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER), MAC_FETCH_PRESENCE), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, MAC_FETCH_PRESENCE));
   for (const [rel, helpers] of Object.entries(RETRY_HELPERS)) failures.push(...nodeOptionsProblems(rel, read(rel), helpers));
   for (const [rel, helper] of Object.entries(NPM_HELPERS)) {
     const text = read(rel);
@@ -751,6 +1127,7 @@ export function networkFailures(app, files, harness) {
     if (!insideFunctions(text, [helper]).size) failures.push(`${rel}: has no ${helper}, the npm helper every npm install goes through (the twenty-fifth rule).`);
   }
   if (!read(TRUST_CONSTANT.rel).split(/\r?\n/).some((line) => line.trim() === TRUST_CONSTANT.line)) failures.push(`${TRUST_CONSTANT.rel}: the trust option's constant must read ${TRUST_CONSTANT.line}`);
+  networkFailures.fixtures = fixtures;
   return failures;
 }
 

@@ -177,7 +177,7 @@ import {
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
-import { FALLBACK_SHELLS, harnessFiles, networkFailures } from "./installer-network.mjs";
+import { FALLBACK_SHELLS, harnessFiles, MAC_INSTALLER, networkFailures } from "./installer-network.mjs";
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const RUNS = /\b(iex|invoke-expression)\b/i;
@@ -1326,15 +1326,15 @@ export function nodeFloorProblems(texts) {
   return { floor, problems };
 }
 
-// A Node.js version the words name: "Node.js 24 or newer", "Node.js (version 24 or newer)", "needs 24 or newer".
-const FLOOR_LITERAL = /\bNode\.js\s+\(?(?:version\s+)?(\d+)\s+or\s+newer|\bneeds\s+(\d+)\s+or\s+newer/gi;
+// A Node.js version the words name: "Node.js 24 or newer", "Node.js (version 24 or newer)", "Node.js, version 24 or newer" (the Mac's question), "needs 24 or newer".
+const FLOOR_LITERAL = /\bNode\.js,?\s+\(?(?:version\s+)?(\d+)\s+or\s+newer|\bneeds\s+(\d+)\s+or\s+newer/gi;
 /** The lines of one file whose "Node.js <n> or newer" or "needs <n> or newer" names a number other than `floor`. */
 export function floorLiteralProblems(rel, text, floor) {
   return codeLines(rel, text).flatMap(({ line, n }) =>
     [...line.matchAll(FLOOR_LITERAL)]
       .map((m) => Number(m[1] ?? m[2]))
       .filter((v) => v !== floor)
-      .map((v) => `${rel}:${n}: names Node.js ${v} or newer, but the Windows shells' floor is ${floor}. Build the number from the floor's name, or write the floor.`),
+      .map((v) => `${rel}:${n}: names Node.js ${v} or newer, but the floor (the Windows shells' constant, the Mac installer's too) is ${floor}. Build the number from the floor's name, or write the floor.`),
   );
 }
 
@@ -3439,6 +3439,10 @@ function lint() {
     literals("a sentence with another version", "x.ps1", "Stop-Setup 'Node.js 22 or newer was not found.'\n", 1);
     literals("a question with another version", "x.cmd", 'call :install_program "Node.js (version 22 or newer)"\n', 1);
     literals("a cause line with another version", "x.mjs", "say(`This computer has Node.js ${major}, and Mordecai needs 26 or newer.`);\n", 1);
+    literals("the Mac question's floor", "x.sh", 'confirm "Mordecai needs Node.js, version 24 or newer.\n"\n', 0);
+    literals("the Mac question with another version", "x.sh", 'confirm "Mordecai needs Node.js, version 22 or newer.\n"\n', 1);
+    literals("a Mac cause line with another version", "x.sh", 'say "This computer has Node.js $major, and Mordecai needs 20 or newer."\n', 1);
+    literals("a Mac sentence built from the floor's name", "x.sh", 'say "Node.js $NODE_FLOOR or newer (an LTS version)"\n', 0);
     literals("another version in a comment", "x.cmd", "rem Releases before 1.10 asked for Node.js 20 or newer.\n", 0);
 
     const shellTexts = Object.fromEntries(Object.keys(NODE_FLOOR_SHELLS).map((rel) => [rel, readApp(rel)]));
@@ -3448,7 +3452,8 @@ function lint() {
     if (downloads === null) failures.push(`${DOWNLOADS_REL}: is missing (docs/adr/0021).`);
     else failures.push(...downloadsProblems(downloads, floor));
     if (floor !== null) {
-      for (const rel of [...Object.keys(NODE_FLOOR_SHELLS), SETUP_MODULE]) failures.push(...floorLiteralProblems(rel, readApp(rel) ?? "", floor));
+      // The Mac installer's literals too (#366): every "Node.js <n> or newer" and "needs <n> or newer" equals the floor.
+      for (const rel of [...Object.keys(NODE_FLOOR_SHELLS), SETUP_MODULE, MAC_INSTALLER]) failures.push(...floorLiteralProblems(rel, readApp(rel) ?? "", floor));
     }
   }
 
@@ -3519,7 +3524,7 @@ function lint() {
     console.error(failures.join("\n"));
     process.exit(1);
   }
-  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
+  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
 // node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route
