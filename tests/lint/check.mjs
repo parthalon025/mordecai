@@ -44,12 +44,17 @@
 //    (an alias, an argument, a copy, a spread, a destructuring, a computed member) fails closed, as the SheetJS rule does; each entry's method is a static
 //    method of the committed client file, the action name is the first line of its comment, the connector id is the file's data source name and the display
 //    name is the one in ms.config.json; an entry no call uses fails, so the list shrinks as areas move. Each failure names the file, the line (for a call) and the method.
-// The checks in 2 to 9 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS, REACH_SELF_TESTS, REACH_ALL_TESTS, SHEETJS_PROBES, WIRE_SELF_TESTS, ACTION_SELF_TESTS); a rule that stops matching fails the gate.
+// 10. No undefined names in the installers and their harnesses (scripts/install, tests/installer): ESLint's no-undef with Node.js's globals. Much of that
+//    code runs only on a CI machine (the macOS job, the Windows runners), so a name nothing declares or imports (a helper another Module keeps to itself)
+//    is otherwise found a CI run later, as the harness's own error. The project's ESLint config can't say it: eslint.config.js (template-owned) lists
+//    typescript-eslint's recommended set under `files` for every file it lints, so that set's TypeScript-only `no-undef: off` reaches the .mjs files too.
+// The checks in 2 to 10 are proven on sample sources every run (SELF_TESTS, TEXT_SELF_TESTS, REACH_SELF_TESTS, REACH_ALL_TESTS, SHEETJS_PROBES, WIRE_SELF_TESTS, ACTION_SELF_TESTS, UNDEFINED_SELF_TESTS); a rule that stops matching fails the gate.
 import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import { ESLint } from "eslint";
+import globals from "globals";
 import { actionList, serviceMethods } from "../../scripts/install/setup-check.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -795,6 +800,24 @@ for (const [name, rel, source, want] of SHEETJS_PROBES) {
   if (hits.length !== want || words.length) { console.error(`lint self-test failed: "${name}" gave ${hits.length} ${SHEETJS_RULE} report(s), wanted ${want}${words.length ? "; a report does not name issue #197 and say why reading is banned" : ""}${result.messages.length && !hits.length ? ` (ESLint said: ${result.messages.map((m) => m.message).join("; ")})` : ""}`); process.exit(1); }
 }
 
+/* ---------- 10. No undefined names in the installers and their harnesses ---------- */
+const UNDEFINED_DIRS = ["scripts/install", "tests/installer"];
+const undefinedEslint = new ESLint({ cwd: APP, overrideConfigFile: true, overrideConfig: { languageOptions: { globals: globals.node }, rules: { "no-undef": "error" } } });
+const undefinedNames = (results) =>
+  results.flatMap((r) => r.messages.map((m) => `${path.relative(APP, r.filePath).replaceAll("\\", "/")}:${m.line}: ${m.message} Nothing declares or imports it, so the line fails only when it runs (on the Mac or Windows CI machine).`));
+const UNDEFINED_SELF_TESTS = [
+  // [name, file the source is linted as, source, number of reports]
+  ["a helper another Module keeps to itself", "tests/installer/x.mjs", 'import fs from "node:fs"; export const t = (f) => read(f) ?? fs.existsSync(f);', 1],
+  ["a name imported, declared or global to Node.js", "scripts/install/x.mjs", 'import fs from "node:fs"; const read = (f) => fs.readFileSync(f, "utf8"); export const t = (f) => [read(f), process.platform, Buffer.alloc(0), console, URL, structuredClone];', 0],
+  ["a CommonJS script's require, module and __dirname", "tests/installer/x.cjs", 'const fs = require("node:fs"); module.exports = () => fs.existsSync(__dirname);', 0],
+];
+for (const [name, rel, source, want] of UNDEFINED_SELF_TESTS) {
+  const got = undefinedNames(await undefinedEslint.lintText(source, { filePath: path.join(APP, rel) }));
+  if (got.length !== want) { console.error(`lint self-test failed: "${name}" gave ${got.length} report(s), wanted ${want}${got.length ? `\n${got.join("\n")}` : ""}`); process.exit(1); }
+}
+const undefinedResults = await undefinedEslint.lintFiles(UNDEFINED_DIRS);
+bad.push(...undefinedNames(undefinedResults));
+
 /* ---------- The generated Copilot Studio client still fits the call agent.ts makes ---------- */
 // agent.ts finds the client with a glob, so tsc can't check the call. This compiles tests/lint/copilot-client.types.ts, which
 // assigns the generated class to agent.ts's own description of it. Skipped when the client isn't in generated/ (a copy without Gestalt).
@@ -819,4 +842,4 @@ for (const f of walk(E2E).filter((f) => f.endsWith(".mjs"))) {
   });
 }
 if (bad.length) { console.error(bad.join("\n")); process.exit(1); }
-console.log(`test lint ok (${srcFiles.length} src files, ${styleSheets.length} style sheets, ${SELF_TESTS.length + TEXT_SELF_TESTS.length + REACH_SELF_TESTS.length + REACH_ALL_TESTS.length + SHEETJS_PROBES.length + WIRE_SELF_TESTS.length + ACTION_SELF_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);
+console.log(`test lint ok (${srcFiles.length} src files, ${styleSheets.length} style sheets, ${undefinedResults.length} installer and harness scripts, ${SELF_TESTS.length + TEXT_SELF_TESTS.length + REACH_SELF_TESTS.length + REACH_ALL_TESTS.length + SHEETJS_PROBES.length + WIRE_SELF_TESTS.length + ACTION_SELF_TESTS.length + UNDEFINED_SELF_TESTS.length} self-tests, Copilot Studio client type check ${fs.existsSync(GENERATED_CLIENT) ? "run" : "skipped"})`);
