@@ -833,6 +833,14 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
       fs.writeFileSync(path.join(bin, "node"), "#!/bin/bash\necho v22.9.0\n", { mode: 0o755 });
       return;
     }
+    case "own-gcm-broken":
+    case "own-gcm-outdated": {
+      // An earlier setup left its own Git Credential Manager in the setup folder (gcm), and the mark: one that won't start (no execute
+      // permission), or one that reports another version than the downloads list pins. Either way setup asks to replace it.
+      writeGcmLauncher(path.join(sandbox.setup, "gcm"), before === "own-gcm-broken" ? { executable: false } : {});
+      fs.writeFileSync(path.join(sandbox.setup, "gcm-version"), `${GCM_STANDIN_VERSION.split("+")[0]}\n`);
+      return;
+    }
     case "second-remote":
       expired();
       changed();
@@ -1136,6 +1144,29 @@ export function nodeStepHomeProblems({ transcript, dialogs, home }) {
     ...(step.includes(home) ? [`the Terminal's Node.js step shows the home folder (${home})`] : []),
     ...dialogs.filter((d) => /Node\.js/.test(d.text) && d.text.includes(home)).map((d) => `a Node.js dialog shows the home folder (${home}): ${d.text.split("\n")[0]}`),
   ];
+}
+
+/**
+ * The phase key gcmStep: the Terminal's Git Credential Manager part ("==== Checking for Node.js", where the check follows, up to "==== Getting
+ * Microsoft's setup tool") and every dialog that names Git Credential Manager show neither the home folder nor a helper value (a "!'" form).
+ */
+export function gcmStepProblems({ transcript, dialogs, home }) {
+  const at = transcript.indexOf("==== Checking for Node.js");
+  const end = at < 0 ? -1 : transcript.indexOf("==== Getting Microsoft's setup tool", at);
+  const step = at < 0 ? "" : transcript.slice(at, end < 0 ? undefined : end);
+  const shows = (text) => [home && text.includes(home) ? `the home folder (${home})` : null, /!'/.test(text) ? "a helper value (!'...)" : null].filter(Boolean);
+  return [
+    ...shows(step).map((what) => `the Terminal's Git Credential Manager part shows ${what}`),
+    ...dialogs.filter((d) => /Git Credential Manager/.test(d.text)).flatMap((d) => shows(d.text).map((what) => `a Git Credential Manager dialog shows ${what}: ${d.text.split("\n")[0]}`)),
+  ];
+}
+
+/** A phase's `setupGcm` listed: the setup folder's gcm/git-credential-manager reports the version the downloads list pins (up to any "+"). */
+export function setupGcmProblems(want, setup, version = pinnedDownloads("git-credential-manager")[0]?.version) {
+  if (want !== "listed") return [];
+  const r = spawnSync(path.join(setup, "gcm", "git-credential-manager"), ["--version"], { encoding: "utf8" });
+  const said = (r.stdout ?? "").split(/\r?\n/)[0].split("+")[0].trim();
+  return said === version ? [] : [`the setup folder's Git Credential Manager reports '${said || r.error?.message || `exit ${r.status}`}', not ${version}`];
 }
 
 /** Names that must (`has`) and must not (`lacks`) be in the setup folder afterwards, as the Windows harness's SetupHas and SetupLacks. */

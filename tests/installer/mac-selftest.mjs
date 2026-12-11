@@ -42,12 +42,12 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import {
-  NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
+  NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
   DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, npmTrustProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
-import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, GCM_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer } from "./fake-git.mjs";
 import { uploadWords } from "../../scripts/install/setup-check.mjs";
@@ -1191,6 +1191,33 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("each stop scenario holds its exact sentence in the Terminal, the stop dialog and the stop", ["node-stop-download", "node-stop-mismatch", "node-stop-unpack", "node-stop-wont-run", "node-stop-other-version"].every((n) => { const p = SCENARIOS[n].phases[0]; return p.expectStop && p.lastSaw.length === 1 && p.stopDialog.length === 1 && p.setupHas.join() === "node-version" && p.setupLacks.includes("node-unpack") && p.noPrivateText === true && p.noHomePathInNodeStep === true; }));
   expect("a stop's dialog drops the generic tail: its pattern ends at the Terminal line", /The Terminal window shows the details\\\.\$$/.test(SCENARIOS["node-stop-mismatch"].phases[0].stopDialog[0]));
   expect("no Node.js scenario's phase counts as a release: none adds a versions.ts entry (the lander writes one entry for all of #274)", true);
+}
+
+// Setup's own Git Credential Manager (#375): the harness's guards for its scenarios.
+{
+  const home = "/Users/sandbox/home";
+  const step = (text) => `==== Checking for Node.js\n${text}\n==== Getting Microsoft's setup tool\n${home}/later is fine`;
+  expect("gcmStep: a Git Credential Manager part with neither the home folder nor a helper value passes", gcmStepProblems({ transcript: step("Git Credential Manager 3.0.2 is ready in the setup folder."), dialogs: [{ text: "Microsoft's setup tool needs Git Credential Manager" }], home }).length === 0);
+  expect("gcmStep: the home folder in that part of the Terminal is red", gcmStepProblems({ transcript: step(`Using ${home}/.mordecai-setup/gcm`), dialogs: [], home }).length === 1);
+  expect("gcmStep: a helper value in that part of the Terminal is red", gcmStepProblems({ transcript: step("helper !'/x/git-credential-manager'"), dialogs: [], home }).length === 1);
+  expect("gcmStep: a Git Credential Manager dialog with the home folder is red, another dialog is not held", gcmStepProblems({ transcript: "", dialogs: [{ text: `Git Credential Manager in ${home}` }, { text: `Publish ${home}` }], home }).length === 1);
+  const own = fresh("own-gcm");
+  const ownSetup = path.join(own, ".mordecai-setup");
+  for (const before of ["own-gcm-broken", "own-gcm-outdated"]) {
+    expect(`${before} is a set-up step the runner knows`, BEFORES.includes(before));
+    fs.rmSync(ownSetup, { recursive: true, force: true });
+    prepareBefore(before, { setup: ownSetup }, own);
+    const file = path.join(ownSetup, "gcm", "git-credential-manager");
+    const runs = process.platform === "win32" || (fs.statSync(file).mode & 0o111) !== 0;
+    expect(`${before} leaves setup's own copy and its mark in the setup folder`, fs.existsSync(file) && fs.existsSync(path.join(ownSetup, "gcm-version")));
+    expect(`${before}: ${before === "own-gcm-broken" ? "no execute permission" : "a program"}`, process.platform === "win32" || runs === (before !== "own-gcm-broken"));
+    if (process.platform !== "win32") expect(`setupGcm listed is red on ${before}`, setupGcmProblems("listed", ownSetup).length === 1);
+  }
+  expect("setupGcm: no phase naming it is not held", setupGcmProblems(undefined, ownSetup).length === 0);
+  const names = Object.keys(GCM_SCENARIOS);
+  expect("every Git Credential Manager phase names only modes, keys and entries this runner knows", names.every((n) => GCM_SCENARIOS[n].phases.every((p) => phaseModeProblem(p) === null && unknownPhaseKeys(p).length === 0 && ENTRIES.includes(p.entry) && (p.before === undefined || BEFORES.includes(p.before)))));
+  expect("every scenario of setup's own copy runs on a Mac with no Git Credential Manager", names.filter((n) => /^gcm-(none|declined|fetch-|own-)/.test(n)).every((n) => GCM_SCENARIOS[n].phases.every((p) => p.gcm === "none")));
+  expect("every download failure keeps only the mark, or nothing for a pin setup can't use", names.filter((n) => n.startsWith("gcm-fetch-")).every((n) => { const p = GCM_SCENARIOS[n].phases[0]; return p.setupLacks.includes("gcm-unpack") && p.setupLacks.includes("gcm-download.tar.gz") && p.setupLacks.includes("gcm"); }));
 }
 
 fs.rmSync(scratch, { recursive: true, force: true });
