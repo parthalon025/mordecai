@@ -57,11 +57,12 @@ $started = Get-Date
 function Log([string]$text) { if ($logWriter) { $logWriter.WriteLine($text) } }
 
 try {
-  if (-not $slot.WaitOne(0)) {
+  # A run on a fixture computer (MORDECAI_HARNESS_FIXTURE, the self-test's) ends before any installer starts: it takes no slot.
+  if ($env:MORDECAI_HARNESS_FIXTURE) { } elseif (-not $slot.WaitOne(0)) {
     Write-Host 'Waiting for a free slot (two installer runs at a time)...'
     if (-not $slot.WaitOne([TimeSpan]::FromMinutes(60))) { throw 'No free slot after 60 minutes.' }
   }
-  $haveSlot = $true
+  $haveSlot = -not $env:MORDECAI_HARNESS_FIXTURE
   $started = Get-Date   # TIME is the run itself, not the wait for a slot
   Remove-OldHarnessFiles
 
@@ -77,9 +78,11 @@ try {
   Log "# $Scenario ($build)`n$($def.Description)`nExpect: $($def.Expect)`nSandbox: $($sandbox.Dir)`nStarted: $($started.ToString('s'))`nRepository: $RepoRoot"
 
   $before = Get-RealFootprint
-  # A scenario with a Network phase runs from a network folder, where cmd falls back to the Windows folder: nothing of the
-  # stand-ins may appear there (Test-WindowsFolderClean, read after the run beside the real footprint).
-  $windowsBefore = if (@($def.Phases | Where-Object { $_.Network }).Count) { @(Get-WindowsFolderFootprint) } else { $null }
+  # A scenario with a Network or Windows phase can end up working in a Windows folder (from a network folder cmd falls back to the
+  # Windows folder; PowerShell stays in its own folder when its Set-Location fails): nothing of the stand-ins may appear in either
+  # (Test-WindowsFolderClean, read after the run beside the real footprint).
+  $windowsBefore = @{}
+  if (@($def.Phases | Where-Object { $_.Network -or $_.Windows }).Count) { foreach ($f in Get-FallbackFolders) { $windowsBefore[$f] = @(Get-WindowsFolderFootprint $f) } }
   # The platform's Git host for this run (fake-git.mjs): every phase's copy uploads to it, signed in through the stand-in helper.
   $gitHost = Start-FakeGitHost $sandbox
   Log "Stand-in Git host: $($sandbox.GitHost) (process $($gitHost.Id))"
@@ -158,6 +161,7 @@ try {
     if (-not $appDir) { throw "No app folder for entry '$($ph.Entry)': the setup folder records none." }
     # Network: the installer starts from the folder's network form, \\<this computer>\<drive>$\..., and MORDECAI_DIR is it too. A computer
     # that can't open that share, or an elevated run, is a harness failure (exit code 2), never a verdict.
+    if ($ph.Windows) { $problem = Get-ElevatedRunProblem -Why 'the installer is expected to lose its working folder and stay in a Windows folder'; if ($problem) { throw "Windows: $problem" } }
     if ($ph.Network) {
       if ($ph.Entry -notin 'package', 'get-mordecai') { throw "Network is for the package and get-mordecai entries, not '$($ph.Entry)'." }
       $problem = Get-NetworkRunProblem $file
@@ -386,7 +390,7 @@ try {
 
   $touched = @(Compare-RealFootprint $before)
   # A stand-in file in the Windows folder is the verdict whatever else the run did: the run wrote where it never may.
-  $windowsWrites = if ($null -ne $windowsBefore) { @(Test-WindowsFolderClean $windowsBefore) } else { @() }
+  $windowsWrites = @($windowsBefore.Keys | ForEach-Object { Test-WindowsFolderClean $windowsBefore[$_] $_ })
   if ($windowsWrites.Count) {
     Log "`n### The Windows folder`n$($windowsWrites -join "`n")"
     $symptom = "touched the Windows folder: $($windowsWrites -join '; ')"

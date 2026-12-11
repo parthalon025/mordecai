@@ -1386,7 +1386,10 @@ function Get-NetworkForm([string]$Path, [string]$HostName = $env:COMPUTERNAME) {
   return "\\$HostName\$($Matches[1].ToUpperInvariant())`$\$($Matches[2])"
 }
 
+# MORDECAI_HARNESS_FIXTURE (elevated | no-share) makes this computer look elevated, or unable to open its own share, so the
+# self-test can show a whole run end with exit code 2 on both; nothing else reads it.
 function Test-Elevated {
+  if ($env:MORDECAI_HARNESS_FIXTURE -eq 'elevated') { return $true }
   ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
@@ -1394,14 +1397,24 @@ function Test-Elevated {
 # computer that can't open its own administrative share has nothing to show, and an elevated run would write into the real
 # Windows folder (from a network folder cmd falls back to the Windows folder, and the stand-ins write ms.config.json,
 # node_modules, dist and .git into their working folder). $Elevated and $CanOpen are for tests; a run reads the computer.
-function Get-NetworkRunProblem([string]$Path, [bool]$Elevated = (Test-Elevated), [scriptblock]$CanOpen = { param($share) Test-Path -LiteralPath $share -PathType Container }) {
-  if ($Elevated) {
-    return 'this run is elevated: from a network folder cmd falls back to the Windows folder and the stand-ins write ms.config.json, node_modules, dist and .git into it, so an elevated run would write into the real Windows folder. Run the harness from a normal PowerShell, not as administrator.'
-  }
+function Get-NetworkRunProblem([string]$Path, [bool]$Elevated = (Test-Elevated), [scriptblock]$CanOpen = { param($share) $env:MORDECAI_HARNESS_FIXTURE -ne 'no-share' -and (Test-Path -LiteralPath $share -PathType Container) }) {
+  $elevatedProblem = Get-ElevatedRunProblem $Elevated 'from a network folder cmd falls back to the Windows folder'
+  if ($elevatedProblem) { return $elevatedProblem }
   $share = [regex]::Match((Get-NetworkForm $Path), '^\\\\[^\\]+\\[^\\]+').Value
   if (-not (& $CanOpen "$share\")) { return "this computer can't open the administrative share $share, which the network scenarios run the installer from." }
   return $null
 }
+
+# Why an elevated run can't go ahead where the installer ends up in a Windows folder ($why says how), or $null: the stand-ins write
+# ms.config.json, node_modules, dist and .git into their working folder, so an elevated run would write into the real Windows folder.
+function Get-ElevatedRunProblem([bool]$Elevated = (Test-Elevated), [string]$Why = 'the installer falls back to a Windows folder') {
+  if (-not $Elevated) { return $null }
+  return "this run is elevated: $Why and the stand-ins write ms.config.json, node_modules, dist and .git into their working folder, so an elevated run would write into the real Windows folder. Run the harness from a normal PowerShell, not as administrator."
+}
+
+# The Windows folders a run that lost its working folder can land in: cmd's fallback from a network folder (the Windows folder) and
+# the folder Windows PowerShell starts in when its own Set-Location fails.
+function Get-FallbackFolders { return @($env:SystemRoot, (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0')) }
 
 # What the stand-ins write into the folder they run in (ms.config.json from the stand-in setup tool, node_modules and dist from
 # the stand-in npm, .git from Git). From a network folder cmd runs in the Windows folder, so none may appear there.

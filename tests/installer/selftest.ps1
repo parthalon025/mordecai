@@ -464,6 +464,15 @@ try {
   Expect "a computer that can't open the share is a problem that names the share (got: $noShare)" ($noShare -match [regex]::Escape("\\$env:COMPUTERNAME\E`$") -and $noShare -match "can't open")
   $elevated = Get-NetworkRunProblem 'E:\x\y' $true { param($share) $true }
   Expect "an elevated run is a problem that says why (got: $elevated)" ($elevated -match 'elevated' -and $elevated -match 'Windows folder')
+  $elevatedOnly = Get-ElevatedRunProblem $true 'x'
+  Expect "an elevated run is refused for a Windows phase too, and a normal one is not (got: $elevatedOnly)" ($elevatedOnly -match 'elevated' -and $null -eq (Get-ElevatedRunProblem $false 'x'))
+  Expect 'the fallback folders are the Windows folder and Windows PowerShell''s own' ((Get-FallbackFolders).Count -eq 2 -and (Get-FallbackFolders)[1] -like '*\WindowsPowerShell\v1.0')
+  # A whole run on a computer that is elevated, or can't open its share, ends with exit code 2 and the reason: never green or red.
+  foreach ($case in @(@{ Fixture = 'elevated'; Says = 'this run is elevated' }, @{ Fixture = 'no-share'; Says = "can't open the administrative share" })) {
+    $env:MORDECAI_HARNESS_FIXTURE = $case.Fixture
+    try { $ran = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'run.ps1') -Scenario 'unc-ps' 2>&1) -join "`n"; $ranExit = $LASTEXITCODE } finally { Remove-Item Env:MORDECAI_HARNESS_FIXTURE -ErrorAction SilentlyContinue }
+    Expect "a $($case.Fixture) computer ends a network scenario with exit code 2 and the reason (exit $ranExit; $ran)" ($ranExit -eq 2 -and $ran -match 'VERDICT: error' -and $ran -match [regex]::Escape($case.Says))
+  }
   # run.ps1 throws the problem for a Network phase, which ends the run as a harness failure (VERDICT: error, exit code 2).
   $liveProblem = Get-NetworkRunProblem (Join-Path $fixture.Dir 'x') (Test-Elevated)
   Expect "this computer's own share opens when the run is not elevated (got: $liveProblem)" ((Test-Elevated) -or $null -eq $liveProblem)

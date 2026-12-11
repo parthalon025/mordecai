@@ -40,6 +40,9 @@
 #               why (never green or red); the run also fails if any of ms.config.json, node_modules, dist or .git appears in the
 #               Windows folder, where cmd falls back to from a network folder (harness.psm1: Get-NetworkRunProblem,
 #               Test-WindowsFolderClean).
+#   Windows     $true: the installer is expected to lose its working folder and stay in a Windows folder (PowerShell's own, when its
+#               Set-Location fails), so the run is refused when elevated (exit code 2) and fails if a stand-in file appears there,
+#               as for Network (harness.psm1: Get-ElevatedRunProblem, Get-FallbackFolders).
 #   NoNpmCalls  $true: this run must never have called npm (a stop before the app is installed; harness.psm1: Test-NoNpmCalls)
 #   Winget      a bare computer's stand-in winget answers per package id: @{ 'Git.Git' = @{ Code = '0x8A15003A'; Says = '<line>' } }
 #               (the code it exits with and the line it prints; an id without one exits 0). On the PowerShell route every id the
@@ -413,7 +416,7 @@ $Scenarios = @{
   }
   'fault-build' = @{
     Description = 'fresh-ps where the app does not build (FAKE_NPM_FAIL=build).'
-    Expect = "red: Setup stopped: The app didn't build. ..."
+    Expect = "red: Setup stopped: The app didn't build."
     Phases = @(@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'build' }; Check = 'fresh' })
   }
   'update-ps' = @{
@@ -976,7 +979,7 @@ $Bracket = & $AppFolder 'OneDrive - Smith [Jones]'
 $OddName = & $AppFolder "OneDrive - Zoë Núñez (Org), Inc! a=b O'Brien"
 $Scenarios['amp-ps'] = @{
   Description = 'First install from a folder whose parent has an & (OneDrive - Smith & Jones), PowerShell route, the build as the real one runs it: cmd cuts npm''s launcher for the build tool at the &.'
-  Expect = "red: Setup stopped: The app didn't build. ..."
+  Expect = "red: Setup stopped: The app didn't build."
   Phases = @(@{ Entry = 'package'; Folder = $Amp; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['amp-node'] = @{
@@ -986,7 +989,7 @@ $Scenarios['amp-node'] = @{
 }
 $Scenarios['caret-ps'] = @{
   Description = 'amp-ps with a ^ in the parent: cmd mangles the launcher''s path.'
-  Expect = "red: Setup stopped: The app didn't build. ..."
+  Expect = "red: Setup stopped: The app didn't build."
   Phases = @(@{ Entry = 'package'; Folder = $Caret; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['caret-node'] = @{
@@ -996,7 +999,7 @@ $Scenarios['caret-node'] = @{
 }
 $Scenarios['semicolon-ps'] = @{
   Description = 'amp-ps with a ; in the parent: npm puts <folder>\node_modules\.bin on the search path and the ; splits it, so the build tool is never found.'
-  Expect = "red: Setup stopped: The app didn't build. ..."
+  Expect = "red: Setup stopped: The app didn't build."
   Phases = @(@{ Entry = 'package'; Folder = $Semicolon; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['percent-ps'] = @{
@@ -1017,7 +1020,7 @@ $Scenarios['percent-get-node'] = @{
 $Scenarios['bracket-ps'] = @{
   Description = 'A [ and ] in the parent, PowerShell route: Resolve-Path and Set-Location in the first two lines of install-windows.ps1 read the path as a wildcard pattern.'
   Expect = "red: Setup stopped: Couldn't prepare this folder with Git."
-  Phases = @(@{ Entry = 'package'; Folder = $Bracket; Env = $Shim; Check = 'fresh' })
+  Phases = @(@{ Entry = 'package'; Folder = $Bracket; Windows = $true; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['bracket-node'] = @{
   Description = 'Control: bracket-ps where PowerShell is blocked; cmd and Node.js read the path as it is.'
@@ -1026,7 +1029,7 @@ $Scenarios['bracket-node'] = @{
 }
 $Scenarios['unc-ps'] = @{
   Description = 'The app folder reached through its network form (\\<this computer>\<drive>$\...), PowerShell route: cmd can''t use a network path as its working folder ("UNC paths are not supported. Defaulting to Windows directory.") and runs in the Windows folder, and setup goes on to the build. Nothing of the stand-ins may appear in the Windows folder.'
-  Expect = "red: Setup stopped: The app didn't build. ..."
+  Expect = "red: Setup stopped: The app didn't build."
   Phases = @(@{ Entry = 'package'; Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['unc-node'] = @{
