@@ -1387,6 +1387,25 @@ export const ICON_PROXY_SCENARIOS = {
       },
     ],
   },
+  // #391: the same icon behind the same stand-in after a fallback install. The update phase keeps nodePhase's no-Node.js PATH, so the icon's
+  // retry call (retry-env curl, run as "$own" "$module" ...) can only run under the setup folder's node/bin/node: with no node on PATH the
+  // retry line, the second fetch with -x and the finished update are shown only if the setup folder's Node.js ran it.
+  "node-update-icon-proxy": {
+    description: "node-fallback, then the Update Mordecai icon on a network that only works through the proxy this Mac is set to use (curl proxy-only, a manual proxy in its settings), with no downloads list and no download folder set and no Node.js on PATH: the icon's fetch fails, its retry call runs under the setup folder's Node.js and shows the retry line, the second fetch carries -x through that proxy, and the update finishes with every npm and ms call through it, one publish, the registered app kept.",
+    expect: "green",
+    phases: [
+      nodePhase(FALLBACK),
+      nodePhase({
+        entry: "update-icon", proxySettings: "manual", curlMode: "proxy-only", curlProxied: ["direct", "proxy"],
+        env: { MORDECAI_DOWNLOADS: null, MORDECAI_DOWNLOAD_DIR: null },
+        sawInWindow: [`${CURL_FAILED_LINE}[\\s\\S]*${ICON_RETRY_LINE}`, ICON_CLOSES], saw: [...UPDATE_WORDS, NODE_USING],
+        notSaw: [...UPDATE_PHASE.notSaw, ANNOUNCED, "Mordecai needs Node", "==== Downloading Node", wordsPattern(ICON_TODAY)],
+        ownNode: true, proxyStays: true, globalUnchanged: true,
+        keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"], noMsCalls: ["app init", "app add data-source"], msCallCounts: { "^app deploy$": 1 },
+        check: "update",
+      }),
+    ],
+  },
   "update-icon-proxy-script": {
     description: "fresh, then the Update Mordecai icon where this Mac finds its proxy through a proxy script (curl proxy-only): one fetch, no retry line, and the script paragraph after today's first sentence; no update runs.",
     expect: "green",
@@ -1560,7 +1579,7 @@ const SHARE_PEOPLE_DIALOGS = [
 const SHARE_PEOPLE_CALL = "^app share ana@example\\.com,ben@example\\.com$";
 const ASKED_WHO_ELSE = "Who else should be able to open it";
 const NOTHING_SHARED = ["app share", "app share link create"];
-// The organization link (the Windows share-link-* twins, #302 turns them green): a link counts as made only when the call exited 0 and
+// The organization link (the Windows share-link-* twins): a link counts as made only when the call exited 0 and
 // printed an address that is not the app's own; when not, one dialog says so, repeats Microsoft's line (only when the call failed) and ends
 // with the offer "Share it with specific people instead?" (buttons Cancel and "Share with people").
 const CLOSING_PEOPLE = "Its link is copied\\. Only you and the people you shared it with \\(ana@example\\.com,ben@example\\.com\\) can open it:";
@@ -1573,9 +1592,7 @@ const SAID_LINK = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_F
 const SAID_LINK_URL_FAIL = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_FAIL=link-url-fail\\)\\.";
 const SHARE_ADDRESS = "apps\\.fake-ms\\.invalid/share/";
 const LINK_CALL = "^app share link create$";
-// Recorded red on the Mac installer, which takes any address as a link and shows no link stop: the first thing a Manager should read is missing.
-const NO_LINK_STOP = "^check failed: the Manager was never shown: Microsoft didn't make a link for your whole organization";
-// A refused share with named people (the Windows share-people-fail's twin, #302 turns it green): the stop names the addresses and repeats
+// A refused share with named people (the Windows share-people-fail's twin): the stop names the addresses and repeats
 // Microsoft's line, gives no command, and the closing words say only the Manager can open the link because sharing didn't work.
 const PEOPLE_STOP_DIALOG = { match: "^Sharing with ana@example\\.com,ben@example\\.com didn't work", click: "OK" };
 const STOP_PEOPLE = "Sharing with ana@example\\.com,ben@example\\.com didn't work, so these people were not added\\.";
@@ -1591,10 +1608,26 @@ const SHARE_NOBODY_DIALOGS = [
 ];
 
 export const SHARE_SCENARIOS = {
+  "share-link": {
+    description: "Anyone in the organization who has the link is chosen and the link is made: the closing dialog gives the share link with \"so you can paste it into an email or chat\", the app's own link is not what is copied, the one link call is made and no share call, and the setting is absent. The working path, kept as it is.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package",
+        dialogs: [SHARE_LINK_DIALOG],
+        msCallCounts: { [LINK_CALL]: 1 },
+        noMsCalls: ["app share"],
+        notSaw: [STOP_LINK],
+        lastSaw: [SHARE_ADDRESS, "Its link is copied, so you can paste it into an email or chat:"],
+        clipboard: "/share/",
+        shareLater: "absent",
+        check: "fresh",
+      },
+    ],
+  },
   "share-people-fail": {
-    description: "Sharing with two people is refused (FAKE_MS_FAIL=share): the stop names the addresses setup sent and repeats Microsoft's line, says where the details are, gives no command to type, and the closing words say only the Manager can open the link because sharing didn't work, with the setting left on. An update with no fault asks the sharing question again: \"Specific people\" with nothing typed makes no share call, ends with the update words, and the setting is gone. An update where the share is refused again ends with the update-failed words, never \"Only you\", and the setting stays. Recorded red on the Mac installer, whose stop still gives the command; #302 turns it green.",
-    expect: "red",
-    expectSymptom: "^unexpected dialog: Sharing didn't work\\. Check the emails",
+    description: "Sharing with two people is refused (FAKE_MS_FAIL=share): the stop names the addresses setup sent and repeats Microsoft's line, says where the details are, gives no command to type, and the closing words say only the Manager can open the link because sharing didn't work, with the setting left on. An update with no fault asks the sharing question again: \"Specific people\" with nothing typed makes no share call, ends with the update words, and the setting is gone. An update where the share is refused again ends with the update-failed words, never \"Only you\", and the setting stays.",
+    expect: "green",
     phases: [
       {
         entry: "package",
@@ -1638,9 +1671,8 @@ export const SHARE_SCENARIOS = {
     ],
   },
   "share-link-fail": {
-    description: "The link for the whole organization is refused (FAKE_MS_FAIL=link) and the offer is declined: the dialog says Microsoft made no link, repeats Microsoft's line, says where the details are and ends with the offer; the last message says only the Manager can open the link because sharing didn't work, with no paste sentence; no share call is made; the setting is left on; the app's own link is copied. Recorded red on the Mac installer, which shows no stop; #302 turns it green.",
-    expect: "red",
-    expectSymptom: NO_LINK_STOP,
+    description: "The link for the whole organization is refused (FAKE_MS_FAIL=link) and the offer is declined: the dialog says Microsoft made no link, repeats Microsoft's line, says where the details are and ends with the offer; the last message says only the Manager can open the link because sharing didn't work, with no paste sentence; no share call is made; the setting is left on; the app's own link is copied.",
+    expect: "green",
     phases: [
       {
         entry: "package",
@@ -1658,9 +1690,8 @@ export const SHARE_SCENARIOS = {
     ],
   },
   "share-link-url-fail": {
-    description: "The link call prints a share address and exits 1 (FAKE_MS_FAIL=link-url-fail), the offer is declined: the exit code is read, so the address is not taken as a share link. The same words as share-link-fail, the last message does not hold the address and the app's own link is copied. Recorded red on the Mac installer, which copies the address; #302 turns it green.",
-    expect: "red",
-    expectSymptom: NO_LINK_STOP,
+    description: "The link call prints a share address and exits 1 (FAKE_MS_FAIL=link-url-fail), the offer is declined: the exit code is read, so the address is not taken as a share link. The same words as share-link-fail, the last message does not hold the address and the app's own link is copied.",
+    expect: "green",
     phases: [
       {
         entry: "package",
@@ -1678,9 +1709,8 @@ export const SHARE_SCENARIOS = {
     ],
   },
   "share-link-no-url": {
-    description: "The link call exits 0 and prints no address (FAKE_MS_FAIL=link-no-url), and the offer is accepted with two addresses: the dialog has the same first sentence and no \"Microsoft said:\" (the call did not fail), the one share call carries the cleaned addresses, the last message is the people words, the setting is gone and the app's own link is copied. Recorded red on the Mac installer, which shows no stop; #302 turns it green.",
-    expect: "red",
-    expectSymptom: NO_LINK_STOP,
+    description: "The link call exits 0 and prints no address (FAKE_MS_FAIL=link-no-url), and the offer is accepted with two addresses: the dialog has the same first sentence and no \"Microsoft said:\" (the call did not fail), the one share call carries the cleaned addresses, the last message is the people words, the setting is gone and the app's own link is copied.",
+    expect: "green",
     phases: [
       {
         entry: "package",
@@ -1698,9 +1728,8 @@ export const SHARE_SCENARIOS = {
     ],
   },
   "share-link-and-people-fail": {
-    description: "Both shares are refused (FAKE_MS_FAIL=link,share) and the offer is accepted: the link stop and then the people stop, in that order; the last message is the failed words and the setting is left on. Recorded red on the Mac installer, which shows no link stop; #302 turns it green.",
-    expect: "red",
-    expectSymptom: NO_LINK_STOP,
+    description: "Both shares are refused (FAKE_MS_FAIL=link,share) and the offer is accepted: the link stop and then the people stop, in that order; the last message is the failed words and the setting is left on.",
+    expect: "green",
     phases: [
       {
         entry: "package",
@@ -1891,7 +1920,7 @@ export const CI_GROUPS = [
   { step: "The Node.js scenarios (#364)", scenarios: ciCodes(Object.keys(NODE_SCENARIOS)), windows: null },
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
-  { step: "The sharing scenarios (#301)", scenarios: ciCodes(Object.keys(SHARE_SCENARIOS)), windows: { helper: "Add-ShareScenario", list: "$Share", macOnly: [] } },
+  { step: "The sharing scenarios (#301)", scenarios: ciCodes(Object.keys(SHARE_SCENARIOS)), windows: { helper: "Add-ShareScenario", list: "$Share", macOnly: ["share-link"] } },
   { step: "The proxy scenarios (#379)", scenarios: ciCodes(Object.keys(PROXY_SCENARIOS)), windows: null },
   { step: "The Mac line scenarios (#315, #316)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
   { step: "The proxy upload scenarios (#382)", scenarios: ciCodes(Object.keys(PROXY_UPLOAD_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$ProxyUpload", macOnly: [] } },
