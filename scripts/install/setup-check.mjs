@@ -141,9 +141,9 @@
 //     log). Exit 0.
 //   node scripts/install/setup-check.mjs npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>]
 //     Prints the whole stop of a failed npm install (npmStop), never empty, from the error text kept in npm-error.txt in the
-//     setup folder (the relay's from the call's last run, or npm-log's): the paragraphs a blank line apart (a shell makes its own
-//     line breaks of that), the last "npm said: <line>" (npm's own code and one cleaned line, left out when there is none). The stop
-//     choice (stopChoice) first: a certificate stop; the proxy sentence when a proxy refused or the run used one and couldn't
+//     setup folder (the relay's from the call's last run, or npm-log's): the paragraphs as the route joins them (npmStopText: the
+//     dialog's CRLF CRLF for ps, a blank line for mac, one line break for node), the last "npm said: <line>"
+//     (npm's own code and one cleaned line, left out when there is none). The stop choice (stopChoice) first: a certificate stop; the proxy sentence when a proxy refused or the run used one and couldn't
 //     connect; the script sentence when it couldn't connect and the computer finds its proxy through a script; else the cause's own
 //     words (NPM_CAUSES: held back, sign-in refused, refused, files held, app control, disk, source error, integrity, unknown), and
 //     today's words when no text was kept or npm named no code. The package source's host comes from `npm config get registry` (one
@@ -681,7 +681,7 @@ export const actionsAgainFailed = (id) => `Setup couldn't connect ${id} again, s
 // The setup tool's own lines after a failure that are never what it said: the IDs to quote to Microsoft's support.
 const SESSION_LINE = /^(Session ID|Operation ID):/i;
 const RED = new Set([31, 91]);
-const ERROR_LINE_MAX = 300;
+export const ERROR_LINE_MAX = 300;
 
 // Terminal sequences, built from the escape character (no control characters in a regex literal: the lint's no-control-regex).
 const ESC = String.fromCharCode(27);
@@ -777,11 +777,14 @@ function redReason(all) {
   return said.filter((line) => !SESSION_LINE.test(line)).join(" ");
 }
 
+// A Microsoft error code as Microsoft prints it (case-sensitive): its number is group 1. Every place that looks for one uses this.
+const MICROSOFT_CODE = /\bAADSTS(\d+)/;
+
 // A line cut at max characters ("..." at its end). An AADSTS code the cut would drop or split stays whole: the text is cut shorter, then
 // "... " and the code, so the IT admin can look it up.
 function cutLine(line, max = ERROR_LINE_MAX) {
   if (line.length <= max) return line;
-  const code = /AADSTS\d+/.exec(line);
+  const code = MICROSOFT_CODE.exec(line);
   if (code && code.index + code[0].length > max - 3) {
     const tail = `... ${code[0]}`;
     return `${line.slice(0, max - tail.length).trimEnd()}${tail}`;
@@ -815,7 +818,11 @@ function cleanSaid(line) {
  *    user name or password and keeps the service's address, which is what IT looks up (#381).
  */
 export function errorLine(text) {
-  const reason = errorReason(text);
+  return lineOfReason(errorReason(text));
+}
+
+// The clean-and-cut step of errorLine, on a reason already worked out (msStop works the reason out once and uses it for the line and the rows).
+function lineOfReason(reason) {
   return cutLine(toolCause(reason) === "unreachable" ? hidePrivate(reason) : cleanSaid(reason));
 }
 
@@ -876,7 +883,6 @@ const GIT_LINE = new RegExp(
 // and code window, and the Microsoft sign-in library's own cancel.
 const CANCEL = /User cancell?ed (?:dialog|device code authentication|authentication|the credential request)|told us to quit/i;
 const QUIT = /told us to quit/i;
-const MICROSOFT_CODE = /\bAADSTS(\d+)/;
 // Microsoft error codes that are the Manager's move, not the organization's block: an account this organization doesn't hold
 // (another organization's account, or none by that name: 50020, 50034, 90072), and a grant that expired or was revoked
 // (inactivity, a revoked session, a password change: 700082, 50173, 50133). Both read as a refused sign-in. Every other code
@@ -1726,7 +1732,7 @@ const AADSTS_STOP =
 
 /**
  * The registration stop's table (the rows after the tool's own readings), first match wins. Each row: its cause word, the pattern on the
- * reason (errorReason; every pattern ignores case, which only matters where it names a developer environment), the paths it applies to
+ * reason (errorReason; the patterns ignore case, except the Microsoft error code, which is as Microsoft prints it), the paths it applies to
  * (with-id, no-id), the stop sentence for each of those paths, and the guide key (the clause that tells the stop apart in INSTALL.md's
  * troubleshooting table). The creation-refused wording is an assumption (spec #281, Further Notes 1); a miss falls to "nothing placed", which
  * names the same setting. Every sentence names whose move it is.
@@ -1740,7 +1746,7 @@ export const REGISTER_TABLE = Object.freeze([
   },
   {
     cause: "aadsts",
-    pattern: /AADSTS\d+/i,
+    pattern: MICROSOFT_CODE,
     key: "Microsoft refused the request",
     sentences: { "with-id": AADSTS_STOP, "no-id": AADSTS_STOP },
   },
@@ -1791,13 +1797,13 @@ export const SIGN_IN_FALLBACK = "Sign-in didn't finish.";
 
 /**
  * The sign-in stop's table (the rows after the tool's own readings), first match wins, on the reason as REGISTER_TABLE's. Each row: its
- * cause word, the pattern, the stop sentence and the guide key. A Microsoft error code is the only row; package 8 adds its time-limit row
+ * cause word, the pattern, the stop sentence and the guide key. A Microsoft error code is the only row; a row for a time limit goes
  * ahead of it. The several-accounts text never comes from `auth login` (it is a register stop), so the sign-in step never reads it.
  */
 export const SIGN_IN_TABLE = Object.freeze([
   {
     cause: "aadsts",
-    pattern: /AADSTS\d+/i,
+    pattern: MICROSOFT_CODE,
     key: "Sign-in didn't finish: Microsoft refused it",
     sentence:
       "Sign-in didn't finish: Microsoft refused it. Check that you signed in with your Microsoft 365 work or school account. If you did, this is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs.",
@@ -1815,22 +1821,22 @@ export const SIGN_IN_NOTHING = Object.freeze({
  * sentence, line }, or null for a step this Module doesn't read ("register" and "sign-in"). `withId`: whether an environment ID was given
  * (the register step's path; the sign-in step has none).
  * `fallback`: the shell's clause, the first sentence of a stop that keeps the tool's lead after it. `platform`: windows or mac (the Git
- * Credential Manager stop is the platform's). `env` and `reading`: the run's variables and the computer's proxy settings, as toolLead takes them.
- * The first row is the readings of the packages before this one, called as they are (their words and retry rule stay theirs): the tool
- * refusing for Git Credential Manager ("gcm"), then a certificate, an unreachable service or a proxy (toolLead, "tool"). Then the table's rows
- * on the reason, then "nothing" (a refusal setup cannot place). `line` is the "Microsoft said:" line (errorLine), "" when the tool said
+ * Credential Manager stop is the platform's). `env` and `reading`: the run's variables and the computer's proxy settings, as toolLead takes them
+ * (with no `reading`, the computer's own settings are read, once, and only when a rule needs them).
+ * First the readings gcmSaid (the tool refusing for Git Credential Manager, "gcm") and toolLead (a certificate, an unreachable service or a
+ * proxy, "tool") give, called as they are (their words and retry rule stay theirs). Then the table's rows on the reason, then "nothing" (a refusal setup cannot place). `line` is the "Microsoft said:" line (errorLine), "" when the tool said
  * nothing a person can use.
  */
-export function msStop(step, text, { withId = false, fallback, platform = "windows", env = {}, reading = NO_PROXY_SETTING } = {}) {
+export function msStop(step, text, { withId = false, fallback, platform = "windows", env = {}, reading = () => readProxy({ env }) } = {}) {
   if (step !== "register" && step !== "sign-in") return null;
   fallback ??= step === "register" ? REGISTER_FALLBACK : SIGN_IN_FALLBACK;
   const all = String(text ?? "");
-  const line = errorLine(all);
+  const reason = errorReason(all);
+  const line = lineOfReason(reason);
   const gcm = gcmSaid(all, platform);
   if (gcm) return { cause: "gcm", sentence: gcm, line };
   const lead = toolLead(line, { env, reading });
-  if (lead) return { cause: "tool", sentence: toolStop(fallback, "", line, { env, reading }), line };
-  const reason = errorReason(all);
+  if (lead) return { cause: "tool", sentence: [fallback, lead].join(" "), line };
   if (step === "sign-in") {
     const signIn = SIGN_IN_TABLE.find((r) => r.pattern.test(reason));
     return signIn ? { cause: signIn.cause, sentence: signIn.sentence, line } : { cause: "nothing", sentence: SIGN_IN_NOTHING.sentence, line };
@@ -2394,6 +2400,7 @@ export const NPM_PHRASES = Object.freeze({
   "held-back": "didn't have a part this version needs",
   "sign-in": "refused this computer's sign-in",
   refused: "refused a part this version needs",
+  "public-refused": "refused this computer's request",
   files: "holding a file npm needs to change",
   blocked: "stopped a program the build needs from starting",
   disk: "disk is full",
@@ -2451,7 +2458,7 @@ export function npmStop(route, kind, { spec = "", folder = "", errors = "", entr
   const sourceName = company ? `Your organization's package source (${source})` : `npm's package source (${source})`;
   const unknown = [`${lead} ${NPM_PHRASES.unknown} on its own.`, `Show your IT admin ${detail}.`];
   const feedHeldBack = [
-    `${lead} ${feed("didn't have a part this version needs. Such sources often hold new versions back for about a week.")}`,
+    `${lead} ${feed(`${NPM_PHRASES["held-back"]}. Such sources often hold new versions back for about a week.`)}`,
     `${newestWords(route === "mac" ? "mac" : "windows", entry)}, or show your IT admin ${detail}.`,
   ];
   const words = (() => {
@@ -2464,21 +2471,21 @@ export function npmStop(route, kind, { spec = "", folder = "", errors = "", entr
       case "sign-in":
       case "refused":
         if (!company) {
-          return [`${lead} npm's package source (${source}) refused this computer's request.`, `A filter or proxy on your network may be blocking it. Ask your IT admin whether this computer may reach ${source}.`];
+          return [`${lead} npm's package source (${source}) ${NPM_PHRASES["public-refused"]}.`, `A filter or proxy on your network may be blocking it. Ask your IT admin whether this computer may reach ${source}.`];
         }
         return said.cause === "sign-in"
           ? [
-              `${lead} ${feed("refused this computer's sign-in, so waiting won't help.")}`,
+              `${lead} ${feed(`${NPM_PHRASES["sign-in"]}, so waiting won't help.`)}`,
               `This is for your IT admin: ask them to refresh your npm sign-in for ${source}. They can read ${detail}.`,
             ]
           : [
-              `${lead} ${feed("refused a part this version needs. Its rules may hold new versions back, or may not accept this computer's sign-in.")}`,
+              `${lead} ${feed(`${NPM_PHRASES.refused}. Its rules may hold new versions back, or may not accept this computer's sign-in.`)}`,
               "This is for your IT admin: show them the line below.",
             ];
       case "network":
         return company
           ? [
-              `${lead} This computer couldn't reach your organization's package source (${source}).`,
+              `${lead} This computer ${NPM_PHRASES.network} (${source}).`,
               `Check your internet connection or VPN, or ask your IT admin whether a proxy is in the way. ${detail[0].toUpperCase()}${detail.slice(1)} say what went wrong.`,
             ]
           : [publicWords(lead, window)];
@@ -3007,13 +3014,13 @@ function main([command, ...args]) {
     // usage, exit 2. Any other error is exit 1 with nothing printed: the shell keeps its fallback clause and the "Microsoft said:" line.
     // ms-stop sign-in [windows|mac [<fallback clause>]]: the sign-in step has no path word.
     const [step, ...rest] = args;
-    const [path, platform = "windows", fallback] = step === "register" ? rest : [null, ...rest];
-    if (!["register", "sign-in"].includes(step) || (step === "register" && !["with-id", "no-id"].includes(path)) || !["windows", "mac"].includes(platform)) {
+    const [idPath, platform = "windows", fallback] = step === "register" ? rest : [null, ...rest];
+    if (!["register", "sign-in"].includes(step) || (step === "register" && !["with-id", "no-id"].includes(idPath)) || !["windows", "mac"].includes(platform)) {
       console.log("Usage: node setup-check.mjs ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream)");
       return 2;
     }
     try {
-      console.log(msStopText(msStop(step, readStdin(), { withId: path === "with-id", platform, fallback, env: process.env, reading: () => readProxy() })));
+      console.log(msStopText(msStop(step, readStdin(), { withId: idPath === "with-id", platform, fallback, env: process.env })));
       return 0;
     } catch {
       return 1;
@@ -3078,9 +3085,9 @@ function main([command, ...args]) {
     const [route, kind, setupFolder, spec = "", folder = "", entry = ""] = args;
     const kept = path.join(setupFolder, NPM_ERRORS);
     const errors = fs.existsSync(kept) ? fs.readFileSync(kept, "utf8") : "";
-    // The paragraphs a blank line apart, whatever the route: the PowerShell and Mac shells use this (the Node.js route calls npmStop in process).
+    // The route's own join (npmStopText), so the shells print what the gate holds: the dialog's CRLF CRLF, the Terminal's blank line.
     const paragraphs = npmStop(route, kind, { spec, folder: folder || setupFolder, errors, entry, ask: askNpm, env: process.env });
-    process.stdout.write(`${paragraphs.join("\n\n")}\n`);
+    process.stdout.write(`${npmStopText(route, paragraphs)}\n`);
     return 0;
   }
   if (command === "app-skip") {
