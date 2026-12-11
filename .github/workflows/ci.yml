@@ -541,7 +541,9 @@ jobs:
       # The Mac's pasted Terminal lines when their download fails (spec #305, ticket #315): the documented lines of INSTALL.md run in an
       # interactive bash and zsh, the curl stand-in answering the address as an unreachable host, a company filter's block page or a download
       # that dropped part-way. Each stop shows in Mordecai's words with a failing status and no Mordecai folder; the working path is guarded.
-      - name: The Mac line scenarios (#315)
+      # (#316) The line asks a second address, a release download on github.com, only when the first gave no script: the line-second-address
+      # scenarios run it past an unreachable address, a block page and a partial download, and line-first-address-only holds one request.
+      - name: The Mac line scenarios (#315, #316)
         if: ${{ !cancelled() }}
         timeout-minutes: 30
         env:
@@ -567,6 +569,12 @@ jobs:
           run_one line-works-zsh 0
           run_one line-uninstall-blocked 0
           run_one line-gestalt-works 0
+          run_one line-second-address-bash 0
+          run_one line-second-address-zsh 0
+          run_one line-second-address-after-block-page 0
+          run_one line-second-address-after-partial 0
+          run_one line-first-address-only 0
+          run_one line-second-address-uninstall 0
           exit $status
 
       # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". All seven are
