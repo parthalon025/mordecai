@@ -1033,7 +1033,6 @@ export function stopSymptom(result, records) {
 
 // ---- The checks ----
 
-/** The setup tool's verb for a logged call: "app add data-source", "auth login", "app share link create", "--version". */
 /**
  * msCallCounts: a map from a call pattern (a regex, matched against each call's arguments joined by spaces, as the Windows harness's
  * MsCalls) to the exact number of calls this run must have made that match it, beside the presence-only noMsCalls. A different count
@@ -1046,6 +1045,7 @@ export function msCallCountProblems(counts, calls) {
   });
 }
 
+/** The setup tool's verb for a logged call: "app add data-source", "auth login", "app share link create", "--version". */
 export function msVerb(call) {
   const words = call.argv.filter((a) => !a.startsWith("--"));
   if (words.length >= 3 && words[0] === "app" && words[1] === "add") return "app add data-source";
