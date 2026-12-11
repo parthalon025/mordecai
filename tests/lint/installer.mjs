@@ -83,7 +83,7 @@
 // (the default repository and branch), and `node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>` writes one
 // release's to a file, CRLF, and runs no lint, so the installer harness plants an older icon without a copy of its text here. It
 // refuses a text that starts PowerShell (1.8.0 to 1.13.0's pop-up icon). Proven on fixtures every run; v1.13.1's where tags are present.
-// Twenty-sixth rule: CI runs every listed Windows harness scenario on exactly one GitHub-hosted Windows machine (spec #394). This
+// Twenty-eighth rule: CI runs every listed Windows harness scenario on exactly one GitHub-hosted Windows machine (spec #394). This
 // lint can't run run.ps1 -List (the harness module loads Windows UI Automation, and the gate's CI job runs on Ubuntu), so it
 // proves the rule and the wiring, and the Windows machines read the live list with that same rule (tests/installer/ci-split.mjs).
 // The split: each name of a list lands on exactly one of the MACHINES machines and every not-on-hosted name on none, a name
@@ -143,7 +143,8 @@
 // reads its file again and no later release joins the table. The icon names no PowerShell, and both Windows installers write the
 // same text, byte for byte. Each failure names the release, the byte, and how many colons to add or bytes to cut. Proven on
 // fixtures every run; where the release tags are present, the table is checked against each tag's icons (updateIconText).
-// Twenty-third to twenty-fifth rules (no weakening, no global change, retry only; spec #339) live in tests/lint/installer-network.mjs
+// Twenty-third to twenty-seventh rules (no weakening, no global change, retry only; spec #339; the pinned download and its one more
+// try, #326 and #343; the Mac's fetch, #366) live in tests/lint/installer-network.mjs
 // with their fixtures and the setup Module's npm fixtures; lint() runs them on every installer and harness file.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -204,7 +205,7 @@ import {
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
 import { FALLBACK_SHELLS, harnessFiles, MAC_INSTALLER, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
-// The CI split of the Windows harness (the twenty-sixth rule): the rule the Windows machines use, called here on fixtures.
+// The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -748,6 +749,85 @@ export function folderOrderProblems(texts, order = FOLDER_ORDER) {
     }
     const gcm = first(m.gcm);
     if (gcm && gcm < late) problems.push(`${rel}:${late}: the folder check comes after the Git Credential Manager check (line ${gcm}); it comes before it.`);
+  }
+  return problems;
+}
+
+// The hand-over without PowerShell (the thirtieth rule, spec #304, ticket #310): Install-Mordecai.cmd and Get-Mordecai.cmd start
+// install-windows.cmd with call "<full path>", and call reads its argument a second time, so a ^ or a % in the folder's path ends in
+// "The system cannot find the path specified." Only for those two characters, the shell enters the folder and calls the launcher
+// by a relative name. Every other path keeps today's full-path call, at a label of its own. The rule holds the shape:
+//   set "<copy>=<the folder>"                                  (before delayed expansion is on)
+//   setlocal enabledelayedexpansion, then the test of the copy for each ^ and % (!<copy>:^=!, !<copy>:%%=!)
+//   endlocal, then cd /d "%<copy>%" 2>nul || goto <full-path label>, the copy cleared, call scripts\install\install-windows.cmd,
+//   then straight to the end; and the label: the copy cleared, then today's full-path call.
+// No || (or &&) follows a launcher call: the launcher ends with a bare exit /b that passes a non-zero code on after "Setup stopped",
+// and a || would start the installer a second time.
+export const HANDOVER_SHELLS = {
+  "Install-Mordecai.cmd": { folder: "%~dp0", full: 'call "%~dp0scripts\\install\\install-windows.cmd"' },
+  "Get-Mordecai.cmd": { folder: "%DEST%", full: 'call "%DEST%\\scripts\\install\\install-windows.cmd"' },
+};
+const RELATIVE_CALL = /^call\s+scripts\\install\\install-windows\.cmd\b/i;
+/** The problems of the hand-over in each shell (`texts`: a shell's path to its text), one for each part of the shape that is wrong. */
+export function handoverProblems(texts, shells = HANDOVER_SHELLS) {
+  const problems = [];
+  for (const [rel, m] of Object.entries(shells)) {
+    const code = codeLines(rel, texts[rel] ?? "").map(({ line, n }) => ({ line: line.trim(), n }));
+    const at = (re, from = 0) => code.findIndex(({ line }, i) => i >= from && re.test(line));
+    const bad = (n, words) => problems.push(`${rel}:${n}: ${words}`);
+    const launcherCalls = code.filter(({ line }) => /^\(?\s*call\b.*install-windows\.cmd/i.test(line));
+    for (const { line, n } of launcherCalls) {
+      if (/\|\||&&/.test(line)) bad(n, "a || or && follows the launcher call. The launcher ends with a bare exit /b that passes a non-zero code on after \"Setup stopped\", so the installer would start a second time. Put || on the cd line only.");
+    }
+    // The full-path call, once, as it is today, at a label of its own that nothing falls into.
+    const fulls = code.map((c, i) => [c, i]).filter(([{ line }]) => line.toLowerCase() === m.full.toLowerCase());
+    if (fulls.length !== 1) {
+      bad(fulls[1]?.[0].n ?? 1, `has ${fulls.length} copies of today's full-path call (${m.full}); it keeps exactly one, unchanged, at a label of its own.`);
+      continue;
+    }
+    const [[fullLine, fullAt]] = fulls;
+    let labelAt = fullAt - 1;
+    while (labelAt >= 0 && /^set\s+"\w+="$/i.test(code[labelAt].line)) labelAt--;
+    const label = labelAt >= 0 ? /^:(\w+)$/.exec(code[labelAt].line)?.[1] : undefined;
+    if (!label) {
+      bad(fullLine.n, "today's full-path call isn't at a label of its own, so the ^/% test can't send an ordinary path to it.");
+      continue;
+    }
+    if (labelAt > 0 && !/^(goto|exit)\b/i.test(code[labelAt - 1].line)) bad(code[labelAt].n, `the label of the full-path call (:${label}) is reached by falling into it from the line above; only a goto from the test or from the failed cd reaches it.`);
+    // What reaches the label: plain gotos (the test found nothing) and the one cd that failed, and nothing else.
+    const jumps = code.filter(({ line }) => new RegExp(`\\bgoto\\s+${label}\\b`, "i").test(line));
+    const plain = jumps.filter(({ line }) => /^goto\s+\w+$/i.test(line));
+    const cd = code.find(({ line }) => /^cd\s+\/d\s+"%\w+%"/i.test(line));
+    const cdAt = cd ? code.indexOf(cd) : -1;
+    const copy = cd ? /"%(\w+)%"/.exec(cd.line)[1] : "";
+    const cdFalls = !!cd && new RegExp(`^cd\\s+/d\\s+"%${copy}%"\\s+2>nul\\s+\\|\\|\\s+goto\\s+${label}$`, "i").test(cd.line);
+    if (!cdFalls) bad(cd?.n ?? fullLine.n, `no \`cd /d "%<copy>%" 2>nul || goto ${label}\` line: the shell enters the folder there, and goes to the full-path call when it can't.`);
+    if (!plain.length) bad(fullLine.n, `nothing goes to :${label} when the ^/% test finds nothing; an ordinary path must reach today's full-path call.`);
+    if (jumps.length - plain.length - (cdFalls ? 1 : 0) > 0) bad(jumps[0].n, `:${label} is reached some other way than a plain goto or the failed cd; it is reached only when the ^/% test finds nothing or cd /d failed.`);
+    // The copy, made before delayed expansion is on, and the test of it for each ^ and %.
+    const escaped = copy.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const copyAt = copy ? at(new RegExp(`^set\\s+"${escaped}=${m.folder.replace(/[%~.$]/g, "\\$&")}"$`, "i")) : -1;
+    const delayedAt = at(/^setlocal\s+enabledelayedexpansion$/i);
+    const caretAt = copy ? at(new RegExp(`!${escaped}:\\^=!`)) : -1;
+    const percentAt = copy ? at(new RegExp(`!${escaped}:%%=!`)) : -1;
+    if (copyAt < 0 || delayedAt < copyAt || caretAt < delayedAt || percentAt < delayedAt) {
+      bad(code[Math.max(copyAt, 0)]?.n ?? fullLine.n, `the ^ and % test is missing or out of order: copy the folder (${m.folder}) into a variable, then setlocal enabledelayedexpansion, then test the copy for a ^ (!VAR:^=!) and a % (!VAR:%=!, written %% in the file), in that order.`);
+    }
+    const endAt = at(/^endlocal$/i, Math.max(caretAt, percentAt));
+    if (cdAt >= 0 && (endAt < 0 || endAt > cdAt)) bad(cd.n, "the delayed expansion isn't ended (endlocal) between the test and the cd.");
+    // The relative call: once, only after the test and the cd, cleared copy before it, straight to the end after it.
+    const relatives = code.map((c, i) => [c, i]).filter(([{ line }]) => RELATIVE_CALL.test(line));
+    if (relatives.length !== 1) {
+      bad(relatives[1]?.[0].n ?? fullLine.n, `has ${relatives.length} relative calls of the launcher; it has exactly one, after the ^/% test and the cd.`);
+      continue;
+    }
+    const [[relLine, relAt]] = relatives;
+    if (cdAt < 0 || relAt < cdAt || relAt < Math.max(caretAt, percentAt)) bad(relLine.n, "the relative call comes before the ^/% test or the cd /d that enters the folder; it comes only after them.");
+    const afterRel = /^goto\s+(\w+)$/i.exec(code[relAt + 1]?.line ?? "")?.[1];
+    if (!afterRel || afterRel.toLowerCase() === label.toLowerCase()) bad(relLine.n, "the relative call isn't followed straight by a goto to the end; the full-path call would run after it.");
+    const clearedBefore = copy ? code.slice(Math.max(cdAt, 0), relAt).some(({ line }) => new RegExp(`^set\\s+"${escaped}="$`, "i").test(line)) : false;
+    const clearedAtLabel = copy ? code.slice(labelAt, fullAt).some(({ line }) => new RegExp(`^set\\s+"${escaped}="$`, "i").test(line)) : false;
+    if (!clearedBefore || !clearedAtLabel) bad(relLine.n, `the copy of the folder (${copy || "VAR"}) isn't cleared with set "${copy || "VAR"}=" before the relative call and at the label of the full-path call.`);
   }
   return problems;
 }
@@ -1859,7 +1939,7 @@ export function macIconWriteProblems(rel, text, { moves = false } = {}) {
   return problems;
 }
 
-// ---- The twenty-sixth rule: every listed Windows scenario runs on exactly one CI machine ----
+// ---- The twenty-eighth rule: every listed Windows scenario runs on exactly one CI machine ----
 
 // Problems with a split of `run.ps1 -List` text across the MACHINES machines: a listed name that runs on no machine or on more
 // than one, a not-on-hosted name that runs at all, or a name no line lists. The names are read here on their own (the first
@@ -1908,7 +1988,7 @@ function stepsOf(job) {
   return steps;
 }
 
-// The twenty-sixth rule's workflow half: the Windows job takes its machines from the plan job's output, which the CI split makes
+// The twenty-eighth rule's workflow half: the Windows job takes its machines from the plan job's output, which the CI split makes
 // from its one constant; it runs the CI split for its own machine over the live run.ps1 -List and names no scenario itself;
 // it checks out full history and tags; a red machine never cancels another; its share step's temporary folder is the runner's;
 // and a machine that fails or is cancelled uploads the harness's logs from there.
@@ -4623,8 +4703,49 @@ function lint() {
     if (FOLDER_STOP_OPENERS.length !== 3 || !FOLDER_STOP_OPENERS.every((words) => wordsOf(AMP_APP).startsWith(words) || wordsOf("\\\\s\\h\\x").startsWith(words) || folderStop("setup folder", AMP_APP, SETUP, USER, "C:").startsWith(words))) failures.push("self-test: FOLDER_STOP_OPENERS isn't the first words of the three stops (characters, network share, setup folder)");
     failures.push(...folderGuideProblems(readGuide()));
   }
+  // ---- Thirtieth rule: the hand-over without PowerShell reads a ^ or a % (spec #304, ticket #310) ----
+  {
+    const SHELLS = Object.entries(HANDOVER_SHELLS);
+    // A shell's hand-over, as the rule holds it: `over` changes a part. The old form is today's: the full-path call alone.
+    const handover = (m, over = {}) => {
+      const parts = {
+        copy: `set "HANDOVER_DIR=${m.folder}"`,
+        delayed: "setlocal enabledelayedexpansion",
+        caret: 'if not "!HANDOVER_DIR:^=!"=="!HANDOVER_DIR!" goto handover_relative',
+        percent: 'if not "!HANDOVER_DIR:%%=!"=="!HANDOVER_DIR!" goto handover_relative',
+        none: "endlocal\ngoto handover_full_path",
+        entered: "endlocal\ncd /d \"%HANDOVER_DIR%\" 2>nul || goto handover_full_path\nset \"HANDOVER_DIR=\"",
+        relative: "call scripts\\install\\install-windows.cmd\ngoto finished",
+        label: `:handover_full_path\nset "HANDOVER_DIR="\n${m.full}`,
+        ...over,
+      };
+      return ["@echo off", ":install_without_powershell", parts.copy, parts.delayed, parts.caret, parts.percent, parts.none, ":handover_relative", parts.entered, parts.relative, parts.label, ":finished", "pause", ""].filter((line) => line !== null).join("\n");
+    };
+    const oldForm = (m) => `@echo off\ngoto finished\n:install_without_powershell\n${m.full}\n:finished\npause\n`;
+    const caseOf = (what, build, count) => {
+      for (const [rel, m] of SHELLS) expectProblems(`the hand-over rule, ${what} (${rel})`, handoverProblems({ [rel]: build(m) }, { [rel]: m }), count);
+    };
+    caseOf("the new form", (m) => handover(m), 0);
+    caseOf("the old call alone", oldForm, 4);
+    // Relative with no test: the cd and the call, and nothing that finds a ^ or a %.
+    caseOf("a relative call with no test", (m) => handover(m, { delayed: null, caret: null, percent: null, none: null }).replace(/endlocal\n(cd \/d)/, "$1"), 3);
+    caseOf("a || after the launcher call", (m) => handover(m, { relative: `call scripts\\install\\install-windows.cmd || ${m.full}\ngoto finished` }), 1);
+    caseOf("a && after the launcher call", (m) => handover(m, { relative: `call scripts\\install\\install-windows.cmd && goto finished\ngoto finished` }), 1);
+    caseOf("only the ^ tested", (m) => handover(m, { percent: null }), 1);
+    caseOf("only the % tested", (m) => handover(m, { caret: null }), 1);
+    caseOf("the folder copied after delayed expansion is on", (m) => handover(m, { copy: null, delayed: `setlocal enabledelayedexpansion\nset "HANDOVER_DIR=${m.folder}"` }), 1);
+    caseOf("the delayed expansion never ended before the cd", (m) => handover(m, { entered: 'cd /d "%HANDOVER_DIR%" 2>nul || goto handover_full_path\nset "HANDOVER_DIR="', none: "endlocal\ngoto handover_full_path" }).replace("endlocal\ngoto handover_full_path\n", "goto handover_full_path\n"), 1);
+    caseOf("no goto to the full-path label when the test finds nothing", (m) => handover(m, { none: "endlocal" }), 1);
+    caseOf("a cd that doesn't fall back to the full-path call", (m) => handover(m, { entered: 'endlocal\ncd /d "%HANDOVER_DIR%" 2>nul\nset "HANDOVER_DIR="' }), 1);
+    caseOf("the relative call without a goto to the end after it", (m) => handover(m, { relative: "call scripts\\install\\install-windows.cmd" }), 2);
+    caseOf("the relative call that goes on into the full-path call", (m) => handover(m, { relative: "call scripts\\install\\install-windows.cmd\ngoto handover_full_path" }), 1);
+    caseOf("the full-path call changed", (m) => handover(m, { label: `:handover_full_path\nset "HANDOVER_DIR="\n${m.full.replace("install-windows.cmd", "install-windows.cmd\" 2>nul")}` }), 1);
+    caseOf("the copy never cleared", (m) => handover(m, { entered: 'endlocal\ncd /d "%HANDOVER_DIR%" 2>nul || goto handover_full_path' }), 1);
+    caseOf("the full-path label fallen into from above", (m) => handover(m).replace("pause", "pause").replace("goto finished\n:handover_full_path", ":handover_full_path"), 2);
+    failures.push(...handoverProblems(Object.fromEntries(SHELLS.map(([rel]) => [rel, fs.readFileSync(path.join(APP, rel), "utf8")]))));
+  }
   failures.push(...networkFailures(APP, files, harnessFiles(APP)));
-  // ---- Twenty-sixth rule: the CI split of the Windows installer harness (spec #394) ----
+  // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----
   let notOnHostedList = [];
   {
     // run.ps1 -List's own shape: the name padded to 20, the description, then [expect ...].

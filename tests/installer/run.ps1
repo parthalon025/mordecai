@@ -442,8 +442,8 @@ try {
       if (-not $branch) { $seen = @($seen) + @("the copy is on no branch, so it tracks no remote (not '$($ph.Upstream)')") }
       elseif ($tracks -ne $ph.Upstream) { $seen = @($seen) + @("the copy's branch $branch tracks '$tracks', not '$($ph.Upstream)'") }
     }
-    # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust, MsTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-NpmTrust).
-    $seen = @($seen) + @(Test-NpmTrust -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
+    # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust, MsTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-TrustRetry).
+    $seen = @($seen) + @(Test-TrustRetry -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
     # NpmProxied, ProxyStays, NoProxyHas: the proxy retry, from the same logs (Test-NpmProxy), against the phase's fixture proxy.
     $seen = @($seen) + @(Test-NpmProxy -NpmCalls $npmCalls -MsCalls $calls -Phase $ph -Proxy $fixtureProxy)
     # Connects: how many CONNECT requests the stand-in host's inspecting proxy answered in this run (each curl call through it is one).

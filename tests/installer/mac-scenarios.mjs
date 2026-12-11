@@ -899,11 +899,11 @@ const ENV_ID_PHASE = {
   msCallCounts: { [`^app init --display-name Mordecai --repo native --environment-id ${MADE_UP_ENV_ID}$`]: 2, "^app add data-source": 0 },
 };
 // A phase that stops at registration with the setup tool's certificate stop: one retry with the trust option, the whole stop dialog,
-// two app init calls and nothing after them.
+// two app init calls and nothing after them. Never the session ID or an operation ID (the "presented" sentence names one in words of its own).
 const toolCertStop = (fail, said, more = {}) => ({
   entry: "package", env: { FAKE_MS_FAIL: fail }, expectStop: `Microsoft didn't register the app\\. ${wordsPattern(TOOL_CERT_LEAD)}`,
   stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. ${escapeWords(TOOL_CERT_LEAD)}\\n\\n${said}`],
-  lastNotSaw: ["Copilot Managed Runtime", "Session ID: "], sawInWindow: [CERT_RETRY_LINE], msCallCounts: { "^app init": 2, "^app add data-source": 0 },
+  lastNotSaw: ["Copilot Managed Runtime", "Session ID: ", "Operation ID"], sawInWindow: [CERT_RETRY_LINE], msCallCounts: { "^app init": 2, "^app add data-source": 0 },
   msTrust: { "^app init": ["plain", "trust"] }, noMsCalls: NOTHING_AFTER_REGISTER, globalUnchanged: true, ...more,
 });
 
@@ -984,7 +984,7 @@ export const CERT_SCENARIOS = {
       {
         entry: "package", env: { FAKE_MS_FAIL: "offline-init" }, expectStop: `Microsoft didn't register the app\\. ${wordsPattern(TOOL_OFFLINE_LEAD)}`,
         stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. ${escapeWords(TOOL_OFFLINE_LEAD)}\\n\\n${SAID_OFFLINE}`],
-        lastNotSaw: ["Copilot Managed Runtime", "Session ID: "], notSaw: [CERT_RETRY_LINE], msCallCounts: { "^app init": 1, "^app add data-source": 0 }, noTrust: true, noMsCalls: NOTHING_AFTER_REGISTER,
+        lastNotSaw: ["Copilot Managed Runtime", "Session ID: ", "Operation ID"], notSaw: [CERT_RETRY_LINE], msCallCounts: { "^app init": 1, "^app add data-source": 0 }, noTrust: true, noMsCalls: NOTHING_AFTER_REGISTER,
       },
     ],
   },

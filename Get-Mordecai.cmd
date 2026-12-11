@@ -121,6 +121,25 @@ rem tests/lint/installer.mjs checks for it.
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%DEST%\scripts\install\install-windows.ps1"
 goto done
 :install_without_powershell
+rem call reads its argument a second time, so a caret or a percent sign in the folder's path ends in "The system cannot find
+rem the path specified." Only for those two characters, the folder is entered and the launcher called by a relative name; every
+rem other path keeps the full-path call below. The path is copied before delayed expansion is on, then tested for each of them.
+rem The "or goto" follows the cd only: the launcher ends with a bare exit /b that passes a non-zero code on after "Setup stopped",
+rem so one after its call would start the installer a second time (tests/lint/installer.mjs, the thirtieth rule).
+set "HANDOVER_DIR=%DEST%"
+setlocal enabledelayedexpansion
+if not "!HANDOVER_DIR:^=!"=="!HANDOVER_DIR!" goto handover_relative
+if not "!HANDOVER_DIR:%%=!"=="!HANDOVER_DIR!" goto handover_relative
+endlocal
+goto handover_full_path
+:handover_relative
+endlocal
+cd /d "%HANDOVER_DIR%" 2>nul || goto handover_full_path
+set "HANDOVER_DIR="
+call scripts\install\install-windows.cmd
+goto done
+:handover_full_path
+set "HANDOVER_DIR="
 call "%DEST%\scripts\install\install-windows.cmd"
 goto done
 
@@ -158,7 +177,8 @@ if exist "%WORK%\curl-error.txt" type "%WORK%\curl-error.txt"
 if "%RETRY_CODE%"=="0" goto downloaded
 rem The certificate stop: the retry ended with 60; or with 35 and curl's line names a certificate; or curl is older than 7.70
 rem and refused the option (2) after a first try that ended with 60. Anything else (a 35 that names no certificate: a firewall
-rem or proxy that resets the handshake) is today's stop.
+rem or proxy that resets the handshake) is today's stop. The installer lint holds these codes and names to CERTIFICATE_STOP_CODES
+rem and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs), the same in every shell.
 set "CERTIFICATE_STOP="
 if "%RETRY_CODE%"=="60" set "CERTIFICATE_STOP=1"
 if "%RETRY_CODE%"=="2" if "%GETTER_CERTIFICATE_RETRY%"=="60" set "CERTIFICATE_STOP=1"

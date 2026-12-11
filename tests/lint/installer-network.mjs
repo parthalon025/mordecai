@@ -5,14 +5,16 @@
 //     form). This is the one rule for it: a later ticket adds its own forms to GLOBAL_CHANGES and writes no second rule.
 //   Twenty-fifth rule, retry only: the trust option (--use-system-ca) is written only in the setup Module's constant (TRUST_OPTION in
 //     scripts/install/setup-check.mjs); each installer sets NODE_OPTIONS only inside its route's retrying helpers (RETRY_HELPERS);
-//     and every npm install and npm ci in the installers runs through the route's npm helper (Invoke-Npm, npmCall, npm_call).
+//     and every npm install and npm ci in the installers runs through the route's npm helper (Invoke-Npm, npmCall, npm_call); on the
+//     PowerShell route the line after it stops on npm's exit code (npmStopProblems).
 //   Twenty-sixth rule, the pinned download (#326, docs/adr/0021): setup's own Node.js comes from nodejs.org by one curl call
 //     per shell, held to its form: the system's curl by full path, -q first, https only, --fail, the named connect-wait and
 //     low-speed constants, saved as node-download.zip or .tar.gz, no redirect, no weakening, no verbose or trace output, and
 //     CURL_CA_BUNDLE, SSL_CERT_FILE, SSL_CERT_DIR and CURL_HOME unset for that call alone. --ssl-revoke-best-effort only in a
 //     retry, and every curl.exe download in a Windows installer file has that one more try (#343, curlRetryProblems): a retry label
 //     (cmd) or function (PowerShell) reached only from the line that tests the saved exit code for 35 or 60 (CERTIFICATE_RETRY_CODES),
-//     which downloads again with the option, and repeats a lookup that comes before it. No file but the stand-in names the
+//     which downloads again with the option, and repeats a lookup that comes before it; after it, each shell's certificate stop
+//     stops on CERTIFICATE_STOP_CODES with CERTIFICATE_STOP_NAMES (certificateStopProblems). No file but the stand-in names the
 //     inspecting proxy's test certificate. Each fallback shell (FALLBACK_SHELLS) reads its pin from downloads.txt and holds none of its own, runs certutil and
 //     tar from the system folder, checks for curl and tar before the download and the hash before the unpack, and holds the hash
 //     it worked out to 64 lowercase hex characters before it compares it with the pin (#327: a failed hash and a missing pin are
@@ -190,11 +192,12 @@ export function trustOptionProblems(rel, text) {
     .map(({ n }) => `${rel}:${n}: writes ${TRUST_OPTION} outside the setup Module's TRUST_OPTION. The trust option comes only from retry-env, after a certificate failure (the twenty-fifth rule).`);
 }
 
-/** Each installer's retrying helpers, the only places that set NODE_OPTIONS: its npm helper and its setup tool helper. */
+/** Each installer's retrying helpers, the only places that set NODE_OPTIONS: its npm helper, its setup tool helper, and the one reader
+ * of retry-env's output they share (a shell's; the Node.js route sets it in each helper). */
 export const RETRY_HELPERS = {
-  "scripts/install/install-windows.ps1": ["Invoke-Npm", "Invoke-Ms"],
+  "scripts/install/install-windows.ps1": ["Invoke-Npm", "Invoke-Ms", "Set-RunVariables"],
   "scripts/install/install-windows.mjs": ["npmCall", "msCall"],
-  "scripts/install/install-mac.sh": ["npm_call", "ms_with_retry"],
+  "scripts/install/install-mac.sh": ["npm_call", "ms_with_retry", "use_retry_env"],
 };
 /** Each installer's npm helper, which every npm install and npm ci runs through. */
 export const NPM_HELPERS = { "scripts/install/install-windows.ps1": "Invoke-Npm", "scripts/install/install-windows.mjs": "npmCall", "scripts/install/install-mac.sh": "npm_call" };
@@ -289,6 +292,20 @@ export function npmHelperProblems(rel, text, helper) {
   return codeLinesOf(rel, text)
     .filter(({ line, n }) => RUNS_NPM_INSTALL.test(line) && !inside.has(n))
     .map(({ n }) => `${rel}:${n}: runs npm install or npm ci outside ${helper}. Every npm install goes through the route's npm helper, which tries once more after a certificate failure (the twenty-fifth rule).`);
+}
+
+/**
+ * The PowerShell route's stop after npm (#339 review): every statement that runs Invoke-Npm is followed by the line that stops on
+ * npm's exit code, so a failed install stops even when npm-stop printed nothing ($NpmStop is then plain words Invoke-Npm made).
+ */
+export const NPM_STOP_LINE = "if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }";
+export function npmStopProblems(rel, text) {
+  if (!/\.ps1$/i.test(rel)) return [];
+  const code = codeLinesOf(rel, text);
+  return code
+    .filter(({ line }) => /^\s*Invoke-Npm\s/.test(line))
+    .filter(({ n }) => code.find((c) => c.n > n)?.line.trim() !== NPM_STOP_LINE)
+    .map(({ n }) => `${rel}:${n}: runs Invoke-Npm without the next line stopping on npm's exit code (${NPM_STOP_LINE}). A failed install stops on the failure itself, never on whether the stop's words came (the twenty-fifth rule).`);
 }
 
 // ---- Twenty-sixth rule: the pinned download (#326, docs/adr/0021) ----
@@ -476,6 +493,80 @@ export function curlRetryProblems(rel, text) {
       for (const name of names) {
         if (new RegExp(String.raw`(?<![\w-])${name}(?![\w-])`, "i").test(line) && !PS_RETRY_TEST.test(line)) say(n, `calls the retry function ${name} from a line that doesn't test the saved exit code for ${CERTIFICATE_RETRY_CODES.join(" or ")} (<saved code> -in ${CERTIFICATE_RETRY_CODES.join(", ")})`);
       }
+    }
+  }
+  return problems;
+}
+
+/**
+ * After the one more try, the certificate stop (#343): curl's exit codes that stop with it, the same in every shell that has a retry.
+ * The retry ended with `stop`; or with `named` and curl's line names a certificate (CERTIFICATE_STOP_NAMES); or with `olderCurl`
+ * (curl older than 7.70 refused the option) after a first try that ended with `stop`. Anything else is that download's own stop.
+ * Get-Mordecai.cmd, install-windows.cmd and install-windows.ps1 each write this decision (no Module can be shared: the getter runs
+ * before Node.js exists), and certificateStopProblems holds each to these constants.
+ */
+export const CERTIFICATE_STOP_CODES = { stop: "60", named: "35", olderCurl: "2" };
+/** The words in curl's error line that name a certificate (Windows' Schannel codes, and the word itself), in this order. */
+export const CERTIFICATE_STOP_NAMES = ["CRYPT_E_", "SEC_E_UNTRUSTED_ROOT", "SEC_E_CERT", "CERT_E_", "certificate"];
+
+// One shell's certificate stop decisions, as { n, stop: [codes], named: [codes], olderCurl: [[code, first code]], names: [[...]] }.
+// cmd: the lines that set a variable named ...CERTIFICATE_STOP to 1: `if "%<retry code>%"=="60" set ...`, a second if-test for the
+// first try's code, or a findstr /c: list. PowerShell: the line that tests `$<code> -eq ...` and stops with 'certificate', each -or
+// a case; the variable a case ands with is the line `$<it> = ... -match '<names, | between>'`.
+function certificateStops(rel, text) {
+  const code = codeLinesOf(rel, text);
+  if (/\.cmd$/i.test(rel)) {
+    const lines = code.filter(({ line }) => /\bset\s+"\w*CERTIFICATE_STOP=1"/i.test(line));
+    if (!lines.length) return [];
+    const one = { n: lines[0].n, stop: [], named: [], olderCurl: [], names: [] };
+    for (const { line } of lines) {
+      const tests = [...line.matchAll(/\bif\s+"%\w+%"=="(\w+)"/gi)].map((m) => m[1]);
+      if (/\bfindstr\b/i.test(line)) {
+        one.named.push(...tests);
+        one.names.push([...line.matchAll(/\/c:"([^"]*)"/gi)].map((m) => m[1]));
+      } else if (tests.length === 1) one.stop.push(tests[0]);
+      else one.olderCurl.push(tests);
+    }
+    return [one];
+  }
+  const stops = [];
+  for (const { line, n } of code) {
+    if (!/'certificate'/.test(line) || !/-eq\s+\d+/.test(line)) continue;
+    const one = { n, stop: [], named: [], olderCurl: [], names: [] };
+    for (const part of line.split(/\s-or\s/i)) {
+      const tests = [...part.matchAll(/-eq\s+(\d+)/gi)].map((m) => m[1]);
+      const anded = /-and\s+\$(\w+)\s*\)/i.exec(part)?.[1];
+      if (anded) {
+        one.named.push(...tests);
+        const set = new RegExp(String.raw`^\s*\$${anded}\s*=.*-match\s+'([^']*)'`, "im").exec(text);
+        one.names.push(set ? set[1].split("|") : []);
+      } else if (tests.length === 1) one.stop.push(tests[0]);
+      else one.olderCurl.push(tests);
+    }
+    stops.push(one);
+  }
+  return stops;
+}
+
+/**
+ * The problems of the certificate stop in one Windows installer file (`rel` .cmd or .ps1): a file with a retry (a curl.exe call with
+ * --ssl-revoke-best-effort) writes the stop, and each stop it writes stops on exactly CERTIFICATE_STOP_CODES with CERTIFICATE_STOP_NAMES.
+ */
+export function certificateStopProblems(rel, text) {
+  if (!/\.(cmd|ps1)$/i.test(rel)) return [];
+  const say = (n, what) => `${rel}:${n}: ${what} (#343, the pinned download's one more try).`;
+  const stops = certificateStops(rel, text);
+  const hasRetry = codeLinesOf(rel, text).some(({ line }) => CURL_EXE_CALL.test(line) && BEST_EFFORT.test(line));
+  if (hasRetry && !stops.length) return [`${rel}: has a curl.exe retry but no certificate stop after it: stop on ${CERTIFICATE_STOP_CODES.stop}, on ${CERTIFICATE_STOP_CODES.named} with a line naming a certificate, and on ${CERTIFICATE_STOP_CODES.olderCurl} after a first ${CERTIFICATE_STOP_CODES.stop} (CERTIFICATE_STOP_CODES; #343, the pinned download's one more try).`];
+  const problems = [];
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const { stop, named, olderCurl } = CERTIFICATE_STOP_CODES;
+  for (const s of stops) {
+    if (!same(s.stop, [stop])) problems.push(say(s.n, `the certificate stop stops on ${s.stop.join(", ") || "no"} exit code alone; it stops on ${stop} (CERTIFICATE_STOP_CODES.stop)`));
+    if (!same(s.named, [named])) problems.push(say(s.n, `the certificate stop reads curl's line on ${s.named.join(", ") || "no"} exit code; it reads it on ${named} (CERTIFICATE_STOP_CODES.named)`));
+    if (!same(s.olderCurl, [[olderCurl, stop]])) problems.push(say(s.n, `the certificate stop for an older curl tests ${s.olderCurl.map((t) => t.join(" after ")).join(", ") || "nothing"}; it stops on ${olderCurl} after a first ${stop} (CERTIFICATE_STOP_CODES.olderCurl)`));
+    for (const names of s.names) {
+      if (!same(names, CERTIFICATE_STOP_NAMES)) problems.push(say(s.n, `the certificate stop names ${names.join(", ") || "nothing"} in curl's line; it names ${CERTIFICATE_STOP_NAMES.join(", ")}, in that order (CERTIFICATE_STOP_NAMES)`));
     }
   }
   return problems;
@@ -1366,7 +1457,12 @@ export function networkFailures(app, files, harness) {
   expect("NODE_OPTIONS exported inside npm_call", retryVariableProblems("x.sh", helperSh, ["npm_call"]), 0);
   expect("an export NODE_OPTIONS= outside npm_call", retryVariableProblems("x.sh", `${helperSh}export NODE_OPTIONS="--max-old-space-size=4096"\n`, ["npm_call"]), 1);
   expect("an export NODE_OPTIONS= in another function", retryVariableProblems("x.sh", `${helperSh}ms_call() {\n  export NODE_OPTIONS="$x"\n}\n`, ["npm_call"]), 1);
+  expect("a set NODE_OPTIONS= in an installer file with no retrying helper", retryVariableProblems("x.cmd", 'set "NODE_OPTIONS=--max-old-space-size=4096"\r\n', RETRY_HELPERS["x.cmd"] ?? []), 1);
+  expect("NODE_OPTIONS in a cmd comment", retryVariableProblems("x.cmd", 'rem never set "NODE_OPTIONS=" here\r\n', []), 0);
   expect("npm install through npm_call", npmHelperProblems("x.sh", `${helperSh}npm_call app install --no-fund --no-audit || stop "$NPM_STOP"\n`, "npm_call"), 0);
+  expect("Invoke-Npm, then the stop on npm's exit code", npmStopProblems("x.ps1", `Invoke-Npm app install --no-fund\r\n${NPM_STOP_LINE}\r\n`), 0);
+  expect("Invoke-Npm, then a stop keyed on the stop's words", npmStopProblems("x.ps1", "Invoke-Npm app install --no-fund\r\nif ($NpmStop) { Stop-Setup $NpmStop }\r\n"), 1);
+  expect("Invoke-Npm with no stop after it", npmStopProblems("x.ps1", "Invoke-Npm app install --no-fund\r\nWrite-Host 'done'\r\n"), 1);
   expect("a bare npm install outside npm_call", npmHelperProblems("x.sh", `${helperSh}npm install --no-fund --no-audit || stop "x"\n`, "npm_call"), 1);
   expect("a bare npm ci outside npm_call", npmHelperProblems("x.sh", `${helperSh}  3) npm ci --prefix "$TOOLS" --no-fund ;;\n`, "npm_call"), 1);
 
@@ -1459,6 +1555,44 @@ export function networkFailures(app, files, harness) {
   retryCase("PowerShell: the retry function called after any failure", psRetry("if ($code -ne 0) { $fetched = Invoke-NodeDownloadRetry $pin $code }"), 1, "x.ps1");
   retryCase("PowerShell: the retry function called on a wider list", psRetry("if ($code -in 35, 60, 7) { $fetched = Invoke-NodeDownloadRetry $pin $code }"), 1, "x.ps1");
   retryCase("PowerShell: a download with no retry", psRetry("$fetched = $false").replace(/function Invoke-NodeDownloadRetry \{[\s\S]*?\n\}\n/, ""), 1, "x.ps1");
+  // The certificate stop after the retry: the same codes and names in every shell (CERTIFICATE_STOP_CODES, CERTIFICATE_STOP_NAMES).
+  const findNames = (names = CERTIFICATE_STOP_NAMES) => names.map((name) => `/c:"${name}"`).join(" ");
+  const cmdStop = (o = {}) =>
+    madeUpGetter({
+      more: [
+        'set "CERTIFICATE_STOP="',
+        o.stop ?? 'if "%RETRY_CODE%"=="60" set "CERTIFICATE_STOP=1"',
+        o.older ?? 'if "%RETRY_CODE%"=="2" if "%FIRST_CODE%"=="60" set "CERTIFICATE_STOP=1"',
+        o.named ?? `if "%RETRY_CODE%"=="35" findstr /i ${findNames(o.names)} "%WORK%\\curl-error.txt" >nul 2>&1 && set "CERTIFICATE_STOP=1"`,
+        "if not defined CERTIFICATE_STOP goto download_failed",
+      ],
+    });
+  const stopCase = (what, text, count, rel = "x.cmd") => expect(`certificate stop: ${what}`, certificateStopProblems(rel, text), count);
+  stopCase("the made-up getter's stop as the rule reads it", cmdStop(), 0);
+  stopCase("a retry with no stop after it", madeUpGetter(), 1);
+  stopCase("the stop on another code alone", cmdStop({ stop: 'if "%RETRY_CODE%"=="7" set "CERTIFICATE_STOP=1"' }), 1);
+  stopCase("a second code alone", cmdStop({ stop: 'if "%RETRY_CODE%"=="60" set "CERTIFICATE_STOP=1"\r\nif "%RETRY_CODE%"=="7" set "CERTIFICATE_STOP=1"' }), 1);
+  stopCase("curl's line read on another code", cmdStop({ named: `if "%RETRY_CODE%"=="7" findstr /i ${findNames()} "%WORK%\\curl-error.txt" >nul 2>&1 && set "CERTIFICATE_STOP=1"` }), 1);
+  stopCase("the older curl's stop after another first code", cmdStop({ older: 'if "%RETRY_CODE%"=="2" if "%FIRST_CODE%"=="35" set "CERTIFICATE_STOP=1"' }), 1);
+  stopCase("no older curl's stop", cmdStop({ older: "rem none" }), 1);
+  stopCase("a name left out", cmdStop({ names: CERTIFICATE_STOP_NAMES.slice(1) }), 1);
+  stopCase("a name added", cmdStop({ names: [...CERTIFICATE_STOP_NAMES, "SEC_E_WRONG_PRINCIPAL"] }), 1);
+  const psStop = (o = {}) =>
+    [
+      "function Invoke-NodeDownloadRetry($Pin, [int]$FirstCode) {",
+      '  & "$env:SystemRoot\\System32\\curl.exe" -q --fail --ssl-revoke-best-effort -o node-download.zip "https://nodejs.org/dist/v1/x.zip"',
+      "  $code = $LASTEXITCODE",
+      `  $named = ($said -join "\`n") -match '${(o.names ?? CERTIFICATE_STOP_NAMES).join("|")}'`,
+      `  ${o.test ?? "if ($code -eq 60 -or ($code -eq 35 -and $named) -or ($code -eq 2 -and $FirstCode -eq 60)) { Stop-NodeDownload 'certificate' }"}`,
+      "}",
+      "",
+    ].join("\n");
+  stopCase("PowerShell: the stop as the rule reads it", psStop(), 0, "x.ps1");
+  stopCase("PowerShell: no stop", psStop({ test: "return $false" }), 1, "x.ps1");
+  stopCase("PowerShell: the stop on another code alone", psStop({ test: "if ($code -eq 7 -or ($code -eq 35 -and $named) -or ($code -eq 2 -and $FirstCode -eq 60)) { Stop-NodeDownload 'certificate' }" }), 1, "x.ps1");
+  stopCase("PowerShell: curl's line read on another code", psStop({ test: "if ($code -eq 60 -or ($code -eq 7 -and $named) -or ($code -eq 2 -and $FirstCode -eq 60)) { Stop-NodeDownload 'certificate' }" }), 1, "x.ps1");
+  stopCase("PowerShell: the older curl's stop after another first code", psStop({ test: "if ($code -eq 60 -or ($code -eq 35 -and $named) -or ($code -eq 2 -and $FirstCode -eq 35)) { Stop-NodeDownload 'certificate' }" }), 1, "x.ps1");
+  stopCase("PowerShell: a name left out", psStop({ names: CERTIFICATE_STOP_NAMES.slice(0, -1) }), 1, "x.ps1");
   // The test certificate's name: only its stand-in names it.
   expect("test certificate: an installer file names it", testCertificateProblems("scripts/install/x.ps1", `$name = '${PROXY_CERTIFICATE_NAME}'\n`, PROXY_CERTIFICATE_NAME), 1);
   expect("test certificate: a scenario names it", testCertificateProblems("tests/installer/scenarios.ps1", `Saw = @('${PROXY_CERTIFICATE_NAME}')\n`, PROXY_CERTIFICATE_NAME), 1);
@@ -1670,7 +1804,7 @@ export function networkFailures(app, files, harness) {
 
   // The rules on this repository.
   const read = (rel) => fs.readFileSync(path.join(app, rel), "utf8");
-  for (const rel of files) failures.push(...pinnedCurlProblems(rel, read(rel)), ...bestEffortProblems(rel, read(rel)), ...curlRetryProblems(rel, read(rel)));
+  for (const rel of files) failures.push(...pinnedCurlProblems(rel, read(rel)), ...bestEffortProblems(rel, read(rel)), ...curlRetryProblems(rel, read(rel)), ...certificateStopProblems(rel, read(rel)));
   for (const rel of [...files, ...harness]) failures.push(...testCertificateProblems(rel, read(rel), PROXY_CERTIFICATE_NAME));
   for (const rel of Object.values(FALLBACK_SHELLS)) failures.push(...fallbackShellProblems(rel, read(rel)));
   failures.push(...downloadConstantProblems({ cmd: read(DOWNLOAD_CONSTANT_SHELLS.cmd), ps: read(DOWNLOAD_CONSTANT_SHELLS.ps) }));
@@ -1684,10 +1818,12 @@ export function networkFailures(app, files, harness) {
   const winValue = (name) => Number(new RegExp(String.raw`^\s*set\s+"${name}=(\d+)"\s*$`, "im").exec(winCmd)?.[1] ?? NaN);
   const macWant = Object.fromEntries(MAC_CONSTANTS.map((name) => [name, winValue(name)]));
   failures.push(...macFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER), MAC_FETCH_PRESENCE), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, MAC_FETCH_PRESENCE));
+  // Every installer file: a file outside RETRY_HELPERS has no helper, so any retry variable it sets is red.
   for (const rel of files) failures.push(...retryVariableProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []), ...fullPathProblems(rel, read(rel)), ...appliedNamesProblems(rel, read(rel), RETRY_NAMES));
+  for (const rel of Object.keys(RETRY_HELPERS)) if (!files.includes(rel)) failures.push(`${rel}: is in RETRY_HELPERS but not in the installer files the lint reads (the twenty-fifth rule).`);
   for (const [rel, helper] of Object.entries(NPM_HELPERS)) {
     const text = read(rel);
-    failures.push(...npmHelperProblems(rel, text, helper));
+    failures.push(...npmHelperProblems(rel, text, helper), ...npmStopProblems(rel, text));
     if (!insideFunctions(text, [helper]).size) failures.push(`${rel}: has no ${helper}, the npm helper every npm install goes through (the twenty-fifth rule).`);
   }
   if (!read(TRUST_CONSTANT.rel).split(/\r?\n/).some((line) => line.trim() === TRUST_CONSTANT.line)) failures.push(`${TRUST_CONSTANT.rel}: the trust option's constant must read ${TRUST_CONSTANT.line}`);

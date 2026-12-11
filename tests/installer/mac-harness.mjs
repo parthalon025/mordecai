@@ -1233,7 +1233,7 @@ export function xcodeInstallCallProblems(want, calls) {
 const callTrusts = (call) => trustsComputerCertificates(call.nodeOptions);
 
 /**
- * The certificate retry as the stand-in npm's and ms's logs show it, against a phase's keys (the Windows harness's Test-NpmTrust).
+ * The certificate retry as the stand-in npm's and ms's logs show it, against a phase's keys (the Windows harness's Test-TrustRetry).
  *   npmInstalls      "plain"/"trust" for each npm install and npm ci of the run, in order (the setup tool's and the app's)
  *   trustStays       every npm and ms call from the first trusting one on trusts too (the rest of the run)
  *   nodeOptionsKept  text every trusting call's NODE_OPTIONS still holds (the Manager's own options)
@@ -1242,7 +1242,7 @@ const callTrusts = (call) => trustsComputerCertificates(call.nodeOptions);
  *                    sign-in that failed on a certificate and was tried once more with the trust option
  * Returns the problems.
  */
-export function npmTrustProblems({ npmCalls = [], msCalls = [], phase = {} }) {
+export function trustRetryProblems({ npmCalls = [], msCalls = [], phase = {} }) {
   const problems = [];
   const installs = npmCalls.filter((c) => ["install", "i", "ci"].includes(c.argv?.[0]));
   if (phase.npmInstalls !== undefined) {
