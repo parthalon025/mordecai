@@ -15,7 +15,9 @@ import {
   actionsCheck,
   actionsConnectors,
   activeAccount,
+  appSkip,
   blockedToolStop,
+  buildReport,
   errorLine,
   folderStopWords,
   gcmReading,
@@ -33,6 +35,7 @@ import {
   npmStopText,
   prepareSdk,
   prepareTool,
+  publishAfterSkip,
   regExe,
   RETRY_NAMES,
   retryEnv,
@@ -642,9 +645,26 @@ if (sdkReady !== "fits") {
     { freshStart: true },
   );
 }
+// When the app's install still fails after every retry, setup may skip its own check of the app (spec #385): nothing built here is
+// published, as Microsoft builds the uploaded commit. The lock goes back as it is in setup's last commit (a failure is ignored: the
+// check reads what is there), then appSkip decides from npm's kept error text, npm's registry and that lock: skip (its paragraphs on
+// one line, and no npm run build), the lock stop, or fix 9's stop (appStop). Nothing about the skip is written to disk.
+let skipped = false;
 const appStop = npmCall("app", ["install", "--no-fund", "--no-audit"]);
-if (appStop) stopSetup(appStop);
-if (!npm(["run", "build"]).ok) {
+if (appStop) {
+  git(["checkout", "-q", "HEAD", "--", "package-lock.json"], "quiet");
+  const errorsFile = path.join(tools, NPM_ERRORS);
+  const npmText = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
+  const registry = npm(["config", "get", "registry"], "capture").out.trim();
+  const lock = fs.existsSync("package-lock.json") ? fs.readFileSync("package-lock.json", "utf8") : "";
+  const answer = appSkip({ npmText, registry, lock, window: "node" });
+  if (answer.act === "lock-stop") stopSetup(npmStopText("node", answer.words));
+  if (answer.act !== "skip") stopSetup(appStop);
+  console.log(answer.words.join(" "));
+  fs.rmSync(errorsFile, { force: true });
+  skipped = true;
+}
+if (!skipped && !npm(["run", "build"]).ok) {
   stopSetup("The app didn't build. Please open an issue on Mordecai's GitHub page with the text in this window.");
 }
 
@@ -681,7 +701,14 @@ for (;;) {
 
 step("Publishing");
 const deploy = ms("app", "deploy");
-if (!deploy.ok) stopSetup(toolStop("Publishing didn't finish.", "", deploy.said, toolRun()), { said: deploy.said });
+if (!deploy.ok) {
+  if (!skipped) stopSetup(toolStop("Publishing didn't finish.", "", deploy.said, toolRun()), { said: deploy.said });
+  // After a skip, the build Microsoft made while publishing is this version's first: setup shows Microsoft's report on it and
+  // stops with publishAfterSkip, reported when the report call exited 0. Its last paragraph carries the deploy's line, cleaned.
+  console.log(buildReport(skipped));
+  const report = ms("app", "build-status", "--show-log", "--non-interactive");
+  stopSetup(publishAfterSkip({ reported: report.ok, said: deploy.said, window: "node" }).join("\n"));
+}
 
 let url = firstUrl(ms.read("app", "play", "--no-browser").out);
 

@@ -42,7 +42,7 @@
 //                       exit-code: exits 1 when signed out, as an earlier tool did; the installers still sign in then.
 //   FAKE_MS_INTERACTIVE 1 (default) or 0: whether the real CLI would count this as interactive (stdin a console).
 //   FAKE_MS_FAIL        comma list of calls that fail: version, auth-status, login, init, data-source,
-//                       data-source:<connector>, data-source-late:<connector>, deploy, deploy-build, play, share, link, link-no-url, link-url-fail. version-blocked is Windows' own refusal to
+//                       data-source:<connector>, data-source-late:<connector>, deploy, deploy-build, build-status, play, share, link, link-no-url, link-url-fail. version-blocked is Windows' own refusal to
 //                       start the tool (#278): "This program is blocked by group policy. ..." as plain text, no session line, exit 1. A failure is printed the way the real tool prints
 //                       one (fail() below): the message in red on the error stream, for deploy a "Details:" line after it, then
 //                       a "Session ID" line. A word names the call first, then the kind of failure: init-gcm-missing and
@@ -66,6 +66,11 @@
 //                       deploy-build (#386) plays Microsoft's build of the pushed commit failing, for a Git-backed app only: after the
 //                       "Build queued" line, a made-up build output on standard output, then (fail() below) "Build failed: <reason> (fake,
 //                       FAKE_MS_FAIL=deploy-build). Commit SHA: <the commit>." in red on the error stream, a "Session ID" line, exit 1.
+//                       "app build-status" (#387) reads the build of HEAD's commit, as cmr-cli 1.1.0 does with no --commit: "Using branch
+//                       'main' at commit <sha>.", then "Build status: Failed" when FAKE_MS_FAIL holds deploy-build (Succeeded otherwise)
+//                       and, with --show-log, a made-up build log (BUILD_STATUS_LOG). build-status makes it fail as the tool fails when
+//                       there is no build to report: "No build was found for commit <sha> (fake, FAKE_MS_FAIL=build-status)." in red, a
+//                       "Session ID" line, exit 1.
 //                       init-timeout (#291) fails "app init" the same way when the Developer environment took too long ("Timed out waiting for a
 //                       Developer environment to provision. Try again."), only with no --environment-id. init-aadsts fails "app init" with a made-up
 //                       AADSTS53003 Conditional Access sentence (made-up trace and correlation ids and a timestamp), one red print and the session
@@ -184,6 +189,13 @@ const DEPLOY_BUILD_LOG = [
   "[build] > mordecai@0.0.0 build",
   "[build] > vite build",
   "[build] error during build: [vite]: Rollup failed to resolve import (fake)",
+];
+
+// The build log "app build-status --show-log" prints (#387). Made up.
+const BUILD_STATUS_LOG = [
+  "[build-status] Fake build log (mordecai-fake-ms): npm ci from package-lock.json",
+  "[build-status] > mordecai@0.0.0 build",
+  "[build-status] > vite build",
 ];
 
 // What "app init" prints with no environment ID when the service gives the Manager no developer environment (#284): the tool's own
@@ -492,7 +504,7 @@ if (flags.version === true || verb === "version") {
 }
 
 if (flags.help === true || words.length === 0) {
-  finish(0, "ms (mordecai-fake-ms): a stand-in for Microsoft's CLI, used by tests/installer. Commands: auth status|login, app init|add data-source|deploy|play|share.");
+  finish(0, "ms (mordecai-fake-ms): a stand-in for Microsoft's CLI, used by tests/installer. Commands: auth status|login, app init|add data-source|deploy|build-status|play|share.");
 }
 
 if (verb === "auth status") {
@@ -654,6 +666,18 @@ if (verb === "app deploy") {
     }
   } else if (!built) fail(`Build output '${config.buildPath || "dist"}' not found. Run your build first.`);
   finish(0, `Deployed ${config.appDisplayName}.`, `Play URL: ${URL_BASE}/play/${config.appId}`);
+}
+
+if (verb === "app build-status") {
+  needToken();
+  needConfig();
+  const head = git(["rev-parse", "HEAD"]).stdout.trim();
+  const branch = git(["symbolic-ref", "--quiet", "--short", "HEAD"]).stdout.trim();
+  Object.assign(extra, { head, showLog: flags["show-log"] === true });
+  if (fails.has("build-status")) fail(`No build was found for commit ${head} (fake, FAKE_MS_FAIL=build-status).`);
+  const status = fails.has("deploy-build") ? "Failed" : "Succeeded";
+  const lines = [branch ? `Using branch '${branch}' at commit ${head}.` : `Detached HEAD at commit ${head}.`, `Build status: ${status}`];
+  finish(0, ...lines, ...(flags["show-log"] === true ? BUILD_STATUS_LOG : []));
 }
 
 if (verb === "app play") {

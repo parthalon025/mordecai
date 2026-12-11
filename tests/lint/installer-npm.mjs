@@ -77,6 +77,85 @@ const CAUSES = {
   none: ["unknown", ""],
 };
 
+// ---- The skip in the Windows installers (spec #385, ticket #387) ----
+// Each Windows installer's own forms of the calls the rules read: the skip decision, its app-parts stop (fix 9's), the step after the
+// build, the npm calls, the deploy and the report call.
+export const SKIP_INSTALLERS = [
+  {
+    rel: "scripts/install/install-windows.ps1",
+    appInstall: /^\s*Invoke-Npm app install\b/,
+    decision: /Read-SetupCheck app-skip ps\b/,
+    appStop: /Stop-Setup \$NpmStop\b/,
+    saving: /Write-Step 'Saving your copy'/,
+    npm: /(^|[\s(;])(& npm\b|Invoke-Npm\b)/,
+    build: /^\s*& npm run build\s*$/,
+    deploy: /^\s*Invoke-Ms app deploy\s*$/,
+    report: /\bbuild-status\b/,
+    reportCall: /^\s*Invoke-Ms app build-status --show-log --non-interactive\s*$/,
+  },
+  {
+    rel: "scripts/install/install-windows.mjs",
+    appInstall: /\bnpmCall\("app"/,
+    decision: /\bappSkip\(\{/,
+    appStop: /stopSetup\(appStop\)/,
+    saving: /step\("Saving your copy"\)/,
+    npm: /\b(npm|npmCall)\(/,
+    build: /\bnpm\(\["run", "build"\]\)/,
+    deploy: /\bms\("app", "deploy"\)/,
+    report: /\bbuild-status\b/,
+    reportCall: /\bms\("app", "build-status", "--show-log", "--non-interactive"\)/,
+  },
+];
+// What names a package source: npm's own address, a --registry flag or npm's registry setting.
+const NAMES_REGISTRY = /registry\.npmjs\.org|--registry\b|npm_config_registry|config", "set"|config set\b/i;
+// The sentences only the Module holds (setup-check.mjs appSkip, buildReport, publishAfterSkip): a phrase of each.
+export const SKIP_SENTENCES = [
+  SKIP_PHRASES.skip,
+  SKIP_PHRASES.lock,
+  SKIP_PHRASES.publish,
+  "Microsoft builds the app itself",
+  "Setup is asking Microsoft for its report",
+  "had no report on a build of this version",
+  "was the first build of this version",
+];
+
+/**
+ * The installer lint's rules for the skip (#387), for one Windows installer's text: it asks for the skip decision exactly once and its
+ * app-parts stop comes after that call; between the decision and "Saving your copy" no npm call but the one npm run build, and no
+ * package source named; app build-status appears once, only with --show-log --non-interactive, after the deploy call; and none of the
+ * skip's, lock stop's, report's or publish-after-skip sentences is in it. Comment lines are read too, but for the npm and source rules.
+ */
+export function skipInstallerProblems(installer, text) {
+  const problems = [];
+  const lines = text.split(/\r?\n/);
+  const code = (line) => !/^\s*(#|\/\/|\*|\/\*)/.test(line);
+  const at = (re) => lines.flatMap((line, i) => (code(line) && re.test(line) ? [i] : []));
+  const decisions = at(installer.decision);
+  if (decisions.length !== 1) problems.push(`${installer.rel}: asks for the skip decision ${decisions.length} times, not once (#387).`);
+  const saving = at(installer.saving)[0];
+  const install = at(installer.appInstall)[0];
+  const stops = at(installer.appStop);
+  if (decisions.length && install !== undefined) {
+    const before = stops.filter((i) => i > install && i < decisions[0]).length;
+    const after = stops.filter((i) => i > decisions[0] && (saving === undefined || i < saving)).length;
+    if (before || after !== 1) problems.push(`${installer.rel}: its stop for the app's parts must come once, after the skip decision, and never between the app's install and it (#387).`);
+  } else if (install === undefined) problems.push(`${installer.rel}: has no install of the app's parts (#387).`);
+  if (decisions.length && saving !== undefined) {
+    const between = lines.slice(decisions[0], saving).filter(code);
+    const calls = between.filter((line) => installer.npm.test(line) && !installer.build.test(line));
+    for (const line of calls) problems.push(`${installer.rel}: runs npm between the skip decision and "Saving your copy" (${line.trim()}): only the one npm run build may run there (#387).`);
+    if (between.filter((line) => installer.build.test(line)).length !== 1) problems.push(`${installer.rel}: needs exactly one npm run build between the skip decision and "Saving your copy" (#387).`);
+    for (const line of between.filter((l) => NAMES_REGISTRY.test(l))) problems.push(`${installer.rel}: names a package source between the skip decision and "Saving your copy" (${line.trim()}) (#387).`);
+  } else if (saving === undefined) problems.push(`${installer.rel}: has no "Saving your copy" step (#387).`);
+  const reports = at(installer.report);
+  const calls = at(installer.reportCall);
+  const deploy = at(installer.deploy)[0];
+  if (reports.length !== 1 || calls.length !== 1) problems.push(`${installer.rel}: app build-status must appear once, only as the call with --show-log --non-interactive (it appears ${reports.length} times) (#387).`);
+  else if (deploy === undefined || calls[0] < deploy) problems.push(`${installer.rel}: app build-status must come after the deploy call (#387).`);
+  for (const sentence of SKIP_SENTENCES) if (text.includes(sentence)) problems.push(`${installer.rel}: holds "${sentence}": the skip's words live only in setup-check.mjs (#387).`);
+  return problems;
+}
+
 /** The failures of the npm reader, the cleaning and the stops, and of their fixtures (`npmFailures.fixtures` counts them). */
 export function npmFailures() {
   const failures = [];
@@ -400,6 +479,29 @@ export function npmFailures() {
     same("publish-stop with an unknown answer is the usage, exit 2", run(["publish-stop", "maybe", "ps"]).status, 2);
   } finally {
     fs.rmSync(skipDir, { recursive: true, force: true });
+  }
+
+  // ---- The installer rules for the skip (#387): green on the repository, each red on a planted violation ----
+  for (const installer of SKIP_INSTALLERS) {
+    const text = fs.readFileSync(path.join(APP, installer.rel), "utf8");
+    for (const problem of skipInstallerProblems(installer, text)) failures.push(problem);
+    const lines = text.split(/\r?\n/);
+    const plant = (re, change) => {
+      const i = lines.findIndex((line) => re.test(line) && !/^\s*(#|\/\/)/.test(line));
+      return i < 0 ? text : [...lines.slice(0, i), ...change(lines[i]), ...lines.slice(i + 1)].join("\n");
+    };
+    const red = (what, planted) => same(`skip rules (${installer.rel}): ${what} is red`, skipInstallerProblems(installer, planted).length > 0, true);
+    const ps = installer.rel.endsWith(".ps1");
+    red("a second skip decision", plant(installer.decision, (line) => [line, line]));
+    red("no skip decision", plant(installer.decision, () => [ps ? "$skipWords = ''" : "const answer = { act: 'skip', words: [] };"]));
+    red("the app-parts stop before the skip decision", plant(installer.decision, (line) => [ps ? "if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }" : "if (appStop) stopSetup(appStop);", line]));
+    red("an npm call between the decision and the save", plant(installer.build, (line) => [ps ? "  & npm install --no-fund" : "npm([\"install\", \"--no-fund\"]);", line]));
+    red("a second npm run build", plant(installer.build, (line) => [line, line]));
+    red("a package source named", plant(installer.build, (line) => [ps ? "  $env:npm_config_registry = 'https://npm.fabrikam.example/'" : "env.npm_config_registry = 'https://npm.fabrikam.example/';", line]));
+    red("the report call without --non-interactive", plant(installer.reportCall, (line) => [line.replace(ps ? " --non-interactive" : ', "--non-interactive"', "")]));
+    red("a second report call", plant(installer.reportCall, (line) => [line, line]));
+    red("the report call before the deploy", plant(installer.deploy, (line) => [ps ? "Invoke-Ms app build-status --show-log --non-interactive" : 'ms("app", "build-status", "--show-log", "--non-interactive");', line]));
+    for (const sentence of SKIP_SENTENCES) red(`the sentence "${sentence}"`, `${text}\n${ps ? "#" : "//"} ${sentence}\n`);
   }
 
   npmFailures.fixtures = fixtures;

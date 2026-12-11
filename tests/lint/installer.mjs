@@ -222,6 +222,7 @@ import {
   REGISTER_TABLE,
   SIGN_IN_NOTHING,
   SIGN_IN_TABLE,
+  SKIP_PHRASES,
 } from "../../scripts/install/setup-check.mjs";
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
 // fixtures below and the harness scenarios read the same wrap.
@@ -2071,6 +2072,32 @@ export function npmGuideProblems(guide) {
       if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${name} says "team": the guide says "Manager".`);
     }
   }
+  return problems;
+}
+
+/**
+ * The guide's rows for the skip of setup's own check (spec #385, ticket #387): one row in "If something goes wrong" whose first cell holds
+ * each of the Module's three phrases (SKIP_PHRASES: the skip line, the lock stop, the stop when publishing fails after a skip), found
+ * through findGuideRow. The skip row says it happens only on npm's public package source; the lock row says whose move it is; the publish
+ * row says to share only the report's lines that say why, without ids, web addresses or names. The manual build step holds its sentence.
+ */
+export const SKIP_GUIDE = {
+  skip: ["only when npm uses npm's public package source"],
+  lock: ["Your IT admin's"],
+  publish: ["only the lines of the report that say why", "leave out any ids, web addresses and names", "Mordecai's makers", "your IT admin's"],
+};
+export const SKIP_MANUAL_SENTENCE = "If `npm install` can't get the parts from npm's public package source on this computer, go on to publishing: Microsoft builds the app when you publish.";
+export function skipGuideProblems(guide) {
+  const problems = [];
+  for (const [kind, phrase] of Object.entries(SKIP_PHRASES)) {
+    const rows = findGuideRow(guide, { contains: phrase }).filter((row) => row.first.includes(phrase));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${phrase}" (the ${kind} words), expected one (#387).`);
+    for (const row of rows) {
+      for (const clause of SKIP_GUIDE[kind]) if (!row.whole.includes(clause)) problems.push(`${GUIDE_REL}:${row.line}: the row for the ${kind} words doesn't say "${clause}" (#387).`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for the ${kind} words says "team": the guide says "Manager".`);
+    }
+  }
+  if (!guide.text.replace(/\s+/g, " ").includes(SKIP_MANUAL_SENTENCE)) problems.push(`${GUIDE_REL}: the manual "check that the app still builds" step doesn't say: ${SKIP_MANUAL_SENTENCE} (#387)`);
   return problems;
 }
 
@@ -5345,6 +5372,14 @@ function lint() {
     expectProblems("a sign-in row that says no one's move", npmGuideProblems(readGuide(real.replace("Your IT admin's. The package source wants a sign-in", "The package source wants a sign-in"))), 1);
     expectProblems("two rows for the disk stop", npmGuideProblems(readGuide(real.replace(`| "... this computer's ${NPM_PHRASES.disk}"`, `| "... this computer's ${NPM_PHRASES.disk}" | x |\n| "... this computer's ${NPM_PHRASES.disk}"`))), 1);
     failures.push(...npmGuideProblems(readGuide()));
+    // The skip's rows (#387): each phrase has its row, each row its clauses, and the manual step its sentence.
+    expectProblems("the guide's skip rows as they are", skipGuideProblems(readGuide(real)), 0);
+    for (const [kind, phrase] of Object.entries(SKIP_PHRASES)) expectProblems(`no row for the ${kind} words`, skipGuideProblems(readGuide(real.replaceAll(phrase, "something else"))), 1);
+    expectProblems("a skip row that doesn't say it is only on npm's public source", skipGuideProblems(readGuide(real.replace("It happens only when npm uses npm's public package source", "It happens"))), 1);
+    expectProblems("a publish row that doesn't say to leave out ids", skipGuideProblems(readGuide(real.replace("and leave out any ids, web addresses and names, because", "because"))), 1);
+    expectProblems("a lock row that says no one's move", skipGuideProblems(readGuide(real.replace("Your IT admin's. Setup couldn't download the parts", "Setup couldn't download the parts"))), 1);
+    expectProblems("the manual step without its sentence", skipGuideProblems(readGuide(real.replace("go on to\npublishing: Microsoft builds", "stop\nhere: Microsoft builds"))), 1);
+    failures.push(...skipGuideProblems(readGuide()));
   }
 
   // ---- The proxy guide check (#377, #378) ----

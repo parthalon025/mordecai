@@ -1342,6 +1342,23 @@ expect("FAKE_MS_FAIL=link still prints no address and exits 1", linkFail.status 
       failedPrints[0].includes(`(fake, FAKE_MS_FAIL=deploy-build). Commit SHA: ${failedBuild.head}.`) &&
       /Session ID: /.test(failedPrints[1]),
   );
+  // "app build-status" (#387): the report on HEAD's build, read after a publish that failed when setup skipped its own check.
+  const statusRun = msRun(failedBuild, ["app", "build-status", "--show-log", "--non-interactive"], { FAKE_MS_FAIL: "deploy-build" });
+  expect(
+    `app build-status --show-log: the branch and commit, the build's status and a made-up log, exit 0 (${JSON.stringify(statusRun.stdout)})`,
+    statusRun.status === 0 && statusRun.stdout.includes(`Using branch 'main' at commit ${failedBuild.head}.`) && statusRun.stdout.includes("Build status: Failed") && /\[build-status\] Fake build log/.test(statusRun.stdout),
+  );
+  const plainStatus = msRun(native, ["app", "build-status", "--non-interactive"]);
+  expect("app build-status without --show-log: the status, no log", plainStatus.status === 0 && plainStatus.stdout.includes("Build status: Succeeded") && !/Fake build log/.test(plainStatus.stdout));
+  const noReport = msRun(failedBuild, ["app", "build-status", "--show-log", "--non-interactive"], { FAKE_MS_FAIL: "build-status", FORCE_COLOR: "1" });
+  expect(
+    `app build-status with build-status: exit 1, the tool's red failure and a Session ID line (${JSON.stringify(noReport.stderr)})`,
+    noReport.status === 1 && noReport.stderr.startsWith(RED_PRINT) && noReport.stderr.includes("(fake, FAKE_MS_FAIL=build-status)") && /Session ID: /.test(noReport.stderr),
+  );
+  // Its check-only mode: the call fits the snapshot; an option the snapshot doesn't record is refused.
+  const checkOnly = (args) => msRun(native, args, { FAKE_MS_CHECK_ONLY: "1" }).status;
+  expect("check-only: app build-status --show-log --non-interactive fits the snapshot", checkOnly(["app", "build-status", "--show-log", "--non-interactive"]) === 0);
+  expect("check-only: app build-status with an option the snapshot lacks is refused", checkOnly(["app", "build-status", "--show-logs"]) === 1);
 
   // ---- The stand-in npm's lock modes (#386): install-lock and rewrite-lock; plain install and build answer as they always did ----
   const npmDir = (name) => {

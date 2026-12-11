@@ -1119,10 +1119,28 @@ if ($sdkCheck -ne 0) {
   Stop-Setup -FreshStart ("This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.`r`n`r`n" +
     "Delete this folder:`r`n$AppDir`r`nand the setup folder:`r`n$Tools`r`n`r`nThen download Get-Mordecai.cmd again and double-click it.")
 }
+# When the app's install still fails after every retry, setup may skip its own check of the app (spec #385): nothing built here is
+# published, as Microsoft builds the uploaded commit. The lock goes back as it is in setup's last commit (a failure is ignored: the
+# check reads what is there), then setup-check.mjs app-skip decides from npm's kept error text, npm's registry and that lock: 0 skip
+# (its paragraphs, shown on one line, and no npm run build), 2 the lock stop (its paragraphs), anything else fix 9's stop ($NpmStop).
+# Nothing about the skip is written to disk: the next run tries the download again.
+$Skipped = $false
 Invoke-Npm app install --no-fund --no-audit
-if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }
-& npm run build
-if ($LASTEXITCODE -ne 0) { Stop-Setup "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the black window." }
+if ($LASTEXITCODE -ne 0) {
+  & git checkout -q HEAD -- package-lock.json 2>$null
+  $skipWords = Read-SetupCheck app-skip ps $NpmErrors
+  $skipExit = $LASTEXITCODE
+  $skipLines = @($skipWords -split '\r?\n' | Where-Object { $_ })
+  if ($skipExit -eq 2 -and $skipLines.Count) { Stop-Setup ($skipLines -join "`r`n`r`n") }
+  if ($skipExit -ne 0 -or -not $skipLines.Count) { Stop-Setup $NpmStop }
+  Write-Host ($skipLines -join ' ') -ForegroundColor Yellow
+  Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue
+  $Skipped = $true
+}
+if (-not $Skipped) {
+  & npm run build
+  if ($LASTEXITCODE -ne 0) { Stop-Setup "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the black window." }
+}
 
 Write-Step 'Saving your copy'
 Save-ToGit 'Set up Mordecai'
@@ -1163,7 +1181,25 @@ Remove-Item -LiteralPath $GitErrors -Force -ErrorAction SilentlyContinue
 
 Write-Step 'Publishing'
 Invoke-Ms app deploy
-if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-MsStop "Publishing didn't finish." '') -Said $MsSaid }
+if ($LASTEXITCODE -ne 0) {
+  if (-not $Skipped) { Stop-Setup (Get-MsStop "Publishing didn't finish." '') -Said $MsSaid }
+  # After a skip, the build Microsoft made while publishing is this version's first: setup shows Microsoft's report on it
+  # (build-report's line, then the report call) and stops with setup-check.mjs publish-stop, reported when the report call exited 0.
+  # The deploy's line goes to it through a file (PowerShell 5.1 pipes text to a program in ASCII), and the stop's last paragraph
+  # carries it, cleaned, so Stop-Setup takes no -Said.
+  $deploySaid = $MsSaid
+  Write-Host (Read-SetupCheck build-report skipped)
+  Invoke-Ms app build-status --show-log --non-interactive
+  $report = if ($LASTEXITCODE -eq 0) { 'reported' } else { 'unreported' }
+  $saidFile = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllText($saidFile, $deploySaid, (New-Object Text.UTF8Encoding $false))
+  $publishStop = Read-SetupCheck -InFile $saidFile publish-stop $report ps
+  $publishExit = $LASTEXITCODE
+  Remove-Item -LiteralPath $saidFile -Force -ErrorAction SilentlyContinue
+  $publishLines = @($publishStop -split '\r?\n' | Where-Object { $_ })
+  if ($publishExit -eq 0 -and $publishLines.Count) { Stop-Setup ($publishLines -join "`r`n`r`n") }
+  Stop-Setup (Get-MsStop "Publishing didn't finish." '') -Said $deploySaid
+}
 
 $url = Get-FirstUrl (Invoke-Ms -Read app play --no-browser)
 

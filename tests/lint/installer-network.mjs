@@ -454,12 +454,16 @@ export function npmHelperProblems(rel, text, helper) {
  * npm's exit code, so a failed install stops even when npm-stop printed nothing ($NpmStop is then plain words Invoke-Npm made).
  */
 export const NPM_STOP_LINE = "if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }";
+// The app's install may open the skip branch instead (#387): a block on the same exit code, which stops but where setup-check.mjs app-skip
+// says to skip its own check (the skip rules in installer-npm.mjs hold that block to one decision and the app's stop after it).
+export const NPM_SKIP_OPEN = "if ($LASTEXITCODE -ne 0) {";
 export function npmStopProblems(rel, text) {
   if (!/\.ps1$/i.test(rel)) return [];
   const code = codeLinesOf(rel, text);
+  const next = (n) => code.find((c) => c.n > n)?.line.trim();
   return code
     .filter(({ line }) => /^\s*Invoke-Npm\s/.test(line))
-    .filter(({ n }) => code.find((c) => c.n > n)?.line.trim() !== NPM_STOP_LINE)
+    .filter(({ line, n }) => next(n) !== NPM_STOP_LINE && !(/^\s*Invoke-Npm\s+app\s/.test(line) && next(n) === NPM_SKIP_OPEN))
     .map(({ n }) => `${rel}:${n}: runs Invoke-Npm without the next line stopping on npm's exit code (${NPM_STOP_LINE}). A failed install stops on the failure itself, never on whether the stop's words came (the twenty-fifth rule).`);
 }
 
@@ -2459,6 +2463,8 @@ export function networkFailures(app, files, harness) {
   expect("NODE_OPTIONS in a cmd comment", retryVariableProblems("x.cmd", 'rem never set "NODE_OPTIONS=" here\r\n', []), 0);
   expect("npm install through npm_call", npmHelperProblems("x.sh", `${helperSh}npm_call app install --no-fund --no-audit || stop "$NPM_STOP"\n`, "npm_call"), 0);
   expect("Invoke-Npm, then the stop on npm's exit code", npmStopProblems("x.ps1", `Invoke-Npm app install --no-fund\r\n${NPM_STOP_LINE}\r\n`), 0);
+  expect("the app's Invoke-Npm, then the skip branch on npm's exit code (#387)", npmStopProblems("x.ps1", `Invoke-Npm app install --no-fund\r\n${NPM_SKIP_OPEN}\r\n`), 0);
+  expect("the tool's Invoke-Npm, then a block that is not the stop (#387)", npmStopProblems("x.ps1", `Invoke-Npm tool ci --prefix x\r\n${NPM_SKIP_OPEN}\r\n`), 1);
   expect("Invoke-Npm, then a stop keyed on the stop's words", npmStopProblems("x.ps1", "Invoke-Npm app install --no-fund\r\nif ($NpmStop) { Stop-Setup $NpmStop }\r\n"), 1);
   expect("Invoke-Npm with no stop after it", npmStopProblems("x.ps1", "Invoke-Npm app install --no-fund\r\nWrite-Host 'done'\r\n"), 1);
   // #331: the helper runs npm once and once more through the relay, keeps the error text on a failure, and the app's install is one call.
