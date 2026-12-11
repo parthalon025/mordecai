@@ -231,7 +231,7 @@ import { wrap80 } from "../installer/fake-git.mjs";
 import { proxyOf } from "../installer/fake-npm.mjs";
 import { FALLBACK_SHELLS, GCM_SETUP_NAMES, bashFunctionRanges, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
 import { npmFailures } from "./installer-npm.mjs";
-import { rerunFailures } from "./installer-rerun.mjs";
+import { rerunFailures, rerunShellFailures } from "./installer-rerun.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
@@ -537,9 +537,16 @@ export const FROZEN_ENV = {
     "scripts/install/install-mac.sh",
     "scripts/install/uninstall-mac.sh",
   ],
-  // How this run of setup started (spec #305; #314): the Mac getter sets it from the Terminal line or the Update icon's exports, and the
-  // Mac installer's stops and pauses read it. The Windows shells join this list with their own tickets.
-  MORDECAI_ENTRY: ["scripts/install/get-mordecai.sh", "scripts/install/install-mac.sh"],
+  // How this run of setup started (spec #305; #312, #314): Get-Mordecai.cmd sets it for the black-window route's batch file and Node.js script,
+  // and the Mac getter sets it from the Terminal line or the Update icon's exports for the Mac installer's stops and pauses. The
+  // PowerShell route joins this list with its own ticket.
+  MORDECAI_ENTRY: [
+    "Get-Mordecai.cmd",
+    "scripts/install/get-mordecai.sh",
+    "scripts/install/install-mac.sh",
+    "scripts/install/install-windows.cmd",
+    "scripts/install/install-windows.mjs",
+  ],
   MORDECAI_GESTALT: [
     "scripts/install/install-mac.sh",
     "scripts/install/install-windows.cmd",
@@ -2054,12 +2061,12 @@ export function macLineProblems(files = {}) {
  * The guide's rows for npm's stops (#331): one row in "If something goes wrong" for each cause a stop names (the certificate and proxy
  * rows are the proxy guide check's), keyed on the stop's own phrase (NPM_PHRASES), and the rows that are IT's move say so.
  */
-export const NPM_GUIDE_CAUSES = ["held-back", "network", "sign-in", "refused", "files", "blocked", "disk", "source-error", "integrity", "unknown"];
+export const NPM_GUIDE_CAUSES = ["held-back", "network", "sign-in", "refused", "public-refused", "files", "blocked", "disk", "source-error", "integrity", "unknown"];
 /** The eighth rule, for one installer file: it hands the tool's lock folder to setup-check.mjs tool and installs the tool from it with npm ci --prefix ... --ignore-scripts (the route's helper call form `ci`). */
 export function toolInstallProblems(file, text, lockDir, ci, rel) {
   return lockDir.test(text) && ci.test(text) ? [] : [`${file}: must hand ${rel} to setup-check.mjs tool and install the setup tool from it with npm ci --prefix ... --ignore-scripts, as the company-feed job and the contract maker do (the eighth rule).`];
 }
-export const NPM_GUIDE_IT = ["sign-in", "refused", "blocked", "cache-owner"];
+export const NPM_GUIDE_IT = ["sign-in", "refused", "public-refused", "blocked", "cache-owner"];
 // The two stops only the Mac makes (#333, NPM_MAC_PHRASES): a row each, keyed on the stop's own phrase like the causes above.
 export const NPM_GUIDE_MAC_CAUSES = ["files", "cache-owner"];
 export function npmGuideProblems(guide) {
@@ -4559,24 +4566,37 @@ function lint() {
     const read = readToolLock(path.join(APP, rel), wantedTool(pin));
     if (read.problem) failures.push(`${rel}: ${read.problem} The installers install the tool from this lock (${pin}): regenerate it, as its package.json says.`);
     else failures.push(...lockAddressProblems(`${rel}/package-lock.json`, read.lock));
+    // The Windows installers run it through their npm helper (Invoke-Npm, npmCall: the twenty-fifth rule), the Mac's through npm_call.
+    const psHands = /Join-Path \$PSScriptRoot 'cli'/;
+    const psCi = /Invoke-Npm tool ci --prefix \$Tools\b[^\n]*--ignore-scripts/;
+    const nodeHands = /path\.join\(here, "cli"\)/;
+    const nodeCi = /npmCall\("tool", \["ci", "--prefix", tools\b[^\]]*"--ignore-scripts"/;
+    const macHands = /"\$APP_DIR\/scripts\/install\/cli"/;
+    const macCi = /npm_call tool ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/;
     for (const [file, lockDir, ci] of [
-      // The Windows installers run it through their npm helper (Invoke-Npm, npmCall: the twenty-fifth rule).
-      ["scripts/install/install-windows.ps1", /Join-Path \$PSScriptRoot 'cli'/, /Invoke-Npm tool ci --prefix \$Tools\b[^\n]*--ignore-scripts/],
-      ["scripts/install/install-windows.mjs", /path\.join\(here, "cli"\)/, /npmCall\("tool", \["ci", "--prefix", tools\b[^\]]*"--ignore-scripts"/],
-      ["scripts/install/install-mac.sh", /"\$APP_DIR\/scripts\/install\/cli"/, /npm_call tool ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/],
+      ["scripts/install/install-windows.ps1", psHands, psCi],
+      ["scripts/install/install-windows.mjs", nodeHands, nodeCi],
+      ["scripts/install/install-mac.sh", macHands, macCi],
     ]) {
       failures.push(...toolInstallProblems(file, fs.readFileSync(path.join(APP, file), "utf8"), lockDir, ci, rel));
     }
-    // The rule shown red on made-up installer text (#333): the Mac's relay form (npm_call tool ci --prefix "$TOOLS" ...) holds --ignore-scripts.
+    // The rule shown red on made-up installer text (#331, #333): each route's relay form holds --ignore-scripts, and none without it passes.
     const eighth = (what, got, want) => {
       if (got.length !== want) failures.push(`self-test: ${what}: expected ${want} problem(s), got ${got.length}`);
     };
-    const handsOver = /"\$APP_DIR\/scripts\/install\/cli"/;
-    const macCi = /npm_call tool ci --prefix "\$TOOLS"[^\n]*--ignore-scripts/;
+    const handsOver = macHands;
     const macText = '  SETUP_LOCK="$APP_DIR/scripts/install/cli"\n  3) npm_call tool ci --prefix "$TOOLS" --no-fund --no-audit --ignore-scripts || stop "$NPM_STOP" ;;\n';
     eighth("the eighth rule: the Mac's relay form with --ignore-scripts", toolInstallProblems("x.sh", macText, handsOver, macCi, rel), 0);
     eighth("the eighth rule: the Mac's relay form without --ignore-scripts", toolInstallProblems("x.sh", macText.replace(" --ignore-scripts", ""), handsOver, macCi, rel), 1);
     eighth("the eighth rule: a bare npm ci on the Mac is not the relay form", toolInstallProblems("x.sh", macText.replace("npm_call tool ci", "npm ci"), handsOver, macCi, rel), 1);
+    const psText = "$SetupLock = Join-Path $PSScriptRoot 'cli'\nInvoke-Npm tool ci --prefix $Tools --no-fund --no-audit --ignore-scripts\n";
+    eighth("the eighth rule: the PowerShell route's relay form with --ignore-scripts", toolInstallProblems("x.ps1", psText, psHands, psCi, rel), 0);
+    eighth("the eighth rule: the PowerShell route's relay form without --ignore-scripts", toolInstallProblems("x.ps1", psText.replace(" --ignore-scripts", ""), psHands, psCi, rel), 1);
+    eighth("the eighth rule: a bare npm ci on the PowerShell route is not the relay form", toolInstallProblems("x.ps1", psText.replace("Invoke-Npm tool ci", "npm ci"), psHands, psCi, rel), 1);
+    const nodeText = 'const lock = path.join(here, "cli");\n  npmCall("tool", ["ci", "--prefix", tools, "--no-fund", "--no-audit", "--ignore-scripts"]);\n';
+    eighth("the eighth rule: the Node.js route's relay form with --ignore-scripts", toolInstallProblems("x.mjs", nodeText, nodeHands, nodeCi, rel), 0);
+    eighth("the eighth rule: the Node.js route's relay form without --ignore-scripts", toolInstallProblems("x.mjs", nodeText.replace(', "--ignore-scripts"', ""), nodeHands, nodeCi, rel), 1);
+    eighth("the eighth rule: a bare npm ci on the Node.js route is not the relay form", toolInstallProblems("x.mjs", nodeText.replace('npmCall("tool", ["ci"', 'spawnSync("npm", ["ci"'), nodeHands, nodeCi, rel), 1);
     eighth("the eighth rule: the lock not handed over", toolInstallProblems("x.sh", macText.replace("$APP_DIR/scripts/install/cli", "$APP_DIR"), handsOver, macCi, rel), 1);
   }
 
@@ -5411,6 +5431,7 @@ function lint() {
     expectProblems("no row for the Mac's root-owned cache stop", npmGuideProblems(readGuide(real.replace(NPM_MAC_PHRASES["cache-owner"], "belongs to someone"))), 1);
     expectProblems("the cache row that says no one's move", npmGuideProblems(readGuide(real.replace("Your IT admin's. An earlier `sudo npm`", "An earlier `sudo npm`"))), 1);
     expectProblems("the Windows files row, which no longer holds the Mac's phrase, is not the Mac's row", npmGuideProblems(readGuide(real.replace(`"... ${NPM_MAC_PHRASES.files}" (on a Mac)`, `"... a program on this computer is ${NPM_PHRASES.files}"`))), 2);
+    expectProblems("no row for the public package source's refusal", npmGuideProblems(readGuide(real.replace(NPM_PHRASES["public-refused"], "turned this computer away"))), 1);
     expectProblems("a sign-in row that says no one's move", npmGuideProblems(readGuide(real.replace("Your IT admin's. The package source wants a sign-in", "The package source wants a sign-in"))), 1);
     expectProblems("two rows for the disk stop", npmGuideProblems(readGuide(real.replace(`| "... this computer's ${NPM_PHRASES.disk}"`, `| "... this computer's ${NPM_PHRASES.disk}" | x |\n| "... this computer's ${NPM_PHRASES.disk}"`))), 1);
     failures.push(...npmGuideProblems(readGuide()));
@@ -5953,6 +5974,8 @@ function lint() {
   failures.push(...npmFailures());
   // The re-run words and the Module half of the re-run rule (spec #305, ticket #311): the table's fixtures, in tests/lint/installer-rerun.mjs.
   failures.push(...rerunFailures());
+  // The shells' half of the re-run rule on the black-window route (spec #305, ticket #312): Get-Mordecai's marker, the batch file's copy of the phrases, the Node.js script's reading.
+  failures.push(...rerunShellFailures({ codeLines, read: (rel) => fs.readFileSync(path.join(APP, rel), "utf8") }));
   // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----
   let notOnHostedList = [];
   {
@@ -6110,7 +6133,7 @@ function lint() {
     console.error(failures.join("\n"));
     process.exit(1);
   }
-  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${npmFailures.fixtures} npm-reader fixtures, ${rerunFailures.fixtures} re-run words fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
+  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${npmFailures.fixtures} npm-reader fixtures, ${rerunFailures.fixtures + rerunShellFailures.fixtures} re-run words fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
 // node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route

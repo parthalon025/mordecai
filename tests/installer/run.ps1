@@ -454,6 +454,12 @@ try {
     $seen = @($seen) + @(Test-MsCallCounts $calls $ph.MsCallCounts)
     # MsOrder: calls this run made in that order (the sign-out before the new sign-in, #356).
     $seen = @($seen) + @(Test-MsOrder $calls @($ph.MsOrder | Where-Object { $_ }))
+    # The guard by the phase's last app install (#386): one npm run build after a good one; no upload (git push, from Git's event
+    # trace, read only for a phase that stopped) and no publish after a failed one that ended in a stop.
+    $pushCount = if ($stopped) { @(Get-PushRoutes $sandbox.GitTrace2 $fixtureProxy $sandbox.GitHost -Skip $pushesBefore).Count } else { 0 }
+    $seen = @($seen) + @(Test-AppBuild -NpmCalls $npmCalls -MsCalls $calls -Pushes $pushCount -Stopped:$stopped)
+    # LockKept: the uploaded commit carries the release's package-lock.json.
+    if ($ph.LockKept) { $seen = @($seen) + @(Test-LockKept -AppDir $appDir -MsCalls $calls -Release ([IO.File]::ReadAllText((Join-Path $RepoRoot 'package-lock.json')))) }
     # LastSaw / LastNotSaw: what the installer's last message (the stop, or the closing message) must (not) show, apart from
     # what the setup tool itself printed in the black window above it.
     $seen = @($seen) + @(@($ph.LastSaw | Where-Object { $_ } | Where-Object { $last -notmatch $_ } | ForEach-Object { "the last message never showed: $_" }) +
