@@ -92,7 +92,8 @@
 // Seventeenth rule: the downloads list (scripts/install/downloads.txt, docs/adr/0021), the programs setup may download into the
 // setup folder when the computer's own installer can't, pinned with their SHA-256. Its format is one cmd, PowerShell and the
 // Mac's bash 3.2 can all read before Node.js exists: five fields separated by single spaces, a known program and chip, a
-// three-number version, 64 lowercase hex characters, the publisher's file name, one Node.js line per Windows chip. Each Windows
+// three-number version, 64 lowercase hex characters, the publisher's file name, one Node.js line per Windows chip, and one Git
+// Credential Manager line per Mac chip (darwin-arm64, darwin-x64; gcm-osx-<chip>-<version>.tar.gz) and none for Windows. Each Windows
 // shell names the Node.js floor once (NODE_FLOOR, $NodeFloor), both the same; the pinned Node.js is at or above it, and every
 // "Node.js <n> or newer" and "needs <n> or newer" in the Windows shells and the setup Module equals it. Proven on fixtures every run.
 import { spawnSync } from "node:child_process";
@@ -760,10 +761,14 @@ export function guideSmartAppControlProblems(guide) {
 // The pinned downloads setup may fetch into the setup folder when the computer's own installer can't: one entry per line,
 // "program version platform-chip sha256 file-name", single spaces, # starts a comment. A later package adds its program or chip here.
 export const DOWNLOADS_REL = "scripts/install/downloads.txt";
-export const DOWNLOAD_PROGRAMS = ["node"];
-export const DOWNLOAD_CHIPS = ["win-x64", "win-arm64"];
-// The Node.js lines every Windows shell needs: exactly one per chip.
-const NODE_CHIPS = ["win-x64", "win-arm64"];
+export const DOWNLOAD_PROGRAMS = ["node", "git-credential-manager"];
+// The Mac's chip names (darwin-arm64, darwin-x64) are set by package 2's Git Credential Manager lines (#371); package 11 reuses them.
+export const DOWNLOAD_CHIPS = ["win-x64", "win-arm64", "darwin-arm64", "darwin-x64"];
+// The lines a shell reads, exactly one per program and chip, and who reads them.
+const ONE_LINE_EACH = [
+  { program: "node", chips: ["win-x64", "win-arm64"], reader: "the Windows shells read" },
+  { program: "git-credential-manager", chips: ["darwin-arm64", "darwin-x64"], reader: "the Mac installer reads" },
+];
 
 /** The downloads list's problems: each line's format, one Node.js line per Windows chip, and each Node.js major at or above `floor` (when known). */
 export function downloadsProblems(text, floor, rel = DOWNLOADS_REL) {
@@ -792,13 +797,26 @@ export function downloadsProblems(text, floor, rel = DOWNLOADS_REL) {
       const major = Number(version.split(".")[0]);
       if (floor !== null && major < floor) problems.push(`${at}: Node.js ${version} is below the floor the Windows shells name (${floor}).`);
     }
+    // Git Credential Manager is a Mac fallback only (Windows has it with Git for Windows); the publisher's archive names its chip.
+    if (program === "git-credential-manager") {
+      if (!chip.startsWith("darwin-")) problems.push(`${at}: Git Credential Manager is pinned for the Mac only (darwin-arm64, darwin-x64); Windows gets it with Git for Windows.`);
+      else {
+        const want = `gcm-osx-${chip.slice("darwin-".length)}-${version}.tar.gz`;
+        if (file !== want) problems.push(`${at}: a Mac Git Credential Manager file is named ${want} on its GitHub release, not ${file}.`);
+      }
+    }
   });
-  for (const chip of NODE_CHIPS) {
-    const count = seen[`node ${chip}`] ?? 0;
-    if (count !== 1) problems.push(`${rel}: has ${count} node lines for ${chip}; it needs exactly one, which the Windows shells read.`);
+  const counted = new Set();
+  for (const { program, chips, reader } of ONE_LINE_EACH) {
+    for (const chip of chips) {
+      const key = `${program} ${chip}`;
+      counted.add(key);
+      const count = seen[key] ?? 0;
+      if (count !== 1) problems.push(`${rel}: has ${count} ${program} lines for ${chip}; it needs exactly one, which ${reader}.`);
+    }
   }
   for (const [key, count] of Object.entries(seen)) {
-    if (count > 1 && !NODE_CHIPS.some((chip) => key === `node ${chip}`)) problems.push(`${rel}: has ${count} lines for ${key}; one program has one line per chip.`);
+    if (count > 1 && !counted.has(key)) problems.push(`${rel}: has ${count} lines for ${key}; one program has one line per chip.`);
   }
   return problems;
 }
@@ -2132,8 +2150,23 @@ function lint() {
     const nodeLine = (version, chip, hash = hex("0"), file = `node-v${version}-${chip}.zip`) => `node ${version} ${chip} ${hash} ${file}`;
     const x64 = nodeLine("24.24.0", "win-x64", hex("a"));
     const arm = nodeLine("24.24.0", "win-arm64", hex("9"));
-    const list = (...lines) => ["# program version platform-chip sha256 file-name", "", ...lines, ""].join("\n");
+    const gcmLine = (version, chip, hash = hex("0"), file = `gcm-osx-${chip.replace("darwin-", "")}-${version}.tar.gz`) =>
+      `git-credential-manager ${version} ${chip} ${hash} ${file}`;
+    const gcmArm = gcmLine("3.0.2", "darwin-arm64", hex("b"));
+    const gcmX64 = gcmLine("3.0.2", "darwin-x64", hex("c"));
+    const lines = (...ls) => ["# program version platform-chip sha256 file-name", "", ...ls, ""].join("\n");
+    // Node.js fixtures keep the Mac's Git Credential Manager lines as pinned; Mac fixtures keep the Node.js lines as pinned.
+    const list = (...nodeLines) => lines(...nodeLines, gcmArm, gcmX64);
+    const macList = (...gcmLines) => lines(x64, arm, ...gcmLines);
     const listed = (what, text, count, floor = 24) => expectProblems(`downloads list: ${what}`, downloadsProblems(text, floor, "fixture.txt"), count);
+    listed("one Git Credential Manager line per Mac chip", macList(gcmArm, gcmX64), 0);
+    listed("a Git Credential Manager file name for the other chip", macList(gcmLine("3.0.2", "darwin-arm64", hex("b"), "gcm-osx-x64-3.0.2.tar.gz"), gcmX64), 1);
+    listed("a Git Credential Manager file name whose version differs", macList(gcmLine("3.0.2", "darwin-arm64", hex("b"), "gcm-osx-arm64-3.0.1.tar.gz"), gcmX64), 1);
+    listed("a Windows Git Credential Manager line", macList(gcmArm, gcmX64, gcmLine("3.0.2", "win-x64", hex("d"), "gcm-win-x86-3.0.2.zip")), 1);
+    listed("two darwin-arm64 Git Credential Manager lines", macList(gcmArm, gcmX64, gcmLine("3.0.1", "darwin-arm64")), 1);
+    listed("no darwin-x64 Git Credential Manager line", macList(gcmArm), 1);
+    listed("an uppercase Git Credential Manager hash", macList(gcmArm.replace(hex("b"), hex("B")), gcmX64), 1);
+    listed("a 63-character Git Credential Manager hash", macList(gcmArm.replace(hex("b"), "b".repeat(63)), gcmX64), 1);
     listed("one Node.js line per Windows chip", list(x64, arm), 0);
     listed("CRLF line ends", list(x64, arm).replaceAll("\n", "\r\n"), 0);
     listed("a short hash", list(x64.replace(hex("a"), "a".repeat(63)), arm), 1);

@@ -70,3 +70,24 @@ The reviewer re-runs the signature check and the recompute before merge. Raising
 - A standard-user Manager can finish setup with no administrator when winget can't install Node.js, and the setup folder holds a Node.js only Mordecai uses.
 - The pins go stale as Node.js 24 releases come out; a bump follows the procedure above. Until a bump, setup fetches the pinned release, which still runs Mordecai.
 - Packages 2 and 11 add their own sections below for their programs (and any redirect host they need), and follow every rule above.
+
+## Git Credential Manager on the Mac
+
+Package 2 of #274 (spec #369) makes Git Credential Manager a per-user fallback on the Mac: when a Mac has none, setup may download the pinned release into the setup folder and use it for setup's own Git calls. Every rule above holds; this section adds what differs.
+
+- **The pins.** Two lines in the downloads list: program `git-credential-manager`, platform-chips `darwin-arm64` and `darwin-x64` (the Mac's chip names, set here and reused for the Mac's Node.js), and the publisher's file name `gcm-osx-<arm64|x64>-<version>.tar.gz`. The gate holds one line per Mac chip, the file name for its own chip and version, and no Windows line (Windows gets Git Credential Manager with Git for Windows).
+- **The hosts and the one allowed redirect.** The download comes from the publisher's GitHub release, `https://github.com/git-ecosystem/git-credential-manager/releases/download/v<version>/<file name>`. github.com answers with a redirect to release-assets.githubusercontent.com. That one pair, github.com to release-assets.githubusercontent.com, is the one allowed redirect: it is followed HTTPS-only (on the request and on the redirect) and counted, at most one. nodejs.org serves its files with no redirect, so a redirect there is refused; GitHub serves every release file through one, so the Node.js rule can't hold here. A future change of GitHub's download host shows as the download stop and means one edit to the guide, which names the two hosts for IT.
+- **curl's call form.** `/usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl -q ...`: `-q` first, so no personal curl settings file applies; the four variables unset for the call; no `-v`, `--verbose`, `--trace` or `--trace-ascii`; no option that weakens certificate checking. The rule above, extended to the Mac.
+- **No global change.** Setup's own Git calls get the downloaded program through per-process settings: an empty `credential.helper` first, which clears any helper list, then `!'<full path>'` to the program in the setup folder. No Git settings file is written, and Git Credential Manager's own configure is never run.
+- **No download around a broken copy.** When an installed Git Credential Manager is there but won't start, setup stops and says so; it doesn't download another copy around it.
+- **The sign-in.** Git Credential Manager keeps its sign-in in the Mac's login keychain. Setup never sees a token.
+
+### The pin's trust and the bump procedure
+
+The publisher ships no checksum file. The pin's trust rests on two checks made at pin time, both shown in the pull request that changes the pins:
+
+1. **The hash.** Pin the newest release. For each Mac archive, the SHA-256 digest GitHub's release record lists for that asset (`gh api repos/git-ecosystem/git-credential-manager/releases/tags/v<version>`, the asset's `digest`) equals the SHA-256 recomputed from the archive's own download. The pull request shows both for each line.
+2. **The signature.** CI's macOS job, on a pull request that changes the Git Credential Manager lines, downloads each pinned archive from the publisher's release, checks it against the list's hash and GitHub's digest, unpacks it into a scratch folder, and runs `codesign --verify --strict` on `git-credential-manager` and every `.dylib`. `codesign -dv` must report the publisher's Developer ID Application authority, `Developer ID Application: Microsoft Corporation (UBF8T346G9)`, and its team identifier, `UBF8T346G9`. It runs nothing it unpacked. The pull request carries that step's output for both chips.
+3. **The macOS floor.** Re-read the release notes' oldest supported macOS. The setup Module's floor constant follows it: macOS 14 for 3.x (the 3.0.2 notes: "macOS 14 or later"). A release that needs a newer macOS raises the floor in the same pull request, and the pull request says so.
+
+The reviewer re-runs the digest compare and the recompute before merge. The first pins are 3.0.2, the newest release when they were made.
