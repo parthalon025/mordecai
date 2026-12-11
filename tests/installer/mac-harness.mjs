@@ -369,11 +369,92 @@ export function setFakeGitHostRun(sandbox, run, fail = "") {
 
 /**
  * The credential helpers Git ran that aren't the stand-in, from Git's trace: a run that reached one would have opened a real sign-in
- * window or used the Mac's own keychain. Returns the failures.
+ * window or used the Mac's own keychain. A launcher the harness wrote in the sandbox (writeGcmLauncher) is the stand-in. Returns the
+ * failures.
  */
 export function credentialHelperProblems(sandbox) {
   const trace = read(sandbox.gitTrace);
-  return trace === null ? [] : otherHelpers(trace).map((h) => `Git ran a credential helper other than the stand-in: ${h}`);
+  return trace === null ? [] : otherHelpers(trace, [sandbox.dir]).map((h) => `Git ran a credential helper other than the stand-in: ${h}`);
+}
+
+// ---- Git Credential Manager on the sandbox's Mac (the phase key gcm) ----
+
+/** What the stand-in launcher answers to --version: the real program's form, three numbers, "+", a build id. */
+export const GCM_STANDIN_VERSION = "2.6.1+3fe4d8c5b2e1a0f9c8d7e6b5a4f3e2d1c0b9a8f7";
+/**
+ * The phase key gcm: set-up (default) the launcher on PATH and Git set to use it; not-set-up the launcher on PATH, in a folder whose
+ * name has a space, and no helper setting; wont-run a launcher on PATH without execute permission, Git set to use it; none no launcher
+ * and no setting, a Mac with Apple's Git only (the runner refuses the phase where a Git Credential Manager is reachable).
+ */
+export const GCM_MODES = ["set-up", "not-set-up", "wont-run", "none"];
+
+/** The helper value that runs a program through the shell: "!", then its full path in single quotes, each ' written as '\''. */
+export const shellHelper = (file) => `!'${file.replaceAll("'", "'\\''")}'`;
+
+/**
+ * The stand-in Git Credential Manager's launcher, named as the real program, in `dir`: a bash script that answers --version in the real
+ * form and hands get, store and erase to the stand-in helper (fake-git.mjs credential). `executable` false leaves it without execute
+ * permission (gcm wont-run). Returns its path.
+ */
+export function writeGcmLauncher(dir, { executable = true, version = GCM_STANDIN_VERSION, nodeExecPath = process.execPath } = {}) {
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "git-credential-manager");
+  const q = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+  fs.writeFileSync(
+    file,
+    [
+      "#!/bin/bash",
+      "# The stand-in Git Credential Manager's launcher (tests/installer, mac-harness.mjs writeGcmLauncher). It never signs in anywhere.",
+      'case "$1" in',
+      `  --version) echo ${q(version)} ;;`,
+      `  get|store|erase) exec ${q(nodeExecPath)} ${q(FAKE_GIT)} credential "$1" ;;`,
+      '  *) echo "The stand-in Git Credential Manager (tests/installer) answers --version, get, store and erase only." >&2; exit 2 ;;',
+      "esac",
+      "",
+    ].join("\n"),
+  );
+  fs.chmodSync(file, executable ? 0o755 : 0o644);
+  return file;
+}
+
+/**
+ * Puts the sandbox's Mac in the phase's Git Credential Manager state (GCM_MODES): writes the launcher and the sandbox's own Git settings
+ * file (its home's .gitconfig, which only the harness writes: an empty credential.helper entry, then the launcher's shell helper), or
+ * removes that file. Returns the folders the phase puts first on PATH.
+ */
+export function prepareGcm(sandbox, mode = "set-up") {
+  if (!GCM_MODES.includes(mode)) throw new Error(`Unknown gcm mode '${mode}' (${GCM_MODES.join(", ")}).`);
+  const settings = path.join(sandbox.home, ".gitconfig");
+  fs.rmSync(settings, { force: true });
+  if (mode === "none") return [];
+  const dir = path.join(sandbox.harness, { "set-up": "gcm", "not-set-up": "gcm launcher", "wont-run": "gcm-wont-run" }[mode]);
+  const launcher = writeGcmLauncher(dir, { executable: mode !== "wont-run" });
+  if (mode !== "not-set-up") {
+    const value = shellHelper(launcher).replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+    fs.writeFileSync(settings, `[credential]\n\thelper =\n\thelper = "${value}"\n`);
+  }
+  return [dir];
+}
+
+/**
+ * Before a gcm none phase: any git-credential-manager (or -core) the setup tool could reach, looked for its way, on the phase's PATH or
+ * in its Git's exec-path (`execPath`, from `git --exec-path` in the phase's environment). The refusal names each, or null when none.
+ */
+export function gcmNoneRefusal(env, execPath, exists = fs.existsSync) {
+  const found = [];
+  for (const name of ["git-credential-manager", "git-credential-manager-core"]) {
+    for (const dir of (env.PATH ?? "").split(path.delimiter).filter(Boolean)) if (exists(path.join(dir, name))) found.push(path.join(dir, name));
+    if (execPath && exists(path.join(execPath, name))) found.push(path.join(execPath, name));
+  }
+  return found.length
+    ? `this gcm none phase could reach a Git Credential Manager (${[...new Set(found)].join(", ")}), so the setup tool would run a real one: run it on a Mac without one`
+    : null;
+}
+
+/** Git's exec-path in an environment, or null when `git --exec-path` fails or prints nothing. */
+export function gitExecPath(env) {
+  const r = spawnSync("git", ["--exec-path"], { encoding: "utf8", env });
+  return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
 }
 
 /** What a stop must never show: the stand-in host's address, an id shaped like a GUID (the repository's, the app's) or the sandbox's home folder. */
