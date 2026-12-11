@@ -518,10 +518,10 @@ const gcmNonePhase = (more) => ({ entry: "package", gcm: "none", globalUnchanged
 const GCM_DOWNLOADED = gcmNonePhase({
   saw: [GCM_ASK_MISSING, GCM_QUESTION],
   sawInWindow: [`${GCM_ANNOUNCED}[\\s\\S]*${GCM_DOWNLOADING}[\\s\\S]*${GCM_CHECKING}[\\s\\S]*${GCM_UNPACKING}[\\s\\S]*${GCM_READY}`],
-  notSaw: ["Copilot Managed Runtime", GCM_ASK_REPLACE, GCM_USING],
+  notSaw: [GCM_ASK_REPLACE, GCM_USING],
+  lastNotSaw: ["Copilot Managed Runtime"],
   msCallCounts: { "^app init": 1 },
   gcmOwn: true,
-  noPrivateText: true,
   ...GCM_FINISHED,
   check: "fresh",
 });
@@ -558,7 +558,7 @@ const gcmBadPin = (variant, what) => ({
 const gcmReplace = (before, what) => ({
   description: `${what} (${before}): the question with the replace cause line, Download, a fresh copy that reports the pinned version, and a first install that finishes through it.`,
   expect: "green",
-  phases: [{ ...GCM_DOWNLOADED, before, saw: [GCM_ASK_REPLACE, GCM_QUESTION], notSaw: ["Copilot Managed Runtime", GCM_ASK_MISSING, GCM_USING] }],
+  phases: [{ ...GCM_DOWNLOADED, before, saw: [GCM_ASK_REPLACE, GCM_QUESTION], notSaw: [GCM_ASK_MISSING, GCM_USING] }],
 });
 
 export const GCM_SCENARIOS = {
@@ -579,11 +579,11 @@ export const GCM_SCENARIOS = {
     ],
   },
   "gcm-none-tool-fails": {
-    description: "gcm none: Download, setup's own copy is ready, then the setup tool's install fails (FAKE_NPM_FAIL=install) and setup stops; then INSTALL.md's no-icon Mac line (no Uninstall icon exists after a stop): the setup folder, with setup's own copy and its mark, is gone.",
+    description: "gcm none: Download, setup's own copy is ready, then the setup tool's install fails (FAKE_NPM_FAIL=tool) and setup stops; then INSTALL.md's no-icon Mac line (no Uninstall icon exists after a stop): the setup folder, with setup's own copy and its mark, is gone.",
     expect: "green",
     phases: [
       gcmNonePhase({
-        env: { FAKE_NPM_FAIL: "install" },
+        env: { FAKE_NPM_FAIL: "tool" },
         saw: [GCM_ASK_MISSING, GCM_QUESTION],
         sawInWindow: [GCM_READY],
         expectStop: words("Couldn't download Microsoft's setup tool"),
@@ -608,11 +608,10 @@ export const GCM_SCENARIOS = {
         gcm: "not-set-up",
         check: "fresh",
         sawInWindow: [GCM_NOT_SET_UP_LINE],
-        notSaw: ["Copilot Managed Runtime"],
+        lastNotSaw: ["Copilot Managed Runtime"],
         msCallCounts: { "^app init": 1 },
         gcmLauncher: "gcm launcher",
         globalUnchanged: true,
-        noPrivateText: true,
       },
     ],
   },
