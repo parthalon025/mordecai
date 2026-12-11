@@ -96,7 +96,9 @@ import {
   clearTool,
   errorLine,
   foreignSdkImports,
+  GIT_FLOOR,
   gestaltNamed,
+  gitFloorStop,
   gitSaid,
   microsoftImports,
   parseSpec,
@@ -1096,6 +1098,37 @@ function lint() {
     if (run.status !== 0 || run.stdout !== "ana@contoso.example\n") failures.push(`self-test: setup-check.mjs account gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
     const none = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "account"], { input: ACCOUNT_TESTS[2][0], encoding: "utf8" });
     if (none.status !== 1 || none.stdout !== "") failures.push(`self-test: setup-check.mjs account (signed out) gave exit ${none.status} and ${JSON.stringify(none.stdout)}`);
+  }
+  // The Git floor (setup-check.mjs gitFloorStop, git-floor): after `git init -b main` failed, what `git --version` said gives the stop
+  // that names the version found and the one needed, or nothing (the stop keeps its own words) when Git meets the floor or the text
+  // names no version. The "2.28" in the sentence is the constant's.
+  {
+    const tooOld = (found) =>
+      `Couldn't prepare this folder with Git. Mordecai needs Git ${GIT_FLOOR} or newer, and this computer has Git ${found}. Update Git (git-scm.com has the newest), or ask your IT admin to update it, then run setup again.`;
+    if (GIT_FLOOR !== "2.28") failures.push(`self-test: GIT_FLOOR is ${JSON.stringify(GIT_FLOOR)}, not "2.28" (git init -b, which every installer runs, came in Git 2.28)`);
+    const FLOOR_TESTS = [
+      ["git version 2.20.1.windows.1\n", tooOld("2.20.1")],
+      ["git version 2.20.1\n", tooOld("2.20.1")],
+      ["2.27.9", tooOld("2.27.9")],
+      ["git version 1.9.5.msysgit.0\r\n", tooOld("1.9.5")],
+      ["git version 2.28.0", ""],
+      ["git version 2.28.0.windows.1\r\n", ""],
+      ["git version 2.39.5 (Apple Git-154)\n", ""],
+      ["git version 3.0.0", ""],
+      ["", ""],
+      ["'git' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n", ""],
+      ["xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools), missing xcrun at: /Library/Developer/CommandLineTools/usr/bin/xcrun\n", ""],
+    ];
+    for (const [text, want] of FLOOR_TESTS) {
+      const got = gitFloorStop(text);
+      if (got !== want) failures.push(`self-test: gitFloorStop(${JSON.stringify(text)}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    }
+    const floor = (input) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "git-floor"], { input, encoding: "utf8" });
+    for (const [text, want] of [FLOOR_TESTS[0], FLOOR_TESTS[4], FLOOR_TESTS[9]]) {
+      const run = floor(text);
+      const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
+      if (!ok) failures.push(`self-test: setup-check.mjs git-floor (${JSON.stringify(text)}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    }
   }
   // The relay the Windows installers run every setup tool call through: the program's error stream on this window as it comes
   // and whole in the file, its exit code ours; a program that can't start gives exit 1 and the file its error.

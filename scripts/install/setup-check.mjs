@@ -1,7 +1,7 @@
 // The installers' checks that read files, JSON or the setup tool's error output, which bash 3.2 on a Mac can't do: whether
 // the setup folder holds the right one of Microsoft's setup tools, whether the generated folder fits package.json, whether
 // `ms auth status --json` says someone is signed in (and as which account), whether gestalt.config.json names an agent, the
-// one line of what the setup tool said when a call failed, and why setup's upload (git push) failed.
+// one line of what the setup tool said when a call failed, why setup's upload (git push) failed, and whether Git is too old.
 // install-windows.ps1 and install-mac.sh run it with node; install-windows.mjs imports it. The installer lint
 // (tests/lint/installer.mjs) runs the same functions on the repository and proves them on fixtures.
 //
@@ -49,6 +49,10 @@
 //   node scripts/install/setup-check.mjs upload-words <first|update> <window> [<account>]
 //     0  the words before the upload are printed, one paragraph a line (uploadWords): <window> as the advice names it ("the
 //        black window", "the Terminal window"), <account> the one setup signed in with
+//   <git --version> | node scripts/install/setup-check.mjs git-floor
+//     Asked only after `git init -q -b main` failed.
+//     0  Git is older than GIT_FLOOR: the stop that names both versions is printed (gitFloorStop below)
+//     1  it isn't, or the text names no version: nothing is printed, and the stop keeps its own words
 //   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
 //     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
 //     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
@@ -729,6 +733,29 @@ export function uploadWords(kind, window, account = "") {
   ];
 }
 
+/**
+ * The oldest Git setup works with: every installer prepares the app folder with `git init -b main`, and Git learned -b in 2.28
+ * (one above the 2.27 Microsoft's setup tool declares).
+ */
+export const GIT_FLOOR = "2.28";
+
+// "git version 2.20.1.windows.1", "git version 2.39.5 (Apple Git-154)", or the bare number: the first three numbers, the third optional.
+const GIT_VERSION = /(?:^|\bgit version\s+)(\d+)\.(\d+)(?:\.(\d+))?/im;
+
+/**
+ * The stop for a Git older than GIT_FLOOR, from what `git --version` said, or "" when Git meets the floor or the text names no
+ * version. Setup asks only after `git init -b main` failed, so a working Git never meets it; "" keeps that stop's own words.
+ */
+export function gitFloorStop(text) {
+  const found = GIT_VERSION.exec(withoutColour(text).trim());
+  if (!found) return "";
+  const [major, minor] = GIT_FLOOR.split(".").map(Number);
+  const [have, haveMinor] = [Number(found[1]), Number(found[2])];
+  if (have > major || (have === major && haveMinor >= minor)) return "";
+  const version = found.slice(1).filter((part) => part !== undefined).join(".");
+  return `Couldn't prepare this folder with Git. Mordecai needs Git ${GIT_FLOOR} or newer, and this computer has Git ${version}. Update Git (git-scm.com has the newest), or ask your IT admin to update it, then run setup again.`;
+}
+
 // What was piped in; nothing when there is no input to read.
 function readStdin() {
   try {
@@ -807,6 +834,11 @@ function main([command, ...args]) {
     if (retry) console.log(`${retry.kind} ${retry.wait} ${retry.says}`);
     return retry ? 0 : 1;
   }
+  if (command === "git-floor") {
+    const stop = gitFloorStop(readStdin());
+    if (stop) console.log(stop);
+    return stop ? 0 : 1;
+  }
   if (command === "upload-stop") {
     const [account = ""] = args;
     console.log(uploadStop(readStdin(), account));
@@ -818,7 +850,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>]",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | git-floor (reads git --version)",
   );
   return 2;
 }
