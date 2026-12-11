@@ -575,6 +575,34 @@ export function fixedIconPlaceProblems(rel, text) {
     .map(({ n }) => `${rel}:${n}: holds a fixed icon place ("on your desktop ..."). Take where Update Mordecai is from the Module (setup-check.mjs updatesWords or iconWhere), so the words name only what was made.`);
 }
 
+// The twenty-first rule's third part (spec #317, ticket #336): every run says which action Mordecai calls the connector code lacks. Each shell
+// runs the check (setup-check.mjs actions; the Node.js route calls actionsCheck, the same function) once, after the connector step and the
+// second connection and before the "Building the app" step line, and holds none of the words: they are the Module's. Exit 1 with nothing
+// printed (a crash of Node.js) is nothing to say, so the printing is guarded by what was printed.
+export const ACTIONS_RUN = {
+  "scripts/install/install-windows.ps1": { run: /&\s*node\s+\$SetupCheck\s+actions\s+\$AppDir\b/, build: /Write-Step\s+'Building the app/, secondConnection: SECOND_CONNECTION["scripts/install/install-windows.ps1"].call, guard: /\$saidLines\.Count -gt 0/ },
+  "scripts/install/install-windows.mjs": { run: /\bactionsCheck\(/, build: /\bstep\("Building the app/, secondConnection: SECOND_CONNECTION["scripts/install/install-windows.mjs"].call, guard: /actionsStatus !== 1/ },
+  "scripts/install/install-mac.sh": { run: /\bnode\s+"\$SETUP_CHECK"\s+actions\s+"\$APP_DIR"/, build: /\bstep\s+"Building the app/, secondConnection: SECOND_CONNECTION["scripts/install/install-mac.sh"].call, guard: /\[ -n "\$ACTIONS_OUT" \]/ },
+};
+const ACTIONS_WORDS = /data policy blocks|to allow (?:it|them), then update Mordecai|more actions? (?:is|are) blocked/;
+/** The problems of one shell's run of the connector-code check (none for a file that makes none). */
+export function actionsRunProblems(rel, text) {
+  const spec = ACTIONS_RUN[rel];
+  if (!spec) return [];
+  const code = codeLines(rel, text);
+  const problems = code.filter(({ line }) => ACTIONS_WORDS.test(line)).map(({ n }) => `${rel}:${n}: holds a word of the data policy warning; they are setup-check.mjs's words.`);
+  const runs = code.filter(({ line }) => spec.run.test(line));
+  const builds = code.filter(({ line }) => spec.build.test(line));
+  const adds = code.filter(({ line }) => spec.secondConnection.test(line));
+  if (runs.length !== 1) return [...problems, `${rel}: runs the connector-code check ${runs.length} times; it needs exactly one.`];
+  if (builds.length !== 1) return [...problems, `${rel}: has ${builds.length} "Building the app" step lines; the check's place needs exactly one.`];
+  const at = runs[0].n;
+  if (at > builds[0].n) problems.push(`${rel}:${at}: runs the connector-code check after the "Building the app" step line; it runs before it.`);
+  if (adds.length && at < Math.max(...adds.map((a) => a.n))) problems.push(`${rel}:${at}: runs the connector-code check before the connector step's last call (line ${Math.max(...adds.map((a) => a.n))}); it runs after the connector step and the second connection.`);
+  if (!code.some(({ line }) => spec.guard.test(line))) problems.push(`${rel}:${at}: does not guard what the check printed (exit 1 with nothing printed is nothing to say).`);
+  return problems;
+}
+
 // The Git Credential Manager words rule (spec #369): its stop sentences are the Module's (setup-check.mjs gcmStop, the commands gcm-stop
 // and gcm-said), so every route says the same words and one edit changes them. The pieces only those sentences hold: the lead every one
 // shares, and each one's own words. Comments are exempt, and so is the Module itself.
@@ -3408,6 +3436,35 @@ function lint() {
           if (got !== want) failures.push(`self-test: expected ${want} second connection problem(s) in ${rel} with ${what}, got ${got}: ${secondConnectionProblems(rel, text).join(" | ")}`);
         }
         failures.push(...secondConnectionProblems(rel, real));
+      }
+      // The shells' run of the connector-code check (ticket #336), proven on made-up changes to each real shell, then on the shells themselves.
+      const RUNS = {
+        "scripts/install/install-windows.ps1": { run: "$said = @(& node $SetupCheck actions $AppDir)", build: "Write-Step 'Building the app (a few minutes)'", test: "if ($Update -and $held.Count -gt 0) {", sentence: "Write-Host \"Your organization's data policy blocks x\"", guard: "$saidLines.Count -gt 0" },
+        "scripts/install/install-windows.mjs": { run: "const actionsStatus = actionsCheck(appDir, (line) => {", build: 'step("Building the app (a few minutes)");', test: "if (isUpdate && held.length > 0) {", sentence: 'console.log("Ask your IT admin to allow it, then update Mordecai.");', guard: "actionsStatus !== 1" },
+        "scripts/install/install-mac.sh": { run: 'ACTIONS_OUT="$(node "$SETUP_CHECK" actions "$APP_DIR")"', build: 'step "Building the app (a few minutes)"', test: 'if [ "$UPDATE" = yes ] && [ "${#HELD[@]}" -gt 0 ]; then', sentence: 'printf "blocks x: the data policy blocks it\\n"', guard: '[ -n "$ACTIONS_OUT" ]' },
+      };
+      for (const [rel, r] of Object.entries(RUNS)) {
+        const real = fs.readFileSync(path.join(APP, rel), "utf8");
+        const eol = /\r\n/.test(real) ? "\r\n" : "\n";
+        const count = (text, needle) => text.split(needle).length - 1;
+        if (count(real, r.run) !== 1 || count(real, r.build) !== 1 || count(real, r.test) !== 1 || count(real, r.guard) < 1) {
+          failures.push(`self-test: ${rel} no longer holds the connector-code check's run, guard, build line and second connection test as the lint fixtures expect (${count(real, r.run)} runs, ${count(real, r.build)} build lines, ${count(real, r.test)} tests, ${count(real, r.guard)} guards)`);
+          continue;
+        }
+        const cases = [
+          ["the shell as it is", real, 0],
+          ["a second run", real.replace(r.run, `${r.run}${eol}${r.run}`), 1],
+          ["no run", real.replace(r.run, "// no run"), 1],
+          ["the run after the build step line", real.replace(`${r.run}`, "// moved").replace(r.build, `${r.build}${eol}${r.run}`), 1],
+          ["the run before the second connection", real.replace(r.run, "// moved").replace(r.test, `${r.run}${eol}${r.test}`), 1],
+          ["a sentence of the warning added", `${real}${eol}${r.sentence}${eol}`, 1],
+          ["no guard on what it printed", real.split(r.guard).join("false"), 1],
+        ];
+        for (const [what, text, want] of cases) {
+          const got = actionsRunProblems(rel, text).length;
+          if (got !== want) failures.push(`self-test: expected ${want} connector-code check problem(s) in ${rel} with ${what}, got ${got}: ${actionsRunProblems(rel, text).join(" | ")}`);
+        }
+        failures.push(...actionsRunProblems(rel, real));
       }
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });

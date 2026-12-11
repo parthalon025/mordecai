@@ -446,18 +446,22 @@ Object.assign(SCENARIOS, GCM_SCENARIOS);
 // The Windows twins are scenarios.ps1's Add-ConnectorActionScenario block (<name>-ps and <name>-node). FAKE_MS_SKIP (fake-ms/bin/ms.mjs)
 // does what a data policy does: an add for office365 leaves the listed method out of the connector's service file, prints the "Skipped"
 // line and exits 0, so setup finishes and publishes with nothing said. pristine: the stand-in can put a trimmed file back (later tickets).
-// connector-action-skipped is recorded red on today's code, on the words a later ticket adds; the other stays green.
+// connector-action-skipped is green since #336 (setup says which action is blocked, in the Terminal and in the closing message); the others stay green.
 const SKIPPED_LINE = words("Skipped 1 of");
 const BLOCKS_OUTLOOK_SEND = words("Your organization's data policy blocks Send an email (V2) on Office 365 Outlook, so sending email won't work.");
 const ASK_IT_ALLOW = words("Ask your IT admin to allow it, then update Mordecai.");
+// A run that blocks nothing says nothing of a data policy (#336).
+const NO_DATA_POLICY_WORDS = ["data policy blocks"];
 
 export const CONNECTOR_ACTION_SCENARIOS = {
   "connector-action-skipped": {
-    description: "A first install where the data policy leaves Send an email (V2) out of the Office 365 Outlook code (FAKE_MS_SKIP=office365:SendEmailV2): setup finishes and publishes, the Terminal shows the tool's Skipped line, and the Terminal and the last message must name the blocked action, the connector, the feature and whose move it is. Today nothing does, so it is red on the missing words.",
-    expect: "red",
-    expectSymptom: "check failed: the Terminal window never showed: Your\\\\s\\+organization",
+    description: "A first install where the data policy leaves Send an email (V2) out of the Office 365 Outlook code (FAKE_MS_SKIP=office365:SendEmailV2): setup finishes and publishes, the Terminal shows the tool's Skipped line and then the warning before the Building step line, and the Terminal and the last message name the blocked action, the connector, the feature and whose move it is, in the closing message's place (before the link line).",
+    expect: "green",
     pristine: true,
-    phases: [{ entry: "package", env: { FAKE_MS_SKIP: "office365:SendEmailV2" }, notSaw: ["Setup stopped"], sawInWindow: [SKIPPED_LINE, BLOCKS_OUTLOOK_SEND, ASK_IT_ALLOW], lastSaw: [BLOCKS_OUTLOOK_SEND, ASK_IT_ALLOW], check: "fresh" }],
+    phases: [{
+      entry: "package", env: { FAKE_MS_SKIP: "office365:SendEmailV2" }, notSaw: ["Setup stopped"], msCallCounts: { "^app deploy$": 1 },
+      sawInWindow: [`${SKIPPED_LINE}[\\s\\S]*${BLOCKS_OUTLOOK_SEND}[\\s\\S]*${ASK_IT_ALLOW}[\\s\\S]*==== Building the app`], lastSaw: [BLOCKS_OUTLOOK_SEND, ASK_IT_ALLOW, `${BLOCKS_OUTLOOK_SEND}[\\s\\S]*${ASK_IT_ALLOW}[\\s\\S]*Its link is copied`], check: "fresh",
+    }],
   },
   "connector-action-unused-skipped": {
     description: "A first install where the data policy leaves out an action Mordecai does not call (FAKE_MS_SKIP=office365:SharedMailboxSendEmailV2): the Terminal shows the tool's Skipped line and nothing about a data policy; setup finishes as it always did.",
@@ -483,6 +487,9 @@ const FIRST_SKIPPED = {
   fileCounts: { [OUTLOOK_FILE]: { [SEND_EMAIL_METHOD]: 0 } }, check: "fresh",
 };
 const UPDATE_AGAIN = { entry: "package", saw: UPDATE_WORDS, notSaw: [...NO_FIRST_INSTALL_WORDS, "Setup stopped"], check: "update-connect" };
+// The warning (#336): in the Terminal and in the closing message while the action is still blocked, in neither once IT has allowed it.
+const STILL_BLOCKED_WORDS = { sawInWindow: [BLOCKS_OUTLOOK_SEND, ASK_IT_ALLOW], lastSaw: [BLOCKS_OUTLOOK_SEND, ASK_IT_ALLOW] };
+const UPDATE_ALLOWED = { ...UPDATE_AGAIN, notSaw: [...UPDATE_AGAIN.notSaw, ...NO_DATA_POLICY_WORDS], lastNotSaw: NO_DATA_POLICY_WORDS };
 Object.assign(CONNECTOR_ACTION_SCENARIOS, {
   "connector-action-allowed-again": {
     description: "A first install where the data policy leaves Send an email (V2) out (FAKE_MS_SKIP), then IT allows it and the update runs (no skip): office365 is connected exactly once more, the step line and the sentence show in the Terminal, setup does not stop, the service file holds SendEmailV2 again, and the registration holds one office365 reference.",
@@ -491,7 +498,7 @@ Object.assign(CONNECTOR_ACTION_SCENARIOS, {
     phases: [
       FIRST_SKIPPED,
       {
-        ...UPDATE_AGAIN, sawInWindow: [CONNECTING_AGAIN, CONNECT_AGAIN_SENTENCE], msCallCounts: { [ADD_OFFICE365]: 1 },
+        ...UPDATE_ALLOWED, sawInWindow: [CONNECTING_AGAIN, CONNECT_AGAIN_SENTENCE], msCallCounts: { [ADD_OFFICE365]: 1 },
         fileCounts: { [OUTLOOK_FILE]: { [SEND_EMAIL_METHOD]: 1 }, "ms.config.json": { [OFFICE365_REFERENCE]: 1 } },
       },
     ],
@@ -503,7 +510,7 @@ Object.assign(CONNECTOR_ACTION_SCENARIOS, {
     phases: [
       FIRST_SKIPPED,
       {
-        ...UPDATE_AGAIN, env: { FAKE_MS_SKIP: "office365:SendEmailV2" }, sawInWindow: [CONNECTING_AGAIN, CONNECT_AGAIN_SENTENCE], msCallCounts: { [ADD_OFFICE365]: 1 },
+        ...UPDATE_AGAIN, env: { FAKE_MS_SKIP: "office365:SendEmailV2" }, sawInWindow: [CONNECTING_AGAIN, CONNECT_AGAIN_SENTENCE, ...STILL_BLOCKED_WORDS.sawInWindow], lastSaw: STILL_BLOCKED_WORDS.lastSaw, msCallCounts: { [ADD_OFFICE365]: 1 },
         fileCounts: { [OUTLOOK_FILE]: { [SEND_EMAIL_METHOD]: 0 }, "ms.config.json": { [OFFICE365_REFERENCE]: 1 } },
       },
     ],
@@ -516,7 +523,7 @@ Object.assign(CONNECTOR_ACTION_SCENARIOS, {
       { entry: "package", env: { FAKE_MS_SKIP: "office365:SendEmailV2", FAKE_NPM_FAIL: "build" }, expectStop: "The app didn't build\\.", msCallCounts: { [ADD_OFFICE365]: 1 } },
       {
         entry: "package", saw: ["Who else should be able to open it"], notSaw: ["Setup stopped", "Connecting office365 again", "connects office365 again", "connect office365 again", "Everyone who uses it gets this version"],
-        msCallCounts: { [ADD_OFFICE365]: 0 }, check: "resume",
+        msCallCounts: { [ADD_OFFICE365]: 0 }, ...STILL_BLOCKED_WORDS, check: "resume",
       },
     ],
   },
@@ -534,6 +541,10 @@ Object.assign(CONNECTOR_ACTION_SCENARIOS, {
   },
 });
 Object.assign(SCENARIOS, CONNECTOR_ACTION_SCENARIOS);
+// The plain install, its updates and the Gestalt scenario never show the warning (#336).
+for (const name of ["fresh", "update", "update-icon-older", "gestalt-added"]) {
+  for (const phase of SCENARIOS[name].phases) phase.notSaw = [...(phase.notSaw ?? []), ...NO_DATA_POLICY_WORDS];
+}
 
 // ---- The Git step (spec #361): Apple's Git that won't run, and Apple's request to install the command line tools ----
 // Recorded red by #362 on the code before the fix: setup threw away what Git and Apple said, asked Apple anyway, and showed "A window to
