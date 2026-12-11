@@ -1220,6 +1220,63 @@ export function iconParityProblems(texts) {
   return [`The Update icon: ${UPDATE_ICON_WRITERS.ps} and ${UPDATE_ICON_WRITERS.node} write different texts, first at byte ${i} (${JSON.stringify(a.slice(i, i + 20))} and ${JSON.stringify(b.slice(i, i + 20))}); both routes must write the same icon, byte for byte.`];
 }
 
+// ---- The getter stop rule: the recorded app folder is gone (#345, spec #344) ----
+
+// Get-Mordecai.cmd, the Mac getter and the Update icon both Windows installers write each stop with the same three lines when the folder
+// setup recorded is gone, before downloading anything (the rule and the words stay in the shells: Node.js may not exist yet). The icon
+// texts are read with updateIconText, as UPDATE_ICON_WRITERS names them.
+export const GETTER_STOP_FILES = { cmd: "Get-Mordecai.cmd", mac: "scripts/install/get-mordecai.sh" };
+const GETTER_STOP_START = "Setup stopped: Mordecai isn't in ";
+// The Update icon's own stop when the folder is there but its Get-Mordecai.cmd can't be copied: one line, never the folder-gone words.
+const ICON_START_STOP = "Setup stopped: couldn't start the update from ";
+
+/**
+ * The stop lines a shell's text writes, from the line that starts with `start` (after echo), `count` lines long: each without its
+ * echo, its quotes (bash) and the folder token (%NAME%, $NAME, ${NAME}) written as <folder>. Null when the text has no such line, or
+ * holds it more than once.
+ */
+export function stopLines(text, start, count) {
+  const said = (line) => {
+    let s = line.trim().replace(/^echo\s+/, "");
+    if (/^".*"$/.test(s)) s = s.slice(1, -1).replace(/\\(["$\\`])/g, "$1");
+    return s.replace(/%\w+%|\$\{\w+\}|\$\w+/g, "<folder>");
+  };
+  const lines = text.split(/\r?\n/);
+  const at = lines.map((line, i) => (said(line).startsWith(start) ? i : -1)).filter((i) => i >= 0);
+  if (at.length !== 1) return null;
+  return lines.slice(at[0], at[0] + count).map(said);
+}
+
+/**
+ * Where the getter stop's three lines differ between the shells that write them (`texts`: { <shell>: text }, the first the one the others
+ * are held to): a shell that writes none, or writes it twice, or one whose lines differ from the first's, word for word.
+ */
+export function getterStopProblems(texts) {
+  const problems = [];
+  const read = Object.fromEntries(Object.entries(texts).map(([shell, text]) => [shell, text === null ? null : stopLines(text, GETTER_STOP_START, 3)]));
+  const [first, ...rest] = Object.keys(read);
+  for (const [shell, lines] of Object.entries(read)) {
+    if (lines === null) problems.push(`The getter stop: ${shell} writes no line that starts "${GETTER_STOP_START}" (or writes it more than once); every getter and both Update icons stop with the same three lines when the recorded app folder is gone (#345).`);
+  }
+  if (read[first] === null) return problems;
+  for (const shell of rest) {
+    const lines = read[shell];
+    if (lines === null) continue;
+    const n = lines.findIndex((line, i) => line !== read[first][i]);
+    if (n >= 0) problems.push(`The getter stop: line ${n + 1} of ${shell}'s three lines differs from ${first}'s (${JSON.stringify(lines[n])}, not ${JSON.stringify(read[first][n])}); they are the same words, byte for byte, the folder aside.`);
+  }
+  return problems;
+}
+
+/** Where the Update icon's one-line stop (the folder there, the update can't start) differs between the two Windows installers' icons. */
+export function iconStartStopProblems(texts) {
+  const read = Object.fromEntries(Object.entries(texts).map(([route, text]) => [route, text === null ? null : stopLines(text, ICON_START_STOP, 1)]));
+  const missing = Object.keys(read).filter((route) => read[route] === null);
+  if (missing.length) return missing.map((route) => `The Update icon (${route}) writes no line that starts "${ICON_START_STOP}" (or writes it more than once): when its copy of Get-Mordecai.cmd fails it says so in that one line (#345).`);
+  const [a, b] = Object.keys(read);
+  return read[a][0] === read[b][0] ? [] : [`The Update icon's one-line stop differs between ${a} and ${b} (${JSON.stringify(read[a][0])} and ${JSON.stringify(read[b][0])}).`];
+}
+
 /** The hand-off byte of each release tag's Update icon, per route, whose hand-off is not yet one parenthesised line, as { tag, route, at }; none without tags. */
 function releasedIconResumesFromTags() {
   const found = [];
@@ -3934,6 +3991,29 @@ function lint() {
     for (const { tag, route, at } of releasedIconResumesFromTags()) {
       if (!listed.has(at)) failures.push(`The Update icon: release ${tag}'s (${UPDATE_ICON_WRITERS[route]}) reads on at byte ${at} once its update returns; RELEASED_ICON_RESUMES in tests/lint/installer.mjs doesn't list that byte: add it.`);
     }
+
+    // ---- The getter stop rule (#345): the three lines when the recorded app folder is gone, the same in every getter and both icons ----
+    const stop = [
+      "Setup stopped: Mordecai isn't in \"%DEST%\" any more.",
+      "If you moved that folder, double-click Install-Mordecai in the folder you moved it to.",
+      "If you deleted it, double-click Uninstall Mordecai.",
+    ];
+    const cmdStop = `@echo off\r\n:folder_gone\r\n${stop.map((l) => `echo ${l}`).join("\r\n")}\r\ngoto done\r\n`;
+    const macStop = `if [ ! -d "$DEST" ]; then\n${stop.map((l) => `  echo "${l.replace('"%DEST%"', '\\"$DEST\\"')}"`).join("\n")}\n  exit 1\nfi\n`;
+    const iconStop = (start) => `:gone\r\n${stop.map((l) => `echo ${l.replace("%DEST%", "%APPDIR%")}`).join("\r\n")}\r\n:missing\r\necho ${start}\r\n`;
+    const startStop = 'Setup stopped: couldn\'t start the update from "%APPDIR%". Download Get-Mordecai.cmd again: see INSTALL.md.';
+    const stops = { cmd: cmdStop, mac: macStop, ps: iconStop(startStop), node: iconStop(startStop) };
+    expectProblems("the getter stop the same in both getters and both icons", getterStopProblems(stops), 0);
+    expectProblems("the getter stop one word different in the Mac getter", getterStopProblems({ ...stops, mac: macStop.replace("you moved it to", "you put it in") }), 1);
+    expectProblems("the getter stop one word different in one icon", getterStopProblems({ ...stops, node: stops.node.replace("Uninstall Mordecai.", "Uninstall-Mordecai.") }), 1);
+    expectProblems("the getter stop missing from the Windows getter", getterStopProblems({ ...stops, cmd: "@echo off\r\n" }), 1);
+    expectProblems("the getter stop written twice in one icon", getterStopProblems({ ...stops, ps: `${stops.ps}${stops.ps}` }), 1);
+    expectProblems("the icon's one-line stop the same in both icons", iconStartStopProblems({ ps: stops.ps, node: stops.node }), 0);
+    expectProblems("the icon's one-line stop one word different", iconStartStopProblems({ ps: stops.ps, node: stops.node.replace("couldn't start the update", "couldn't begin the update") }), 1);
+    expectProblems("the icon's one-line stop missing from one icon", iconStartStopProblems({ ps: stops.ps, node: stops.node.replace(/^echo Setup stopped: couldn't.*$/m, "") }), 1);
+    // Today's getters and icons.
+    failures.push(...getterStopProblems({ [GETTER_STOP_FILES.cmd]: readApp(GETTER_STOP_FILES.cmd), [GETTER_STOP_FILES.mac]: readApp(GETTER_STOP_FILES.mac), [`the Update icon in ${UPDATE_ICON_WRITERS.ps}`]: texts.ps, [`the Update icon in ${UPDATE_ICON_WRITERS.node}`]: texts.node }));
+    failures.push(...iconStartStopProblems({ [UPDATE_ICON_WRITERS.ps]: texts.ps, [UPDATE_ICON_WRITERS.node]: texts.node }));
   }
 
   // ---- Sixteenth rule: the guide does not send people to Documents, Desktop or OneDrive to unzip ----

@@ -225,6 +225,11 @@ try {
       New-Item -ItemType Directory -Force -Path $phaseCache | Out-Null
     }
     $extra = @{ MORDECAI_DIR = $appDir }
+    # NoMordecaiDir: the getter runs without MORDECAI_DIR, so it reads the setup folder's app-dir itself, as on a Manager's computer (#345).
+    if ($ph.NoMordecaiDir) {
+      if ($ph.Entry -ne 'get-mordecai' -or $ph.Folder) { throw "NoMordecaiDir is for the get-mordecai entry without Folder, not '$($ph.Entry)'." }
+      $extra['MORDECAI_DIR'] = $null
+    }
     if ($ph.Entry -in 'get-mordecai', 'update-icon', 'app-getter') { $extra['MORDECAI_ARCHIVE'] = $phaseZip }
     # Proxy = cert | reset: the stand-in host's inspecting proxy answers every curl call of this run (#343), and a getter runs with no
     # archive, so it downloads through it. The run is refused below unless its environment reaches nothing else (Get-ProxyGuardRisk).

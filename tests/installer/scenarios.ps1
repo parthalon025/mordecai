@@ -35,6 +35,9 @@
 #               it is missing; for get-mordecai MORDECAI_DIR is that folder. The user folder, the setup folder and the temporary
 #               folder stay clean, so a scenario puts the app folder under any parent name (an organization's OneDrive folder
 #               with an &, ^, ;, % or [ ] in it). harness.psm1: Resolve-AppFolder, Get-PackageEntry, Get-GetterEntry.
+#   NoMordecaiDir  $true: get-mordecai (without Folder) runs with no MORDECAI_DIR, so the getter reads the setup folder's app-dir itself, as
+#               on a Manager's computer; the app folder the checks read is Mordecai in the user folder, where the getter goes when the
+#               recorded folder is gone (#345)
 #   Network     $true: the installer runs from the app folder's network form, \\<this computer>\<drive>$\..., for the file it starts and
 #               for MORDECAI_DIR. A computer that can't open that share, or an elevated run, ends the run with exit code 2 and says
 #               why (never green or red); the run also fails if any of ms.config.json, node_modules, dist or .git appears in the
@@ -1636,6 +1639,61 @@ $Scenarios['node-download-cert'] = @{
   Description = 'node-download-cert-node on the PowerShell route: the Node.js certificate stop in the stop dialog.'
   Expect = 'green'
   Phases = @(Join-Phase $NodeFallbackPhasePs ($NodeCertMore + @{ ExpectStop = "Setup stopped: $NodeCertStopRe"; LastSaw = @($NodeCertStopRe) }))
+}
+
+# ---- The recorded app folder is gone (#345, spec #344): the getter and the Update icon stop instead of making a second app ----
+# The Manager moved or renamed the app folder. The Update icon and Get-Mordecai (run without MORDECAI_DIR, so it reads app-dir as on a
+# Manager's computer) stop before downloading anything, with the three lines that say what to do; Install-Mordecai in the moved folder
+# then updates the app already published and records the new place, so the Update icon works again. The user folder and the new name
+# hold a space, parentheses and accents, as fresh-ps-accents builds them.
+$MovedHome = 'Zoë Núñez'
+$MovedName = 'Mordecai (moved by Zoë)'
+$MovedFolder = "$MovedHome\Documents\$MovedName"
+# The app folder the setup folder records, renamed in place to $MovedName.
+$MoveAppFolder = { param($Sandbox, $AppDir) [IO.Directory]::Move($AppDir, (Join-Path (Split-Path -Parent $AppDir) $MovedName)) }
+# The three lines, for the folder the first phase unzipped to (Documents\Mordecai-<version> in the user folder), in this order.
+$FolderGoneLines = "Setup stopped: Mordecai isn't in `"[^`"\r\n]*\\$([regex]::Escape($MovedHome))\\Documents\\Mordecai-\d+\.\d+\.\d+`" any more\.\r?\n" +
+  "If you moved that folder, double-click Install-Mordecai in the folder you moved it to: it updates the app you already published and remembers the new place, so Update Mordecai works again\.\r?\n" +
+  "If you deleted it, double-click Uninstall Mordecai, then install Mordecai the way you did the first time\. If setup then lists an app you published before, choose it to keep its link; otherwise it makes a new app, with a new link\.\r?\n"
+$FolderGoneStop = "Setup stopped: Mordecai isn't in "
+# A stop before either route: nothing downloaded, no setup tool and no npm call.
+$FolderGonePhase = @{ Route = 'none'; ExpectStop = $FolderGoneStop; SawInWindow = @($FolderGoneLines); NotSaw = @('Downloading') + $NoFirstInstallWords; NoMsCalls = $EveryMsVerb; NoNpmCalls = $true }
+$NoInitAfterInstall = @{ '^app init' = 0; '^app deploy$' = 1 }
+$Scenarios['update-icon-moved-folder'] = @{
+  Description = 'The app folder renamed (a space, parentheses and an accent): the Update icon, then Get-Mordecai without MORDECAI_DIR, each stop before downloading anything with the three lines naming the recorded folder; Install-Mordecai in the renamed folder updates the app and records the new place; the Update icon then updates. No second app init.'
+  Expect = 'green'
+  Home = $MovedHome
+  Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+    (Join-Phase $FolderGonePhase @{ Entry = 'update-icon'; Before = $MoveAppFolder }),
+    (Join-Phase $FolderGonePhase @{ Entry = 'get-mordecai'; NoMordecaiDir = $true }),
+    @{ Entry = 'package'; Folder = $MovedFolder; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; MsCallCounts = $NoInitAfterInstall; Check = 'update' },
+    @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $NoInitAfterInstall; Check = 'update' })
+}
+$Scenarios['update-icon-moved-folder-node'] = @{
+  Description = 'update-icon-moved-folder where PowerShell is blocked: the same stops in the black window, and PowerShell is started for nothing but the route check.'
+  Expect = 'green'
+  Home = $MovedHome
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+    (Join-Phase $FolderGonePhase @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $MoveAppFolder }),
+    (Join-Phase $FolderGonePhase @{ Entry = 'get-mordecai'; PowerShell = 'blocked'; NoMordecaiDir = $true }),
+    @{ Entry = 'package'; PowerShell = 'blocked'; Folder = $MovedFolder; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; MsCallCounts = $NoInitAfterInstall; Check = 'update' },
+    @{ Entry = 'update-icon'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $NoInitAfterInstall; Check = 'update' })
+}
+$Scenarios['update-icon-getter-missing'] = @{
+  Description = 'The app folder is there but its Get-Mordecai.cmd is gone: the Update icon says in one line that it could not start the update from that folder, and never that the folder is gone.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+    @{ Entry = 'update-icon'; Route = 'none'; Before = { param($Sandbox, $AppDir) Remove-Item -LiteralPath (Join-Path $AppDir 'Get-Mordecai.cmd') -Force }
+      ExpectStop = "Setup stopped: couldn't start the update from "
+      SawInWindow = @("Setup stopped: couldn't start the update from `"[^`"\r\n]*\\Documents\\Mordecai-\d+\.\d+\.\d+`"\. Download Get-Mordecai\.cmd again: see INSTALL\.md\.\r?\n")
+      NotSaw = @('If you deleted it', "isn't in .* any more", 'Downloading'); NoMsCalls = $EveryMsVerb; NoNpmCalls = $true })
+}
+$Scenarios['update-default-folder'] = @{
+  Description = 'The recorded app folder moved into the default place (Mordecai in the user folder): Get-Mordecai without MORDECAI_DIR updates it there, as it always has, with no app init.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+    @{ Entry = 'get-mordecai'; NoMordecaiDir = $true; Before = { param($Sandbox, $AppDir) [IO.Directory]::Move((Read-Setting $Sandbox 'app-dir'), $AppDir) }
+      Saw = @('Updating your Mordecai in') + $UpdateWordsPs; NotSaw = @($FolderGoneStop) + $NoFirstInstallWords; MsCallCounts = $NoInitAfterInstall; Check = 'update' })
 }
 
 $Scenarios

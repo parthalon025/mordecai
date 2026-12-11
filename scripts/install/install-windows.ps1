@@ -1013,7 +1013,8 @@ function Set-Updates {
     # byte. It names no folder: Get-Mordecai.cmd reads app-dir from the setup folder. The update it starts
     # writes this file again while it runs, and cmd reads on in a running batch file at its old byte count:
     # older icons land in the colons and end the way their own text ended, and this one hands off in one
-    # parenthesised line, which cmd reads whole before it runs (the installer lint's twenty-second rule).
+    # parenthesised line, which cmd reads whole before it runs (the installer lint's twenty-second rule). When the recorded folder is
+    # gone it stops with Get-Mordecai.cmd's three lines; when only the copy fails, with its own one line (#345; the lint holds both).
     $updater = Join-Path $Tools 'Update Mordecai.cmd'
     $lines = @(
       '@echo off',
@@ -1035,12 +1036,19 @@ function Set-Updates {
       'chcp 65001 >nul',
       'if defined MORDECAI_SETUP_DIR (set "TOOLS=%MORDECAI_SETUP_DIR%") else (set "TOOLS=%LOCALAPPDATA%\MordecaiSetup")',
       'set /p APPDIR=<"%TOOLS%\app-dir"',
+      'if not exist "%APPDIR%\" goto gone',
       'set "RUN=%TEMP%\mordecai-update-%RANDOM%.cmd"',
       'copy /y "%APPDIR%\Get-Mordecai.cmd" "%RUN%" >nul',
       'if errorlevel 1 goto missing',
       '(call "%RUN%" & del "%RUN%" 2>nul & exit /b)',
+      ':gone',
+      'echo Setup stopped: Mordecai isn''t in "%APPDIR%" any more.',
+      'echo If you moved that folder, double-click Install-Mordecai in the folder you moved it to: it updates the app you already published and remembers the new place, so Update Mordecai works again.',
+      'echo If you deleted it, double-click Uninstall Mordecai, then install Mordecai the way you did the first time. If setup then lists an app you published before, choose it to keep its link; otherwise it makes a new app, with a new link.',
+      'pause',
+      'exit /b',
       ':missing',
-      'echo Mordecai isn''t in "%APPDIR%" any more. Download Get-Mordecai.cmd again: see INSTALL.md.',
+      'echo Setup stopped: couldn''t start the update from "%APPDIR%". Download Get-Mordecai.cmd again: see INSTALL.md.',
       'pause')
     [IO.File]::WriteAllText($updater, (($lines -join "`r`n") + "`r`n"), (New-Object Text.ASCIIEncoding))
 

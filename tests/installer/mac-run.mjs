@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
-  gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
+  gitHistory, invokeEntry, resolveAppFolder, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
   downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, npmTrustProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
@@ -108,10 +108,16 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           argv = ["/bin/bash", "-c", fs.readFileSync(file, "utf8")];
           break;
         case "package":
-          appDir = path.join(sandbox.home, "Documents", `Mordecai-${version}`);
+          // folder: the app folder, relative to the sandbox; the release is unzipped there only when it is missing (#345, as #307's Windows key).
+          appDir = ph.folder ? resolveAppFolder(sandbox, ph.folder) : path.join(sandbox.home, "Documents", `Mordecai-${version}`);
           if (!fs.existsSync(appDir)) {
-            const unzip = spawnSync("/usr/bin/unzip", ["-q", zip, "-d", path.join(sandbox.home, "Documents")], { encoding: "utf8" });
+            const into = ph.folder ? fs.mkdtempSync(path.join(sandbox.harness, "unzip-")) : path.join(sandbox.home, "Documents");
+            const unzip = spawnSync("/usr/bin/unzip", ["-q", zip, "-d", into], { encoding: "utf8" });
             if (unzip.status !== 0) throw new Error(`unzip of ${zip} failed: ${unzip.stderr}`);
+            if (ph.folder) {
+              fs.mkdirSync(path.dirname(appDir), { recursive: true });
+              fs.renameSync(path.join(into, `Mordecai-${version}`), appDir);
+            }
           }
           file = path.join(appDir, "Install-Mordecai.command");
           argv = [file];

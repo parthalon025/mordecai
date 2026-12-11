@@ -2,7 +2,7 @@
 // more phases run one after another in the same sandbox. A phase:
 //   entry       get-mordecai  the Terminal line: scripts/install/get-mordecai.sh as text, handed to `bash -c`, with MORDECAI_ARCHIVE = a zip of
 //                             this working tree (the getter's one test seam, as Get-Mordecai.cmd has)
-//               package       Install-Mordecai.command in the release unzipped to Documents (unzipped on first use)
+//               package       Install-Mordecai.command in the release unzipped to Documents (unzipped on first use), or in `folder`
 //               update-icon   the Update Mordecai.command the installer left in the setup folder; the curl stand-in serves the getter
 //                             from the working tree for the one address the icon asks for, at the repository and branch the setup folder records
 //               uninstall     the Uninstall Mordecai.command the installer left in the setup folder
@@ -10,6 +10,8 @@
 //                             curl stand-in serves the working tree's uninstall-mac.sh for that one address, and the app folder is the default
 //                             <home>/Mordecai. After a run that stopped no Uninstall icon exists (the icons are written near the end), so
 //                             this is how a Manager reaches the uninstaller then; package 12's `line` entry (#315) later folds it in
+//   folder      package: the app folder, relative to the sandbox (not to the home folder), unzipped there only when it is missing, so
+//               a phase can run Install-Mordecai.command in a folder an earlier phase moved (#345, the Windows harness's Folder)
 //   env         more environment for the installer (MORDECAI_GESTALT, FAKE_MS_FAIL, FAKE_NPM_FAIL, ...). FAKE_MS_FAIL also reaches the
 //               stand-in Git host and Git Credential Manager (fake-git.mjs lists their upload-* and gcm-* words)
 //   before      what the sandbox needs before the entry runs (mac-harness.mjs prepareBefore). weekly-check: the runs decline the weekly
@@ -25,6 +27,8 @@
 //               sandbox copy of the Mac uninstaller inside the unzipped release (entry package), read back first (a mark the file will
 //               not give back stops the run), and on any Uninstall Mordecai icon already on the Desktop. macOS only: the Docker bash 3.2
 //               job has no extended attributes
+//               move-folder: the recorded app folder is renamed to mac-harness.mjs MOVED_FOLDER (a space, parentheses and an accent), as a
+//               Manager who moved it (#345)
 //   check       fresh | update | update-connect | resume | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled);
 //               update-connect is an update that may connect a connector once more (testInstall's addsAllowed);
 //               resume is a first install run again after it stopped, so it registers and connects nothing again. A phase with
@@ -99,6 +103,7 @@
 // and to credentialHelperProblems: Git ran no credential helper but the stand-in.
 
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN } from "./fake-git.mjs";
+import { MOVED_FOLDER } from "./mac-harness.mjs";
 
 // Dialog answers (install-mac.sh, window title "Mordecai setup"): the first rule whose match fits the dialog's text. `match` is a
 // regex source; the osascript stand-in reads them from the phase's rules file. Never "Open Mordecai", "Open download page" or
@@ -140,11 +145,11 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "uninstall-line"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable", "quarantined", "stale-own-node"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable", "quarantined", "stale-own-node", "move-folder"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
-  "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
+  "entry", "folder", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep",
 ];
@@ -1006,6 +1011,36 @@ export const FAULT_SCENARIOS = {
 };
 Object.assign(SCENARIOS, FAULT_SCENARIOS);
 
+// ---- The recorded app folder is gone (#345, spec #344): the Mac twin of update-icon-moved-folder ----
+// The Update icon sets MORDECAI_DIR to the folder it was written in and runs the newest getter, which stops before getting anything
+// when that folder is gone, setup recorded one and there is no Mordecai folder in the home folder. Install-Mordecai.command in the moved
+// folder updates the app already published and writes the icon again, naming the new place.
+const FOLDER_GONE_LINES =
+  'Setup stopped: Mordecai isn\'t in "[^"\\r\\n]*/Mordecai" any more\\.\\r?\\n' +
+  "If you moved that folder, double-click Install-Mordecai in the folder you moved it to: it updates the app you already published and remembers the new place, so Update Mordecai works again\\.\\r?\\n" +
+  "If you deleted it, double-click Uninstall Mordecai, then install Mordecai the way you did the first time\\. If setup then lists an app you published before, choose it to keep its link; otherwise it makes a new app, with a new link\\.";
+const NO_INIT_AFTER_INSTALL = { "^app init": 0, "^app deploy$": 1 };
+export const MOVED_FOLDER_SCENARIOS = {
+  "update-moved-folder": {
+    description: "The app folder moved: the Update icon stops before getting anything beyond the getter, with the three lines naming the recorded folder; Install-Mordecai.command in the moved folder updates the app and writes the icon again; the Update icon then updates. No second app init.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      {
+        entry: "update-icon",
+        before: "move-folder",
+        expectStop: "Setup stopped: Mordecai isn't in ",
+        sawInWindow: [FOLDER_GONE_LINES],
+        notSaw: ["Using the Mordecai zip", "Putting Mordecai in", "Updating your Mordecai in", ...NO_FIRST_INSTALL_WORDS],
+        noMsCalls: EVERY_MS_VERB,
+      },
+      { entry: "package", folder: MOVED_FOLDER, saw: UPDATE_WORDS, notSaw: NO_FIRST_INSTALL_WORDS, msCallCounts: NO_INIT_AFTER_INSTALL, check: "update" },
+      { entry: "update-icon", saw: UPDATE_WORDS, notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION], msCallCounts: NO_INIT_AFTER_INSTALL, check: "update" },
+    ],
+  },
+};
+Object.assign(SCENARIOS, MOVED_FOLDER_SCENARIOS);
+
 // ---- The one Mac listing: which macOS CI step runs which scenarios, and with which exit code ----
 // Every Mac CI step is `run_one <name> <code>` lines, exactly its group's, in this order (.github/workflows/ci.yml, job mac-installer); a
 // group of its own is a step of its own, so a red one never hides another. The exit code follows the scenario's verdict (0 green, 1 red),
@@ -1023,4 +1058,5 @@ export const CI_GROUPS = [
   { step: "The Node.js scenarios (#364)", scenarios: ciCodes(Object.keys(NODE_SCENARIOS)), windows: null },
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
+  { step: "The moved app folder scenario (#345)", scenarios: ciCodes(Object.keys(MOVED_FOLDER_SCENARIOS)), windows: null },
 ];

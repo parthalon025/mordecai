@@ -16,9 +16,9 @@ rem error code unset, so a check of the code alone takes the PowerShell path any
 set "PS_OK="
 for /f %%r in ('powershell.exe -NoProfile -NonInteractive -Command "if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage') { 'ok' }" 2^>nul') do set "PS_OK=%%r"
 if not "%PS_OK%"=="ok" echo PowerShell is blocked on this computer, so Mordecai installs without it.
-rem Reads the settings as UTF-8, so a folder name with accents comes through.
+rem Settings are UTF-8: a folder name with accents comes through.
 chcp 65001 >nul
-rem The settings the installer records, so every way of updating finds the same copy.
+rem The installer's settings, so every way of updating finds the same copy.
 if defined MORDECAI_SETUP_DIR (set "TOOLS=%MORDECAI_SETUP_DIR%") else (set "TOOLS=%LOCALAPPDATA%\MordecaiSetup")
 set "REPO=%MORDECAI_REPO%"
 if not defined REPO if exist "%TOOLS%\repo" set /p REPO=<"%TOOLS%\repo"
@@ -28,8 +28,9 @@ if not defined BRANCH if exist "%TOOLS%\branch" set /p BRANCH=<"%TOOLS%\branch"
 if not defined BRANCH set "BRANCH=main"
 set "DEST=%MORDECAI_DIR%"
 if not defined DEST if exist "%TOOLS%\app-dir" set /p DEST=<"%TOOLS%\app-dir"
+if defined DEST if not exist "%DEST%\" if exist "%TOOLS%\app-dir" if not exist "%USERPROFILE%\Mordecai\" goto folder_gone
 if defined DEST if not exist "%DEST%\" set "DEST="
-rem Not Documents: that is often kept in OneDrive, which would sync thousands of build files.
+rem Not Documents: often kept in OneDrive, which would sync thousands of build files.
 if not defined DEST set "DEST=%USERPROFILE%\Mordecai"
 
 rem Which Mordecai to download: the newest release, tagged
@@ -169,6 +170,15 @@ echo.
 echo Setup stopped: couldn't download Mordecai.
 echo Windows didn't accept the certificate this network showed for the download. On a company network, this is for your IT admin: show them the curl line above. On any other network, don't download Mordecai over it.
 echo Until then, you can download https://github.com/%REPO%/releases/latest/download/Mordecai.zip in your browser and do what INSTALL.md says for this message (under If something goes wrong). If your browser warns that the connection isn't private, stop there and don't go past the warning.
+goto done
+
+:folder_gone
+rem The folder setup recorded is gone (moved, renamed or deleted) and there is none in the default place: stop before downloading
+rem anything, instead of making a second app (#345). The three lines are the Update icon's too (tests/lint/installer.mjs holds them).
+echo.
+echo Setup stopped: Mordecai isn't in "%DEST%" any more.
+echo If you moved that folder, double-click Install-Mordecai in the folder you moved it to: it updates the app you already published and remembers the new place, so Update Mordecai works again.
+echo If you deleted it, double-click Uninstall Mordecai, then install Mordecai the way you did the first time. If setup then lists an app you published before, choose it to keep its link; otherwise it makes a new app, with a new link.
 goto done
 
 :copy_failed

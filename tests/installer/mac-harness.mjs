@@ -787,8 +787,19 @@ export function downloadMarkProblems({ sandbox, copies }, xattr = macXattr) {
  * to macOS's "would like to access files in your Desktop folder". quarantined: Apple's download mark (the quarantine attribute, as Safari
  * writes it) goes on the sandbox copy of the Mac uninstaller inside the unzipped release (entry package), and on an Uninstall Mordecai
  * icon already on the Desktop; each is read back first, and a mark the file will not give back is an error, so a badly formed one cannot
- * make a green. `tools.xattr` stands in for macOS's xattr in the runner's self-test.
+ * make a green. move-folder: the recorded app folder is renamed to MOVED_FOLDER, as a Manager who moved it (#345). `tools.xattr` stands in
+ * for macOS's xattr in the runner's self-test.
  */
+// The app folder a moved-folder scenario renames the recorded one to (#345), relative to the sandbox, as a phase's `folder` names it: a
+// space, parentheses and an accent, as the Windows twin's.
+export const MOVED_FOLDER = path.join("home", "Documents", "Mordecai (moved by Zoë)");
+
+/** A phase's `folder` (package): the app folder, relative to the sandbox (not to the home folder); a rooted path or one that climbs out is refused. */
+export function resolveAppFolder(sandbox, folder) {
+  if (path.isAbsolute(folder) || folder.split(/[\\/]/).includes("..")) throw new Error(`folder '${folder}' must be a path inside the sandbox, relative to it.`);
+  return path.join(sandbox.dir, folder);
+}
+
 export function prepareBefore(before, sandbox, appDir, tools = {}) {
   const expired = () => fs.writeFileSync(path.join(sandbox.harness, "fake-gcm.json"), '{"token":"expired-1","renewable":true,"next":1}');
   const changed = () => fs.appendFileSync(path.join(appDir, "README.md"), "\nChanged since the last upload (tests/installer).\n");
@@ -832,6 +843,13 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
       fs.mkdirSync(bin, { recursive: true });
       fs.writeFileSync(path.join(bin, "node"), "#!/bin/bash\necho v22.9.0\n", { mode: 0o755 });
       return;
+    }
+    case "move-folder": {
+      // The Manager moved or renamed the app folder (#345): the recorded one goes to MOVED_FOLDER, which no setting names.
+      const to = resolveAppFolder(sandbox, MOVED_FOLDER);
+      if (!fs.existsSync(appDir)) throw new Error(`move-folder: the app folder ${appDir} isn't there to move`);
+      fs.mkdirSync(path.dirname(to), { recursive: true });
+      return fs.renameSync(appDir, to);
     }
     case "second-remote":
       expired();

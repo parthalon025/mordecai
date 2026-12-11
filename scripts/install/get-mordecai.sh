@@ -17,6 +17,15 @@ setting() { head -1 "$TOOLS/$1" 2>/dev/null || true; }
 REPO="${MORDECAI_REPO:-$(setting repo)}"; REPO="${REPO:-parthalon025/mordecai}"
 BRANCH="${MORDECAI_BRANCH:-$(setting branch)}"; BRANCH="${BRANCH:-main}"
 DEST="${MORDECAI_DIR:-$(setting app-dir)}"
+# The folder to update is gone (moved, renamed or deleted), setup recorded one, and there is no Mordecai folder in the default place:
+# stop before downloading anything, instead of making a second app (#345). The three lines are Get-Mordecai.cmd's and the Windows
+# Update icon's too (tests/lint/installer.mjs holds them). The Update icon sets MORDECAI_DIR to the folder it was written in.
+if [ -n "$DEST" ] && [ ! -d "$DEST" ] && [ -e "$TOOLS/app-dir" ] && [ ! -d "$HOME/Mordecai" ]; then
+  echo "Setup stopped: Mordecai isn't in \"$DEST\" any more."
+  echo "If you moved that folder, double-click Install-Mordecai in the folder you moved it to: it updates the app you already published and remembers the new place, so Update Mordecai works again."
+  echo "If you deleted it, double-click Uninstall Mordecai, then install Mordecai the way you did the first time. If setup then lists an app you published before, choose it to keep its link; otherwise it makes a new app, with a new link."
+  exit 1
+fi
 # Not Documents: that is often kept in iCloud, which would sync thousands of build files.
 [ -n "$DEST" ] && [ -d "$DEST" ] || DEST="$HOME/Mordecai"
 

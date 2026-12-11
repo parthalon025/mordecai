@@ -42,7 +42,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import {
-  NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
+  MOVED_FOLDER, NODE_MODES, prepareDownloads, resolveAppFolder, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
   DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, npmTrustProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
@@ -441,6 +441,23 @@ try {
   noRemark = error.message;
 }
 expect("older-update-icon refuses an icon whose second line isn't a remark", /isn't a remark/.test(noRemark));
+// move-folder (#345): the recorded app folder goes to MOVED_FOLDER under the sandbox, whole; a phase's folder can't leave the sandbox.
+const moveDir = fresh("move-folder");
+const moveSandbox = { dir: moveDir };
+const movedFrom = path.join(moveDir, "home", "Mordecai");
+fs.mkdirSync(movedFrom, { recursive: true });
+fs.writeFileSync(path.join(movedFrom, "ms.config.json"), "{}\n");
+prepareBefore("move-folder", moveSandbox, movedFrom);
+expect("move-folder renames the recorded app folder to MOVED_FOLDER, files and all", !fs.existsSync(movedFrom) && fs.readFileSync(path.join(resolveAppFolder(moveSandbox, MOVED_FOLDER), "ms.config.json"), "utf8") === "{}\n");
+const outside = ["../elsewhere", path.resolve(moveDir, "x")].filter((f) => {
+  try {
+    resolveAppFolder(moveSandbox, f);
+    return true;
+  } catch {
+    return false;
+  }
+});
+expect("a phase's folder that climbs out of the sandbox, or is rooted, is refused", outside.length === 0);
 // desktop-unwritable: the Desktop is read-only, its mode is recorded, and the sandbox's removal gives the write permission back first.
 const deskDir = fresh("desktop-unwritable");
 const deskSandbox = { dir: path.join(deskDir, "sb"), harness: path.join(deskDir, "sb", "harness"), home: path.join(deskDir, "sb", "home") };
