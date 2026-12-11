@@ -87,8 +87,9 @@
 // that names no listed scenario or gives no reason. The pass rule: exit 0, or exit 1 with a line that starts with EXPECTED:
 // (never UNEXPECTED:, never the word in the middle of a line). The workflow (.github/workflows/ci.yml): the Windows job takes
 // its machines from the plan job's output, which the split makes from MACHINES; it runs the split for its own machine and
-// names no scenario itself; it checks out full history and tags, sets fail-fast: false, and uploads the harness's logs when a
-// machine fails or is cancelled. Each is shown on fixtures every run, and every run prints the not-on-hosted list.
+// names no scenario itself; it checks out full history and tags, sets fail-fast: false, points its share step's TEMP and TMP
+// at the runner's temp folder, and uploads the harness's logs from there when a machine fails or is cancelled. Each is shown
+// on fixtures every run, and every run prints the not-on-hosted list.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
 // The route check: the one PowerShell start a run on the blocked route may make is the three .cmd files' check of whether
@@ -676,8 +677,8 @@ function stepsOf(job) {
 
 // The sixteenth rule's workflow half: the Windows job takes its machines from the plan job's output, which the CI split makes
 // from its one constant; it runs the CI split for its own machine over the live run.ps1 -List and names no scenario itself;
-// it checks out full history and tags; a red machine never cancels another; and a machine that fails or is cancelled uploads
-// the harness's logs.
+// it checks out full history and tags; a red machine never cancels another; its share step's temporary folder is the runner's;
+// and a machine that fails or is cancelled uploads the harness's logs from there.
 function windowsJobProblems(text) {
   const jobs = yamlBlock(yamlLines(text), "jobs", 0) ?? [];
   const plan = yamlBlock(jobs, WINDOWS_PLAN_JOB, 2);
@@ -711,6 +712,10 @@ function windowsJobProblems(text) {
   if (byHand.length) problems.push(`${at} it names a scenario by hand (${byHand[0].trim()}); it runs only the CI split's share, which reads run.ps1 -List.`);
   else if (shares.length !== 1 || !/^\s+(- )?run:\s*node tests\/installer\/ci-split\.mjs run --machine \$\{\{\s*matrix\.machine\s*\}\}\s*$/m.test(shares[0])) {
     problems.push(`${at} one step must run node tests/installer/ci-split.mjs run --machine \${{ matrix.machine }}, this machine's share of the live run.ps1 -List.`);
+  } else if (!["TEMP", "TMP"].every((name) => new RegExp(`^ {10}${name}:\\s*\\$\\{\\{\\s*runner\\.temp\\s*\\}\\}\\s*$`, "m").test(yamlBlock(shares[0].split("\n"), "env", 8)?.join("\n") ?? ""))) {
+    // The harness writes its logs under the temporary folder (mordecai-harness), and the upload reads them from the runner's;
+    // without both, the upload finds nothing and if-no-files-found: ignore would hide it.
+    problems.push(`${at} the share step must set env TEMP: \${{ runner.temp }} and TMP: \${{ runner.temp }}, so the harness's logs land where the upload step reads them.`);
   }
   const ifLine = (step) => /^ {6}(- | {2})if:(.*)$/m.exec(step)?.[2] ?? "";
   if (!steps.some((step) => /uses:\s*actions\/upload-artifact@/.test(step) && /\bfailure\(\)/.test(ifLine(step)) && /\bcancelled\(\)/.test(ifLine(step)) && /\/mordecai-harness\//.test(step))) {
@@ -2017,6 +2022,9 @@ function lint() {
       "        run: pwsh -NoProfile -File tests/installer/selftest.ps1",
       "      - name: This machine's share of the scenarios",
       "        shell: pwsh",
+      "        env:",
+      "          TEMP: ${{ runner.temp }}",
+      "          TMP: ${{ runner.temp }}",
       "        run: node tests/installer/ci-split.mjs run --machine ${{ matrix.machine }}",
       "      - name: Upload the logs",
       "        if: ${{ failure() || cancelled() }}",
@@ -2043,6 +2051,10 @@ function lint() {
       ["no upload on failure", workflow.replace("        if: ${{ failure() || cancelled() }}\n", "")],
       ["an upload on failure but not on cancel", workflow.replace("${{ failure() || cancelled() }}", "${{ failure() }}")],
       ["an upload of another folder than the harness's logs", workflow.replace("/mordecai-harness/*.log", "/other/*.log")],
+      ["a share step without TEMP at the runner's temp folder", workflow.replace("          TEMP: ${{ runner.temp }}\n", "")],
+      ["a share step without TMP at the runner's temp folder", workflow.replace("          TMP: ${{ runner.temp }}\n", "")],
+      ["a share step with no env", workflow.replace("        env:\n          TEMP: ${{ runner.temp }}\n          TMP: ${{ runner.temp }}\n", "")],
+      ["TEMP at the runner's temp folder on another step", workflow.replace("        env:\n          TEMP: ${{ runner.temp }}\n          TMP: ${{ runner.temp }}\n", "").replace("        run: pwsh -NoProfile -File tests/installer/selftest.ps1\n", "        env:\n          TEMP: ${{ runner.temp }}\n          TMP: ${{ runner.temp }}\n        run: pwsh -NoProfile -File tests/installer/selftest.ps1\n")],
       ["a matrix without fail-fast: false", workflow.replace("      fail-fast: false\n", "")],
       ["a matrix with fail-fast: true", workflow.replace("fail-fast: false", "fail-fast: true")],
       ["fail-fast: false only in a comment", workflow.replace("      fail-fast: false\n", "      # fail-fast: false\n")],
