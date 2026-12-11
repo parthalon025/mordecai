@@ -6,10 +6,26 @@
 //               update-icon   the Update Mordecai.command the installer left in the setup folder; the curl stand-in serves the getter
 //                             from the working tree for the one address the icon asks for, at the repository and branch the setup folder records
 //               uninstall     the Uninstall Mordecai.command the installer left in the setup folder
-//               uninstall-line  INSTALL.md's Mac no-icon line (/bin/bash -c "$(curl -fsSL <address of uninstall-mac.sh>)"), run as text; the
-//                             curl stand-in serves the working tree's uninstall-mac.sh for that one address, and the app folder is the default
-//                             <home>/Mordecai. After a run that stopped no Uninstall icon exists (the icons are written near the end), so
-//                             this is how a Manager reaches the uninstaller then; package 12's `line` entry (#315) later folds it in
+//               line          a documented Mac line of the guide, run as text in an interactive shell (mac-harness.mjs macGuideLine, read through the
+//                             guide's reader): kind install (default; the first Mac line under "The quickest way"), gestalt (the line with
+//                             MORDECAI_GESTALT=1) or uninstall (the no-icon line; after a run that stopped no Uninstall icon exists, so this is
+//                             how a Manager reaches the uninstaller then), as shell bash (/bin/bash --norc -i -c, default) or zsh (/bin/zsh -f -i
+//                             -c). The curl stand-in answers the line's two addresses (the raw address, then the release download on github.com that
+//                             the line asks only when the first gave no script) as the phase's `curl` and `curlSecond` say (serve the working
+//                             tree's getter or uninstaller, by default), and the app folder is the default <home>/Mordecai. The line entry is
+//                             exempt from "curl was asked for ..., though this entry needs no download" and gets MORDECAI_ARCHIVE (the getter's
+//                             one test seam). Every address the line asks curl for must be one the stand-in routes, every other address in its
+//                             text one it knows
+//   kind        (entry line) install (default) | gestalt | uninstall: which of the guide's three Mac lines runs
+//   shell       (entry line) bash (default) | zsh: the interactive shell the line runs under
+//   curl        (entry line) how the curl stand-in answers the line's first address: serve (default; the working tree's file), unreachable (curl's
+//               "(6) Could not resolve host" line, exit 6), block-page (HTTP 200, an HTML page, exit 0), partial (the first 200 bytes of the
+//               file, then exit 18). A modeled answer is recorded in curl.jsonl with `served`, never as a problem (which turns a run red)
+//   curlSecond  (entry line) the same modes for the second address (default: the mode `curl` names, so a phase that blocks the first blocks both)
+//   curlAsked   (entry line) the addresses the line must have asked curl for, in order (default: its first address alone)
+//   exitStatus  (entry line) zero | nonzero: the status the line itself ended with (a wrapper writes it to a file: the pseudo-terminal's own
+//               exit code is not relied on). A line phase that must end nonzero names no check and no expectStop: it must show its stop
+//   noAppFolder (entry line) true: no Mordecai folder was made in the home folder
 //   folder      package: the app folder, relative to the sandbox (not to the home folder), unzipped there only when it is missing, so
 //               a phase can run Install-Mordecai.command in a folder an earlier phase moved (#345, the Windows harness's Folder)
 //   env         more environment for the installer (MORDECAI_GESTALT, FAKE_MS_FAIL, FAKE_NPM_FAIL, ...). FAKE_MS_FAIL also reaches the
@@ -29,6 +45,11 @@
 //               job has no extended attributes
 //               move-folder: the recorded app folder is renamed to mac-harness.mjs MOVED_FOLDER (a space, parentheses and an accent), as a
 //               Manager who moved it (#345)
+//               stale-own-node: the setup folder holds a Node.js that reports v22. own-gcm-broken | own-gcm-outdated: the setup folder holds
+//               setup's own Git Credential Manager (gcm/git-credential-manager, and the gcm-version mark) that won't start (no execute
+//               permission), or that reports another version than the downloads list pins
+//               old-module: the app folder's setup Module is an older one that knows retry-env (#379) but has no "curl-stop", as an
+//               app folder from before #383 holds; were the Update icon to ask it anyway, its answer would show "OLD MODULE ANSWERED"
 //   check       fresh | update | update-connect | resume | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled);
 //               update-connect is an update that may connect a connector once more (testInstall's addsAllowed);
 //               resume is a first install run again after it stopped, so it registers and connects nothing again. A phase with
@@ -54,6 +75,11 @@
 //               as harness-failed, exit 2, naming it)
 //   gcmLauncher a folder of the sandbox's harness folder ("gcm launcher"): Git's trace must show Git ran the stand-in launcher there for a
 //               sign-in (get), so the per-process helper setup handed Git reached the program the check found
+//   gcmOwn      true: Git's trace must show Git ran setup's own Git Credential Manager (the setup folder's gcm/git-credential-manager)
+//               for a sign-in (get), so the upload went through the copy setup downloaded
+//   gcmStep     true: the Terminal's Git Credential Manager part (from "==== Checking for Node.js" up to the setup-tool step) and every
+//               dialog that names Git Credential Manager show neither the sandbox's home folder nor a helper value (a "!'" form)
+//   setupGcm    listed: the setup folder's gcm/git-credential-manager reports the version the downloads list pins (up to any "+")
 //   gcmDownload the download stand-in for Git Credential Manager in this phase (mac-harness.mjs prepareDownloads, DOWNLOAD_VARIANTS):
 //               good (default), file-missing, wrong-hash, no-chip-line, short-hash, bad-archive, not-a-program, other-version. Every
 //               phase gets MORDECAI_DOWNLOADS (the sandbox's list) and MORDECAI_DOWNLOAD_DIR (its download folder); env may set both
@@ -71,6 +97,33 @@
 //               trust option): { "^auth login$": ["plain", "trust"] } signs in once without the option and once with it
 //   globalUnchanged  true: the run changed none of the sandbox home's .npmrc, .gitconfig and shell profiles (mac-harness.mjs
 //               GLOBAL_SETTING_FILES)
+//   proxySettings  none (default) | manual | script: the settings fixture every installer of the phase reads as this Mac's proxy
+//               (MORDECAI_PROXY_SETTINGS, what /usr/sbin/scutil --proxy prints; tests/installer/proxy-samples.mjs), its proxy
+//               127.0.0.1 at the stand-in Git host's port. Every phase starts with no proxy variable of the runner's, in any letter case
+//               (the environment is built); a phase whose env names a proxy variable, NODE_USE_ENV_PROXY or the lever, or whose fixture
+//               or proxy names anything but 127.0.0.1, is refused (mac-harness.mjs proxyPhase, envProxyProblems)
+//   runProxy    fixture: the run's own HTTPS_PROXY, HTTP_PROXY, https_proxy and http_proxy are the fixture's proxy (needs manual);
+//               own (#381): they are 127.0.0.1 at the stand-in Git host's port whatever the fixture (its inspecting proxy, #382);
+//               credential: the same behind a made-up user name and password; held (#382): 127.0.0.1 port 1, where nothing
+//               listens (Git fails at once with "Failed to connect")
+//   msProxied   { <regex>: "direct"/"proxy" for each ms call of that kind, in order }, matched as msCallCounts (#381; proxy as npmProxied)
+//   notLogged   text no harness log of the run holds, in any letter case: the stand-ins' logs, Git's trace, the run's log (#381)
+//   gitProxy    held (#382): Git's own http.proxy is 127.0.0.1 port 1 for this run only (GIT_CONFIG_COUNT), a setting setup never reads
+//   proxyAnswer refuse | sign-in (#382): how the stand-in Git host's inspecting proxy answers each CONNECT (403, or 407 asking for a
+//               sign-in); without it, it refuses
+//   pushProxied how each git push of the run went, in order, from Git's event trace (GIT_TRACE2_EVENT with the proxy variables,
+//               fake-git.mjs pushRoute): "direct" (no HTTPS_PROXY), "held", "stand-in" (the stand-in Git host's) or "stand-in+loopback" (loopback in NO_PROXY)
+//   connects    how many CONNECT requests the stand-in Git host's inspecting proxy answered in this run
+//   connectTo   the host:port every CONNECT request of this run asked for
+//   npmProxied  "direct"/"proxy" for each npm install and npm ci of the run, in order (proxy: every spelling of HTTPS_PROXY and
+//               HTTP_PROXY the fixture's proxy, NO_PROXY and no_proxy holding loopback, NODE_USE_ENV_PROXY=1)
+//   proxyStays  true: every npm and ms call from the first one through the proxy on goes through it too
+//   noCanary    true: no file named CANARY exists anywhere in the sandbox after the run
+//   curlMode    open (default) | proxy-only: the network the curl stand-in stands for (mac-standin.mjs CURL_NETWORKS). proxy-only:
+//               every routed call fails as curl does when it can't connect (exit 7, "Failed to connect") unless it carries -x equal to the
+//               settings fixture's proxy, or https_proxy equal to it (#383). The line entry's per-address answer is another key, `curl`
+//   curlProxied "direct"/"proxy" for each of the Update icon's curl calls, in order (proxy: -x and https_proxy the fixture's proxy;
+//               mac-harness.mjs curlProxiedProblems); the icon's one address is fetched that many times. Needs entry update-icon
 //   git         a stand-in git first on PATH (fake-git.mjs path-git, mac-harness.mjs writeStandins): old = Git 2.20.1, which refuses
 //               `git init -b`; no-tools, licence, licence-admin and licence-home = Apple's Git that won't run (`git --version` fails with
 //               Apple's no-developer-tools note, or its Xcode licence text, one of them with a line that holds the sandbox's home
@@ -88,6 +141,11 @@
 //   nodeDownload the download stand-in for Node.js (DOWNLOAD_VARIANTS, as gcmDownload): a .tar.gz in Node.js's layout (a top folder with bin/node
 //               and bin/npm; its node prints the listed version for the version switch, else runs the runner's Node.js; its npm runs the
 //               stand-in npm), listed in the downloads list with its real hash. Every phase has it, with the two levers
+//   shareLater  yes | absent: the setup folder's 'share-later' setting after the phase (first line, trimmed, any letter case; yes asks the sharing
+//               question at the next update). The before step share-later writes yes and a line break into it, as INSTALL.md's Terminal line does
+//   clipboard   a regex (its source) the last text copied must match: /share/ for a share link, /play/ for the app's own link
+//   dialogs     rules for this phase's dialogs, tried before the global ones, in their shape ({ match, choose, fill, click }): the sharing question
+//               and the addresses it asks for are answered here
 //   setupHas/setupLacks  names in the setup folder that must (not) be there after the phase
 //   setupNode   listed: the setup folder's node/bin/node reports the version the downloads list names
 //   ownNode     true: setup ran a program of its own Node.js (the stand-in in the setup folder records each call but its version switch)
@@ -144,14 +202,16 @@ export const UNINSTALL_DIALOGS = [
 export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. ", send: "\n" }];
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
-export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "uninstall-line"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable", "quarantined", "stale-own-node", "move-folder"];
+export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "line"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated", "old-module", "move-folder"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "folder", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
   "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
-  "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep",
+  "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
+  "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "notLogged", "curlMode", "curlProxied", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
+  "kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -167,26 +227,46 @@ const MISREAD_WORDS = ["syntax error", "unexpected EOF", "command not found"];
 // The Update icon's closing line: the icon read its own text to the end.
 const ICON_CLOSES = "Press Return to close this window\\.";
 const NO_COPILOT_STUDIO_WORDS = ["Copilot Studio", "Gestalt"];
+// What a Mac whose Git already uses Git Credential Manager (the default gcm set-up) never shows on fresh and update (spec #369, #374):
+// no line or question about Git Credential Manager and no downloads list read. The upload's "small window named Git Credential
+// Manager" words are not here: they belong to the upload, not to this check.
+export const NO_GCM_WORDS = [
+  "Git Credential Manager is on this Mac",
+  "Using Git Credential Manager",
+  "Microsoft's setup tool needs Git Credential Manager",
+  "==== Downloading Git Credential Manager",
+  "Setup is using the downloads list named by MORDECAI_DOWNLOADS",
+];
+
+// What the closing message says about who can open the link, by the state of the run (spec #295; the words are setup-check.mjs
+// shareClosing's, the Windows harness's $ClosingJustMe and its twins): a first install that chose "Just me", one that shared with the two
+// example people, an update that asked nothing, and an update that asked and added them. The paste sentence belongs to a made share link alone.
+const CLOSING_JUST_ME = ["Its link is copied\\. Only you can open it for now:", 'see "Share it later" in INSTALL\\.md'];
+const CLOSING_UPDATE = "Its link is copied\\. It opens for you and for anyone who already has access:";
+const CLOSING_UPDATE_PEOPLE = "Its link is copied\\. It opens for you, for ana@example\\.com,ben@example\\.com and for anyone who already has access:";
+const NO_PASTE_WORDS = ["paste it into an email"];
 
 export const SCENARIOS = {
   fresh: {
     description: "First install with the Terminal line (get-mordecai.sh to bash -c), the release zip of this working tree, the real npm install and build on this Mac.",
     expect: "green",
     realBuild: true,
-    phases: [{ entry: "get-mordecai", notSaw: NO_COPILOT_STUDIO_WORDS, check: "fresh" }],
+    phases: [{ entry: "get-mordecai", notSaw: [...NO_COPILOT_STUDIO_WORDS, ...NO_GCM_WORDS], lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, check: "fresh" }],
   },
   update: {
     description: "fresh with the fake build, then the Update Mordecai icon (Update Mordecai.command, which fetches the getter through the curl stand-in): an update that keeps the registered app.",
     expect: "green",
     phases: [
-      { entry: "get-mordecai", check: "fresh" },
+      { entry: "get-mordecai", notSaw: NO_GCM_WORDS, check: "fresh" },
       {
         entry: "update-icon",
         saw: UPDATE_WORDS,
-        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION],
+        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, ...NO_GCM_WORDS],
         keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"],
         noMsCalls: ["app init", "app add data-source"],
         msCallCounts: { "^app deploy$": 1 },
+        lastSaw: [CLOSING_UPDATE],
+        lastNotSaw: NO_PASTE_WORDS,
         check: "update",
       },
     ],
@@ -200,7 +280,7 @@ export const SCENARIOS = {
         entry: "update-icon",
         before: "older-update-icon",
         saw: UPDATE_WORDS,
-        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, ...MISREAD_WORDS],
+        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, ...MISREAD_WORDS, ...NO_GCM_WORDS],
         sawInWindow: [ICON_CLOSES],
         msCallCounts: { "^app deploy$": 1 },
         check: "update",
@@ -452,11 +532,21 @@ Object.assign(SCENARIOS, UPLOAD_SCENARIOS);
 // registration runs. The check before the sign-in (#374) moved gcm-none, gcm-not-set-up and gcm-wont-run on, and the Mac's own copy (#375)
 // moves gcm-none on again.
 // The sentences are written out as the spec has them: the harness never imports the installers' Module.
-const words = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");
+// The one regex-escape for every pattern in this file.
+const escapeWords = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const words = (text) => escapeWords(text).replace(/ /g, "\\s+");
 const GCM_NEEDS = "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and";
 const GCM_STOP_MISSING = words(
   `${GCM_NEEDS} this Mac doesn't have it. To go on, install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.`,
 );
+const GCM_YOURSELF =
+  "install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.";
+// Each failure of setup's own download (#376): what failed first, then the Manager's move and IT's.
+const GCM_STOP_DOWNLOAD = words(`Couldn't download Git Credential Manager from GitHub. Check your internet connection. If it stops here again, ask your IT admin whether downloads from GitHub are blocked, or ${GCM_YOURSELF}`);
+const GCM_STOP_MISMATCH = words("The Git Credential Manager download didn't match the checksum GitHub lists for it, so setup deleted it without running it. If it stops here again, something on your network changes downloads: ask your IT admin to install Git Credential Manager on this Mac.");
+const GCM_STOP_UNCHECKED = words(`Setup couldn't check the Git Credential Manager download against the checksum GitHub lists for it, so it kept nothing and ran nothing. To go on, ${GCM_YOURSELF}`);
+const GCM_STOP_UNPACK = words(`Couldn't unpack Git Credential Manager into the setup folder. Close any other window that uses Mordecai setup. If it stops here again, ${GCM_YOURSELF}`);
+const GCM_STOP_WONT_RUN = words(`Git Credential Manager was downloaded, but this Mac wouldn't run it from the setup folder. To go on, ${GCM_YOURSELF}`);
 const GCM_STOP_WONT_START = words(`${GCM_NEEDS} this Mac wouldn't start the one it has. Ask your IT admin whether security software blocks it or whether it was built for another kind of Mac.`);
 const SAID_GCM_MISSING = words("Microsoft said: Git Credential Manager is required for the native app flow but was not found.");
 const SAID_GCM_START = words("Microsoft said: Git Credential Manager was found but could not be started.");
@@ -464,16 +554,16 @@ const NOTHING_AFTER_REGISTER = ["app add data-source", "app deploy", "app play",
 const gcmStop = (description, stop, phase, said = []) => ({
   description,
   expect: "green",
-  phases: [{ entry: "package", expectStop: stop, lastSaw: said, lastNotSaw: ["Copilot Managed Runtime"], noMsCalls: NOTHING_AFTER_REGISTER, ...phase }],
+  phases: [{ entry: "package", expectStop: stop, lastSaw: said, lastNotSaw: ["Copilot Managed Runtime"], noMsCalls: NOTHING_AFTER_REGISTER, globalUnchanged: true, gcmStep: true, noPrivateText: true, ...phase }],
 });
 
-// The check before the sign-in (#374): a Mac where it won't start, or where it is missing (until #375 brings the download), stops before
-// any setup-tool call, with no question and nothing downloaded; one found but not set up is used for this run only, with one line, and
-// the first install finishes through it. Each keeps the sandbox's own Git settings file as it was and shows no home folder.
+// The check before the sign-in (#374): a Mac where it won't start stops before any setup-tool call, with no question and nothing
+// downloaded; one found but not set up is used for this run only, with one line, and the first install finishes through it. Each keeps
+// the sandbox's own Git settings file as it was and shows no home folder.
 // Every setup-tool verb: a run that stops before the setup tool reaches none of them.
 const EVERY_MS_VERB = ["--version", "auth status", "auth login", "app init", "app add data-source", "app deploy", "app play", "app share", "app share link create"];
 const GCM_NOT_SET_UP_LINE = words("Git Credential Manager is on this Mac, but Git isn't set to use it, so setup has Git use it for Mordecai setup only.");
-const gcmCheckStop = (description, stop, gcm) => ({
+const gcmCheckStop = (description, stop, gcm, more = {}) => ({
   description,
   expect: "green",
   phases: [
@@ -486,12 +576,115 @@ const gcmCheckStop = (description, stop, gcm) => ({
       noMsCalls: EVERY_MS_VERB,
       globalUnchanged: true,
       noPrivateText: true,
+      ...more,
     },
   ],
 });
 
+// Setup's own copy (#375): on a Mac without Git Credential Manager (gcm none) setup reads this chip's pin from the downloads list (the
+// sandbox's, named by MORDECAI_DOWNLOADS, so the announced line comes first), asks, and on Download writes the mark, copies the listed file
+// from MORDECAI_DOWNLOAD_DIR (curl never runs), checks it against the pinned hash, unpacks it into gcm-unpack, runs it, and makes it gcm;
+// later runs use it with no question while it reports the pinned version. Each was recorded red on #374's code, where the missing stop
+// came before any question. Each failure gives its own stop (#376): what failed first, then the Manager's move and IT's.
+const GCM_ANNOUNCED = words("Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.");
+const GCM_VERSION = "\\d+\\.\\d+\\.\\d+";
+const GCM_ASK_MISSING = words(`${GCM_NEEDS} this Mac doesn't have it.`);
+const GCM_ASK_REPLACE = words(`${GCM_NEEDS} the copy in the setup folder is out of date or won't start.`);
+const GCM_QUESTION = `${words("Setup can download Git Credential Manager")}\\s+${GCM_VERSION}\\s+${words("from its makers' release page on GitHub into the setup folder and use it for Mordecai setup only. That needs no administrator password and changes none of your Git settings.")}`;
+const GCM_DOWNLOADING = `==== Downloading Git Credential Manager ${GCM_VERSION} from GitHub`;
+const GCM_CHECKING = words("==== Checking the download against the checksum GitHub lists for it");
+const GCM_UNPACKING = words("==== Unpacking Git Credential Manager into the setup folder");
+const GCM_READY = `Git Credential Manager ${GCM_VERSION} ${words("is ready in the setup folder. Setup uses it for Mordecai setup only.")}`;
+const GCM_USING = `Using Git Credential Manager ${GCM_VERSION} ${words("from the setup folder, where setup put it earlier.")}`;
+// The names setup keeps in its folder for its own copy: the mark (written before the download), the program's folder, the unpack folder, the file.
+const GCM_SETUP_NAMES = ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz"];
+const GCM_FINISHED = { setupHas: ["gcm/git-credential-manager", "gcm-version"], setupLacks: ["gcm-unpack", "gcm-download.tar.gz"], setupGcm: "listed" };
+// A phase on a Mac with no Git Credential Manager: the sandbox's Git settings file stays absent, and nothing shows the home folder or a helper value.
+const gcmNonePhase = (more) => ({ entry: "package", gcm: "none", globalUnchanged: true, gcmStep: true, ...more });
+const GCM_DOWNLOADED = gcmNonePhase({
+  saw: [GCM_ASK_MISSING, GCM_QUESTION],
+  sawInWindow: [`${GCM_ANNOUNCED}[\\s\\S]*${GCM_DOWNLOADING}[\\s\\S]*${GCM_CHECKING}[\\s\\S]*${GCM_UNPACKING}[\\s\\S]*${GCM_READY}`],
+  notSaw: [GCM_ASK_REPLACE, GCM_USING],
+  lastNotSaw: ["Copilot Managed Runtime"],
+  msCallCounts: { "^app init": 1 },
+  gcmOwn: true,
+  ...GCM_FINISHED,
+  check: "fresh",
+});
+// A download that fails after the question: the stop, only the mark left, nothing unpacked, no setup-tool call.
+const gcmFails = (variant, what, stop) => ({
+  description: `${what} (gcmDownload ${variant}): after the question and Download, setup stops with that failure's own stop; nothing is unpacked, and nothing this run fetched stays in the setup folder but the mark.`,
+  expect: "green",
+  phases: [gcmNonePhase({
+    gcmDownload: variant,
+    saw: [GCM_ASK_MISSING, GCM_QUESTION],
+    sawInWindow: [GCM_DOWNLOADING],
+    expectStop: stop,
+    setupHas: ["gcm-version"],
+    setupLacks: ["gcm", "gcm-unpack", "gcm-download.tar.gz"],
+    noMsCalls: EVERY_MS_VERB,
+    noPrivateText: true,
+  })],
+});
+// A pin setup can't use: the stop before any question, nothing in the setup folder.
+const gcmBadPin = (variant, what) => ({
+  description: `${what} (gcmDownload ${variant}): the reader reads the list MORDECAI_DOWNLOADS names (the announced line), finds no usable line and stops before any question with the couldn't-check stop; nothing is fetched or written in the setup folder.`,
+  expect: "green",
+  phases: [gcmNonePhase({
+    gcmDownload: variant,
+    sawInWindow: [GCM_ANNOUNCED],
+    notSaw: [GCM_QUESTION, "==== Downloading Git Credential Manager"],
+    expectStop: GCM_STOP_UNCHECKED,
+    setupLacks: GCM_SETUP_NAMES,
+    noMsCalls: EVERY_MS_VERB,
+    noPrivateText: true,
+  })],
+});
+// Setup's own copy that won't start, or reports another version: the replace cause line, Download, a fresh copy, a finished install.
+const gcmReplace = (before, what) => ({
+  description: `${what} (${before}): the question with the replace cause line, Download, a fresh copy that reports the pinned version, and a first install that finishes through it.`,
+  expect: "green",
+  phases: [{ ...GCM_DOWNLOADED, before, saw: [GCM_ASK_REPLACE, GCM_QUESTION], notSaw: [GCM_ASK_MISSING, GCM_USING] }],
+});
+
 export const GCM_SCENARIOS = {
-  "gcm-none": gcmCheckStop("A Mac with Apple's Git only, no Git Credential Manager (gcm none): setup stops before the setup tool with the missing stop, which says where to get it.", GCM_STOP_MISSING, "none"),
+  "gcm-none": {
+    description: "A Mac with Apple's Git only, no Git Credential Manager (gcm none): the question, Download, and a first install that finishes through setup's own copy in the setup folder (the upload signed in through it; app init once; curl never ran; the Mac's Git settings file still absent). Then the Update Mordecai icon: the Using line, no question, no download, an update. Then uninstall: the setup folder is gone.",
+    expect: "green",
+    phases: [
+      GCM_DOWNLOADED,
+      gcmNonePhase({
+        entry: "update-icon",
+        sawInWindow: [GCM_USING],
+        saw: UPDATE_WORDS,
+        notSaw: [...NO_FIRST_INSTALL_WORDS, "Microsoft's setup tool needs Git Credential Manager", "==== Downloading Git Credential Manager"],
+        msCallCounts: { "^app deploy$": 1 },
+        check: "update",
+      }),
+      { entry: "uninstall", gcm: "none", check: "uninstalled" },
+    ],
+  },
+  "gcm-none-tool-fails": {
+    description: "gcm none: Download, setup's own copy is ready, then the setup tool's install fails (FAKE_NPM_FAIL=tool) and setup stops; then INSTALL.md's no-icon Mac line (no Uninstall icon exists after a stop): the setup folder, with setup's own copy and its mark, is gone.",
+    expect: "green",
+    phases: [
+      gcmNonePhase({
+        env: { FAKE_NPM_FAIL: "tool" },
+        saw: [GCM_ASK_MISSING, GCM_QUESTION],
+        sawInWindow: [GCM_READY],
+        expectStop: words("Couldn't download Microsoft's setup tool"),
+        setupHas: ["gcm/git-credential-manager", "gcm-version"],
+        noMsCalls: ["auth login", "app init", "app deploy"],
+      }),
+      { entry: "line", kind: "uninstall", gcm: "none", check: "uninstalled" },
+    ],
+  },
+  "gcm-declined": gcmCheckStop(
+    "gcm none, and the Manager answers the download question with Cancel: the Mac missing stop, nothing downloaded or written in the setup folder, no setup-tool call.",
+    GCM_STOP_MISSING,
+    "none",
+    { dialogs: [{ match: "^Microsoft's setup tool needs Git Credential Manager", click: "Cancel" }], saw: [GCM_QUESTION], setupLacks: GCM_SETUP_NAMES, gcmStep: true },
+  ),
   "gcm-not-set-up": {
     description: "Git Credential Manager on PATH, in a folder whose name has a space, but Git isn't set to use it (gcm not-set-up): one line, no question, and the first install finishes, signing in through the found launcher, with the Mac's Git settings as they were.",
     expect: "green",
@@ -501,24 +694,49 @@ export const GCM_SCENARIOS = {
         gcm: "not-set-up",
         check: "fresh",
         sawInWindow: [GCM_NOT_SET_UP_LINE],
-        notSaw: ["Copilot Managed Runtime"],
+        // No question: the default dialogs answer the download question, so neither it nor a stop that says the tool needs Git
+        // Credential Manager may show.
+        notSaw: [words("Microsoft's setup tool needs Git Credential Manager"), GCM_QUESTION],
+        // Not the registration stop: only the last message, since the welcome dialog names Copilot Managed Runtime on every run.
+        lastNotSaw: ["Copilot Managed Runtime"],
         msCallCounts: { "^app init": 1 },
         gcmLauncher: "gcm launcher",
         globalUnchanged: true,
+        // The Git Credential Manager part shows no home folder and no helper value (setup makes one from the launcher's path); the
+        // closing message no Git host address, no home folder, and no id but the published app's own link.
+        gcmStep: true,
         noPrivateText: true,
       },
     ],
   },
-  "gcm-wont-run": gcmCheckStop("A Git Credential Manager on PATH without execute permission (gcm wont-run): setup stops before the setup tool with the won't-start stop, which sends the Manager to IT, and downloads nothing.", GCM_STOP_WONT_START, "wont-run"),
+  "gcm-wont-run": gcmCheckStop(
+    "A Git Credential Manager on PATH without execute permission (gcm wont-run): setup stops before the setup tool with the won't-start stop, which sends the Manager to IT, and asks and downloads nothing.",
+    GCM_STOP_WONT_START,
+    "wont-run",
+    { notSaw: ["==== Getting Microsoft's setup tool", GCM_NOT_SET_UP_LINE, GCM_QUESTION, "==== Downloading Git Credential Manager"], setupLacks: GCM_SETUP_NAMES },
+  ),
   "gcm-said-missing": gcmStop("The default Mac, where the tool still refuses registration with its not-found sentence (FAKE_MS_FAIL=init-gcm-missing): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.", GCM_STOP_MISSING, { env: { FAKE_MS_FAIL: "init-gcm-missing" } }, [SAID_GCM_MISSING]),
   "gcm-said-start": gcmStop("The default Mac, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.", GCM_STOP_WONT_START, { env: { FAKE_MS_FAIL: "init-gcm-start" } }, [SAID_GCM_START]),
+  "gcm-fetch-missing": gcmFails("file-missing", "The listed archive isn't in the download folder", GCM_STOP_DOWNLOAD),
+  "gcm-fetch-mismatch": gcmFails("wrong-hash", "The archive's hash isn't the listed one", GCM_STOP_MISMATCH),
+  "gcm-fetch-no-chip-line": gcmBadPin("no-chip-line", "A downloads list with no Git Credential Manager line for this chip"),
+  "gcm-fetch-short-hash": gcmBadPin("short-hash", "A downloads list whose Git Credential Manager hash has 63 characters"),
+  "gcm-fetch-bad-archive": gcmFails("bad-archive", "A file that isn't a .tar.gz, listed with its real hash: it passes the hash check and fails at the unpack", GCM_STOP_UNPACK),
+  "gcm-fetch-not-a-program": gcmFails("not-a-program", "An archive whose program isn't a program", GCM_STOP_WONT_RUN),
+  "gcm-fetch-other-version": gcmFails("other-version", "An archive whose program reports another version", GCM_STOP_WONT_RUN),
+  "gcm-own-broken": gcmReplace("own-gcm-broken", "Setup's own copy in the setup folder won't start"),
+  "gcm-own-outdated": gcmReplace("own-gcm-outdated", "Setup's own copy in the setup folder reports another version than the pin"),
 };
+// Recorded red first (#375, CI run on the red commit): gcm-none, gcm-none-tool-fails and gcm-own-* with the missing stop, gcm-declined and
+// the after-question fetch failures never showing the question, no-chip-line and short-hash never showing the announced line. Green since.
+// The seven gcm-fetch-* scenarios were recorded red again (#376, CI run on its red commit) when each began to expect its own stop: the
+// Mac missing stop was the symptom. Green since.
 Object.assign(SCENARIOS, GCM_SCENARIOS);
 
 // ---- A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped" ----
 // The Windows twins are scenarios.ps1's Add-ConnectorActionScenario block (<name>-ps and <name>-node). FAKE_MS_SKIP (fake-ms/bin/ms.mjs)
-// does what a data policy does: an add for office365 leaves the listed method out of the connector's service file, prints the "Skipped"
-// line and exits 0, so setup finishes and publishes with nothing said. pristine: the stand-in can put a trimmed file back (later tickets).
+// does what a data policy does: an add for office365 leaves the listed method out of the connector's client file, prints the "Skipped"
+// line and exits 0. pristine: the stand-in can put a trimmed file back, for the #334 update scenarios.
 // connector-action-skipped is green since #336 (setup says which action is blocked, in the Terminal and in the closing message); the others stay green.
 const SKIPPED_LINE = words("Skipped 1 of");
 const BLOCKS_OUTLOOK_SEND = words("Your organization's data policy blocks Send an email (V2) on Office 365 Outlook, so sending email won't work.");
@@ -565,7 +783,7 @@ const STILL_BLOCKED_WORDS = { sawInWindow: [BLOCKS_OUTLOOK_SEND, ASK_IT_ALLOW], 
 const UPDATE_ALLOWED = { ...UPDATE_AGAIN, notSaw: [...UPDATE_AGAIN.notSaw, ...NO_DATA_POLICY_WORDS], lastNotSaw: NO_DATA_POLICY_WORDS };
 Object.assign(CONNECTOR_ACTION_SCENARIOS, {
   "connector-action-allowed-again": {
-    description: "A first install where the data policy leaves Send an email (V2) out (FAKE_MS_SKIP), then IT allows it and the update runs (no skip): office365 is connected exactly once more, the step line and the sentence show in the Terminal, setup does not stop, the service file holds SendEmailV2 again, and the registration holds one office365 reference.",
+    description: "A first install where the data policy leaves Send an email (V2) out (FAKE_MS_SKIP), then IT allows it and the update runs (no skip): office365 is connected exactly once more, the step line and the sentence show in the Terminal, setup does not stop, the client file holds SendEmailV2 again, and the registration holds one office365 reference.",
     expect: "green",
     pristine: true,
     phases: [
@@ -577,7 +795,7 @@ Object.assign(CONNECTOR_ACTION_SCENARIOS, {
     ],
   },
   "connector-action-still-blocked": {
-    description: "The same first install, then an update where the action is still blocked (FAKE_MS_SKIP still on): one second connection of office365, no loop, no stop, and the service file is still without the method.",
+    description: "The same first install, then an update where the action is still blocked (FAKE_MS_SKIP still on): one second connection of office365, no loop, no stop, and the client file is still without the method.",
     expect: "green",
     pristine: true,
     phases: [
@@ -601,7 +819,7 @@ Object.assign(CONNECTOR_ACTION_SCENARIOS, {
     ],
   },
   "connector-action-reconnect-failed": {
-    description: "An update where the second connection fails late (FAKE_MS_FAIL=data-source-late:office365: a half-written service file and registration, then the failure): the update finishes, says the tool could not connect office365 again, and the service file and ms.config.json equal their state before the update, byte for byte.",
+    description: "An update where the second connection fails late (FAKE_MS_FAIL=data-source-late:office365: a half-written client file and registration, then the failure): the update finishes, says the tool could not connect office365 again, and the client file and ms.config.json equal their state before the update, byte for byte.",
     expect: "green",
     pristine: true,
     phases: [
@@ -609,6 +827,19 @@ Object.assign(CONNECTOR_ACTION_SCENARIOS, {
       {
         ...UPDATE_AGAIN, env: { FAKE_MS_FAIL: "data-source-late:office365" }, sawInWindow: [CONNECTING_AGAIN, CONNECT_AGAIN_SENTENCE, CONNECT_AGAIN_FAILED], msCallCounts: { [ADD_OFFICE365]: 1 },
         keeps: [OUTLOOK_FILE, "ms.config.json"],
+      },
+    ],
+  },
+  "connector-action-reconnect-keeps-added": {
+    description: "The same first install, then an update that turns Ask Gestalt on (MORDECAI_GESTALT=1) and whose second connection of office365 fails late (FAKE_MS_FAIL=data-source-late:office365): the rollback puts back what the second connection changed, not the connector the update had just added, so ms.config.json still holds one Copilot Studio reference.",
+    expect: "green",
+    pristine: true,
+    phases: [
+      FIRST_SKIPPED,
+      {
+        ...UPDATE_AGAIN, env: { MORDECAI_GESTALT: "1", FAKE_MS_FAIL: "data-source-late:office365" }, sawInWindow: [CONNECTING_AGAIN, CONNECT_AGAIN_SENTENCE, CONNECT_AGAIN_FAILED], gestalt: "added",
+        msCallCounts: { [ADD_OFFICE365]: 1, "^app add data-source --connector shared_microsoftcopilotstudio ": 1 },
+        fileCounts: { "ms.config.json": { 'apis/shared_microsoftcopilotstudio"': 1 } },
       },
     ],
   },
@@ -624,7 +855,6 @@ for (const name of ["fresh", "update", "update-icon-older", "gestalt-added"]) {
 // install them should be open now" (exit 0) even when Git refused over Xcode's licence and when Apple's request failed. The fix (#363)
 // keeps what they said and stops with it, so each is green. tools-install-window is the working path: today's two sentences and the one
 // the fix adds, exit 0, one request.
-const reEscape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const TOOLS_DIALOG_TODAY = "^Your Mac needs Apple's command line tools";
 const FALSE_WINDOW_DIALOG = "A window to install them should be open now";
 const LICENCE_STOP = "Git won't run because Xcode's licence on this computer hasn't been accepted\\. Accepting it needs an administrator: if you are one, open Xcode once and click Agree; if not, ask your IT admin to accept it\\. Then double-click Install-Mordecai again\\. Git said: ";
@@ -633,7 +863,7 @@ const APPLE_REFUSAL = 'xcode-select: error: command line tools are already insta
 const APPLE_REFUSAL_HOME = "xcode-select: error: invalid developer directory '~/Applications/Xcode.app/Contents/Developer' (stand-in)";
 const LICENCE_HOME_LINE = "You have not agreed to the Xcode license agreements. They are in ~/Applications/Xcode.app/Contents/Resources/English.lproj/License.rtf (stand-in)";
 // The sandbox's home folder is <root>/<scenario>-<n>/home (newSandbox): a run that names the scenario shows it in a path with this tail.
-const sandboxHome = (scenario) => `${reEscape(scenario)}-\\d+/home`;
+const sandboxHome = (scenario) => `${escapeWords(scenario)}-\\d+/home`;
 const gitStop = (scenario, git, xcodeSelect, stop, calls, more = {}) => ({
   entry: "package",
   git,
@@ -650,23 +880,23 @@ const toolsStop = (description, phase) => ({ description, expect: "green", phase
 export const TOOLS_SCENARIOS = {
   "git-licence-window": toolsStop(
     "Git refuses because Xcode's licence was never accepted (git licence: exit 69) and Apple's request would open a window (opens-window): setup stops with the licence words and Git's line, and never asks Apple (xcodeInstallCalls 0).",
-    gitStop("git-licence-window", "licence", "opens-window", `${LICENCE_STOP}${reEscape(APPLE_LICENCE)}`, 0),
+    gitStop("git-licence-window", "licence", "opens-window", `${LICENCE_STOP}${escapeWords(APPLE_LICENCE)}`, 0),
   ),
   "git-licence-no-window": toolsStop(
     "Git refuses with Apple's second licence text (licence-admin: accepting needs an administrator) and Apple's request would refuse (refuses): the same stop with that Git line, and no request.",
-    gitStop("git-licence-no-window", "licence-admin", "refuses", `${LICENCE_STOP}${reEscape(APPLE_LICENCE_ADMIN)}`, 0),
+    gitStop("git-licence-no-window", "licence-admin", "refuses", `${LICENCE_STOP}${escapeWords(APPLE_LICENCE_ADMIN)}`, 0),
   ),
   "git-licence-home": toolsStop(
     "Git's licence line holds the home folder (licence-home): the stop quotes it with ~ and neither the stop nor the Terminal shows the home folder; no request.",
-    gitStop("git-licence-home", "licence-home", "opens-window", `${LICENCE_STOP}${reEscape(LICENCE_HOME_LINE)}`, 0, { home: true }),
+    gitStop("git-licence-home", "licence-home", "opens-window", `${LICENCE_STOP}${escapeWords(LICENCE_HOME_LINE)}`, 0, { home: true }),
   ),
   "tools-refused": toolsStop(
     "Git says no developer tools are installed (no-tools) and Apple's request is refused as already installed (refuses): setup stops with Apple's sentence and Apple's line, one request.",
-    gitStop("tools-refused", "no-tools", "refuses", `${APPLE_STOP}${reEscape(APPLE_REFUSAL)}`, 1),
+    gitStop("tools-refused", "no-tools", "refuses", `${APPLE_STOP}${escapeWords(APPLE_REFUSAL)}`, 1),
   ),
   "tools-refused-home": toolsStop(
     "No developer tools (no-tools) and Apple's refusal holds the home folder (refuses-home): the stop quotes it with ~ and neither the stop nor the Terminal shows the home folder.",
-    gitStop("tools-refused-home", "no-tools", "refuses-home", `${APPLE_STOP}${reEscape(APPLE_REFUSAL_HOME)}`, 1, { home: true }),
+    gitStop("tools-refused-home", "no-tools", "refuses-home", `${APPLE_STOP}${escapeWords(APPLE_REFUSAL_HOME)}`, 1, { home: true }),
   ),
   "tools-install-window": {
     description: "No developer tools (no-tools) and Apple's request opens its window (opens-window), the working path: the dialog says a window is open, click Install, double-click Install-Mordecai again, and (added by the fix) to ask the IT admin if Apple's window says it can't install them; exit 0, no stop, one request. ",
@@ -693,12 +923,16 @@ export const TOOLS_SCENARIOS = {
 Object.assign(SCENARIOS, TOOLS_SCENARIOS);
 
 // ---- The Node.js step on a Mac with no Node.js and no administrator (spec #361, ticket #364) ----
-// Recorded red on today's code, whose Node.js step shows a dialog with one Open download page button and ends with exit code 0: it never
-// offers Node.js for this Mac alone. The fix tickets (#367 and the downloads-list reader of #375) turn each green with the words below,
-// which are the spec's, written out here: the harness never imports the installer. Every phase sets both levers (MORDECAI_DOWNLOADS the
-// sandbox's list, so the announced line leads the question; MORDECAI_DOWNLOAD_DIR its download folder).
+// Recorded red first (#364) on the code whose Node.js step showed a dialog with one Open download page button and ended with exit code 0:
+// it never offered Node.js for this Mac alone. Each is green since #367, with the words below, which are the spec's, written out here: the
+// harness never imports the installer. Every phase sets both levers (MORDECAI_DOWNLOADS the sandbox's list, so the announced line leads the
+// question; MORDECAI_DOWNLOAD_DIR its download folder).
 const ANNOUNCED = words("Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.");
+// The announced line exactly once in the Terminal (the downloads-list reader says it once per run, whichever fetch reads first).
+const ANNOUNCED_ONCE = `^(?![\\s\\S]*${ANNOUNCED}[\\s\\S]*${ANNOUNCED})[\\s\\S]*${ANNOUNCED}`;
 const NODE_QUESTION = "^(Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own\\.\\s+)?Mordecai needs Node\\.js";
+// The question as the stand-in flattens it for the run's last message (lines joined by " | "), with or without the announced line leading it.
+const NODE_QUESTION_SHOWN = "(^|\\| )Mordecai needs Node\\.js, version 24 or newer\\. \\| (This computer has|Setup can download Node\\.js)";
 const NODE_CHOICE = "Download Node\\.js for Mordecai only";
 const NODE_VERSION = "\\d+\\.\\d+\\.\\d+";
 const NODE_DOWNLOADING = `==== Downloading Node\\.js ${NODE_VERSION} from nodejs\\.org`;
@@ -721,17 +955,15 @@ NODE_STOPS.wontRun = "Node.js was downloaded, but this Mac wouldn't run it from 
 const NODE_NAMES = ["node", "node-version", "node-unpack", "node-download.tar.gz"];
 const NODE_FINISHED = { setupHas: ["node/bin/node", "node-version"], setupLacks: ["node-unpack", "node-download.tar.gz"] };
 const NODE_LEFT_NOTHING = { setupLacks: NODE_NAMES };
-// Today the question has no download choice: the dialog is one button and Open download page, so the choice the rule names isn't there.
-const TODAY_NO_CHOICE = "no choice 'Download Node\\.js for Mordecai only'";
 const nodePhase = (more) => ({ entry: "package", noNode: true, chip: "arm64", noHomePathInNodeStep: true, ...more });
-const nodeScenario = (description, phases, expectSymptom = TODAY_NO_CHOICE) => ({ description: `${description} Recorded red on today's code.`, expect: "red", expectSymptom, phases });
+const nodeScenario = (description, phases) => ({ description, expect: "green", phases });
 // A phase that must stop with a Node.js stop: the stop's words (exact, in the Terminal and in the dialog, which has no generic tail), the mark
 // and nothing else of the download left, no home folder and no private text, nothing registered or published.
 const nodeStop = (variant, stop, more = {}) => nodePhase({
   nodeDownload: variant,
   expectStop: words(stop),
   lastSaw: [words(stop)],
-  stopDialog: [`^Setup stopped\\.\\n\\n${reEscape(stop)}\\n\\nThe Terminal window shows the details\\.$`],
+  stopDialog: [`^Setup stopped\\.\\n\\n${escapeWords(stop)}\\n\\nThe Terminal window shows the details\\.$`],
   setupHas: ["node-version"],
   setupLacks: ["node", "node-unpack", "node-download.tar.gz"],
   noPrivateText: true,
@@ -767,39 +999,34 @@ export const NODE_SCENARIOS = {
   "node-chip-unknown": nodeScenario(
     "A Mac whose chip can't be told (chip unknown: sysctl and uname answer nothing useful): the Terminal says setup can't tell which build fits and the shared line, then today's dialog word for word; nothing is downloaded and nothing is in the setup folder.",
     [nodeToday(NODE_LINE_UNKNOWN_CHIP, { chip: "unknown" })],
-    "check failed: the Terminal window never showed",
   ),
   "node-pin-missing-line": nodeScenario(
     "A downloads list with no Node.js line for this chip (nodeDownload no-chip-line): the Terminal says the list is missing or damaged and the shared line, then today's dialog; nothing is downloaded.",
     [nodeToday(NODE_LINE_BAD_LIST, { nodeDownload: "no-chip-line" })],
-    "check failed: the Terminal window never showed",
   ),
   "node-pin-short-hash": nodeScenario(
     "A downloads list whose Node.js hash has 63 characters (nodeDownload short-hash): the same Terminal line and today's dialog; nothing is downloaded.",
     [nodeToday(NODE_LINE_BAD_LIST, { nodeDownload: "short-hash" })],
-    "check failed: the Terminal window never showed",
   ),
   "node-cancel": nodeScenario(
-    "The Manager cancels the question: today's quiet exit, nothing opened, nothing downloaded or written in the setup folder. The question must offer the download choice (today it can't), so this is red until the fix.",
+    "The Manager cancels the question: today's quiet exit, nothing opened, nothing downloaded or written in the setup folder. The question offers the download choice beside it.",
     [nodePhase({
       dialogs: [{ match: NODE_QUESTION, click: "Cancel", symptom: true }],
-      expectStop: NODE_QUESTION,
+      expectStop: NODE_QUESTION_SHOWN,
       saw: [NODE_CHOICE],
       opened: [],
       ...NODE_LEFT_NOTHING,
     })],
-    "check failed: the Manager was never shown: Download Node",
   ),
   "node-open-page": nodeScenario(
-    "The Manager chooses the download page: today's action (the page is opened, nothing else) and exit, nothing downloaded or written in the setup folder. The question must offer the download choice beside it (today it can't), so this is red until the fix.",
+    "The Manager chooses the download page: today's action (the page is opened, nothing else) and exit, nothing downloaded or written in the setup folder. The question offers the download choice beside it.",
     [nodePhase({
       dialogs: [{ match: NODE_QUESTION, choose: "Open the download page", click: "OK", symptom: true }],
-      expectStop: NODE_QUESTION,
+      expectStop: NODE_QUESTION_SHOWN,
       saw: [NODE_CHOICE],
       opened: ["https://nodejs.org/en/download"],
       ...NODE_LEFT_NOTHING,
     })],
-    "check failed: the Manager was never shown: Download Node",
   ),
   "node-update-icon": nodeScenario(
     "node-fallback, then the Update Mordecai icon with no downloads list and no download folder set: no question, no download, the Using Node.js line (setup's own Node.js, found in the setup folder) and the announced line absent, and a finished update.",
@@ -843,9 +1070,22 @@ export const NODE_SCENARIOS = {
     "node-fallback, then the Uninstall Mordecai icon: the setup folder (with its Node.js) and the app folder are gone, and files that are not Mordecai's stay.",
     [nodePhase(FALLBACK), nodePhase({ entry: "uninstall", before: "weekly-check", check: "uninstalled" })],
   ),
+  "node-both-fallbacks": nodeScenario(
+    "A Mac with neither Node.js nor Git Credential Manager (gcm none, noNode) takes both fallbacks in one run: the Manager chooses Download Node.js for Mordecai only, then Download for Git Credential Manager; both downloads finish, Git Credential Manager is fetched and run by setup's own Node.js, and the announced line shows once in the Terminal.",
+    [nodePhase({
+      ...GCM_DOWNLOADED,
+      saw: [...FALLBACK.saw, ...GCM_DOWNLOADED.saw],
+      sawInWindow: [...GCM_DOWNLOADED.sawInWindow, `${NODE_DOWNLOADING}[\\s\\S]*${NODE_READY}[\\s\\S]*${GCM_DOWNLOADING}`, ANNOUNCED_ONCE],
+      ownNode: true,
+      opened: [],
+      noHomePathInNodeStep: true,
+      setupHas: [...NODE_FINISHED.setupHas, ...GCM_FINISHED.setupHas],
+      setupLacks: [...NODE_FINISHED.setupLacks, ...GCM_FINISHED.setupLacks],
+    })],
+  ),
   "node-stop-uninstall": nodeScenario(
-    "A checksum-mismatch stop, then INSTALL.md's no-icon Mac line through the uninstall-line entry (no Uninstall icon exists after a stop): the setup folder the mark made is gone. Package 12's line entry (#315) replaces this entry later.",
-    [nodeStop("wrong-hash", NODE_STOPS.mismatch), nodePhase({ entry: "uninstall-line", check: "uninstalled" })],
+    "A checksum-mismatch stop, then INSTALL.md's no-icon Mac line through the line entry, kind uninstall (no Uninstall icon exists after a stop): the setup folder the mark made is gone.",
+    [nodeStop("wrong-hash", NODE_STOPS.mismatch), nodePhase({ entry: "line", kind: "uninstall", check: "uninstalled" })],
   ),
 };
 Object.assign(SCENARIOS, NODE_SCENARIOS);
@@ -856,7 +1096,6 @@ Object.assign(SCENARIOS, NODE_SCENARIOS);
 // until Node.js trusts the computer's certificates (the trust option in NODE_OPTIONS), or even then (cert-always). Setup tries once more
 // with that option, keeps it for the rest of the run, and changes nothing outside the run. Each runs with npm's logs in the sandbox
 // (npmLogs) and npm's normal cache. The words as the spec says them, any run of white space between words in the Terminal.
-const escapeWords = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const wordsPattern = (text) => escapeWords(text).replace(/ /g, "\\s+");
 const CERT_RETRY_TEXT =
   "The network showed a certificate that Node.js doesn't trust. Company networks that check secure connections do this. Setup tries once more, and for the rest of this run it trusts the certificates this computer already trusts, as your browser does.";
@@ -878,6 +1117,10 @@ const TOOL_CERT_LEAD =
 const TOOL_OFFLINE_LEAD =
   "This computer couldn't reach Microsoft's setup service. Check your internet connection. If it stops here again, this is for your IT admin: a firewall or proxy on your company network may be in the way. Show them the line below.";
 const SIGN_IN_AGAIN = wordsPattern("A browser opens again: sign in the same way.");
+// The stand-in tool's line when a sign-in works (fake-ms/bin/ms.mjs, auth login). The Mac runs the tool on the Terminal itself (testMsConsole
+// holds every sign-in to it) and prints no "(fake ms: window check" line, so this line after the two above is the Mac's form of the Windows
+// twin's window check: the retried sign-in ran where the Manager sees it.
+const SIGNED_IN = wordsPattern("Signed in as harness@contoso.example");
 const SAID_TLS_TRUST = "Microsoft said: TLS certificate trust failed\\. Configure your operating system";
 const SAID_TLS_PRESENTED = "Microsoft said: The service presented a TLS certificate that could not be validated\\. Try again later\\.";
 const SAID_OFFLINE = "Microsoft said: Network request failed for POST https://api\\.fake-ms\\.invalid/apps\\. DNS lookup failed - unable to resolve hostname\\.";
@@ -887,11 +1130,11 @@ const ENV_ID_PHASE = {
   msCallCounts: { [`^app init --display-name Mordecai --repo native --environment-id ${MADE_UP_ENV_ID}$`]: 2, "^app add data-source": 0 },
 };
 // A phase that stops at registration with the setup tool's certificate stop: one retry with the trust option, the whole stop dialog,
-// two app init calls and nothing after them.
+// two app init calls and nothing after them. Never the session ID or an operation ID (the "presented" sentence names one in words of its own).
 const toolCertStop = (fail, said, more = {}) => ({
   entry: "package", env: { FAKE_MS_FAIL: fail }, expectStop: `Microsoft didn't register the app\\. ${wordsPattern(TOOL_CERT_LEAD)}`,
   stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. ${escapeWords(TOOL_CERT_LEAD)}\\n\\n${said}`],
-  lastNotSaw: ["Copilot Managed Runtime", "Session ID: "], sawInWindow: [CERT_RETRY_LINE], msCallCounts: { "^app init": 2, "^app add data-source": 0 },
+  lastNotSaw: ["Copilot Managed Runtime", "Session ID: ", "Operation ID"], sawInWindow: [CERT_RETRY_LINE], msCallCounts: { "^app init": 2, "^app add data-source": 0 },
   msTrust: { "^app init": ["plain", "trust"] }, noMsCalls: NOTHING_AFTER_REGISTER, globalUnchanged: true, ...more,
 });
 
@@ -950,7 +1193,7 @@ export const CERT_SCENARIOS = {
     expect: "green",
     phases: [
       {
-        entry: "package", env: { FAKE_MS_FAIL: "cert-login" }, sawInWindow: [`${CERT_RETRY_LINE}[\\s\\S]*${SIGN_IN_AGAIN}[\\s\\S]*\\(fake ms: window check`], notSaw: ["Sign-in didn't finish"],
+        entry: "package", env: { FAKE_MS_FAIL: "cert-login" }, sawInWindow: [`${CERT_RETRY_LINE}[\\s\\S]*${SIGN_IN_AGAIN}[\\s\\S]*${SIGNED_IN}`], notSaw: ["Sign-in didn't finish"],
         msTrust: { "^auth login$": ["plain", "trust"] }, msCallCounts: { "^auth login$": 2 }, trustStays: true, globalUnchanged: true, check: "fresh",
       },
     ],
@@ -972,7 +1215,7 @@ export const CERT_SCENARIOS = {
       {
         entry: "package", env: { FAKE_MS_FAIL: "offline-init" }, expectStop: `Microsoft didn't register the app\\. ${wordsPattern(TOOL_OFFLINE_LEAD)}`,
         stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. ${escapeWords(TOOL_OFFLINE_LEAD)}\\n\\n${SAID_OFFLINE}`],
-        lastNotSaw: ["Copilot Managed Runtime", "Session ID: "], notSaw: [CERT_RETRY_LINE], msCallCounts: { "^app init": 1, "^app add data-source": 0 }, noTrust: true, noMsCalls: NOTHING_AFTER_REGISTER,
+        lastNotSaw: ["Copilot Managed Runtime", "Session ID: ", "Operation ID"], notSaw: [CERT_RETRY_LINE], msCallCounts: { "^app init": 1, "^app add data-source": 0 }, noTrust: true, noMsCalls: NOTHING_AFTER_REGISTER,
       },
     ],
   },
@@ -984,9 +1227,304 @@ export const CERT_SCENARIOS = {
 };
 Object.assign(SCENARIOS, CERT_SCENARIOS);
 
-// ---- Microsoft's setup tool refuses sign-in or registering (#342): today's words, held so the certificate stops change no other ----
+// ---- A network that needs a proxy: npm on the Mac (#377, #379) ----
+// The Windows harness's proxy scenarios (scenarios.ps1, $ProxyNet), on the Mac: every phase reads the Mac's proxy from a settings
+// fixture (proxySettings: none by default, manual or script), whose proxy is 127.0.0.1 at the stand-in Git host's port. The stand-in npm
+// fails every install the way npm does when it can't connect (FAKE_NPM_FAIL=offline) until the call goes through that proxy with
+// loopback left out of it, or always (offline-always). Setup tries once more through the Mac's proxy, exports it in both letter cases for
+// the rest of the run, and changes nothing outside the run. npmProxied and proxyStays read the stand-ins' logs.
+const PROXY_RETRY_LINE = wordsPattern("Setup couldn't connect directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run.");
+const PROXY_TRUST_ADD_ON = wordsPattern("For the rest of this run it also trusts the certificates this computer already trusts, as your browser does.");
+const PROXY_RETRIED = `${PROXY_RETRY_LINE}\\s*${PROXY_TRUST_ADD_ON}`;
+const TOOL_COULDNT_TEXT = "Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0).";
+const NPM_PROXY_TEXT =
+  "This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block npm's package source. Show them the lines starting with \"npm error\" in the Terminal window.";
+const NPM_SCRIPT_TEXT =
+  "This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them the lines starting with \"npm error\" in the Terminal window.";
+const NPM_TODAY_TEXT = "Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong.";
+// The whole stop dialog after the setup tool's install: its words, then the dialog's own closing paragraph.
+const npmToolStop = (text) => ({
+  expectStop: wordsPattern(`${TOOL_COULDNT_TEXT} ${text}`),
+  stopDialog: [`^Setup stopped\\.\\n\\n${escapeWords(`${TOOL_COULDNT_TEXT} ${text}`)}\\n\\nThe Terminal window shows the details\\.`],
+});
+// The setup tool's proxy sentence (#381), the line that tells it to use the run's HTTPS_PROXY, and its line naming a proxy, cleaned.
+const TOOL_PROXY_TEXT =
+  "This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block Microsoft's setup service. Show them the line below.";
+const TOOL_ENV_LINE = wordsPattern("Microsoft's setup tool doesn't use the proxy in the HTTPS_PROXY setting by itself, so setup tries once more and tells it to, for the rest of this run.");
+const SAID_OFFLINE_PROXY = "Microsoft said: Network request failed for POST https://api\\.fake-ms\\.invalid/apps\\. Proxy <address> refused the tunnel - connect ECONNREFUSED <address>\\.";
+// A Manager's own NODE_OPTIONS that a shell would run if it ever expanded the retry's answer: Node.js takes it as the process title.
+const CANARY_OPTIONS = '--title="$(touch CANARY)"';
+// A first install on a network that only works through the Mac's proxy: one failed npm call, the retry line and the trust add-on,
+// every later npm and ms call through the proxy in both letter cases with loopback left out, the upload to the loopback stand-in host
+// works, one registration and one publish.
+const proxyRecovers = (more = {}) => ({
+  entry: "package", proxySettings: "manual", env: { FAKE_NPM_FAIL: "offline", ...(more.env ?? {}) }, npmLogs: "sandbox", npmInstalls: ["plain", "trust", "trust"],
+  npmProxied: ["direct", "proxy", "proxy"], proxyStays: true, trustStays: true, globalUnchanged: true, sawInWindow: [PROXY_RETRIED], msCallCounts: { "^app init": 1, "^app deploy$": 1 },
+  check: "fresh", ...Object.fromEntries(Object.entries(more).filter(([k]) => k !== "env")),
+});
+// Before #379 the four that the failure reaches were red, each stopping at the setup tool's install with today's words ("Couldn't
+// download Microsoft's setup tool (...). Check your internet connection"); proxy-npm-none held today's path.
+
+export const PROXY_SCENARIOS = {
+  "proxy-npm": {
+    description: "A network that only works through the proxy this Mac is set to use (FAKE_NPM_FAIL=offline, a manual proxy in its settings): the setup tool's npm ci fails once, setup says it tries once more through that proxy and trusts the computer's certificates, and every later npm and ms call goes through it (HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy, NO_PROXY and no_proxy with loopback, NODE_USE_ENV_PROXY=1); the upload to the loopback Git host works; one registration, one publish; nothing outside the run changed.",
+    expect: "green",
+    phases: [proxyRecovers()],
+  },
+  "proxy-npm-fails": {
+    description: "The proxy this Mac is set to use doesn't get through either (offline-always): one retry through it, then \"Couldn't download Microsoft's setup tool (...).\" and the proxy sentence with npm's package source and the Terminal window; exactly two npm calls and nothing after.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "manual", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_PROXY_TEXT), sawInWindow: [PROXY_RETRIED],
+        npmInstalls: ["plain", "trust"], npmProxied: ["direct", "proxy"], noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-npm-script": {
+    description: "This Mac finds its proxy through a proxy script (ProxyAutoConfigEnable), and npm can't connect directly: no retry line, and the script sentence with the Terminal window; one npm call.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "script", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_SCRIPT_TEXT), notSaw: [PROXY_RETRY_LINE],
+        npmInstalls: ["plain"], npmProxied: ["direct"], noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-npm-none": {
+    description: "No proxy setting at all (the default fixture), and npm can't connect (offline-always): no retry, today's words byte for byte, one npm call. It holds today's path.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_TODAY_TEXT), notSaw: [PROXY_RETRY_LINE, wordsPattern(NPM_PROXY_TEXT), wordsPattern(NPM_SCRIPT_TEXT)],
+        npmInstalls: ["plain"], npmProxied: ["direct"], noTrust: true, noMsCalls: EVERY_MS_VERB, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-npm-canary": {
+    description: `As proxy-npm, where the Manager's own NODE_OPTIONS holds ${CANARY_OPTIONS}: the retry keeps it word for word beside the trust option, applies its answer with read, case and export only (never eval or source), and no CANARY file exists afterwards.`,
+    expect: "green",
+    phases: [proxyRecovers({ env: { NODE_OPTIONS: CANARY_OPTIONS }, nodeOptionsKept: CANARY_OPTIONS, noCanary: true })],
+  },
+  // Microsoft's setup tool on such a network (#381), the Windows harness's twins (scenarios.ps1, $ProxyNet): the stand-in tool fails as the
+  // pinned tool does when it can't reach the service until the call runs with NODE_USE_ENV_PROXY=1 and an HTTPS_PROXY (offline-login,
+  // offline-init), or always with a line naming a made-up proxy address and user:secret@ (offline-init-always). Before #381 the first
+  // three that the failure reaches stopped with the unreachable lead, and proxy-init-fails showed the proxy's address in the dialog.
+  "proxy-login": {
+    description: "Microsoft's setup tool can't reach the service at sign-in until it goes through the proxy this Mac is set to use (FAKE_MS_FAIL=offline-login, a manual proxy): setup says it tries once more through that proxy, that a browser opens again, signs in once more through it, keeps it for every later call, and publishes; nothing outside the run changed.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "manual", env: { FAKE_MS_FAIL: "offline-login" }, sawInWindow: [`${PROXY_RETRIED}\\s*${SIGN_IN_AGAIN}[\\s\\S]*${SIGNED_IN}`], notSaw: ["Sign-in didn't finish"],
+        msCallCounts: { "^auth login$": 2, "^app deploy$": 1 }, msProxied: { "^auth login$": ["direct", "proxy"] }, proxyStays: true, trustStays: true, globalUnchanged: true, check: "fresh",
+      },
+    ],
+  },
+  "proxy-tool-env": {
+    description: "The run's own HTTPS_PROXY (127.0.0.1) with no proxy in this Mac's settings, and Microsoft's setup tool can't reach the service while it ignores that setting (offline-init): setup says the tool doesn't use HTTPS_PROXY by itself and tries once more telling it to; registering recovers, and the install publishes.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", runProxy: "own", env: { FAKE_MS_FAIL: "offline-init" }, sawInWindow: [`${TOOL_ENV_LINE}\\s*${PROXY_TRUST_ADD_ON}`], notSaw: [PROXY_RETRY_LINE, "Microsoft didn't register the app"],
+        msCallCounts: { "^app init": 2, "^app deploy$": 1 }, msProxied: { "^app init": ["direct", "proxy"] }, proxyStays: true, globalUnchanged: true, check: "fresh",
+      },
+    ],
+  },
+  "proxy-tool-env-credential": {
+    description: "The run's own HTTPS_PROXY carries a made-up user name and password (before 127.0.0.1), and the setup tool can't reach the service (offline-init): no retry, so setup never makes the tool send a password; the stop names the proxy, and neither the user name nor the password shows in the window, the dialog or any harness log.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", runProxy: "credential", env: { FAKE_MS_FAIL: "offline-init" }, expectStop: `Microsoft didn't register the app\\. ${wordsPattern(TOOL_PROXY_TEXT)}`,
+        stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. ${escapeWords(TOOL_PROXY_TEXT)}\\n\\n${SAID_OFFLINE}`],
+        lastNotSaw: ["Copilot Managed Runtime", "Session ID: ", "Operation ID"], notSaw: [TOOL_ENV_LINE, PROXY_RETRY_LINE, "secret", "user:"], notLogged: ["secret"],
+        msCallCounts: { "^app init": 1, "^app add data-source": 0 }, noTrust: true, noMsCalls: NOTHING_AFTER_REGISTER, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-init-fails": {
+    description: "Registering fails even through the proxy this Mac is set to use (offline-init-always, a manual proxy), with a line that names a made-up proxy address and a user name and password: one retry through the proxy, then \"Microsoft didn't register the app.\" with the proxy sentence and \"Microsoft said:\" with the line cleaned, never the address, the user name or the password; nothing is connected.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "manual", env: { FAKE_MS_FAIL: "offline-init-always" }, expectStop: `Microsoft didn't register the app\\. ${wordsPattern(TOOL_PROXY_TEXT)}`,
+        stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. ${escapeWords(TOOL_PROXY_TEXT)}\\n\\n${SAID_OFFLINE_PROXY}`],
+        lastNotSaw: ["Copilot Managed Runtime", "Session ID: ", "Operation ID", "secret", "proxy\\.fake-ms\\.invalid", "10\\.0\\.0\\.5"], sawInWindow: [PROXY_RETRIED],
+        msCallCounts: { "^app init": 2, "^app add data-source": 0 }, msProxied: { "^app init": ["direct", "proxy"] }, noMsCalls: NOTHING_AFTER_REGISTER, globalUnchanged: true,
+      },
+    ],
+  },
+};
+
+// ---- The Mac Update icon on a network that needs a proxy (#383) ----
+// The curl stand-in in proxy-only fails the icon's fetch of the getter as curl does when it can't connect, unless the fetch goes through
+// the settings fixture's proxy (127.0.0.1 at the stand-in Git host's port). After a failed fetch the icon asks the app folder's setup Module
+// (retry-env curl <code> update-icon), applies its answer with read, case and export, fetches once more with -x, and runs the getter, which
+// hands the variables on to the installer, npm, the setup tool and Git. Otherwise the Module's stop for the fetch, or today's words.
+const ICON_TODAY = "Couldn't download the Mordecai updater. Check your internet connection and try again.";
+const ICON_RETRY_LINE = wordsPattern("The Mac couldn't connect to GitHub directly. This Mac is set to use a proxy, as your browser does, so the update tries once more through it.");
+const ICON_PROXY_TEXT =
+  "Couldn't download the Mordecai updater. This Mac is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub. Show them the curl line above.";
+const ICON_SCRIPT_TEXT =
+  "Couldn't download the Mordecai updater. This Mac finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account.";
+// A line of the Terminal exactly as the icon printed it (the pseudo-terminal ends each line with CR LF).
+const iconLine = (text) => `(^|\\n)${escapeWords(text)}\\r?\\n`;
+// The icon stopped after its fetch: no dialog, no publish; it printed its message and closed (mac-harness.mjs stopSymptom's words).
+const ICON_STOPPED = "the installer ended without finishing";
+// curl's own line when it can't connect (mac-standin.mjs CURL_CONNECT_LINE), shown in the Terminal above the stop.
+const CURL_FAILED_LINE = "curl: \\(7\\) Failed to connect";
+const iconStops = (more) => ({ entry: "update-icon", curlMode: "proxy-only", expectStop: ICON_STOPPED, noMsCalls: EVERY_MS_VERB, globalUnchanged: true, ...more });
+// Before #383 update-icon-proxy was red: the icon's one fetch failed and it showed today's words, and no update ran; update-icon-proxy-script
+// showed today's words in place of the script paragraph. update-icon-proxy-none and update-icon-old-folder held today's path.
+export const ICON_PROXY_SCENARIOS = {
+  "update-icon-proxy": {
+    description: "fresh with the fake build, then the Update Mordecai icon on a network that only works through the proxy this Mac is set to use (curl proxy-only, a manual proxy in its settings): the icon's fetch fails, it shows the Mac Update icon retry line, fetches once more with -x through that proxy, and the update runs with every npm and ms call through it (both letter cases, loopback left out, NODE_USE_ENV_PROXY=1); one publish, the registered app kept, nothing outside the run changed.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      {
+        entry: "update-icon", proxySettings: "manual", curlMode: "proxy-only", curlProxied: ["direct", "proxy"],
+        sawInWindow: [`${CURL_FAILED_LINE}[\\s\\S]*${ICON_RETRY_LINE}`, ICON_CLOSES], saw: UPDATE_WORDS,
+        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, wordsPattern(ICON_TODAY)],
+        proxyStays: true, globalUnchanged: true,
+        keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"], noMsCalls: ["app init", "app add data-source"], msCallCounts: { "^app deploy$": 1 },
+        check: "update",
+      },
+    ],
+  },
+  // #391: the same icon behind the same stand-in after a fallback install. The update phase keeps nodePhase's no-Node.js PATH, so the icon's
+  // retry call (retry-env curl, run as "$own" "$module" ...) can only run under the setup folder's node/bin/node: with no node on PATH the
+  // retry line, the second fetch with -x and the finished update are shown only if the setup folder's Node.js ran it.
+  "node-update-icon-proxy": {
+    description: "node-fallback, then the Update Mordecai icon on a network that only works through the proxy this Mac is set to use (curl proxy-only, a manual proxy in its settings), with no downloads list and no download folder set and no Node.js on PATH: the icon's fetch fails, its retry call runs under the setup folder's Node.js and shows the retry line, the second fetch carries -x through that proxy, and the update finishes with every npm and ms call through it, one publish, the registered app kept.",
+    expect: "green",
+    phases: [
+      nodePhase(FALLBACK),
+      nodePhase({
+        entry: "update-icon", proxySettings: "manual", curlMode: "proxy-only", curlProxied: ["direct", "proxy"],
+        env: { MORDECAI_DOWNLOADS: null, MORDECAI_DOWNLOAD_DIR: null },
+        sawInWindow: [`${CURL_FAILED_LINE}[\\s\\S]*${ICON_RETRY_LINE}`, ICON_CLOSES], saw: [...UPDATE_WORDS, NODE_USING],
+        notSaw: [...UPDATE_PHASE.notSaw, ANNOUNCED, "Mordecai needs Node", "==== Downloading Node", wordsPattern(ICON_TODAY)],
+        ownNode: true, proxyStays: true, globalUnchanged: true,
+        keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"], noMsCalls: ["app init", "app add data-source"], msCallCounts: { "^app deploy$": 1 },
+        check: "update",
+      }),
+    ],
+  },
+  "update-icon-proxy-script": {
+    description: "fresh, then the Update Mordecai icon where this Mac finds its proxy through a proxy script (curl proxy-only): one fetch, no retry line, and the script paragraph after today's first sentence; no update runs.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      iconStops({ proxySettings: "script", curlProxied: ["direct"], sawInWindow: [iconLine(ICON_SCRIPT_TEXT)], notSaw: [ICON_RETRY_LINE, wordsPattern(ICON_TODAY)] }),
+    ],
+  },
+  "update-icon-proxy-none": {
+    description: "fresh, then the Update Mordecai icon with no proxy setting at all (curl proxy-only): one fetch, no retry, today's message byte for byte; no update runs. It holds today's path.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      iconStops({ curlProxied: ["direct"], sawInWindow: [iconLine(ICON_TODAY)], notSaw: [ICON_RETRY_LINE, wordsPattern(ICON_PROXY_TEXT), wordsPattern(ICON_SCRIPT_TEXT)] }),
+    ],
+  },
+  "update-icon-old-folder": {
+    description: "fresh, then the Update Mordecai icon over an app folder whose setup Module predates the icon's calls (old-module, no curl-stop), on a network that only works through this Mac's proxy: the icon asks it nothing, one fetch, today's message byte for byte. It holds today's path.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      iconStops({ before: "old-module", proxySettings: "manual", curlProxied: ["direct"], sawInWindow: [iconLine(ICON_TODAY)], notSaw: [ICON_RETRY_LINE, "OLD MODULE ANSWERED", wordsPattern(ICON_PROXY_TEXT)] }),
+    ],
+  },
+};
+Object.assign(PROXY_SCENARIOS, ICON_PROXY_SCENARIOS);
+Object.assign(SCENARIOS, PROXY_SCENARIOS);
+
+// ---- A network that needs a proxy: setup's upload on the Mac (#377, #382) ----
+// The Windows harness's proxy-upload scenarios (scenarios.ps1, $ProxyUpload), on the Mac. The stand-in setup tool links the copy to an
+// https:// address on a .invalid host (FAKE_MS_FAIL=init-remote-proxy), so the push goes to the run's proxy and nowhere else: port 1 on
+// loopback (runProxy held: "Failed to connect", at once), or the stand-in Git host's inspecting proxy (runProxy own, and the manual
+// fixture names it), which refuses (403) or asks for a sign-in (407) and logs each CONNECT (proxyAnswer). Setup asks the network retry first (retry-env git),
+// tries once more through the Mac's proxy, and stops with the upload's proxy sentence. pushProxied reads each push's proxy variables
+// from Git's event trace. proxy-upload-none holds today's path: Git's own proxy setting (gitProxy held), which setup never reads.
+const UPLOAD_PROXY_TEXT =
+  "Couldn't upload your copy to Microsoft. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block Git's upload to Microsoft. Show them the line below.";
+const UPLOAD_TODAY_TEXT =
+  "Couldn't upload your copy to Microsoft. This computer couldn't reach Microsoft to upload. Check the network, or ask your IT admin whether it lets Git upload to Microsoft.";
+// Git's line for a proxy that refused the tunnel, in today's curl words or an older curl's.
+const proxySaid = (code) => `Git said: fatal: unable to access '<address>': (CONNECT tunnel failed, response ${code}|Received HTTP code ${code} from proxy after CONNECT)`;
+const PUSH_FAILED_HELD = "Failed to connect to 127\\.0\\.0\\.1 port 1\\b";
+const uploadThroughProxy = (answer, code) => ({
+  entry: "package", proxySettings: "manual", proxyAnswer: answer, runProxy: "held", env: { FAKE_MS_FAIL: "init-remote-proxy" }, expectStop: wordsPattern(UPLOAD_PROXY_TEXT),
+  sawInWindow: [`${PUSH_FAILED_HELD}[\\s\\S]*${PROXY_RETRIED}`], lastSaw: [proxySaid(code), ...UPLOAD_STOP_WORDS], lastNotSaw: ["127\\.0\\.0\\.1", "fake-ms\\.invalid"],
+  noPrivateText: true, pushProxied: ["held", "stand-in+loopback"], connects: 1, connectTo: "git.fake-ms.invalid:443", noMsCalls: NOTHING_AFTER_UPLOAD, globalUnchanged: true,
+});
+
+export const PROXY_UPLOAD_SCENARIOS = {
+  "proxy-upload-sign-in": {
+    description: "The run's own HTTPS_PROXY is port 1 on loopback and the Mac is set to use the stand-in proxy, which asks for a sign-in (407): the first push fails with \"Failed to connect\", setup says it tries once more through the Mac's proxy, the second push goes through it with loopback left out (one CONNECT to the .invalid host), and the stop is the upload's proxy sentence with \"Git said:\" and no address. Nothing is published.",
+    expect: "green",
+    phases: [uploadThroughProxy("sign-in", "407")],
+  },
+  "proxy-upload-refuse": {
+    description: "As proxy-upload-sign-in, where the stand-in proxy refuses (403): one retry through the Mac's proxy, then the upload's proxy sentence.",
+    expect: "green",
+    phases: [uploadThroughProxy("refuse", "403")],
+  },
+  "proxy-upload-direct": {
+    description: "The run's own HTTPS_PROXY is the stand-in proxy, which asks for a sign-in (407), and the Mac is set to use the same one: one push, no retry, and the upload's proxy sentence (before #382 it said the cause was unknown).",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", proxySettings: "manual", proxyAnswer: "sign-in", runProxy: "own", env: { FAKE_MS_FAIL: "init-remote-proxy" }, expectStop: wordsPattern(UPLOAD_PROXY_TEXT),
+        notSaw: [PROXY_RETRY_LINE], lastSaw: [proxySaid("407"), ...UPLOAD_STOP_WORDS], lastNotSaw: ["127\\.0\\.0\\.1"], noPrivateText: true,
+        pushProxied: ["stand-in"], connects: 1, connectTo: "git.fake-ms.invalid:443", noMsCalls: NOTHING_AFTER_UPLOAD, globalUnchanged: true,
+      },
+    ],
+  },
+  "proxy-upload-none": {
+    description: "No proxy setting (the default fixture) and no proxy variable; Git's own proxy setting is port 1 on loopback, so the push can't connect: one push, no retry, today's unreachable words byte for byte. It holds today's path.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", gitProxy: "held", env: { FAKE_MS_FAIL: "init-remote-proxy" }, expectStop: wordsPattern(UPLOAD_TODAY_TEXT),
+        notSaw: [PROXY_RETRY_LINE, wordsPattern("This computer is set to use a proxy")], lastSaw: ["Git said: fatal: unable to access '<address>': Failed to connect to <address> port", ...UPLOAD_STOP_WORDS],
+        noPrivateText: true, pushProxied: ["direct"], connects: 0, noMsCalls: NOTHING_AFTER_UPLOAD, globalUnchanged: true,
+      },
+    ],
+  },
+};
+Object.assign(SCENARIOS, PROXY_UPLOAD_SCENARIOS);
+
+// ---- Microsoft's setup tool refuses sign-in or registering (#342, #291): today's sign-in words, and the registration stops of spec #281 ----
 // The Windows harness's fault-signin and fault-register, on the Mac: the stop's words with Copilot Managed Runtime, "Microsoft said:" with
 // the tool's line (never its session ID, which the Terminal shows), and nothing after the stop.
+const SAID_NO_ENVIRONMENT = "Microsoft said: Failed to resolve a developer environment\\. Could not provision a Developer environment for your tenant \\(status 403\\): Routing is off \\(fake, FAKE_MS_FAIL=init-no-environment\\)\\. To retry, run the same command again\\. Alternatively, pass --environment-id <id> to use a known environment\\.";
+// The registration stops of the path with no environment ID (spec #281, ticket #291), as the Module words them (the same words as the Windows
+// scenarios' $Stop* and $Said*), with "Terminal window" where the Mac differs.
+const STOP_NOTHING_PLACED_NO_ID = "Microsoft didn't register the app\\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\\. If it is, ask them for an environment ID for Mordecai, then run setup again and paste it when it asks\\. This is for your IT admin: show them this message\\.";
+const STOP_NO_ENVIRONMENT = "Microsoft didn't register the app: it couldn't give you a developer environment\\. This is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks\\. If your organization uses environment routing, they can also add you to a group that a routing rule covers, so that you get an environment of your own\\.";
+const STOP_TIMEOUT = "Microsoft didn't register the app: it took too long to set up your developer environment\\. It is your move: wait a few minutes, then run setup again\\. If it stops here again, this is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks\\.";
+const STOP_REFUSED_CODE = "Microsoft didn't register the app: Microsoft refused the request\\. This is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs\\.";
+const STOP_ACCOUNTS = "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen\\. It is your move: send the line below to whoever supports Mordecai, who can clear the extra accounts\\.";
+const SAID_TIMEOUT = "Microsoft said: Failed to resolve a developer environment\\. Timed out waiting for a Developer environment to provision\\. Try again\\. To retry, run the same command again\\. Alternatively, pass --environment-id <id> to use a known environment\\.";
+const SAID_REFUSED_CODE = "Microsoft said: AADSTS53003: Access has been blocked by Conditional Access policies\\. The access policy does not allow token issuance\\. Timestamp: 2026-12-10 09:41:07Z \\(fake, FAKE_MS_FAIL=init-aadsts\\)";
+const SAID_ACCOUNTS = "Microsoft said: Multiple accounts are cached and no active account is selected\\. <email> <email> Run `ms auth switch` to choose the account to use \\(fake, FAKE_MS_FAIL=init-accounts\\)\\.";
+const NO_GUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+// A register fault on the Mac: the stop dialog (the stop, then the "Microsoft said:" paragraph), nothing connected or published, and a second
+// phase that removes the fault, uses the fresh check and so asserts exactly one registration in that phase.
+const registerFault = (description, fail, stop, said, { notSaw = [] } = {}) => ({
+  description,
+  expect: "green",
+  phases: [
+    {
+      entry: "package", env: { FAKE_MS_FAIL: fail },
+      stopDialog: [`^Setup stopped\\.\\n\\n${stop}\\n\\n${said}\\n\\nThe Terminal window shows the details\\.`],
+      expectStop: stop, lastNotSaw: ["Session ID", NO_GUID, ...notSaw], sawInWindow: ["Session ID: [0-9a-f-]{36}"],
+      msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
+    },
+    { entry: "package", check: "fresh" },
+  ],
+});
 export const FAULT_SCENARIOS = {
   "fault-signin": {
     description: "Microsoft refuses the sign-in (FAKE_MS_FAIL=login): setup stops asking about Copilot Managed Runtime, adds what Microsoft said, and registers nothing.",
@@ -1000,18 +1538,375 @@ export const FAULT_SCENARIOS = {
     ],
   },
   "fault-register": {
-    description: "Microsoft refuses to register the app (FAKE_MS_FAIL=init): setup stops in plain words, adds what Microsoft said, and connects nothing.",
+    description: "Microsoft refuses to register the app (FAKE_MS_FAIL=init): setup stops in plain words, adds what Microsoft said, and connects nothing. Run again with the fault gone: one registration.",
     expect: "green",
     phases: [
       {
         entry: "package", env: { FAKE_MS_FAIL: "init" },
-        stopDialog: ["^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\\.\\n\\nMicrosoft said: The environment is not enabled for Copilot Managed Runtime \\(fake, FAKE_MS_FAIL=init\\)\\.\\n\\nThe Terminal window shows the details\\."],
-        expectStop: "Microsoft didn't register the app\\. Ask your IT admin", lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
+        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_NOTHING_PLACED_NO_ID}\\n\\nMicrosoft said: The environment is not enabled for Copilot Managed Runtime \\(fake, FAKE_MS_FAIL=init\\)\\.\\n\\nThe Terminal window shows the details\\.`],
+        expectStop: "Microsoft didn't register the app\\. Ask your IT admin", lastSaw: ["If it is, ask them for an environment ID for Mordecai", "This is for your IT admin:"], lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
+      },
+      { entry: "package", check: "fresh" },
+    ],
+  },
+  // Microsoft's tool gives the Manager no developer environment (#284): with no ID typed, its two red prints; the stop's lead is still today's, and the
+  // line after "Microsoft said:" holds the status, the service's words and the way past it, never the session ID. Run again with the fault gone: one registration.
+  "fault-register-no-environment": registerFault(
+    "Microsoft gives the Manager no developer environment (FAKE_MS_FAIL=init-no-environment, no ID typed): setup stops with the no-developer-environment sentence (ask IT for an environment ID, and the routing group), the line after \"Microsoft said:\" holds the status, the service's words and the way past it (never the session ID), and nothing is connected. Run again with the fault gone: one registration.",
+    "init-no-environment", STOP_NO_ENVIRONMENT, SAID_NO_ENVIRONMENT,
+  ),
+  "fault-register-timeout": registerFault(
+    "The developer environment took too long (FAKE_MS_FAIL=init-timeout, no ID typed): setup stops with the too-slow sentence (wait, run again, then ask IT for an environment ID), the line after \"Microsoft said:\" keeps the tool's timeout sentence, and nothing is connected. Run again with the fault gone: one registration.",
+    "init-timeout", STOP_TIMEOUT, SAID_TIMEOUT,
+  ),
+  "fault-register-refused-code": registerFault(
+    "Microsoft refuses registering with a Microsoft error code (FAKE_MS_FAIL=init-aadsts): setup stops with the AADSTS sentence, the code whole in the line after \"Microsoft said:\" (no trace or correlation id, no session id), and nothing is connected. Run again with the fault gone: one registration.",
+    "init-aadsts", STOP_REFUSED_CODE, SAID_REFUSED_CODE, { notSaw: ["Trace ID", "Correlation ID"] },
+  ),
+  "fault-register-accounts": registerFault(
+    "Microsoft's setup tool holds several accounts and none is chosen (FAKE_MS_FAIL=init-accounts): setup stops with the several-accounts sentence (the Manager's move), the line after \"Microsoft said:\" shows both addresses as <email> and never in full, and nothing is connected. Run again with the fault gone: one registration.",
+    "init-accounts", STOP_ACCOUNTS, SAID_ACCOUNTS, { notSaw: ["ana@contoso\\.example", "ben@fabrikam\\.example"] },
+  ),
+};
+Object.assign(SCENARIOS, FAULT_SCENARIOS);
+
+// ---- Sharing (spec #295, #301): who can open the link, and the question an update asks only when sharing is open ----
+// The Windows harness's sharing scenarios (scenarios.ps1, Add-ShareScenario), on the Mac: the same names and phases, with "Terminal window"
+// where the Mac differs. The names are fixed so the tickets and CI agree. The sharing question and the addresses it asks for are answered by
+// the phase's own rules (dialogs), which come before the global ones; shareLater reads the setup folder's setting after the phase, clipboard
+// the last text copied (/share/ for a share link, /play/ for the app's own link).
+
+// The Mac's answers to the sharing question: "Specific people" with two addresses typed (spaces after the comma, which setup takes out).
+const SHARE_PEOPLE_DIALOGS = [
+  { match: "^Mordecai is published\\. Who else", choose: "Specific people (I'll type their work emails)", click: "OK" },
+  { match: "^Type their work emails", fill: "ana@example.com, ben@example.com", click: "OK" },
+];
+const SHARE_PEOPLE_CALL = "^app share ana@example\\.com,ben@example\\.com$";
+const ASKED_WHO_ELSE = "Who else should be able to open it";
+const NOTHING_SHARED = ["app share", "app share link create"];
+// The organization link (the Windows share-link-* twins): a link counts as made only when the call exited 0 and
+// printed an address that is not the app's own; when not, one dialog says so, repeats Microsoft's line (only when the call failed) and ends
+// with the offer "Share it with specific people instead?" (buttons Cancel and "Share with people").
+const CLOSING_PEOPLE = "Its link is copied\\. Only you and the people you shared it with \\(ana@example\\.com,ben@example\\.com\\) can open it:";
+const SHARE_LINK_DIALOG = { match: "^Mordecai is published\\. Who else", choose: "Anyone in my organization who has the link", click: "OK" };
+const LINK_STOP_DECLINE = { match: "^Microsoft didn't make a link for your whole organization", click: "Cancel" };
+const LINK_STOP_ACCEPT = { match: "^Microsoft didn't make a link for your whole organization", click: "Share with people" };
+const STOP_LINK = "Microsoft didn't make a link for your whole organization\\.";
+const OFFER_WORDS = "Share it with specific people instead\\?";
+const SAID_LINK = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_FAIL=link\\)\\.";
+const SAID_LINK_URL_FAIL = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_FAIL=link-url-fail\\)\\.";
+const SHARE_ADDRESS = "apps\\.fake-ms\\.invalid/share/";
+const LINK_CALL = "^app share link create$";
+// A refused share with named people (the Windows share-people-fail's twin): the stop names the addresses and repeats
+// Microsoft's line, gives no command, and the closing words say only the Manager can open the link because sharing didn't work.
+const PEOPLE_STOP_DIALOG = { match: "^Sharing with ana@example\\.com,ben@example\\.com didn't work", click: "OK" };
+const STOP_PEOPLE = "Sharing with ana@example\\.com,ben@example\\.com didn't work, so these people were not added\\.";
+const SAID_SHARE = "Microsoft said: The fake ms CLI was told to fail \\(FAKE_MS_FAIL=share\\)\\.";
+const TERMINAL_DETAILS = "The Terminal window shows the details\\.";
+const NO_SHARE_ADVICE = ["you can share later with", "ms app "];
+const CLOSING_FAILED = ["Its link is copied\\. Only you can open it for now, because sharing didn't work:", "Setup asks about sharing again the next time you update Mordecai\\."];
+const CLOSING_UPDATE_FAILED = [CLOSING_UPDATE, "Sharing didn't work this time\\. Setup asks about sharing again the next time you update Mordecai\\."];
+// "Specific people" with nothing typed: an update's answer that adds nobody and refuses nothing.
+const SHARE_NOBODY_DIALOGS = [
+  { match: "^Mordecai is published\\. Who else", choose: "Specific people (I'll type their work emails)", click: "OK" },
+  { match: "^Type their work emails", fill: "", click: "OK" },
+];
+
+export const SHARE_SCENARIOS = {
+  "share-link": {
+    description: "Anyone in the organization who has the link is chosen and the link is made: the closing dialog gives the share link with \"so you can paste it into an email or chat\", the app's own link is not what is copied, the one link call is made and no share call, and the setting is absent. The working path, kept as it is.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package",
+        dialogs: [SHARE_LINK_DIALOG],
+        msCallCounts: { [LINK_CALL]: 1 },
+        noMsCalls: ["app share"],
+        notSaw: [STOP_LINK],
+        lastSaw: [SHARE_ADDRESS, "Its link is copied, so you can paste it into an email or chat:"],
+        clipboard: "/share/",
+        shareLater: "absent",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-people-fail": {
+    description: "Sharing with two people is refused (FAKE_MS_FAIL=share): the stop names the addresses setup sent and repeats Microsoft's line, says where the details are, gives no command to type, and the closing words say only the Manager can open the link because sharing didn't work, with the setting left on. An update with no fault asks the sharing question again: \"Specific people\" with nothing typed makes no share call, ends with the update words, and the setting is gone. An update where the share is refused again ends with the update-failed words, never \"Only you\", and the setting stays.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "share" },
+        dialogs: [...SHARE_PEOPLE_DIALOGS, PEOPLE_STOP_DIALOG],
+        msCallCounts: { [SHARE_PEOPLE_CALL]: 1 },
+        saw: [STOP_PEOPLE, SAID_SHARE, TERMINAL_DETAILS],
+        notSaw: NO_SHARE_ADVICE,
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+      {
+        entry: "package",
+        dialogs: SHARE_NOBODY_DIALOGS,
+        saw: [ASKED_WHO_ELSE],
+        noMsCalls: NOTHING_SHARED,
+        notSaw: NO_SHARE_ADVICE,
+        lastSaw: [CLOSING_UPDATE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "update",
+      },
+      {
+        entry: "package",
+        before: "share-later",
+        env: { FAKE_MS_FAIL: "share" },
+        dialogs: [...SHARE_PEOPLE_DIALOGS, PEOPLE_STOP_DIALOG],
+        msCallCounts: { [SHARE_PEOPLE_CALL]: 1 },
+        saw: [STOP_PEOPLE, SAID_SHARE],
+        notSaw: NO_SHARE_ADVICE,
+        lastSaw: CLOSING_UPDATE_FAILED,
+        lastNotSaw: ["Only you"],
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "update",
+      },
+    ],
+  },
+  "share-link-fail": {
+    description: "The link for the whole organization is refused (FAKE_MS_FAIL=link) and the offer is declined: the dialog says Microsoft made no link, repeats Microsoft's line, says where the details are and ends with the offer; the last message says only the Manager can open the link because sharing didn't work, with no paste sentence; no share call is made; the setting is left on; the app's own link is copied.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_DECLINE],
+        msCallCounts: { [LINK_CALL]: 1 },
+        noMsCalls: ["app share"],
+        saw: [STOP_LINK, SAID_LINK, TERMINAL_DETAILS, OFFER_WORDS],
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-link-url-fail": {
+    description: "The link call prints a share address and exits 1 (FAKE_MS_FAIL=link-url-fail), the offer is declined: the exit code is read, so the address is not taken as a share link. The same words as share-link-fail, the last message does not hold the address and the app's own link is copied.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link-url-fail" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_DECLINE],
+        msCallCounts: { [LINK_CALL]: 1 },
+        noMsCalls: ["app share"],
+        saw: [STOP_LINK, SAID_LINK_URL_FAIL, TERMINAL_DETAILS, OFFER_WORDS],
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: [...NO_PASTE_WORDS, SHARE_ADDRESS],
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-link-no-url": {
+    description: "The link call exits 0 and prints no address (FAKE_MS_FAIL=link-no-url), and the offer is accepted with two addresses: the dialog has the same first sentence and no \"Microsoft said:\" (the call did not fail), the one share call carries the cleaned addresses, the last message is the people words, the setting is gone and the app's own link is copied.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link-no-url" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_ACCEPT, SHARE_PEOPLE_DIALOGS[1]],
+        msCallCounts: { [LINK_CALL]: 1, [SHARE_PEOPLE_CALL]: 1 },
+        saw: [STOP_LINK, OFFER_WORDS, "Share link created for"],
+        notSaw: ["Microsoft said:"],
+        lastSaw: [CLOSING_PEOPLE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-link-and-people-fail": {
+    description: "Both shares are refused (FAKE_MS_FAIL=link,share) and the offer is accepted: the link stop and then the people stop, in that order; the last message is the failed words and the setting is left on.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "link,share" },
+        dialogs: [SHARE_LINK_DIALOG, LINK_STOP_ACCEPT, SHARE_PEOPLE_DIALOGS[1], PEOPLE_STOP_DIALOG],
+        msCallCounts: { [LINK_CALL]: 1, [SHARE_PEOPLE_CALL]: 1 },
+        saw: [`${STOP_LINK}[\\s\\S]*${STOP_PEOPLE}`, SAID_LINK, SAID_SHARE],
+        lastSaw: CLOSING_FAILED,
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "yes",
+        check: "fresh",
+      },
+    ],
+  },
+  "share-later": {
+    description: "A first install that chose \"Just me\" says only the Manager can open the link and where to read how to share later, and copies the app's own link. The INSTALL.md line then writes yes into share-later: the Update Mordecai icon asks who else should open it, shares with two people, ends with the people it added and anyone who already has access, and the setting is gone. A third run asks nothing. A fourth is the uninstall, with the setting written again: no setup folder is left.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, clipboard: "/play/", shareLater: "absent", check: "fresh" },
+      {
+        entry: "update-icon",
+        before: "share-later",
+        dialogs: SHARE_PEOPLE_DIALOGS,
+        saw: [ASKED_WHO_ELSE],
+        msCallCounts: { [SHARE_PEOPLE_CALL]: 1, "^app deploy$": 1 },
+        lastSaw: [CLOSING_UPDATE_PEOPLE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "update",
+      },
+      {
+        entry: "update-icon",
+        notSaw: [ASKED_WHO_ELSE],
+        noMsCalls: NOTHING_SHARED,
+        msCallCounts: { "^app deploy$": 1 },
+        lastSaw: [CLOSING_UPDATE],
+        lastNotSaw: NO_PASTE_WORDS,
+        clipboard: "/play/",
+        shareLater: "absent",
+        check: "update",
+      },
+      { entry: "uninstall", before: "share-later", check: "uninstalled" },
+    ],
+  },
+};
+Object.assign(SCENARIOS, SHARE_SCENARIOS);
+
+// ---- The Mac's pasted lines when their download fails (#315), and the second address that gets past it (#316) ----
+// The documented lines (read from the guide, mac-harness.mjs macGuideLine) run in an interactive shell, bash and zsh, against the curl stand-in's
+// modeled answers: an address that doesn't resolve, a company filter's block page (HTTP 200), a download that stops part-way (exit 18). When both
+// addresses fail, each stop is in Mordecai's words after both curl lines, with a non-zero status and no Mordecai folder. The line asks the second
+// address (a release download on github.com) only when the first gave no script, and a second that serves gets past the first's failure; the
+// working path is guarded green, with exactly one request.
+const LINE_ADDRESS = "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/get-mordecai.sh";
+const LINE_SECOND_ADDRESS = "https://github.com/parthalon025/mordecai/releases/download/installer/get-mordecai.sh";
+const LINE_UNINSTALL_ADDRESS = "https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh";
+const LINE_UNINSTALL_SECOND_ADDRESS = "https://github.com/parthalon025/mordecai/releases/download/installer/uninstall-mac.sh";
+// What curl says for an address that doesn't resolve, by host (the stand-in's unreachable mode), and the pair a both-fail run shows in order.
+const CURL_NO_HOST = (host) => `curl: \\(6\\) Could not resolve host: ${host}`;
+// Both curl lines, then the stop (the last regex holds their order).
+const BOTH_CURL_LINES = (stop) => [CURL_NO_HOST("raw\\.githubusercontent\\.com"), CURL_NO_HOST("github\\.com"), stop, `${CURL_NO_HOST("raw\\.githubusercontent\\.com")}[\\s\\S]*${CURL_NO_HOST("github\\.com")}[\\s\\S]*${stop}`];
+const LINE_PROXY_WORDS = "Check that this Mac is online and try again\\. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin \\(the curl line above, if there is one, names the address\\)\\.";
+const LINE_INSTALL_STOP = `Setup stopped: couldn't download Mordecai's setup program\\. ${LINE_PROXY_WORDS} Or download Mordecai\\.zip in your browser from https://github\\.com/parthalon025/mordecai/releases/latest/download/Mordecai\\.zip and do what INSTALL\\.md says for this message \\(under If something goes wrong\\)\\.`;
+const LINE_UNINSTALL_STOP = `Uninstall stopped: couldn't download Mordecai's uninstaller, so nothing was removed\\. ${LINE_PROXY_WORDS}`;
+const MISREAD_LINE_WORDS = ["syntax error", "command not found"];
+// A line phase that must stop (both addresses fail): the stop in the Terminal, a non-zero status, no dialog, no Mordecai folder, curl asked for both
+// addresses in order.
+const lineStops = (shell, curl, over = {}) => ({
+  entry: "line", kind: "install", shell, curl, curlAsked: [LINE_ADDRESS, LINE_SECOND_ADDRESS], exitStatus: "nonzero", noAppFolder: true,
+  sawInWindow: [LINE_INSTALL_STOP], notSaw: ["dialog: ", ...MISREAD_LINE_WORDS], ...over,
+});
+const lineWorks = (shell, over = {}) => ({ entry: "line", kind: "install", shell, curl: "serve", curlAsked: [LINE_ADDRESS], notSaw: NO_GCM_WORDS, check: "fresh", ...over });
+// The first address fails as `curl` says, the second serves: a green first install, curl asked for both in order, and no stop.
+const lineSecond = (shell, curl, { notSaw = [], ...over } = {}) => ({
+  entry: "line", kind: "install", shell, curl, curlSecond: "serve", curlAsked: [LINE_ADDRESS, LINE_SECOND_ADDRESS],
+  notSaw: [...NO_GCM_WORDS, "Setup stopped: couldn't download Mordecai's setup program", "dialog: ", ...MISREAD_LINE_WORDS, ...notSaw], check: "fresh", ...over,
+});
+// Under `shell`, the first address's curl error line shows once (never twice: the second address answered).
+const lineSecondUnreachable = (shell) => lineSecond(shell, "unreachable", { sawInWindow: [CURL_NO_HOST("raw\\.githubusercontent\\.com")], notSaw: ["curl: \\(6\\)[\\s\\S]*curl: \\(6\\)"] });
+export const LINE_SCENARIOS = {
+  "line-blocked-bash": {
+    description: "The documented install line under bash, both addresses unreachable (curl's 'Could not resolve host' for each, in order): the Terminal shows both curl lines and then the install stop, the line ends with a failing status, no dialog opens and no Mordecai folder is made.",
+    expect: "green",
+    phases: [lineStops("bash", "unreachable", { sawInWindow: BOTH_CURL_LINES(LINE_INSTALL_STOP) })],
+  },
+  "line-blocked-zsh": {
+    description: "line-blocked-bash under /bin/zsh.",
+    expect: "green",
+    phases: [lineStops("zsh", "unreachable", { sawInWindow: BOTH_CURL_LINES(LINE_INSTALL_STOP) })],
+  },
+  "line-block-page-bash": {
+    description: "The install line under bash, both addresses answering 200 with a company filter's HTML page: the stop shows, the status is not 0, and the Terminal shows no 'syntax error' and no 'command not found' (bash never ran the page).",
+    expect: "green",
+    phases: [lineStops("bash", "block-page")],
+  },
+  "line-block-page-zsh": {
+    description: "line-block-page-bash under /bin/zsh.",
+    expect: "green",
+    phases: [lineStops("zsh", "block-page")],
+  },
+  "line-partial-bash": {
+    description: "The install line under bash, both addresses serving the first 200 bytes of the getter and curl exiting 18 (the download dropped): the stop shows, the status is not 0, no Mordecai folder is made, and the getter never ran (its start is a valid #! script).",
+    expect: "green",
+    phases: [lineStops("bash", "partial")],
+  },
+  "line-works-bash": {
+    description: "The install line under bash, the address serving the working tree's getter (a local archive): a green first install, curl asked for exactly the one address. Guards the working path.",
+    expect: "green",
+    phases: [lineWorks("bash")],
+  },
+  "line-works-zsh": {
+    description: "line-works-bash under /bin/zsh.",
+    expect: "green",
+    phases: [lineWorks("zsh")],
+  },
+  "line-uninstall-blocked": {
+    description: "A first install, then the uninstall line with both addresses unreachable: the uninstall stop shows ('so nothing was removed'), the status is not 0, and the app folder and the setup folder's icons are all still there.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      {
+        entry: "line", kind: "uninstall", shell: "bash", curl: "unreachable", curlAsked: [LINE_UNINSTALL_ADDRESS, LINE_UNINSTALL_SECOND_ADDRESS], exitStatus: "nonzero",
+        sawInWindow: BOTH_CURL_LINES(LINE_UNINSTALL_STOP), notSaw: ["dialog: ", ...MISREAD_LINE_WORDS],
+        keeps: ["package.json", ".git"], setupHas: ["Uninstall Mordecai.command", "Update Mordecai.command"],
+      },
+    ],
+  },
+  "line-gestalt-works": {
+    description: "The Gestalt line under bash, the address serving the working tree's getter: the install runs with MORDECAI_GESTALT=1 (Copilot Studio is connected as the seventh connector and the answer is remembered). Guards the variant.",
+    expect: "green",
+    phases: [lineWorks("bash", { kind: "gestalt", gestalt: "added" })],
+  },
+  "line-second-address-bash": {
+    description: "The install line under bash, the raw address unreachable and the second address (the release download) serving the working tree's getter (a local archive): a green first install, curl asked for both addresses in order, and the Terminal shows the first address's curl error line once and no stop.",
+    expect: "green",
+    phases: [lineSecondUnreachable("bash")],
+  },
+  "line-second-address-zsh": {
+    description: "line-second-address-bash under /bin/zsh.",
+    expect: "green",
+    phases: [lineSecondUnreachable("zsh")],
+  },
+  "line-second-address-after-block-page": {
+    description: "The install line under bash, the raw address answering 200 with a company filter's HTML page and the second serving the getter: a green first install, both addresses asked in order, bash never ran the page.",
+    expect: "green",
+    phases: [lineSecond("bash", "block-page")],
+  },
+  "line-second-address-after-partial": {
+    description: "The install line under bash, the raw address serving part of the getter and curl exiting 18, the second serving the getter: a green first install, both addresses asked in order, and the truncated text never ran (no error from a half script).",
+    expect: "green",
+    phases: [lineSecond("bash", "partial", { notSaw: ["unexpected end of file", "unexpected EOF"] })],
+  },
+  "line-first-address-only": {
+    description: "The install line under bash, the raw address serving the working tree's getter (the second address would also serve): a green first install and exactly one request, to the raw address. Guards the working path: the second address is never asked when the first works.",
+    expect: "green",
+    phases: [lineWorks("bash", { curlSecond: "serve", curlAsked: [LINE_ADDRESS] })],
+  },
+  "line-second-address-uninstall": {
+    description: "A first install, then the uninstall line with the raw address unreachable and the second serving the uninstaller: both addresses asked in order, the uninstall runs and removes Mordecai, and no stop shows.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      {
+        entry: "line", kind: "uninstall", shell: "bash", curl: "unreachable", curlSecond: "serve", curlAsked: [LINE_UNINSTALL_ADDRESS, LINE_UNINSTALL_SECOND_ADDRESS],
+        notSaw: ["Uninstall stopped: couldn't download Mordecai's uninstaller", "dialog: ", ...MISREAD_LINE_WORDS], check: "uninstalled",
       },
     ],
   },
 };
-Object.assign(SCENARIOS, FAULT_SCENARIOS);
+Object.assign(SCENARIOS, LINE_SCENARIOS);
 
 // ---- The recorded app folder is gone (#345, spec #344): the Mac twin of update-icon-moved-folder ----
 // The Update icon sets MORDECAI_DIR to the folder it was written in and runs the newest getter, which stops before getting anything
@@ -1055,10 +1950,14 @@ export const CI_GROUPS = [
   { step: "The upload scenarios (#214)", scenarios: ciCodes(Object.keys(UPLOAD_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$Upload", macOnly: [] } },
   { step: "The Git scenarios (#320)", scenarios: ciCodes(Object.keys(SCENARIOS).filter((n) => !(n in TOOLS_SCENARIOS) && SCENARIOS[n].phases.some((p) => p.git !== undefined))), windows: null },
   { step: "The Git and Apple tool scenarios (#362)", scenarios: ciCodes(Object.keys(TOOLS_SCENARIOS)), windows: null },
-  { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none"] } },
+  { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none", "gcm-none-tool-fails", "gcm-declined", "gcm-fetch-missing", "gcm-fetch-mismatch", "gcm-fetch-no-chip-line", "gcm-fetch-short-hash", "gcm-fetch-bad-archive", "gcm-fetch-not-a-program", "gcm-fetch-other-version", "gcm-own-broken", "gcm-own-outdated"] } },
   { step: "The connector action scenarios (#318)", scenarios: ciCodes(Object.keys(CONNECTOR_ACTION_SCENARIOS)), windows: { helper: "Add-ConnectorActionScenario", list: "$ConnectorAction", macOnly: [] } },
   { step: "The Node.js scenarios (#364)", scenarios: ciCodes(Object.keys(NODE_SCENARIOS)), windows: null },
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
   { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
+  { step: "The sharing scenarios (#301)", scenarios: ciCodes(Object.keys(SHARE_SCENARIOS)), windows: { helper: "Add-ShareScenario", list: "$Share", macOnly: ["share-link"] } },
+  { step: "The proxy scenarios (#379)", scenarios: ciCodes(Object.keys(PROXY_SCENARIOS)), windows: null },
+  { step: "The Mac line scenarios (#315, #316)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
+  { step: "The proxy upload scenarios (#382)", scenarios: ciCodes(Object.keys(PROXY_UPLOAD_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$ProxyUpload", macOnly: [] } },
   { step: "The moved app folder scenario (#345)", scenarios: ciCodes(Object.keys(MOVED_FOLDER_SCENARIOS)), windows: null },
 ];

@@ -83,7 +83,7 @@
 // (the default repository and branch), and `node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>` writes one
 // release's to a file, CRLF, and runs no lint, so the installer harness plants an older icon without a copy of its text here. It
 // refuses a text that starts PowerShell (1.8.0 to 1.13.0's pop-up icon). Proven on fixtures every run; v1.13.1's where tags are present.
-// Twenty-sixth rule: CI runs every listed Windows harness scenario on exactly one GitHub-hosted Windows machine (spec #394). This
+// Twenty-eighth rule: CI runs every listed Windows harness scenario on exactly one GitHub-hosted Windows machine (spec #394). This
 // lint can't run run.ps1 -List (the harness module loads Windows UI Automation, and the gate's CI job runs on Ubuntu), so it
 // proves the rule and the wiring, and the Windows machines read the live list with that same rule (tests/installer/ci-split.mjs).
 // The split: each name of a list lands on exactly one of the MACHINES machines and every not-on-hosted name on none, a name
@@ -127,12 +127,17 @@
 // with the re-run phrase and the shown values each one placeholder. Proven on fixtures every run, today's Install-Program among them.
 // The Node.js fallback's sentences (NODE_FALLBACK_SENTENCES, #326) are held the same way: once each in every fallback shell
 // (FALLBACK_SHELLS: install-windows.cmd and, since #327, install-windows.ps1), and the same words in both.
+// The Mac installer's Node.js step joins that rule (#368, spec #361 decision 9; macSentenceProblems): its cause lines, step lines, "Using
+// Node.js" line, ready line, question body and stop sentences say what their Windows twins say after one substitution table kept here
+// ("Windows" to "this Mac", "user folder" to "home folder"), the re-run phrase (any phrase in #311's table, the double-click phrase, or a
+// shell's phrase variable) one placeholder and the floor the number each shell's constant holds. The Mac-only sentences are listed; no
+// Node.js step sentence names the home folder, the setup folder's path or the app folder's path. Proven on fixtures every run.
 // Twenty-first rule: the setup's check of the connector code (spec #317). A data policy can make Microsoft's setup tool leave single actions out
 // of the generated code, and it exits 0. setup-check.mjs `actions`, `actions-connectors`, `actions-again` and `actions-again-failed` read the list of
 // the actions Mordecai calls (src/lib/connector-actions.json; tests/lint/check.mjs holds that list to the source) and build every sentence a
 // Manager reads about it. Proven on fixture folders made from the committed generated folder: it passes silently, names one, two, six and
 // seven missing actions (five lines, then a count), skips an absent Copilot Studio client, and says "can't check" (exit 2, never 1) for a
-// missing or garbled list, a service file that is a folder, a service file with no static method and an unexpected throw.
+// missing or garbled list, a client file that is a folder, a client file with no static method and an unexpected throw.
 // Twenty-second rule: older Windows Update icons land in the colons. Setup writes the setup folder's Update Mordecai.cmd (and, on the
 // route without PowerShell, the Desktop's and the Start menu's) at its "Setting up updates" step, while the icon that started the
 // update is still running, and cmd reads on in a running batch file at its old byte count, by name, so no move helps on Windows. Each
@@ -143,7 +148,8 @@
 // reads its file again and no later release joins the table. The icon names no PowerShell, and both Windows installers write the
 // same text, byte for byte. Each failure names the release, the byte, and how many colons to add or bytes to cut. Proven on
 // fixtures every run; where the release tags are present, the table is checked against each tag's icons (updateIconText).
-// Twenty-third to twenty-fifth rules (no weakening, no global change, retry only; spec #339) live in tests/lint/installer-network.mjs
+// Twenty-third to twenty-seventh rules (no weakening, no global change, retry only; spec #339; the pinned download and its one more
+// try, #326 and #343; the Mac's fetch, #366) live in tests/lint/installer-network.mjs
 // with their fixtures and the setup Module's npm fixtures; lint() runs them on every installer and harness file.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -153,34 +159,53 @@ import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import {
   actionsCheck,
+  BLOCKED_ACTIONS_SHOWN,
   activeAccount,
   blockedToolStop,
   CODEGEN_PARTNER,
   clearTool,
   errorLine,
   foreignSdkImports,
+  gcmAsk,
+  FOLDER_REFUSED,
+  FOLDER_STOP_OPENERS,
+  folderKind,
+  folderStop,
+  folderStopWords,
   gcmHelper,
   gcmReading,
   gcmSaid,
   gcmState,
   gcmStateAnswer,
   gcmStop,
+  gcmMacosStop,
+  GCM_MACOS_FLOOR,
   GIT_FLOOR,
   gestaltNamed,
   gitFloorStop,
   gitSaid,
+  GETTER_PROXY_WORDS,
+  UPDATE_ICON_WORDS,
   iconWhere,
   IT_ADMIN_HEAD,
   joinSentences,
+  MAC_LINE_KINDS,
+  macLine,
   microsoftImports,
+  msStop,
+  msStopText,
   parseSpec,
   prepareSdk,
   prepareTool,
+  proxySentence,
   readToolLock,
   renameImports,
+  samePath,
+  scriptSentence,
   SDK_RENAMES,
   setupFolderShown,
   signedOut,
+  TOOL_CERTIFICATE_LEAD,
   toolState,
   treeDrift,
   updatesWords,
@@ -191,12 +216,17 @@ import {
   uploadWords,
   wantedTool,
   writeFileWhole,
+  NPM_PHRASES,
 } from "../../scripts/install/setup-check.mjs";
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
-import { FALLBACK_SHELLS, harnessFiles, MAC_INSTALLER, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
-// The CI split of the Windows harness (the twenty-sixth rule): the rule the Windows machines use, called here on fixtures.
+import { proxyOf } from "../installer/fake-npm.mjs";
+import { FALLBACK_SHELLS, GCM_SETUP_NAMES, bashFunctionRanges, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
+import { npmFailures } from "./installer-npm.mjs";
+import { rerunFailures } from "./installer-rerun.mjs";
+import { sharingFailures } from "./installer-sharing.mjs";
+// The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
 
 const APP = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -263,6 +293,19 @@ const COMMENT = { ps: /^\s*#/, js: /^\s*(\/\/|\/?\*)/, sh: /^\s*#/ };
 // The contract snapshot, beside the lock it is made from (scripts/ms-contract.mjs), and the fake that checks calls against it.
 export const CONTRACT_REL = "scripts/install/cli/contract.json";
 const FAKE_MS = path.join(APP, "tests", "installer", "fake-ms", "bin", "ms.mjs");
+/** Each object in `value` (at any depth) holding two keys that differ only in letter case, as "path: KEY beside key". */
+export function caseClashKeys(value, at = "") {
+  if (!value || typeof value !== "object") return [];
+  const seen = new Map();
+  const clashes = [];
+  for (const [key, inner] of Object.entries(value)) {
+    const folded = key.toLowerCase();
+    if (seen.has(folded)) clashes.push(`${at || "the record"}: ${seen.get(folded)} beside ${key}`);
+    else seen.set(folded, key);
+    clashes.push(...caseClashKeys(inner, at ? `${at}.${key}` : key));
+  }
+  return clashes;
+}
 // A value's stand-in when the fake checks a call (a variable's real value is only known when the installer runs).
 const SAMPLE = "sample";
 
@@ -471,9 +514,14 @@ export const FROZEN_ENV = {
     "scripts/install/install-windows.ps1",
   ],
   MORDECAI_CLI_PACKAGE: ["scripts/install/install-mac.sh", "scripts/install/install-windows.mjs", "scripts/install/install-windows.ps1"],
-  // The Node.js download's levers (#326, docs/adr/0021): another downloads list, and a local folder standing in for nodejs.org.
-  MORDECAI_DOWNLOADS: ["scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
-  MORDECAI_DOWNLOAD_DIR: ["scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
+  // The pinned downloads' levers (#326, docs/adr/0021): another downloads list, and a local folder standing in for the publisher. The
+  // Mac installer reads both since its own Git Credential Manager (#375).
+  MORDECAI_DOWNLOADS: ["scripts/install/install-mac.sh", "scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
+  MORDECAI_DOWNLOAD_DIR: ["scripts/install/install-mac.sh", "scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
+  // The proxy reader's lever (#377): a file holding what reg.exe (Windows) or scutil --proxy (a Mac) prints, read instead of the
+  // computer's settings (the harness's only). The setup Module's reader, the getter's own reader (#380) and the shared reader the
+  // Node.js download calls on both Windows routes (#384) read it.
+  MORDECAI_PROXY_SETTINGS: ["Get-Mordecai.cmd", "scripts/install/proxy-reader.cmd", "scripts/install/setup-check.mjs"],
   MORDECAI_DIR: [
     "Get-Mordecai.cmd",
     "Uninstall-Mordecai.cmd",
@@ -546,6 +594,7 @@ export const SECOND_CONNECTION = {
   "scripts/install/install-mac.sh": { open: /^\s*if \[ "\$UPDATE" = yes \] && \[ "\$\{#HELD\[@\]\}" -gt 0 \]; then\s*$/, call: /\bms_with_retry app add data-source\b/, braces: false },
 };
 const SECOND_CONNECTION_WORDS = /in case your IT admin has allowed|so that part stays as it was/;
+const STDIN_LOOP = /^\s*done\s*<{1,3}/;
 const RETRY_LOOP = /\bwhile \(\$?true\)|\bfor \(;;\)|\buntil\b|\bwhile (:|true)\b|\bdo \{|\bgoto\b/;
 /** The problems of one shell's second connection (none for a file that makes none). */
 export function secondConnectionProblems(rel, text) {
@@ -567,6 +616,8 @@ export function secondConnectionProblems(rel, text) {
   const all = code.filter(({ line }) => spec.call.test(line));
   if (inside.length !== 1) problems.push(`${rel}: the update-and-held test holds the connector call ${inside.length} times; it needs exactly one.`);
   if (all.length !== 2) problems.push(`${rel}: calls the connector add ${all.length} times in code; it needs the loop's one and the second connection's one, so the second sits only inside the update-and-held test.`);
+  // The setup tool asks its questions on the Terminal window: a loop over the ids must not take the tool's standard input (done <<< ids).
+  for (const { n } of inBlock.filter(({ line }) => STDIN_LOOP.test(line))) problems.push(`${rel}:${n}: a loop that takes standard input from its list of ids; the setup tool's questions need the Terminal window, so read the ids on another file descriptor (done 4<<< ...).`);
   for (const { line, n } of inBlock.filter(({ line }) => RETRY_LOOP.test(line))) problems.push(`${rel}:${n}: a loop that could repeat the second connection (${line.trim()}); it is tried once per connector per run.`);
   return problems;
 }
@@ -590,7 +641,7 @@ export function fixedIconPlaceProblems(rel, text) {
 // printed (a crash of Node.js) is nothing to say, so the printing is guarded by what was printed.
 export const ACTIONS_RUN = {
   "scripts/install/install-windows.ps1": { run: /&\s*node\s+\$SetupCheck\s+actions\s+\$AppDir\b/, build: /Write-Step\s+'Building the app/, secondConnection: SECOND_CONNECTION["scripts/install/install-windows.ps1"].call, guard: /\$saidLines\.Count -gt 0/ },
-  "scripts/install/install-windows.mjs": { run: /\bactionsCheck\(/, build: /\bstep\("Building the app/, secondConnection: SECOND_CONNECTION["scripts/install/install-windows.mjs"].call, guard: /actionsStatus !== 1/ },
+  "scripts/install/install-windows.mjs": { run: /\bactionsCheck\(/, build: /\bstep\("Building the app/, secondConnection: SECOND_CONNECTION["scripts/install/install-windows.mjs"].call, guard: /actionsStatus === 1/ },
   "scripts/install/install-mac.sh": { run: /\bnode\s+"\$SETUP_CHECK"\s+actions\s+"\$APP_DIR"/, build: /\bstep\s+"Building the app/, secondConnection: SECOND_CONNECTION["scripts/install/install-mac.sh"].call, guard: /\[ -n "\$ACTIONS_OUT" \]/ },
 };
 const ACTIONS_WORDS = /data policy blocks|to allow (?:it|them), then update Mordecai|more actions? (?:is|are) blocked/;
@@ -622,6 +673,14 @@ const GCM_WORDS = [
   /this Mac doesn't have it/,
   /Git on this Mac isn't set to use it/,
   /download the \.pkg file for your Mac/,
+  /the copy in the setup folder is out of date or won't start/,
+  // Setup's own download's stops (#376).
+  /Couldn't download Git Credential Manager from GitHub/,
+  /Git Credential Manager download didn't match/,
+  /couldn't check the Git Credential Manager download/,
+  /Couldn't unpack Git Credential Manager/,
+  /wouldn't run it from the setup folder/,
+  /needs macOS \S+ or newer/,
 ];
 /** The code lines of an installer file (not the Module) that hold a Git Credential Manager stop's words, as one problem each. */
 export function gcmLiteralProblems(rel, text) {
@@ -629,6 +688,27 @@ export function gcmLiteralProblems(rel, text) {
   return codeLines(rel, text)
     .filter(({ line }) => GCM_WORDS.some((re) => re.test(line)))
     .map(({ n }) => `${rel}:${n}: holds a Git Credential Manager stop's words. Take them from the Module (setup-check.mjs gcm-stop or gcm-said; install-windows.mjs imports gcmStop and gcmSaid), so every route says the same.`);
+}
+
+// The registration stop's words rule (spec #281, ticket #291): the stop sentences of the register step's no-ID path are the Module's
+// (setup-check.mjs msStop, the command ms-stop), so every route says the same words and a new Microsoft wording is one change. A
+// shell holds only the fallback clause "Microsoft didn't register the app." for when the Module cannot run. The pieces only those
+// sentences hold (the ID path's sentences stay in the shells until its own ticket). Comments are exempt, and so is the Module itself.
+const REGISTER_WORDS = [
+  /Ask your IT admin whether Copilot Managed Runtime is turned on for you/,
+  /ask them for an environment ID for Mordecai/,
+  /couldn't give you a developer environment/,
+  /more than one account is signed in/,
+  /Microsoft refused the request/,
+  /took too long to set up your developer environment/,
+  /show them this message/,
+];
+/** The code lines of an installer file (not the Module) that hold a no-ID registration stop's words, as one problem each. */
+export function registerLiteralProblems(rel, text) {
+  if (rel === "scripts/install/setup-check.mjs") return [];
+  return codeLines(rel, text)
+    .filter(({ line }) => REGISTER_WORDS.some((re) => re.test(line)))
+    .map(({ n }) => `${rel}:${n}: holds a registration stop's words. Take them from the Module (setup-check.mjs ms-stop; install-windows.mjs imports msStop), so every route says the same; the shell keeps only the fallback clause.`);
 }
 
 // The Git Credential Manager check's place (spec #369 decision 10, #374): on every route it comes after the Node.js check, at its place
@@ -690,6 +770,226 @@ export function gcmOrderProblems(texts, order = GCM_ORDER) {
     }
   }
   return problems;
+}
+
+// The Mac's downloads-list reader (#375, spec #369 decision 3): one reader, read_pin, prints the line that says MORDECAI_DOWNLOADS
+// named the list, once per run (the first time it reads such a list), behind a flag it sets; no other line of the Mac installer holds it.
+export const DOWNLOADS_ANNOUNCED = "Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.";
+/** The Mac installer's announcement of a list MORDECAI_DOWNLOADS names: one code line holds it, inside read_pin, guarded by a flag read_pin sets. */
+export function macAnnouncementProblems(rel, text) {
+  const lines = String(text).split(/\r?\n/);
+  const holders = codeLines(rel, text).filter(({ line }) => line.includes(DOWNLOADS_ANNOUNCED));
+  if (holders.length !== 1) return [`${rel}: holds the line "${DOWNLOADS_ANNOUNCED}" ${holders.length} times; the downloads-list reader (read_pin) holds it once.`];
+  const start = lines.findIndex((l) => /^read_pin\(\)\s*\{\s*$/.test(l));
+  const end = start < 0 ? -1 : lines.findIndex((l, i) => i > start && l === "}");
+  const { line, n } = holders[0];
+  if (start < 0 || n - 1 <= start || n - 1 >= end) return [`${rel}:${n}: the line "${DOWNLOADS_ANNOUNCED}" is printed outside read_pin, the one downloads-list reader.`];
+  const flag = /\$\{?(\w*ANNOUNCED\w*)/.exec(line)?.[1];
+  const body = lines.slice(start + 1, end).join("\n");
+  if (!flag || !new RegExp(String.raw`(?<![\w$])${flag}=`).test(body) || !/\$\{?MORDECAI_DOWNLOADS\b/.test(line)) {
+    return [`${rel}:${n}: the line "${DOWNLOADS_ANNOUNCED}" isn't printed once per run: guard it with MORDECAI_DOWNLOADS and a flag read_pin sets (as [ -n "\${MORDECAI_DOWNLOADS:-}" ] && [ -z "$DOWNLOADS_ANNOUNCED" ] && ... DOWNLOADS_ANNOUNCED=yes).`];
+  }
+  return [];
+}
+
+// The Mac uninstaller's lists (#375, docs/adr/0016's amendment): what it removes from the setup folder (SETUP_FILES) and what makes it
+// count the folder as Mordecai's (SETUP_MARKS) include setup's own Git Credential Manager: the four names, and the mark and the program; and
+// setup's own Node.js (#367): the four names, and the mark alone (a folder named node is not a mark: the Manager's own folder of that
+// name must not make a folder count as Mordecai's, and the mark is written before any node folder exists). SETUP_FILES is the
+// twenty-seventh rule's GCM_SETUP_NAMES and NODE_SETUP_NAMES, the names the fetch calls use, so the lists can't drift apart.
+export const MAC_UNINSTALL_NAMES = {
+  SETUP_FILES: [...GCM_SETUP_NAMES, ...NODE_SETUP_NAMES],
+  SETUP_MARKS: ["gcm-version", "gcm/git-credential-manager", "node-version"],
+};
+// What the Mac uninstaller never counts as a mark: the Node.js program or its folder.
+export const MAC_NOT_MARKS = ["node", "node/bin/node"];
+/** The names a Mac uninstaller's SETUP_FILES and SETUP_MARKS lists lack (or, for MAC_NOT_MARKS, hold wrongly), as one problem each. */
+export function macUninstallNameProblems(rel, text, want = MAC_UNINSTALL_NAMES) {
+  const problems = [];
+  const marks = new RegExp(String.raw`^SETUP_MARKS=\(([^)]*)\)`, "m").exec(String(text));
+  for (const name of marks ? (marks[1].match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"(.*)"$/, "$1")).filter((w) => MAC_NOT_MARKS.includes(w)) : []) {
+    problems.push(`${rel}: SETUP_MARKS holds ${name}; the Node.js program is never a mark, only node-version is (a folder of the Manager's own named node must not make a folder Mordecai's).`);
+  }
+  for (const [list, names] of Object.entries(want)) {
+    const m = new RegExp(String.raw`^${list}=\(([^)]*)\)`, "m").exec(String(text));
+    const items = m ? (m[1].match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"(.*)"$/, "$1")) : [];
+    if (!m) problems.push(`${rel}: has no ${list}=(...) list.`);
+    else for (const name of names.filter((x) => !items.includes(x))) problems.push(`${rel}: ${list} lacks ${name}; the uninstaller ${list === "SETUP_MARKS" ? "counts it as a mark" : "removes it from the setup folder"} (docs/adr/0016).`);
+  }
+  return problems;
+}
+
+// The folder rules (the thirty-second rule, spec #304, ticket #308): setup reads the app folder's path before it installs anything// for the app and stops, in plain words, where the build can't work (an &, a ^ or a ; in it, or a network share). The Module decides
+// and says it (setup-check.mjs folderKind, folderStop, the command folder-stop), so no shell holds the characters or the sentences.
+// Each route's markers, as regexes on code lines: where the Node.js check is (the route without PowerShell has it in
+// install-windows.cmd, which starts install-windows.mjs only after it, so its file starts there), the folder check's call, the
+// Git Credential Manager check (#374) it comes before, the setup-tool step, and the calls of the setup tool and npm.
+export const FOLDER_ORDER = {
+  "scripts/install/install-windows.ps1": {
+    node: /^\s*Write-Step 'Checking for Node\.js'/,
+    check: /\bfolder-stop\b/,
+    gcm: /^\s*\$\w+\s*=\s*Read-GcmState\b/,
+    tool: /^\s*Write-Step "Getting Microsoft's setup tool"/,
+    calls: /^\s*(?:\$\w+\s*=\s*)?(?:Invoke-Ms|Invoke-Npm)\b/,
+  },
+  "scripts/install/install-windows.mjs": {
+    node: null,
+    check: /\bfolderStopWords\(/,
+    gcm: /\bgcmStateAnswer\(/,
+    tool: /^\s*step\("Getting Microsoft's setup tool"\)/,
+    calls: /^\s*(?:(?:const|let)\s+\w+\s*=\s*)?(?:ms|ms\.read|npmCall)\(/,
+  },
+};
+/** Where each Windows route's folder check stands (`texts`: an installer's path to its text), as one problem each. */
+export function folderOrderProblems(texts, order = FOLDER_ORDER) {
+  const problems = [];
+  for (const [rel, m] of Object.entries(order)) {
+    const code = codeLines(rel, texts[rel] ?? "");
+    const first = (re) => code.find(({ line }) => re.test(line))?.n ?? 0;
+    const checks = code.filter(({ line }) => m.check.test(line)).map(({ n }) => n);
+    if (!checks.length) {
+      problems.push(`${rel}: runs no folder check (setup-check.mjs folder-stop) before the setup-tool step.`);
+      continue;
+    }
+    const [early, late] = [Math.min(...checks), Math.max(...checks)];
+    const node = m.node ? first(m.node) : 0;
+    if (m.node && (!node || node > early)) problems.push(`${rel}:${early}: the folder check comes before the Node.js check${node ? ` (line ${node})` : ""}; it comes after it.`);
+    for (const [what, re] of [["the setup-tool step", m.tool], ["the first call of the setup tool or npm", m.calls]]) {
+      const at = first(re);
+      if (at && at < late) problems.push(`${rel}:${late}: the folder check comes after ${what} (line ${at}); it comes before it.`);
+      if (!at && re === m.tool) problems.push(`${rel}: has no setup-tool step line; the folder check's place needs it.`);
+    }
+    const gcm = first(m.gcm);
+    if (gcm && gcm < late) problems.push(`${rel}:${late}: the folder check comes after the Git Credential Manager check (line ${gcm}); it comes before it.`);
+  }
+  return problems;
+}
+
+// The hand-over without PowerShell (the thirtieth rule, spec #304, ticket #310): Install-Mordecai.cmd and Get-Mordecai.cmd start
+// install-windows.cmd with call "<full path>", and call reads its argument a second time, so a ^ or a % in the folder's path ends in
+// "The system cannot find the path specified." Only for those two characters, the shell enters the folder and calls the launcher
+// by a relative name. Every other path keeps today's full-path call, at a label of its own. The rule holds the shape:
+//   set "<copy>=<the folder>"                                  (before delayed expansion is on)
+//   setlocal enabledelayedexpansion, then the test of the copy for each ^ and % (!<copy>:^=!, !<copy>:%%=!)
+//   endlocal, then cd /d "%<copy>%" 2>nul || goto <full-path label>, the copy cleared, call scripts\install\install-windows.cmd,
+//   then straight to the end; and the label: the copy cleared, then today's full-path call.
+// No || (or &&) follows a launcher call: the launcher ends with a bare exit /b that passes a non-zero code on after "Setup stopped",
+// and a || would start the installer a second time.
+export const HANDOVER_SHELLS = {
+  "Install-Mordecai.cmd": { folder: "%~dp0", full: 'call "%~dp0scripts\\install\\install-windows.cmd"' },
+  "Get-Mordecai.cmd": { folder: "%DEST%", full: 'call "%DEST%\\scripts\\install\\install-windows.cmd"' },
+};
+const RELATIVE_CALL = /^call\s+scripts\\install\\install-windows\.cmd\b/i;
+/** The problems of the hand-over in each shell (`texts`: a shell's path to its text), one for each part of the shape that is wrong. */
+export function handoverProblems(texts, shells = HANDOVER_SHELLS) {
+  const problems = [];
+  for (const [rel, m] of Object.entries(shells)) {
+    const code = codeLines(rel, texts[rel] ?? "").map(({ line, n }) => ({ line: line.trim(), n }));
+    const at = (re, from = 0) => code.findIndex(({ line }, i) => i >= from && re.test(line));
+    const bad = (n, words) => problems.push(`${rel}:${n}: ${words}`);
+    const launcherCalls = code.filter(({ line }) => /^\(?\s*call\b.*install-windows\.cmd/i.test(line));
+    for (const { line, n } of launcherCalls) {
+      if (/\|\||&&/.test(line)) bad(n, "a || or && follows the launcher call. The launcher ends with a bare exit /b that passes a non-zero code on after \"Setup stopped\", so the installer would start a second time. Put || on the cd line only.");
+    }
+    // The full-path call, once, as it is today, at a label of its own that nothing falls into.
+    const fulls = code.map((c, i) => [c, i]).filter(([{ line }]) => line.toLowerCase() === m.full.toLowerCase());
+    if (fulls.length !== 1) {
+      bad(fulls[1]?.[0].n ?? 1, `has ${fulls.length} copies of today's full-path call (${m.full}); it keeps exactly one, unchanged, at a label of its own.`);
+      continue;
+    }
+    const [[fullLine, fullAt]] = fulls;
+    let labelAt = fullAt - 1;
+    while (labelAt >= 0 && /^set\s+"\w+="$/i.test(code[labelAt].line)) labelAt--;
+    const label = labelAt >= 0 ? /^:(\w+)$/.exec(code[labelAt].line)?.[1] : undefined;
+    if (!label) {
+      bad(fullLine.n, "today's full-path call isn't at a label of its own, so the ^/% test can't send an ordinary path to it.");
+      continue;
+    }
+    if (labelAt > 0 && !/^(goto|exit)\b/i.test(code[labelAt - 1].line)) bad(code[labelAt].n, `the label of the full-path call (:${label}) is reached by falling into it from the line above; only a goto from the test or from the failed cd reaches it.`);
+    // What reaches the label: plain gotos (the test found nothing) and the one cd that failed, and nothing else.
+    const jumps = code.filter(({ line }) => new RegExp(`\\bgoto\\s+${label}\\b`, "i").test(line));
+    const plain = jumps.filter(({ line }) => /^goto\s+\w+$/i.test(line));
+    const cd = code.find(({ line }) => /^cd\s+\/d\s+"%\w+%"/i.test(line));
+    const cdAt = cd ? code.indexOf(cd) : -1;
+    const copy = cd ? /"%(\w+)%"/.exec(cd.line)[1] : "";
+    const cdFalls = !!cd && new RegExp(`^cd\\s+/d\\s+"%${copy}%"\\s+2>nul\\s+\\|\\|\\s+goto\\s+${label}$`, "i").test(cd.line);
+    if (!cdFalls) bad(cd?.n ?? fullLine.n, `no \`cd /d "%<copy>%" 2>nul || goto ${label}\` line: the shell enters the folder there, and goes to the full-path call when it can't.`);
+    if (!plain.length) bad(fullLine.n, `nothing goes to :${label} when the ^/% test finds nothing; an ordinary path must reach today's full-path call.`);
+    if (jumps.length - plain.length - (cdFalls ? 1 : 0) > 0) bad(jumps[0].n, `:${label} is reached some other way than a plain goto or the failed cd; it is reached only when the ^/% test finds nothing or cd /d failed.`);
+    // The copy, made before delayed expansion is on, and the test of it for each ^ and %.
+    const escaped = copy.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const copyAt = copy ? at(new RegExp(`^set\\s+"${escaped}=${m.folder.replace(/[%~.$]/g, "\\$&")}"$`, "i")) : -1;
+    const delayedAt = at(/^setlocal\s+enabledelayedexpansion$/i);
+    const caretAt = copy ? at(new RegExp(`!${escaped}:\\^=!`)) : -1;
+    const percentAt = copy ? at(new RegExp(`!${escaped}:%%=!`)) : -1;
+    if (copyAt < 0 || delayedAt < copyAt || caretAt < delayedAt || percentAt < delayedAt) {
+      bad(code[Math.max(copyAt, 0)]?.n ?? fullLine.n, `the ^ and % test is missing or out of order: copy the folder (${m.folder}) into a variable, then setlocal enabledelayedexpansion, then test the copy for a ^ (!VAR:^=!) and a % (!VAR:%=!, written %% in the file), in that order.`);
+    }
+    const endAt = at(/^endlocal$/i, Math.max(caretAt, percentAt));
+    if (cdAt >= 0 && (endAt < 0 || endAt > cdAt)) bad(cd.n, "the delayed expansion isn't ended (endlocal) between the test and the cd.");
+    // The relative call: once, only after the test and the cd, cleared copy before it, straight to the end after it.
+    const relatives = code.map((c, i) => [c, i]).filter(([{ line }]) => RELATIVE_CALL.test(line));
+    if (relatives.length !== 1) {
+      bad(relatives[1]?.[0].n ?? fullLine.n, `has ${relatives.length} relative calls of the launcher; it has exactly one, after the ^/% test and the cd.`);
+      continue;
+    }
+    const [[relLine, relAt]] = relatives;
+    if (cdAt < 0 || relAt < cdAt || relAt < Math.max(caretAt, percentAt)) bad(relLine.n, "the relative call comes before the ^/% test or the cd /d that enters the folder; it comes only after them.");
+    const afterRel = /^goto\s+(\w+)$/i.exec(code[relAt + 1]?.line ?? "")?.[1];
+    if (!afterRel || afterRel.toLowerCase() === label.toLowerCase()) bad(relLine.n, "the relative call isn't followed straight by a goto to the end; the full-path call would run after it.");
+    const clearedBefore = copy ? code.slice(Math.max(cdAt, 0), relAt).some(({ line }) => new RegExp(`^set\\s+"${escaped}="$`, "i").test(line)) : false;
+    const clearedAtLabel = copy ? code.slice(labelAt, fullAt).some(({ line }) => new RegExp(`^set\\s+"${escaped}="$`, "i").test(line)) : false;
+    if (!clearedBefore || !clearedAtLabel) bad(relLine.n, `the copy of the folder (${copy || "VAR"}) isn't cleared with set "${copy || "VAR"}=" before the relative call and at the label of the full-path call.`);
+  }
+  return problems;
+}
+
+// No shell holds the stop's sentences or the characters that stop setup: the Module says them. A run holding all three characters between
+// quotes or brackets is the list; the sentences are held by the pieces only they hold.
+const FOLDER_WORDS = [/can't be set up in this folder/, /on a network share/, /the setup folder \(/, /can't start from a path like that/];
+const FOLDER_LIST = new RegExp(`["'\`[]${[...FOLDER_REFUSED].map((c) => `(?=[^"'\`\\]\\n]*\\${c})`).join("")}[^"'\`\\]\\n]{${FOLDER_REFUSED.length},}["'\`\\]]`);
+/** The code lines of a shell (not the Module) that hold a folder stop's words or the character list, as one problem each. */
+export function folderLiteralProblems(rel, text) {
+  if (rel === "scripts/install/setup-check.mjs") return [];
+  return codeLines(rel, text)
+    .filter(({ line }) => FOLDER_WORDS.some((re) => re.test(line)) || FOLDER_LIST.test(line))
+    .map(({ n }) => `${rel}:${n}: holds a folder stop's words or the list of characters that stop setup. Take them from the Module (setup-check.mjs folder-stop; install-windows.mjs imports folderStopWords), so every route says the same.`);
+}
+
+// The twenty-ninth rule (spec #304, ticket #309): the PowerShell route reads and enters the app folder by literal path. Resolve-Path
+// and Set-Location read their path as a wildcard pattern, so a folder named a[b]c left Resolve-Path with nothing and Set-Location
+// failing (the working folder stayed the Windows PowerShell folder, where setup then ran Git), and a[b stopped with "The specified
+// wildcard character pattern is not valid". Every code line of the route that calls Resolve-Path, Set-Location or Push-Location, or
+// that gives a path under the app folder ($AppDir, $PSScriptRoot) to Copy-Item, Move-Item, Remove-Item, Get-Item, Get-ChildItem,
+// Get-Content or Test-Path, names -LiteralPath (Copy-Item -Path (Join-Path $PSScriptRoot ...) copied nothing and raised no error from a
+// folder named a [b]), and the route's first two lines (the folder read, the folder entered) are there at all.
+const LITERAL_PATH_CALLS = /\b(?:Resolve-Path|Set-Location|Push-Location)\b|\b(?:Copy-Item|Move-Item|Remove-Item|Get-Item|Get-ChildItem|Get-Content|Test-Path)\b[^\n]*\$(?:PSScriptRoot|AppDir)\b/i;
+/** The PowerShell route's calls that read, enter or copy a path as a pattern, and the first lines it lacks, as one problem each. */
+export function literalPathProblems(rel, text) {
+  const calls = codeLines(rel, text).filter(({ line }) => LITERAL_PATH_CALLS.test(line));
+  const problems = calls
+    .filter(({ line }) => !/-LiteralPath\b/i.test(line))
+    .map(({ line, n }) => `${rel}:${n}: reads a path as a wildcard pattern, so a [ or ] in the app folder's name breaks it: ${line.trim()} Give it -LiteralPath.`);
+  for (const call of ["Resolve-Path", "Set-Location"]) {
+    if (!calls.some(({ line }) => new RegExp(`\\b${call}\\b`, "i").test(line))) problems.push(`${rel}: has no ${call} line; the route's first lines read and enter the app folder, by literal path.`);
+  }
+  return problems;
+}
+
+/** The PowerShell route's dialogs: every label sets UseMnemonic to false, so an & in a stop shows (it reads as a shortcut mark otherwise). */
+export function dialogMnemonicProblems(rel, text) {
+  const code = codeLines(rel, text);
+  const labels = code.filter(({ line }) => /New-Object\s+System\.Windows\.Forms\.Label\b/.test(line));
+  const off = code.filter(({ line }) => /\.UseMnemonic\s*=\s*\$false\b/.test(line));
+  if (!labels.length) return [`${rel}: makes no dialog label; the folder rule's dialog check needs the shared one.`];
+  return labels.length > off.length ? [`${rel}:${labels[0].n}: a dialog label doesn't set UseMnemonic to $false, so an & in a stop shows as a shortcut mark and is dropped.`] : [];
+}
+
+/** INSTALL.md's "If something goes wrong" table holds a row opening with each folder stop's first words (the Module's FOLDER_STOP_OPENERS). */
+export function folderGuideProblems(guide, openers = FOLDER_STOP_OPENERS) {
+  return openers
+    .filter((words) => !findGuideRow(guide, { opens: words }).length)
+    .map((words) => `${GUIDE_REL}: no row of "${GUIDE_TROUBLE}" opens with "${words}", a stop of setup's folder check.`);
 }
 
 /** The frozen files that `listing(folder)` (the names in a folder, "." for the top) doesn't list, by exact name: a case-only rename counts. */
@@ -780,12 +1080,16 @@ export const NODE_FALLBACK_SENTENCES = [
   "This version of Windows has no built-in curl and tar",
   "Node.js was downloaded, but Windows wouldn't run it",
 ];
-// The re-run phrase a sentence ends with ("double-click Install-Mordecai again", "double-click Get-Mordecai (or ...) again"; the
-// ban pattern #311's table is held to), and a shell's phrase variable or function: one placeholder before sentences are compared.
-const RERUN_PHRASE = /double-click(ing)?\b[^.\n]{0,80}\bagain/gi;
-const RERUN_VARIABLE = /%[A-Za-z_]*(AGAIN|RERUN|PHRASE)[A-Za-z_]*%|\$\((Get-[A-Za-z]*(Again|Rerun|Phrase)[A-Za-z]*)[^)]*\)|\$(script:)?[A-Za-z_]*(Again|Rerun|Phrase)[A-Za-z_]*/gi;
-// A value a sentence shows (winget's code): a cmd variable or a PowerShell variable or subexpression.
-const SHELL_VALUE = /%~?[A-Za-z_]\w*%|%~?\d|\$\([^()]*\)|\$(script:|env:)?[A-Za-z_]\w*/g;
+// The re-run phrase a sentence ends with ("double-click Install-Mordecai again", "double-click Get-Mordecai (or ...) again", with
+// #311's table's longer forms: ", or Install-Mordecai in your Mordecai folder (\"<path>\")" after it, and the Mac's "paste the Terminal
+// line again, or double-click Install-Mordecai in your Mordecai folder (...)"; the ban pattern #311's table is held to), and a shell's
+// phrase variable or function (cmd %AGAIN%, PowerShell $(Get-...Again) or $Again, bash $AGAIN, ${RERUN} or $(rerun_words ...)): one
+// placeholder before sentences are compared.
+const IN_FOLDER = String.raw`(?:, or (?:double-click )?Install-Mordecai in your Mordecai folder \("[^"]*"\))?`;
+const RERUN_PHRASE = new RegExp(String.raw`(?:double-click(?:ing)?\b[^.\n]{0,80}\bagain|paste the Terminal line again)${IN_FOLDER}`, "gi");
+const RERUN_VARIABLE = /%[A-Za-z_]*(AGAIN|RERUN|PHRASE)[A-Za-z_]*%|\$\((Get-[A-Za-z]*(Again|Rerun|Phrase)[A-Za-z]*)[^)]*\)|\$\([A-Za-z_-]*(again|rerun|phrase)[A-Za-z_-]*[^()]*\)|\$\{[A-Za-z_]*(again|rerun|phrase)[A-Za-z_]*\}|\$(script:)?[A-Za-z_]*(Again|Rerun|Phrase)[A-Za-z_]*/gi;
+// A value a sentence shows (winget's code): a cmd variable or a PowerShell or bash variable or subexpression.
+const SHELL_VALUE = /%~?[A-Za-z_]\w*%|%~?\d|\$\([^()]*\)|\$\{[^{}]*\}|\$(script:|env:)?[A-Za-z_]\w*/g;
 const sentenceShape = (text) =>
   text.replace(/^==== /, "").replace(RERUN_VARIABLE, "{again}").replace(RERUN_PHRASE, "{again}").replace(SHELL_VALUE, "{value}").replace(/\s+/g, " ").trim();
 
@@ -837,6 +1141,200 @@ export function fallbackSentenceProblems(texts, shells = Object.keys(WINDOWS_SHE
     if (Object.keys(each).length > 1 && shapes.length > 1) {
       problems.push(`The message with "${anchor}" differs between the Windows routes, as printed words: ${Object.entries(each).map(([shell, shape]) => `${JSON.stringify(shape)} (${WINDOWS_SHELLS[shell]})`).join(" against ")}. A Manager on either route reads the same sentence.`);
     }
+  }
+  return problems;
+}
+
+// ---- The Mac joins the sentence-parity rule (#368, spec #361 decision 9) ----
+
+// What the Windows words become on the Mac, the one table this rule keeps ("Windows" -> "this Mac", "user folder" -> "home folder").
+export const MAC_SUBSTITUTIONS = [["Windows", "this Mac"], ["user folder", "home folder"]];
+// The Windows sentences (WINDOWS_SENTENCES) with a twin in the Mac installer's Node.js step: the same words after the table above, the
+// re-run phrase and the shown values each one placeholder, and the floor as the number each shell's constant holds.
+export const MAC_TWIN_SENTENCES = [
+  "Setup is using the downloads list named by MORDECAI_DOWNLOADS",
+  "Using Node.js",
+  "This computer has Node.js",
+  "Setup can download Node.js",
+  "Downloading Node.js",
+  "Checking the download against the checksum",
+  "Unpacking Node.js into the setup folder",
+  "is ready in the setup folder",
+  "Couldn't download Node.js from nodejs.org. Check your internet connection",
+  "The Node.js download didn't match the checksum",
+  "Setup couldn't check the Node.js download",
+  "Couldn't unpack Node.js into the setup folder",
+  "Node.js was downloaded, but Windows wouldn't run it",
+];
+// The Windows sentences with no Mac twin, each for a reason the Mac doesn't have: winget, the certificate retry (the Mac's download
+// has none: the stop names IT), a Windows without curl and tar. Every Windows sentence is in one list or the other, so a sentence added
+// for Windows makes the next builder choose.
+export const MAC_NO_TWIN_SENTENCES = [
+  "If Windows asks for an administrator's name and password",
+  "Windows couldn't install Git",
+  "Mordecai can't be set up on this computer",
+  "Windows couldn't install Node.js",
+  "Windows can't install Node.js here",
+  "Windows didn't accept the certificate for this download",
+  "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate",
+  "This version of Windows has no built-in curl and tar",
+];
+// The Mac-only sentences: each is in the Mac installer (at least once) and has no Windows twin to compare with. The Terminal lines for
+// an unknown chip and for a bad pin, the line they share, the Git stops, and the question's lead and page paragraph.
+export const MAC_ONLY_SENTENCES = [
+  "Setup couldn't tell which Node.js build fits this computer",
+  "Setup couldn't check which Node.js build to download",
+  "If the download page's installer asks for an administrator's name and password",
+  "Git won't run because Xcode's licence on this computer hasn't been accepted",
+  "Git doesn't run on this computer, and Apple's tool for installing its command line tools said it couldn't",
+  "Your Mac needs Apple's command line tools, which include Git",
+  "Mordecai needs Node.js, version",
+  "Or choose the download page, download the LTS version for Mac",
+];
+// The Mac installer's Node.js step: the functions whose sentences are compared, and the variables that hold a path (the home folder,
+// the setup folder, the app folder), which no sentence of the step may print.
+const MAC_NODE_FUNCTIONS = ["node_stop", "node_own", "fetch_pinned", "read_pin"];
+const MAC_PATH_VARIABLES = /\$\{?(?:HOME|TOOLS|APP_DIR|MORDECAI_SETUP_DIR|MORDECAI_DOWNLOAD_DIR)\b|(?:^|[\s"'(])~\/|\/Users\//;
+const FLOOR_VARIABLE = { cmd: /%NODE_FLOOR%/g, ps: /\$NodeFloor\b/g, mac: /\$\{NODE_FLOOR\}|\$NODE_FLOOR\b/g };
+const FLOOR_CONSTANT = { cmd: /^\s*set\s+"?NODE_FLOOR=(\d+)"?\s*$/im, ps: /^\s*\$NodeFloor\s*=\s*(\d+)\s*$/m, mac: /^\s*(?:readonly\s+)?NODE_FLOOR=["']?(\d+)["']?\s*(?:#.*)?$/m };
+
+/** The strings of bash code (double-quoted, as printed: `\"` and `\$` unescaped, a command substitution kept as written) with the
+ * comments and single-quoted text left out. A string inside a command substitution is not one of them. */
+export function bashStrings(code) {
+  const strings = [];
+  let i = 0;
+  const single = () => {
+    i++;
+    while (i < code.length && code[i] !== "'") i++;
+    i++;
+  };
+  const comment = () => {
+    while (i < code.length && code[i] !== "\n") i++;
+  };
+  const string = () => {
+    i++;
+    let text = "";
+    while (i < code.length && code[i] !== '"') {
+      if (code[i] === "\\") {
+        const next = code[i + 1];
+        if (next === "\n") text += "";
+        else text += /["$`\\]/.test(next ?? "") ? next : `\\${next ?? ""}`;
+        i += 2;
+      } else if (code[i] === "$" && code[i + 1] === "(") {
+        const from = i;
+        i += 2;
+        let depth = 1;
+        while (i < code.length && depth > 0) {
+          if (code[i] === '"') string();
+          else if (code[i] === "'") single();
+          else if (code[i] === "#" && /\s/.test(code[i - 1] ?? " ")) comment();
+          else {
+            if (code[i] === "(") depth++;
+            else if (code[i] === ")") depth--;
+            i++;
+          }
+        }
+        text += code.slice(from, i);
+      } else text += code[i++];
+    }
+    i++;
+    return text;
+  };
+  while (i < code.length) {
+    const c = code[i];
+    if (c === '"') strings.push(string());
+    else if (c === "'") single();
+    else if (c === "#" && /\s/.test(code[i - 1] ?? " ")) comment();
+    else if (c === "\\") i += 2;
+    else i++;
+  }
+  return strings;
+}
+
+/** The text of each bash function in `names` (found by installer-network.mjs's bashFunctionRanges, the one reader), joined; "" for one that isn't there. */
+function bashFunctionBodies(text, names) {
+  const lines = String(text).split(/\r?\n/);
+  const found = [];
+  for (const name of names) {
+    const [range] = bashFunctionRanges(lines, name);
+    if (range && range.end < lines.length) found.push(lines.slice(range.start + 1, range.end).join("\n"));
+  }
+  return found.join("\n");
+}
+
+/** The Mac installer's Node.js step sentences, as printed words: each string of the step's functions split at its blank lines, a line
+ * break one space, and the three words fetch_pinned fills from the Node.js case ($what, $source, $checksum) written in. */
+export function macNodeMessages(text) {
+  const body = bashFunctionBodies(text, MAC_NODE_FUNCTIONS);
+  const fetch = /\bnode\)[^\n]*?\bsource=(\S+)\s+checksum="([^"]*)"/.exec(body);
+  const call = /\bfetch_pinned\s+node\s+\S+\s+\S+\s+"([^"]*)"/.exec(body);
+  const filled = { what: call?.[1], source: fetch?.[1], checksum: fetch?.[2] };
+  const messages = bashStrings(body.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"))
+    .flatMap((s) => s.split(/\n[ \t]*\n/))
+    .map((m) => m.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+  return { messages: messages.map((m) => m.replace(/\$\{?(what|source|checksum)\}?/g, (all, name) => filled[name] ?? all)), unread: Object.entries(filled).filter(([, v]) => v === undefined).map(([k]) => k) };
+}
+
+/**
+ * The Mac installer's Node.js step against its Windows twins (`texts`: cmd, ps and mac, each the file's text). Each twin sentence
+ * (MAC_TWIN_SENTENCES) is in the Mac step exactly once and says the same printed words as each Windows shell after MAC_SUBSTITUTIONS,
+ * with the re-run phrase and the shown values each one placeholder and the floor as each shell's constant. Every Windows sentence is in
+ * the twin list or the no-twin list; each Mac-only sentence is still in the installer; and no sentence of the step names the home
+ * folder, the setup folder's path or the app folder's path (the phrase "the setup folder" is allowed).
+ */
+export function macSentenceProblems(texts, lists = {}) {
+  const twins = lists.twins ?? MAC_TWIN_SENTENCES;
+  const noTwin = lists.noTwin ?? MAC_NO_TWIN_SENTENCES;
+  const macOnly = lists.macOnly ?? MAC_ONLY_SENTENCES;
+  const windows = lists.windows ?? WINDOWS_SENTENCES;
+  const mac = MAC_INSTALLER;
+  const problems = [];
+  for (const anchor of windows) {
+    const where = [twins, noTwin].filter((list) => list.includes(anchor)).length;
+    if (where !== 1) problems.push(`The Windows sentence "${anchor}" is in ${where} of the Mac twin list and the no-twin list (tests/lint/installer.mjs); it is in exactly one, so each sentence added for Windows is a choice.`);
+  }
+  const floors = {};
+  for (const shell of ["cmd", "ps", "mac"]) {
+    const found = FLOOR_CONSTANT[shell].exec(texts[shell] ?? "");
+    floors[shell] = found ? found[1] : "{floor}";
+    if (!found) problems.push(`${shell === "mac" ? mac : WINDOWS_SHELLS[shell]}: names no Node.js floor constant, so its sentences' floor can't be compared.`);
+  }
+  const { messages, unread } = macNodeMessages(texts.mac ?? "");
+  if (unread.length) problems.push(`${mac}: the Node.js fetch doesn't fill ${unread.map((n) => `$${n}`).join(", ")} where the sentence rule reads it (the node case of fetch_pinned and its call in node_own).`);
+  const shape = (shell, message) => {
+    let said = message.replace(FLOOR_VARIABLE[shell], floors[shell]);
+    if (shell !== "mac") for (const [from, to] of MAC_SUBSTITUTIONS) said = said.replaceAll(from, to);
+    return sentenceShape(said);
+  };
+  const windowsMessages = { cmd: cmdMessages(texts.cmd ?? ""), ps: psMessages(texts.ps ?? "") };
+  const substituted = (anchor) => MAC_SUBSTITUTIONS.reduce((s, [from, to]) => s.replaceAll(from, to), anchor);
+  for (const anchor of twins) {
+    const macHits = messages.filter((m) => m.includes(substituted(anchor)));
+    if (macHits.length !== 1) {
+      problems.push(`${mac}: has ${macHits.length} Node.js step messages with "${substituted(anchor)}"; it needs exactly one, the Windows sentence "${anchor}" in the Mac's words.`);
+      continue;
+    }
+    const ours = shape("mac", macHits[0]);
+    const readings = new Map();
+    for (const shell of ["cmd", "ps"]) {
+      const hits = windowsMessages[shell].filter((m) => m.includes(anchor));
+      if (hits.length !== 1) continue; // the Windows rule says so
+      const theirs = shape(shell, hits[0]);
+      if (theirs !== ours) readings.set(theirs, [...(readings.get(theirs) ?? []), WINDOWS_SHELLS[shell]]);
+    }
+    for (const [theirs, shells] of readings) {
+      problems.push(`The Mac installer's message with "${substituted(anchor)}" differs from ${shells.join(" and ")}'s, as printed words after "Windows" becomes "this Mac" and "user folder" becomes "home folder": ${JSON.stringify(ours)} against ${JSON.stringify(theirs)}. A Manager on the Mac reads the Windows sentence.`);
+    }
+  }
+  const code = codeLines(mac, texts.mac ?? "").map(({ line }) => line);
+  for (const anchor of macOnly) {
+    if (!code.some((line) => line.includes(anchor))) problems.push(`${mac}: no longer holds the Mac-only sentence "${anchor}" (the lint's list of them); take it off the list if it was removed on purpose.`);
+  }
+  for (const message of messages) {
+    // The re-run phrase is the one wording that may show the Mordecai folder (#311's table); it is the placeholder here, as in the comparison.
+    const said = message.replace(RERUN_VARIABLE, "{again}").replace(RERUN_PHRASE, "{again}");
+    if (!said.startsWith("$(") && /\S+\s+\S+\s+\S+/.test(said) && MAC_PATH_VARIABLES.test(said)) problems.push(`${mac}: a Node.js step sentence names a folder's path (${JSON.stringify(message)}); no sentence shows the home folder, the setup folder's path or the app folder's path. "the setup folder" is the words for it.`);
   }
   return problems;
 }
@@ -1298,8 +1796,9 @@ function tableCells(line) {
   return cells;
 }
 
-// The one reader of INSTALL.md. Returns { text, blocks, rows }: the file's text; its blocks (the chunks between blank lines, with
-// the line each starts on); and the rows of the "If something goes wrong" table, each { first, whole, line } (the first cell and
+// The one reader of INSTALL.md. Returns { text, blocks, items, rows }: the file's text; its blocks (the chunks between blank lines, with
+// the line each starts on); its items (the blocks split at each list item and table row: a list item with its continuation lines, a table row, or a paragraph; each { text, line }
+// with the item's own line); and the rows of the "If something goes wrong" table, each { first, whole, line } (the first cell and
 // the whole row's text). Every check of the guide reads through this: write no second reader.
 export function readGuide(text = fs.readFileSync(path.join(APP, GUIDE_REL), "utf8")) {
   const lines = text.replace(/\r\n/g, "\n").split("\n");
@@ -1314,6 +1813,14 @@ export function readGuide(text = fs.readFileSync(path.join(APP, GUIDE_REL), "utf
     else if (start < 0) start = at;
   });
   flush(lines.length);
+  const items = [];
+  for (const block of blocks) {
+    let at = 0;
+    for (const piece of block.text.split(/\n(?=\s*(?:[-*]\s|\d+\.\s|\|))/)) {
+      items.push({ text: piece, line: block.line + block.text.slice(0, at).split("\n").length - 1 });
+      at += piece.length + 1;
+    }
+  }
   const rows = [];
   let inSection = false;
   let header = 0;
@@ -1324,7 +1831,7 @@ export function readGuide(text = fs.readFileSync(path.join(APP, GUIDE_REL), "utf
     const cells = tableCells(line);
     rows.push({ first: cells[0], whole: cells.join(" | "), line: at + 1 });
   });
-  return { text, blocks, rows };
+  return { text, blocks, items, rows };
 }
 
 // The words a row or paragraph opens with, without the quotes, backticks and bold marks that dress them.
@@ -1333,28 +1840,309 @@ const plainStart = (s) => s.replace(/^[\s"'`*_>(]+/, "").toLowerCase();
 // The one row helper for the guide's checks. The predicate is one of:
 //   { opens: words }       the rows whose first cell opens with the words
 //   { contains: phrase }   the rows whose whole text holds the phrase
-//   { perCause: [phrases] } one row per cause: a list of problems (empty when each phrase is in exactly one row and no row holds two)
 //   { paragraphStart: heading } the blocks that start with the heading constant (a bold lead counts), for "does the heading start a paragraph"
-// The first, second and fourth return the matches (rows, or blocks); the third returns the problems.
+// Each returns the matches (rows, or blocks).
 export function findGuideRow(guide, predicate) {
   if ("opens" in predicate) return guide.rows.filter((row) => plainStart(row.first).startsWith(plainStart(predicate.opens)));
   if ("contains" in predicate) return guide.rows.filter((row) => row.whole.includes(predicate.contains));
   if ("paragraphStart" in predicate) return guide.blocks.filter((block) => plainStart(block.text).startsWith(plainStart(predicate.paragraphStart)));
-  if ("perCause" in predicate) {
-    const problems = [];
-    const causes = predicate.perCause;
-    for (const cause of causes) {
-      const hits = guide.rows.filter((row) => row.whole.includes(cause));
-      if (hits.length === 0) problems.push(`${GUIDE_REL}: no row of "${GUIDE_TROUBLE}" holds "${cause}".`);
-      else if (hits.length > 1) problems.push(`${GUIDE_REL}: "${cause}" is in ${hits.length} rows of "${GUIDE_TROUBLE}" (lines ${hits.map((h) => h.line).join(", ")}); each cause has one row.`);
-    }
-    for (const row of guide.rows) {
-      const held = causes.filter((cause) => row.whole.includes(cause));
-      if (held.length > 1) problems.push(`${GUIDE_REL}: the row at line ${row.line} holds the phrases of ${held.length} causes (${held.map((c) => `"${c}"`).join(", ")}); each cause has its own row.`);
-    }
-    return problems;
+  throw new Error("findGuideRow: the predicate must have opens, contains or paragraphStart");
+}
+
+// ---- The proxy guide check (#377, #378): a row for each of the stops' proxy and script sentences, and the IT paragraph ----
+// The rows open with the sentence's first sentence, as the stops say it (setup-check.mjs proxySentence and scriptSentence), and say
+// whose move it is; the paragraph under "Before you start" holds every clause the spec lists. Later tickets check only their clause.
+export const PROXY_GUIDE_HEAD = "For your IT admin: networks that need a proxy.";
+const leadOf = (sentence) => sentence.slice(0, sentence.indexOf(". "));
+export const PROXY_GUIDE_ROWS = [leadOf(proxySentence("", "")), leadOf(scriptSentence(""))];
+// The getter's rows (#380): its stop line, then the first sentence of its proxy, script or connection words (GETTER_PROXY_WORDS), as
+// the row for its certificate stop opens. They share the script sentence's lead, so the rows above leave them out.
+export const GETTER_GUIDE_STOP = `"${GETTER_PROXY_WORDS.stopped}" then "`;
+export const GETTER_GUIDE_ROWS = [GETTER_PROXY_WORDS.proxy, GETTER_PROXY_WORDS.script, GETTER_PROXY_WORDS.connection].map((s) => `${GETTER_GUIDE_STOP}${s.slice(0, s.indexOf("."))}"`);
+// The Mac Update icon's rows (#383): "On a Mac:", its stop's first sentence, then the first sentence of its proxy or script paragraph
+// (UPDATE_ICON_WORDS). Its connection stop is today's words and keeps no row of its own.
+export const MAC_ICON_GUIDE_STOP = `On a Mac: "${UPDATE_ICON_WORDS.first}" then "`;
+export const MAC_ICON_GUIDE_ROWS = [UPDATE_ICON_WORDS.proxy, UPDATE_ICON_WORDS.script].map((s) => `${MAC_ICON_GUIDE_STOP}${s.slice(0, s.indexOf("."))}"`);
+export const PROXY_GUIDE_CLAUSES = [
+  "connects the way it always has first",
+  "after a connection fails",
+  "per-user proxy in Windows' internet settings",
+  "on a Mac, the network settings",
+  "try once more through it",
+  "For the rest of that run",
+  "curl's `-x` option",
+  "`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` and `NODE_USE_ENV_PROXY`",
+  "loopback",
+  "list of addresses to leave out of the proxy",
+  "Nothing is saved and no setting changes",
+  "can't read a proxy script or automatic detection",
+  "can't sign in to a proxy",
+  "a proxy that policy sets for the whole computer or the WinHTTP proxy",
+  "set `HTTPS_PROXY` for the Manager's account",
+  "without a sign-in",
+  "Put only the proxy's address in HTTPS_PROXY, never a user name or password.",
+];
+// ---- The Mac's Terminal line on a network it can't download through (#379): one row, two halves ----
+// The row's first cell opens with TERMINAL_LINE_ROW. Its first-install half sends the Manager to Mordecai.zip in the browser and
+// Install-Mordecai.command; its update half is a link to "Without the icon" under Updating, never a copy of its steps (a freshly
+// unzipped folder run on its own becomes a second copy). #315 reuses this row and adds none.
+export const TERMINAL_LINE_ROW = 'On a Mac: the Terminal line stops with "Setup stopped: couldn\'t download Mordecai\'s setup program"';
+// #316: the row names the hosts a Mac needs (the first address is the raw host alone; the second, a release download on github.com, redirects
+// to the release-asset host) and says what a Mac that installed through the second address does to update. It never says the host count
+// went down: the second address swaps one host for another.
+export const MAC_HOSTS_SENTENCE = "The line asks `raw.githubusercontent.com` first and, only when that gives no script, a release download on `github.com`; this Mac needs `github.com`, `release-assets.githubusercontent.com` and `codeload.github.com` for the downloads, and `raw.githubusercontent.com` for the first address only.";
+export const MAC_SECOND_UPDATE_SENTENCE = "A Mac that installed through the second address updates by pasting the Terminal line again, until the **Update Mordecai** icon tries the second address too.";
+export const TERMINAL_LINE_HALVES = [
+  "[Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip)",
+  "`Install-Mordecai.command`",
+  "**Without the icon** in [Updating to a newer version](#updating-to-a-newer-version)",
+];
+export function terminalLineGuideProblems(guide) {
+  const rows = guide.rows.filter((row) => row.first.includes(TERMINAL_LINE_ROW));
+  if (rows.length !== 1) return [`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${TERMINAL_LINE_ROW}", expected one (#379).`];
+  const [row] = rows;
+  const problems = TERMINAL_LINE_HALVES.filter((half) => !row.whole.includes(half)).map((half) => `${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say ${half}.`);
+  // #315: the row holds the stop's own words (its first cell opens with them), the proxy clause, and whose move it is (the Manager's first, else IT's).
+  if (!row.first.includes(MAC_STOP_LEADS.install)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row doesn't open with the stop's words "${MAC_STOP_LEADS.install}".`);
+  for (const clause of MAC_STOP_CLAUSES) if (!row.whole.includes(clause)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say "${clause}".`);
+  if (!row.whole.includes("Yours first") || !/\bIT admin/.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say whose move it is ("Yours first", then your IT admin's).`);
+  if (/copy everything into your app folder/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row copies the steps of "Without the icon": link to them instead.`);
+  if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row says "team": the guide says "Manager".`);
+  for (const [name, sentence] of [["the hosts", MAC_HOSTS_SENTENCE], ["a Mac that installed through the second address", MAC_SECOND_UPDATE_SENTENCE]]) {
+    if (!squash(row.whole).includes(squash(sentence))) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say ${name}: "${sentence}"`);
   }
-  throw new Error("findGuideRow: the predicate must have opens, contains, perCause or paragraphStart");
+  if (/\b(?:fewer|less|one fewer)\b[^.|]{0,40}\bhosts?\b|\bhosts?\b[^.|]{0,40}\b(?:fewer|reduced|went down)\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row says the host count went down: the second address swaps one host for another.`);
+  return problems;
+}
+
+// ---- The Mac's pasted lines (#315): every published copy is the setup Module's generator's text ----
+// scripts/install/setup-check.mjs macLine({ repo, kind }) writes the three lines (install, gestalt, uninstall); the guide (all three, the
+// install line first, each after a sentence that says what its stop looks like), the README, and the header comments of the Mac getter and
+// uninstaller hold copies, and the release notes get theirs from the release workflow's call to `mac-line`, printed as a `%s` argument.
+export const MAC_LINE_REPO = "parthalon025/mordecai";
+export const MAC_LINE_PLACES = {
+  guide: { rel: GUIDE_REL, kinds: ["install", "gestalt", "uninstall"] },
+  readme: { rel: "README.md", kinds: ["install"] },
+  getter: { rel: "scripts/install/get-mordecai.sh", kinds: ["install"] },
+  uninstaller: { rel: "scripts/install/uninstall-mac.sh", kinds: ["uninstall"] },
+};
+export const MAC_LINE_WORKFLOW = ".github/workflows/release.yml";
+export const MAC_LINE_NOTES_CALL = 'node scripts/install/setup-check.mjs mac-line "$GITHUB_REPOSITORY" install';
+// The Terminal line's stop, as the generator writes it: its first sentence, and the clauses its row in the guide must repeat.
+const macStopOf = (kind) => /echo "([^"]*)"/.exec(macLine({ repo: MAC_LINE_REPO, kind }))[1];
+export const MAC_STOP_LEADS = { install: macStopOf("install").split(/[.,] /)[0], uninstall: macStopOf("uninstall").split(/[.,] /)[0] };
+export const MAC_STOP_CLAUSES = ["may be blocking GitHub", "may need a proxy"];
+
+/** The index of the first `!` that is not inside single quotes (double quotes do not protect it from history expansion), or -1. */
+export function bangOutsideSingleQuotes(line) {
+  let quote = "";
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote === "'") quote = ch === "'" ? "" : quote;
+    else if (quote === '"') {
+      if (ch === "\\") i++;
+      else if (ch === '"') quote = "";
+      else if (ch === "!") return i;
+    } else if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === "!") return i;
+  }
+  return -1;
+}
+
+// The lines of a text that ask curl for a script from the raw host, as { text, line }: a header comment's "#" and a README's backticks taken off.
+function macFetchingLines(text) {
+  return text.replace(/\r\n/g, "\n").split("\n").map((raw, at) => ({ raw, line: at + 1 }))
+    .filter(({ raw }) => /(?:curl -fsSL|for u in) https:\/\/raw\.githubusercontent\.com\//.test(raw))
+    .map(({ raw, line }) => ({ line, text: raw.trim().replace(/^#\s*/, "").replace(/^`(.*)`$/, "$1").trim() }));
+}
+
+/** One published place's problems: each Mac line in `text` equals the generator's line of one of the place's kinds, each kind exactly once. */
+export function macLinePlaceProblems({ rel, text, kinds, repo = MAC_LINE_REPO }) {
+  const want = Object.fromEntries(kinds.map((k) => [k, macLine({ repo, kind: k })]));
+  const found = macFetchingLines(text);
+  const problems = [];
+  for (const f of found) {
+    if (Object.values(want).includes(f.text)) continue;
+    const old = /^(?:MORDECAI_GESTALT=1 )?\/bin\/bash -c "\$\(curl /.test(f.text);
+    const oneAddress = /^s="\$\(curl -fsSL https:/.test(f.text);
+    problems.push(`${rel}:${f.line}: the Mac line ${old ? 'is today\'s /bin/bash -c "$(curl ...)" form, which prints one curl line and ends with status 0 when the download fails' : oneAddress ? "asks one address only: the release download on github.com is tried when the raw address gives no script" : "isn't the setup Module's"}: it must equal \`node scripts/install/setup-check.mjs mac-line ${repo} <${kinds.join("|")}>\`.`);
+  }
+  for (const [kind, line] of Object.entries(want)) {
+    const n = found.filter((f) => f.text === line).length;
+    if (n !== 1) problems.push(`${rel}: holds the ${kind} line ${n} times, expected once (node scripts/install/setup-check.mjs mac-line ${repo} ${kind}).`);
+  }
+  return problems;
+}
+
+/** The guide's three lines: the install line comes first, and each follows words that say what its stop looks like. */
+export function macLineGuideProblems(guide, repo = MAC_LINE_REPO) {
+  const problems = macLinePlaceProblems({ rel: GUIDE_REL, text: guide.text, kinds: MAC_LINE_PLACES.guide.kinds, repo });
+  const found = macFetchingLines(guide.text);
+  if (found.length && found[0].text !== macLine({ repo, kind: "install" })) problems.push(`${GUIDE_REL}:${found[0].line}: the first Mac line of the guide (under "The quickest way") isn't the install line.`);
+  const lines = guide.text.replace(/\r\n/g, "\n").split("\n");
+  for (const [kind, lead] of [["install", MAC_STOP_LEADS.install], ["gestalt", MAC_STOP_LEADS.install], ["uninstall", MAC_STOP_LEADS.uninstall]]) {
+    const at = found.find((f) => f.text === macLine({ repo, kind }));
+    if (!at) continue;
+    // The words just above the line: up to eight lines, stopping at a heading or the end of an earlier code block.
+    const above = [];
+    for (let i = at.line - 2; i >= 0 && above.length < 8; i--) {
+      if (/^\s*#{1,6}\s/.test(lines[i]) || (above.length && /^\s*```\s*$/.test(lines[i]))) break;
+      above.unshift(lines[i]);
+    }
+    if (!squash(above.join(" ")).includes(lead)) problems.push(`${GUIDE_REL}:${at.line}: the words before the ${kind} line don't say what its stop looks like ("${lead}").`);
+  }
+  return problems;
+}
+
+/**
+ * The generator's own rules on its output: no `!` outside single quotes, no `exit` of its own (it would close the Terminal window), the `|| s=""`
+ * guard, and (#316) the two addresses in order: the raw address first, then the same file as a download of the "installer" release, the second
+ * asked only when the first gave no script (the loop breaks on the first answer that starts with `#!`). `lineOf` is the generator (a fixture's own).
+ */
+export function macLineShapeProblems(repo = MAC_LINE_REPO, lineOf = macLine) {
+  const problems = [];
+  for (const kind of MAC_LINE_KINDS) {
+    const line = lineOf({ repo, kind });
+    const file = kind === "uninstall" ? "uninstall-mac.sh" : "get-mordecai.sh";
+    const addresses = `for u in https://raw.githubusercontent.com/${repo}/main/scripts/install/${file} https://github.com/${repo}/releases/download/installer/${file}; do `;
+    if (!line.startsWith(addresses)) problems.push(`macLine(${kind}) doesn't start with \`${addresses}\`: the raw address first, then the release download (#316).`);
+    if (!line.includes(`case "$s" in '#!'*) break;; esac; done; `)) problems.push(`macLine(${kind}) doesn't stop at the first answer that starts with #! (the second address is asked only when the first gives no script).`);
+    const bang = bangOutsideSingleQuotes(line);
+    if (bang >= 0) problems.push(`macLine(${kind}) holds a "!" outside single quotes at ${bang}: the shell a paste reaches expands history.`);
+    if (/(^|[^(])\bexit\b(?! 1\))/.test(line)) problems.push(`macLine(${kind}) calls exit: it would close the Terminal window; use (exit 1).`);
+    if (!line.includes('|| s=""')) problems.push(`macLine(${kind}) doesn't take curl's own exit status (|| s="") into account.`);
+    if (!line.includes("'#!'*)")) problems.push(`macLine(${kind}) doesn't test that the download starts with #!.`);
+    if (line.includes("\n")) problems.push(`macLine(${kind}) is more than one line.`);
+  }
+  return problems;
+}
+
+// ---- The installer release keeps the Mac scripts too (#316): they are the second address of the lines ----
+export const INSTALLER_WORKFLOW = ".github/workflows/installer.yml";
+export const MAC_RELEASE_SCRIPTS = ["scripts/install/get-mordecai.sh", "scripts/install/uninstall-mac.sh"];
+
+/**
+ * installer.yml publishes the files the lines' second address names, from the generator's own addresses: both Mac scripts are in its path
+ * filter (a change to either republishes), its upload line names both, and its release notes say what they are for.
+ */
+export function installerWorkflowProblems(text, repo = MAC_LINE_REPO, lineOf = macLine) {
+  const problems = [];
+  const paths = /^\s*paths:\s*\[([^\]]*)\]/m.exec(text)?.[1].split(",").map((p) => p.trim()) ?? [];
+  const upload = text.split("\n").filter((l) => /\bgh release upload installer\b/.test(l)).join(" ");
+  const notes = /NOTES="([^"]*)"/.exec(text)?.[1] ?? "";
+  for (const kind of ["install", "uninstall"]) {
+    const second = /https:\/\/github\.com\/[^\s;]+\/releases\/download\/installer\/([^\s;]+)/.exec(lineOf({ repo, kind }))?.[1];
+    const rel = MAC_RELEASE_SCRIPTS.find((r) => r.endsWith(`/${second}`));
+    if (!rel) { problems.push(`${INSTALLER_WORKFLOW}: the ${kind} line's second address names ${second ?? "no file"}, which isn't one of ${MAC_RELEASE_SCRIPTS.join(", ")}.`); continue; }
+    if (!paths.includes(rel)) problems.push(`${INSTALLER_WORKFLOW}: the path filter doesn't name ${rel}, so a change to it wouldn't republish the second address of the ${kind} line.`);
+    if (!upload.split(/\s+/).includes(rel)) problems.push(`${INSTALLER_WORKFLOW}: the \`gh release upload installer\` line doesn't name ${rel}, the file the ${kind} line's second address downloads.`);
+    if (!notes.includes(second ?? "?")) problems.push(`${INSTALLER_WORKFLOW}: the release notes don't say what ${second} is for (the second address of the Mac ${kind} line).`);
+  }
+  return problems;
+}
+
+/**
+ * The release workflow's side: it calls `mac-line` for the install line and prints it as a `%s` argument (the line holds single quotes, so it
+ * is never part of a printf format), holds no copy of the line, and the notes it renders for a made-up repository carry the generator's line.
+ * `render(text, repo)` runs the notes block and returns what it prints (bash).
+ */
+export function macLineWorkflowProblems(text, render = renderReleaseNotes) {
+  const problems = [];
+  const call = /printf\s+(?:--\s+)?'([^']*)'\s*(?:\\\n\s*)?"\$\(node scripts\/install\/setup-check\.mjs mac-line "\$GITHUB_REPOSITORY" install\)"/.exec(text);
+  if (!call) problems.push(`${MAC_LINE_WORKFLOW}: doesn't print \`${MAC_LINE_NOTES_CALL}\` as a %s argument of printf (the line holds single quotes: never inside a printf format).`);
+  else if (!call[1].includes("%s")) problems.push(`${MAC_LINE_WORKFLOW}: the printf that prints the Mac line has no %s in its format.`);
+  if (/curl -fsSL/.test(text)) problems.push(`${MAC_LINE_WORKFLOW}: holds a copy of the Mac line (a curl -fsSL): print the generator's instead.`);
+  if (call) {
+    const repo = "example-owner/example-repo";
+    let notes;
+    try {
+      notes = render(text, repo);
+    } catch (error) {
+      problems.push(`${MAC_LINE_WORKFLOW}: the notes block didn't render: ${error.message}`);
+    }
+    if (notes !== undefined) {
+      const printed = /\*\*Mac:\*\*[^\n]*\n\s*`([^`\n]*)`/.exec(notes)?.[1];
+      const want = macLine({ repo, kind: "install" });
+      if (printed !== want) problems.push(`${MAC_LINE_WORKFLOW}: the release notes' Mac line for ${repo} is ${printed === undefined ? "missing" : JSON.stringify(printed)}, not the generator's.`);
+    }
+  }
+  return problems;
+}
+
+/** The workflow's notes block (the `{ ... } >> "$NOTES"` of its "Cut the release" step), run in bash for `repo`: what it prints. */
+export function renderReleaseNotes(text, repo) {
+  const block = /^( *)\{\n([\s\S]*?)\n\1\} >> "\$NOTES"$/m.exec(text);
+  if (!block) throw new Error('no { ... } >> "$NOTES" block');
+  const script = `{\n${block[2].split("\n").map((l) => l.slice(block[1].length)).join("\n")}\n}`;
+  const run = spawnSync("bash", ["-c", script], { cwd: APP, encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: repo, VERSION: "9.9.9" } });
+  if (run.error) throw run.error;
+  if (run.status !== 0) throw new Error(`bash ended with ${run.status}: ${run.stderr.trim().split("\n").pop()}`);
+  return run.stdout;
+}
+
+/** Every place at once, read from the repository (`files` replaces one or more by path, for a fixture). */
+export function macLineProblems(files = {}) {
+  const read = (rel) => files[rel] ?? fs.readFileSync(path.join(APP, rel), "utf8");
+  const problems = [...macLineShapeProblems(), ...macLineGuideProblems(readGuide(read(GUIDE_REL)))];
+  for (const [name, place] of Object.entries(MAC_LINE_PLACES)) if (name !== "guide") problems.push(...macLinePlaceProblems({ rel: place.rel, text: read(place.rel), kinds: place.kinds }));
+  problems.push(...macLineWorkflowProblems(read(MAC_LINE_WORKFLOW)), ...installerWorkflowProblems(read(INSTALLER_WORKFLOW)));
+  return problems;
+}
+
+/**
+ * The guide's rows for npm's stops (#331): one row in "If something goes wrong" for each cause a stop names (the certificate and proxy
+ * rows are the proxy guide check's), keyed on the stop's own phrase (NPM_PHRASES), and the rows that are IT's move say so.
+ */
+export const NPM_GUIDE_CAUSES = ["held-back", "network", "sign-in", "refused", "files", "blocked", "disk", "source-error", "integrity", "unknown"];
+export const NPM_GUIDE_IT = ["sign-in", "refused", "blocked"];
+export function npmGuideProblems(guide) {
+  const problems = [];
+  for (const cause of NPM_GUIDE_CAUSES) {
+    const phrase = NPM_PHRASES[cause];
+    const rows = findGuideRow(guide, { contains: phrase }).filter((row) => row.first.includes(phrase));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${phrase}" (the ${cause} stop), expected one (#331).`);
+    for (const row of rows) {
+      if (NPM_GUIDE_IT.includes(cause) && !row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for the ${cause} stop doesn't say whose move it is ("Your IT admin's").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for the ${cause} stop says "team": the guide says "Manager".`);
+    }
+  }
+  return problems;
+}
+
+export function proxyGuideProblems(guide) {
+  const problems = [];
+  for (const lead of PROXY_GUIDE_ROWS) {
+    const rows = guide.rows.filter((row) => row.first.includes(lead) && !row.first.startsWith(GETTER_GUIDE_STOP));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${lead}", expected one.`);
+    for (const row of rows) {
+      if (!row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for "${lead}" doesn't say whose move it is ("Your IT admin's").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for "${lead}" says "team": the guide says "Manager".`);
+    }
+  }
+  for (const lead of GETTER_GUIDE_ROWS) {
+    const rows = guide.rows.filter((row) => row.first.startsWith(lead));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell opens ${lead}, expected one (the getter's stops, #380).`);
+    for (const row of rows) {
+      if (!/\b(Your IT admin's|Yours first)\b/.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} doesn't say whose move it is ("Your IT admin's" or "Yours first").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} says "team": the guide says "Manager".`);
+    }
+  }
+  for (const lead of MAC_ICON_GUIDE_ROWS) {
+    const rows = guide.rows.filter((row) => row.first.startsWith(lead));
+    if (rows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell opens ${lead}, expected one (the Mac Update icon's stops, #383).`);
+    for (const row of rows) {
+      if (!row.whole.includes("Your IT admin's")) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} doesn't say whose move it is ("Your IT admin's").`);
+      if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the row for ${lead} says "team": the guide says "Manager".`);
+    }
+  }
+  const paragraphs = findGuideRow(guide, { paragraphStart: PROXY_GUIDE_HEAD });
+  if (paragraphs.length !== 1) return [...problems, `${GUIDE_REL}: ${paragraphs.length} paragraphs start with "${PROXY_GUIDE_HEAD}", expected one, under "Before you start".`];
+  const paragraph = squash(paragraphs[0].text);
+  for (const clause of PROXY_GUIDE_CLAUSES) {
+    if (!paragraph.includes(clause)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${PROXY_GUIDE_HEAD}" doesn't say "${clause}".`);
+  }
+  if (/\bteam\b/i.test(paragraph)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${PROXY_GUIDE_HEAD}" says "team": the guide says "Manager".`);
+  return problems;
 }
 
 // The sixteenth rule's patterns: a sentence that recommends one of these folders as the place to unzip.
@@ -1374,24 +2162,23 @@ export function guideFolderProblems(guide) {
 
 // The Smart App Control wording rule: Windows 11 with Smart App Control on blocks a downloaded .cmd file with a dialog that has no
 // "Run anyway" button, before any Mordecai line runs, so the guide is the only help (spec #275). It reads the guide through readGuide
-// and findGuideRow. A unit is a list item with its continuation lines, or one table row (a block of the reader, split at each item).
+// and findGuideRow, and checks each of its items (a list item with its continuation lines, or one table row).
 const SAC = "Smart App Control";
 const SAC_TITLE = `${SAC} blocked a file that may be unsafe`;
 const SAC_ROW_NAMES = ["Get-Mordecai.cmd", "Install-Mordecai.cmd", "Uninstall-Mordecai.cmd", "Mordecai.zip", "Unblock"];
 const SAC_OFF = /\b(turn(s|ed|ing)?|switch(es|ed|ing)?|tak(e|es|ing)|set(s|ting)?|shut(s|ting)?)\b[^.!?]*\boff\b|\bdisabl(e|es|ed|ing)\b/i;
-const guideUnits = (guide) => guide.blocks.flatMap((block) => block.text.split(/\n(?=\s*(?:[-*]\s|\d+\.\s|\|))/).map((text) => ({ text, line: block.line })));
 export function guideSmartAppControlProblems(guide) {
   const problems = [];
   const lacks = (text) => [SAC, "Unblock"].filter((word) => !text.includes(word));
-  for (const unit of guideUnits(guide)) {
-    if (unit.text.includes("Run anyway") && lacks(unit.text).length) {
-      problems.push(`${GUIDE_REL}:${unit.line}: a "Run anyway" sentence has no ${lacks(unit.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item or table row; a PC with ${SAC} on shows no Run anyway button, so say how to unblock the file.`);
+  for (const item of guide.items) {
+    if (item.text.includes("Run anyway") && lacks(item.text).length) {
+      problems.push(`${GUIDE_REL}:${item.line}: a "Run anyway" sentence has no ${lacks(item.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item or table row; a PC with ${SAC} on shows no Run anyway button, so say how to unblock the file.`);
     }
-    if (/\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(unit.text) && lacks(unit.text).length) {
-      problems.push(`${GUIDE_REL}:${unit.line}: the Uninstall-Mordecai.cmd download link has no ${lacks(unit.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item; a downloaded .cmd file is blocked the same way.`);
+    if (/\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(item.text) && lacks(item.text).length) {
+      problems.push(`${GUIDE_REL}:${item.line}: the Uninstall-Mordecai.cmd download link has no ${lacks(item.text).map((w) => `"${w}"`).join(" or ")} beside it, in the same list item; a downloaded .cmd file is blocked the same way.`);
     }
   }
-  if (!guideUnits(guide).some((unit) => /\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(unit.text))) {
+  if (!guide.items.some((item) => /\]\([^)]*Uninstall-Mordecai\.cmd\)/.test(item.text))) {
     problems.push(`${GUIDE_REL}: no list item holds the Uninstall-Mordecai.cmd download link, so the ${SAC} sentence has nothing to sit beside.`);
   }
   const rows = findGuideRow(guide, { opens: SAC_TITLE });
@@ -1413,7 +2200,7 @@ export function guideSmartAppControlProblems(guide) {
 // the form AppLocker reads. The rule keeps that list true. START_PLACES is the table of the user-writable places the Windows installers
 // use, each a root plus the subfolder as the installers write it, marked a start place (a script or program is written there or started from
 // there: the guide's IT paragraph must hold its words, and an installer must still use it) or data only (files read or written, never
-// started: no guide words, exempt from the stale check). It reads the Windows installer files (.cmd, .ps1 and .mjs in the installers' folders;
+// started: no guide words, exempt from the stale check). It reads the Windows installer files (.cmd, .bat, .ps1, .psm1, .mjs, .cjs and .js in the installers' folders;
 // the Mac's files name no AppLocker place) and the guide, and fails when: the guide has no paragraph that starts with the heading, or the
 // paragraph lacks a start place's words; an installer line names a user-writable root (TEMP, TMP, LOCALAPPDATA, APPDATA, USERPROFILE,
 // PROGRAMDATA, OneDrive, the Desktop and Programs folder lookups, in their cmd, PowerShell and Node spellings) in a form no entry covers
@@ -1422,15 +2209,19 @@ export function guideSmartAppControlProblems(guide) {
 // The heading is the Module's one constant (setup-check.mjs IT_ADMIN_HEAD), which the stop for a blocked setup tool names (ticket #278): the guide is held to it.
 export const APPLOCKER_HEAD = IT_ADMIN_HEAD;
 export const APPLOCKER_ROW = 'The black window flashes and closes the moment you double-click, or says "This program is blocked by group policy"';
+// The ways a variable is read besides $env:X, %X% and env.X: a Node bracket (env['X']) and the .NET calls (GetEnvironmentVariable('X')).
+const readsVariable = (names) => String.raw`\benv\[\s*['"](?:${names})['"]\s*\]|GetEnvironmentVariable\(\s*['"](?:${names})['"]\s*\)?`;
+// A .NET folder lookup, by the name as a string or by the enum ([Environment+SpecialFolder]::Name).
+const readsFolder = (names) => String.raw`GetFolderPath\(\s*['"](?:${names})['"]|SpecialFolder\]::(?:${names})\b(?:\s*\))?`;
 const ROOT_SPELLINGS = {
-  TEMP: String.raw`%TEMP%|%TMP%|\$env:TEMP\b|\$env:TMP\b|\benv\.(?:TEMP|TMP)\b|\bos\.tmpdir\(|\bGetTempPath\b`,
-  LOCALAPPDATA: String.raw`%LOCALAPPDATA%|\$env:LOCALAPPDATA\b|\benv\.LOCALAPPDATA\b|GetFolderPath\(\s*['"]LocalApplicationData['"]`,
-  APPDATA: String.raw`%APPDATA%|\$env:APPDATA\b|\benv\.APPDATA\b|GetFolderPath\(\s*['"]ApplicationData['"]`,
-  USERPROFILE: String.raw`%USERPROFILE%|%HOMEDRIVE%|%HOMEPATH%|\$env:(?:USERPROFILE|HOMEDRIVE|HOMEPATH)\b|\benv\.(?:USERPROFILE|HOMEDRIVE|HOMEPATH)\b|\bos\.homedir\(|\$HOME\b|GetFolderPath\(\s*['"]UserProfile['"]`,
-  PROGRAMDATA: String.raw`%PROGRAMDATA%|\$env:ProgramData\b|\benv\.PROGRAMDATA\b|GetFolderPath\(\s*['"]CommonApplicationData['"]`,
-  ONEDRIVE: String.raw`%OneDrive\w*%|\$env:OneDrive\w*|\benv\.OneDrive\w*`,
-  DESKTOP: String.raw`GetFolderPath\(\s*['"]Desktop(?:Directory)?['"]|User Shell Folders|"/v",\s*"Desktop"`,
-  PROGRAMS: String.raw`GetFolderPath\(\s*['"](?:Programs|StartMenu)['"]`,
+  TEMP: String.raw`%TEMP%|%TMP%|\$env:TEMP\b|\$env:TMP\b|\benv\.(?:TEMP|TMP)\b|\bos\.tmpdir\(|\bGetTempPath\b|` + readsVariable("TEMP|TMP"),
+  LOCALAPPDATA: String.raw`%LOCALAPPDATA%|\$env:LOCALAPPDATA\b|\benv\.LOCALAPPDATA\b|` + readsFolder("LocalApplicationData") + "|" + readsVariable("LOCALAPPDATA"),
+  APPDATA: String.raw`%APPDATA%|\$env:APPDATA\b|\benv\.APPDATA\b|` + readsFolder("ApplicationData") + "|" + readsVariable("APPDATA"),
+  USERPROFILE: String.raw`%USERPROFILE%|%HOMEDRIVE%|%HOMEPATH%|\$env:(?:USERPROFILE|HOMEDRIVE|HOMEPATH)\b|\benv\.(?:USERPROFILE|HOMEDRIVE|HOMEPATH)\b|\bos\.homedir\(|\$HOME\b|` + readsFolder("UserProfile") + "|" + readsVariable("USERPROFILE|HOMEDRIVE|HOMEPATH"),
+  PROGRAMDATA: String.raw`%PROGRAMDATA%|\$env:ProgramData\b|\benv\.PROGRAMDATA\b|` + readsFolder("CommonApplicationData") + "|" + readsVariable("PROGRAMDATA"),
+  ONEDRIVE: String.raw`%OneDrive\w*%|\$env:OneDrive\w*|\benv\.OneDrive\w*|` + readsVariable(String.raw`OneDrive\w*`),
+  DESKTOP: String.raw`User Shell Folders|"/v",\s*"Desktop"|` + readsFolder("Desktop|DesktopDirectory"),
+  PROGRAMS: readsFolder("Programs|StartMenu"),
 };
 export const ROOT_MENTION = new RegExp(Object.values(ROOT_SPELLINGS).map((s) => `(?:${s})`).join("|"), "gi");
 // What can sit between a root and the next folder name: a backslash (doubled inside a JavaScript string), a slash, a comma between two
@@ -1438,40 +2229,42 @@ export const ROOT_MENTION = new RegExp(Object.values(ROOT_SPELLINGS).map((s) => 
 const PLACE_SEP = String.raw`(?:\\\\|\\|/|["']?\s*,\s*["']?|\s+["'])`;
 const PLACE_FALLBACK = String.raw`(?:\s*\|\|\s*(?:""|''|[\w.$]+))?`;
 const under = (root, ...folders) => new RegExp(`^(?:${ROOT_SPELLINGS[root]})${PLACE_FALLBACK}${folders.map((f) => PLACE_SEP + f).join("")}`, "i");
+// The end of a folder name: a separator, a quote, a space, a semicolon, a closing bracket or the end of the line (not a hyphen or a letter).
+const FOLDER_END = String.raw`(?=$|[\\/"'\s;)])`;
 const lookup = (root) => new RegExp(`^(?:${ROOT_SPELLINGS[root]})`, "i");
-const IT = (place) => `${String.raw`%OSDRIVE%\Users\*`}\\${place}`;
+const appLockerPath = (place) => `${String.raw`%OSDRIVE%\Users\*`}\\${place}`;
 // forms: tests of what follows a root mention. lines: [file, line test] pairs that cover every mention on the matching line. uses: [file, test]
 // pairs that show an installer uses a place named by no root. guide: the words the IT paragraph holds for a start place.
 export const START_PLACES = [
   {
     id: "downloaded-getter", kind: "start", what: "the folder the one-file way's getter was saved to (Downloads), which it starts from",
-    uses: [["Get-Mordecai.cmd", /%~f0/]], guide: [IT("Downloads\\Get-Mordecai*.cmd")],
+    uses: [["Get-Mordecai.cmd", /%~f0/]], guide: [appLockerPath("Downloads\\Get-Mordecai*.cmd")],
   },
   {
     id: "app-folder", kind: "start", what: "the app folder, %USERPROFILE%\\Mordecai (or the folder the ZIP was unzipped into)",
-    forms: [under("USERPROFILE", "Mordecai\\b")], guide: [IT("Mordecai\\*")],
+    forms: [under("USERPROFILE", "Mordecai\\b")], guide: [appLockerPath("Mordecai\\*")],
   },
   {
     id: "setup-folder", kind: "start", what: "the setup folder, %LOCALAPPDATA%\\MordecaiSetup",
-    forms: [under("LOCALAPPDATA", "MordecaiSetup\\b")], guide: [IT("AppData\\Local\\MordecaiSetup\\*")],
+    forms: [under("LOCALAPPDATA", "MordecaiSetup" + FOLDER_END)], guide: [appLockerPath("AppData\\Local\\MordecaiSetup\\*")],
   },
   {
     id: "temporary-copies", kind: "start", what: "the temporary folder's mordecai-get-, mordecai-update- and mordecai-uninstall- copies",
-    forms: [under("TEMP", "mordecai-(?:get|update|uninstall)-")], guide: [IT("AppData\\Local\\Temp\\mordecai-*.cmd")],
+    forms: [under("TEMP", "mordecai-(?:get|update|uninstall)-[^\\s\"'\\\\]*\\.cmd\\b")], guide: [appLockerPath("AppData\\Local\\Temp\\mordecai-*.cmd")],
   },
   {
     id: "desktop-icons", kind: "start", what: "the Desktop (also under OneDrive), where the route without PowerShell writes the icon files",
     forms: [under("USERPROFILE", "Desktop\\b"), under("ONEDRIVE", "Desktop\\b"), lookup("DESKTOP")],
-    guide: [IT("Desktop\\* Mordecai.cmd"), IT("OneDrive*\\Desktop\\* Mordecai.cmd")],
+    guide: [appLockerPath("Desktop\\* Mordecai.cmd"), appLockerPath("OneDrive*\\Desktop\\* Mordecai.cmd")],
   },
   {
     id: "start-menu-icons", kind: "start", what: "the Start menu's Programs folder, where the icon files are written",
     forms: [under("APPDATA", "Microsoft", "Windows", "Start Menu", "Programs\\b"), lookup("PROGRAMS")],
-    guide: [IT("AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\* Mordecai.cmd")],
+    guide: [appLockerPath("AppData\\Roaming\\Microsoft\\Windows\\Start Menu\\Programs\\* Mordecai.cmd")],
   },
   {
     id: "per-user-git", kind: "start", what: "the per-user Git folder, %LOCALAPPDATA%\\Programs\\Git\\cmd",
-    forms: [under("LOCALAPPDATA", "Programs", "Git", "cmd\\b")], guide: [IT("AppData\\Local\\Programs\\Git\\cmd\\*")],
+    forms: [under("LOCALAPPDATA", "Programs", "Git", "cmd\\b")], guide: [appLockerPath("AppData\\Local\\Programs\\Git\\cmd\\*")],
   },
   {
     id: "temporary-work-folder", kind: "data", what: "the getter's work folder in the temporary folder (the download and its unpack; nothing is started from it)",
@@ -1486,8 +2279,15 @@ export const START_PLACES = [
     id: "folders-never-removed", kind: "data", what: "the uninstaller's list of folders it refuses to remove",
     lines: [["Uninstall-Mordecai.cmd", /^\s*for %%h in \(/i]],
   },
+  {
+    id: "folder-check-paths", kind: "data", what: "the folder check's arguments (setup-check.mjs folder-stop, folderStopWords): the user folder and the system drive, which it only reads",
+    lines: [
+      ["scripts/install/install-windows.ps1", /\bfolder-stop\b.*\$env:USERPROFILE/],
+      ["scripts/install/install-windows.mjs", /\bfolderStopWords\(.*\benv\.USERPROFILE\b/],
+    ],
+  },
 ];
-export const WINDOWS_INSTALLER_FILE = /\.(cmd|ps1|mjs)$/i;
+export const WINDOWS_INSTALLER_FILE = /\.(cmd|bat|ps1|psm1|mjs|cjs|js)$/i;
 export const NOT_CODE_LINE = /^\s*(rem\b|::|#|\/\/|\/?\*)/i;
 const squash = (s) => s.replace(/\s+/g, " ");
 // The rule on `files` ({ path: text }, the installers) and `guide` (readGuide), against `places` (START_PLACES unless a fixture brings its own).
@@ -1530,11 +2330,11 @@ export function appLockerPlaceProblems({ files, guide, places = START_PLACES }) 
     }
     if (/\bteam\b/i.test(paragraph)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${APPLOCKER_HEAD}" says "team": the guide says "Manager".`);
   }
-  const rows = guide.rows.filter((row) => row.first.replace(/^[\s"'`*_>(]+/, "").startsWith(APPLOCKER_ROW));
+  const rows = findGuideRow(guide, { opens: APPLOCKER_ROW });
   if (rows.length !== 1) {
     problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows that start with ${JSON.stringify(APPLOCKER_ROW)}, expected one.`);
   } else {
-    if (!rows[0].whole.includes(APPLOCKER_HEAD)) problems.push(`${GUIDE_REL}:${rows[0].line}: the AppLocker row doesn't name the paragraph "${APPLOCKER_HEAD}".`);
+    if (!findGuideRow(guide, { contains: APPLOCKER_HEAD }).some((row) => row.line === rows[0].line)) problems.push(`${GUIDE_REL}:${rows[0].line}: the AppLocker row doesn't name the paragraph "${APPLOCKER_HEAD}".`);
     if (/\bteam\b/i.test(rows[0].whole)) problems.push(`${GUIDE_REL}:${rows[0].line}: the AppLocker row says "team": the guide says "Manager".`);
   }
   return problems;
@@ -1744,7 +2544,7 @@ export function macIconWriteProblems(rel, text, { moves = false } = {}) {
   return problems;
 }
 
-// ---- The twenty-sixth rule: every listed Windows scenario runs on exactly one CI machine ----
+// ---- The twenty-eighth rule: every listed Windows scenario runs on exactly one CI machine ----
 
 // Problems with a split of `run.ps1 -List` text across the MACHINES machines: a listed name that runs on no machine or on more
 // than one, a not-on-hosted name that runs at all, or a name no line lists. The names are read here on their own (the first
@@ -1793,7 +2593,7 @@ function stepsOf(job) {
   return steps;
 }
 
-// The twenty-sixth rule's workflow half: the Windows job takes its machines from the plan job's output, which the CI split makes
+// The twenty-eighth rule's workflow half: the Windows job takes its machines from the plan job's output, which the CI split makes
 // from its one constant; it runs the CI split for its own machine over the live run.ps1 -List and names no scenario itself;
 // it checks out full history and tags; a red machine never cancels another; its share step's temporary folder is the runner's;
 // and a machine that fails or is cancelled uploads the harness's logs from there.
@@ -2078,6 +2878,39 @@ function lint() {
   const red = (text) => `\x1b[31m${text}\x1b[39m\n`;
   const yellow = (text) => `\x1b[33m${text}\x1b[39m\n`;
   const SESSION = red("Session ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b");
+  // The "Microsoft said:" line keeps the reason of a multi-line print and hides private details (#284): the print's non-blank lines joined
+  // in order with single spaces, stack frames dropped, hidePrivate's and the Git cleaner's rules applied, then cut at 300 (an AADSTS code the
+  // cut would drop or split kept whole). The first is the tool's real two-print shape for "no developer environment" (made-up words).
+  const NO_ENVIRONMENT =
+    red("Failed to resolve a developer environment.\n  Could not provision a Developer environment for your tenant (status 403): Routing is off (fake).\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.") +
+    red("Command failed: app init.") + SESSION;
+  const NO_ENVIRONMENT_SAID =
+    "Failed to resolve a developer environment. Could not provision a Developer environment for your tenant (status 403): Routing is off (fake). To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.";
+  const LONG_SERVICE_MESSAGE = "The service said no, and it said so at some length so that the line is long (fake). ".repeat(2).slice(0, 150);
+  const LONG_PRINT = red(`Failed to resolve a developer environment.\n  Could not provision a Developer environment for your tenant (status 403): ${LONG_SERVICE_MESSAGE}\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.`) + SESSION;
+  const AADSTS_LATE = `${"A long first part of Microsoft's sentence. ".repeat(7).trim()} Details follow here: AADSTS50076 asks for more. ${"More words follow it. ".repeat(4).trim()}`;
+  const MULTI_LINE_TESTS = [
+    // the tool's real shape: the whole first print, the second print and the session line left out
+    [NO_ENVIRONMENT, NO_ENVIRONMENT_SAID],
+    // the same with a 150-character service message: at most 300, the first words first
+    [LONG_PRINT, `${`Failed to resolve a developer environment. Could not provision a Developer environment for your tenant (status 403): ${LONG_SERVICE_MESSAGE} To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.`.slice(0, 297)}...`],
+    // a stack frame in a print is dropped, a sentence that begins "at least" is kept
+    [red("Couldn't run the step (fake).\n    at Object.run (C:\\fake\\cli.js:10:5)\n    at C:\\fake\\cli.js:11:7\nat least one connector was refused (fake).") + SESSION, "Couldn't run the step (fake). at least one connector was refused (fake)."],
+    // one line holding an email and a web address
+    [red("Couldn't sign megan@contoso.example in at https://login.fake-ms.invalid/authorize (fake).") + SESSION, "Couldn't sign <email> in at <address> (fake)."],
+    // one AADSTS sentence with a made-up address and quoted account, provider and organization names: the names hidden, the code kept
+    [red("AADSTS50020: User account 'megan@contoso.example' from identity provider 'https://sts.fake-ms.invalid/abc' does not exist in tenant 'Contoso' and cannot access the application 'Mordecai' (fake).") + SESSION,
+      "AADSTS50020: User account '<name>' from identity provider '<name>' does not exist in tenant '<name>' and cannot access the application '<name>' (fake)."],
+    // an apostrophe inside a word is no quote: only the quoted name is hidden
+    [red("AADSTS700016: Microsoft's sign-in can't find the application 'Mordecai' in the directory (fake).") + SESSION, "AADSTS700016: Microsoft's sign-in can't find the application '<name>' in the directory (fake)."],
+    // an AADSTS code after character 300 of a 400-character print is kept whole
+    [red(AADSTS_LATE) + SESSION, `${AADSTS_LATE.slice(0, 300 - "... AADSTS50076".length).trimEnd()}... AADSTS50076`],
+    // a made-up two-line Copilot Studio refusal (the closing message Ask Gestalt off shows)
+    [red("The API 'shared_microsoftcopilotstudio' is blocked by your organization's data loss prevention (DLP) policy (fake).\n  Ask your admin to allow it (fake).") + SESSION,
+      "The API 'shared_microsoftcopilotstudio' is blocked by your organization's data loss prevention (DLP) policy (fake). Ask your admin to allow it (fake)."],
+    // no red print: the one line setup picks, cleaned
+    ["Error: Cannot reach https://api.fake-ms.invalid/apps as megan@contoso.example (fake).\n", "Error: Cannot reach <address> as <email> (fake)."],
+  ];
   const ERROR_LINE_TESTS = [
     // a warning before the message
     [yellow("A newer version of the CLI is available (fake).") + red("Couldn't reach the environment (fake).") + SESSION, "Couldn't reach the environment (fake)."],
@@ -2108,6 +2941,7 @@ function lint() {
     // colour codes, control characters and a spinner's carriage returns out; at most 300 characters on one line
     [red("\x1b[1mBold\x1b[22m and \x07plain (fake)."), "Bold and plain (fake)."],
     [red("x".repeat(400)), `${"x".repeat(297)}...`],
+    ...MULTI_LINE_TESTS,
   ];
   for (const [text, want] of ERROR_LINE_TESTS) {
     const got = errorLine(text);
@@ -2190,6 +3024,19 @@ function lint() {
       { cause: "unreachable", line: "fatal: unable to access '<address>': Could not resolve host: <address>", retry: "" }],
     ["couldn't connect", `fatal: unable to access '${REPO_URL}/': Failed to connect to contoso-dev.crm.dynamics.com port 443 after 21045 ms: Could not connect to server\n`,
       { cause: "unreachable", line: "fatal: unable to access '<address>': Failed to connect to <address> port 443 after 21045 ms: Could not connect to server", retry: "" }],
+    // The run's proxy is a closed port (Git 2.51 against the harness's held port): still couldn't reach Microsoft.
+    ["couldn't connect to the run's proxy", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': Failed to connect to 127.0.0.1 port 1 after 2012 ms: Could not connect to server\n",
+      { cause: "unreachable", line: "fatal: unable to access '<address>': Failed to connect to <address> port 1 after 2012 ms: Could not connect to server", retry: "" }],
+    // A proxy answered and refused, or asked for a sign-in (#377, #382): Git 2.51's lines against the stand-in Git host's proxy in
+    // sign-in (407) and refuse (403), and the older curl's and the aborted tunnel's wording.
+    ["a proxy asked for a sign-in", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': CONNECT tunnel failed, response 407\n",
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': CONNECT tunnel failed, response 407", retry: "" }],
+    ["a proxy refused", "fatal: unable to access 'https://git.fake-ms.invalid/abc.git/': CONNECT tunnel failed, response 403\n",
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': CONNECT tunnel failed, response 403", retry: "" }],
+    ["a proxy asked for a sign-in (an older curl)", `fatal: unable to access '${REPO_URL}/': Received HTTP code 407 from proxy after CONNECT\n`,
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': Received HTTP code 407 from proxy after CONNECT", retry: "" }],
+    ["a proxy aborted the tunnel", `fatal: unable to access '${REPO_URL}/': Proxy CONNECT aborted\n`,
+      { cause: "proxy-refused", line: "fatal: unable to access '<address>': Proxy CONNECT aborted", retry: "" }],
     // Anything else: the line Git named the cause on, never the closing "failed to push" line; paths under a user folder and
     // email addresses hidden.
     ["unknown", `error: src refspec main does not match any\nerror: failed to push some refs to '${REPO_URL}'\n`, { cause: "unknown", line: "error: src refspec main does not match any", retry: "" }],
@@ -2216,7 +3063,8 @@ function lint() {
   }
   // The stop a failed upload ends in: whose move it is in plain words, then "Git said:" and the line. The refused stop names the
   // account setup signed in with, or says which account to use when setup doesn't know it; Microsoft's copy never says to force.
-  const stopFor = (n, account = "") => uploadStop(GIT_SAID_TESTS.find(([what]) => what === n)[1], account);
+  // No proxy setting: the default reading reads the real computer's proxy.
+  const stopFor = (n, account = "") => uploadStop(GIT_SAID_TESTS.find(([what]) => what === n)[1], account, { reading: { kind: "none", address: "", leaveOut: [] } });
   const STOP_TESTS = [
     ["window closed (Credential Manager 3)", "", /^Couldn't upload your copy to Microsoft\. The Git Credential Manager sign-in window was closed[\s\S]*asks you to sign in once more[\s\S]*Git said: info: user cancelled the credential request\.$/],
     // A Conditional Access block is the IT admin's move; an account of another organization (AADSTS50020) is the Manager's.
@@ -2229,6 +3077,9 @@ function lint() {
     ["Microsoft's copy has changes", "", /Microsoft's copy of this app already has changes this computer doesn't have[\s\S]*Git said: ! \[rejected\] HEAD -> main \(fetch first\)$/],
     ["cut off", "", /couldn't finish sending[\s\S]*IT admin[\s\S]*Git said: error: RPC failed/],
     ["couldn't reach Microsoft", "", /couldn't reach Microsoft[\s\S]*IT admin/],
+    // A proxy that refused or asked for a sign-in: the proxy sentence (IT's move), whatever the run's proxy variables (#382).
+    ["a proxy asked for a sign-in", "", /^Couldn't upload your copy to Microsoft\. This computer is set to use a proxy, and the connection through it failed\.[\s\S]*block Git's upload to Microsoft\. Show them the line below\. Running setup again[\s\S]*Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response 407$/],
+    ["a proxy refused", "", /^Couldn't upload your copy to Microsoft\. This computer is set to use a proxy[\s\S]*Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response 403$/],
     ["unknown", "", /^Couldn't upload your copy to Microsoft\.[\s\S]*Git said: error: src refspec main does not match any$/],
     ["unknown, the remote failed to report", "", /Git said: ! \[remote failure\] HEAD -> main \(remote failed to report status\)$/, /failed to push/],
     ["only the helper's quit line", "", /sign-in window was closed(?![\s\S]*Git said)/],
@@ -2578,15 +3429,23 @@ function lint() {
   // written out here in full, as the spec has them: a change to the words is a change to these fixtures too.
   {
     const NEEDS = "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and";
+    const YOURSELF =
+      "install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.";
     const STOPS = {
       windows: {
         missing: `${NEEDS} the Git on this computer doesn't use it. Install Git for Windows from git-scm.com and keep its default choices, which include Git Credential Manager, or ask your IT admin to.`,
         "wont-start": `${NEEDS} Windows wouldn't start the one on this computer. Ask your IT admin whether security software blocks it.`,
       },
       mac: {
-        missing: `${NEEDS} this Mac doesn't have it. To go on, install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.`,
+        missing: `${NEEDS} this Mac doesn't have it. To go on, ${YOURSELF}`,
         "not-set-up": `${NEEDS} Git on this Mac isn't set to use it. To go on, open Terminal, type git-credential-manager configure and press Return, or ask your IT admin to set it up.`,
         "wont-start": `${NEEDS} this Mac wouldn't start the one it has. Ask your IT admin whether security software blocks it or whether it was built for another kind of Mac.`,
+        // Setup's own download (#376): what failed first, then the Manager's move and IT's.
+        download: `Couldn't download Git Credential Manager from GitHub. Check your internet connection. If it stops here again, ask your IT admin whether downloads from GitHub are blocked, or ${YOURSELF}`,
+        mismatch: "The Git Credential Manager download didn't match the checksum GitHub lists for it, so setup deleted it without running it. If it stops here again, something on your network changes downloads: ask your IT admin to install Git Credential Manager on this Mac.",
+        unchecked: `Setup couldn't check the Git Credential Manager download against the checksum GitHub lists for it, so it kept nothing and ran nothing. To go on, ${YOURSELF}`,
+        unpack: `Couldn't unpack Git Credential Manager into the setup folder. Close any other window that uses Mordecai setup. If it stops here again, ${YOURSELF}`,
+        "wont-run": `Git Credential Manager was downloaded, but this Mac wouldn't run it from the setup folder. To go on, ${YOURSELF}`,
       },
     };
     // gcm-stop: each platform's kinds, Windows' not set up the same as its missing; anything else is nothing.
@@ -2597,6 +3456,13 @@ function lint() {
       [["mac", "missing"], STOPS.mac.missing],
       [["mac", "not-set-up"], STOPS.mac["not-set-up"]],
       [["mac", "wont-start"], STOPS.mac["wont-start"]],
+      [["mac", "download"], STOPS.mac.download],
+      [["mac", "mismatch"], STOPS.mac.mismatch],
+      [["mac", "unchecked"], STOPS.mac.unchecked],
+      [["mac", "unpack"], STOPS.mac.unpack],
+      [["mac", "wont-run"], STOPS.mac["wont-run"]],
+      [["windows", "download"], ""],
+      [["windows", "wont-run"], ""],
       [["mac", "ready"], ""],
       [["linux", "missing"], ""],
       [["windows", "constructor"], ""],
@@ -2641,10 +3507,56 @@ function lint() {
       }
     }
     if (gcmSaid(red(SAID.missing) + SESSION, "linux") !== "") failures.push("self-test: gcmSaid for a platform it doesn't know gave a sentence");
-    for (const [args, want] of [[["windows", "wont-start"], STOPS.windows["wont-start"]], [["mac", "not-set-up"], STOPS.mac["not-set-up"]], [["mac", "ready"], ""]]) {
+    for (const [args, want] of [[["windows", "wont-start"], STOPS.windows["wont-start"]], [["mac", "not-set-up"], STOPS.mac["not-set-up"]], ...["download", "mismatch", "unchecked", "unpack", "wont-run"].map((kind) => [["mac", kind], STOPS.mac[kind]]), [["mac", "ready"], ""]]) {
       const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-stop", ...args], { encoding: "utf8" });
       const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
       if (!ok) failures.push(`self-test: setup-check.mjs gcm-stop ${args.join(" ")} gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    }
+    // gcm-ask (#375): the first paragraph of the Mac's download question, missing or replace; anything else is nothing. The missing line
+    // is the first sentence of the Mac missing stop, word for word.
+    const ASKS = {
+      missing: `${NEEDS} this Mac doesn't have it.`,
+      replace: `${NEEDS} the copy in the setup folder is out of date or won't start.`,
+    };
+    for (const [args, want] of [[["mac", "missing"], ASKS.missing], [["mac", "replace"], ASKS.replace], [["windows", "missing"], ""], [["mac", "wont-start"], ""], [["mac", "constructor"], ""], [["toString", "missing"], ""]]) {
+      const got = gcmAsk(...args);
+      if (got !== want) failures.push(`self-test: gcmAsk(${args.map((a) => JSON.stringify(a)).join(", ")}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-ask", ...args], { encoding: "utf8" });
+      const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
+      if (!ok) failures.push(`self-test: setup-check.mjs gcm-ask ${args.join(" ")} gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    }
+    const firstSentence = (text) => /^.*?\.(?=\s|$)/.exec(text)?.[0] ?? "";
+    if (gcmAsk("mac", "missing") !== firstSentence(gcmStop("mac", "missing"))) {
+      failures.push(`self-test: the gcm-ask missing line (${JSON.stringify(gcmAsk("mac", "missing"))}) isn't the first sentence of the Mac missing stop (${JSON.stringify(firstSentence(gcmStop("mac", "missing")))})`);
+    }
+    // gcm-macos (#376): the macOS floor of the Git Credential Manager setup can download (GCM_MACOS_FLOOR, 14). Below it, the too-old
+    // stop, naming the version as sw_vers printed it, and exit 0; at or above it, or text that names no version, nothing and exit 1.
+    const tooOld = (version) => `${NEEDS} the one setup can download needs macOS 14 or newer. This Mac has macOS ${version}. Update macOS, or ask your IT admin to install Git Credential Manager.`;
+    if (GCM_MACOS_FLOOR !== 14) failures.push(`self-test: GCM_MACOS_FLOOR is ${GCM_MACOS_FLOOR}, not 14 (Git Credential Manager 3's oldest macOS)`);
+    const MACOS_TESTS = [
+      ["13.6.1", tooOld("13.6.1")],
+      ["13.6.1\n", tooOld("13.6.1")],
+      ["12", tooOld("12")],
+      ["10.15.7", tooOld("10.15.7")],
+      ["14", ""],
+      ["14.0", ""],
+      ["15.2", ""],
+      ["26.1", ""],
+      ["", ""],
+      ["garbage", ""],
+      ["13.x", ""],
+      ["ProductVersion: 13.6.1", ""],
+    ];
+    for (const [text, want] of MACOS_TESTS) {
+      const got = gcmMacosStop(text);
+      if (got !== want) failures.push(`self-test: gcmMacosStop(${JSON.stringify(text)}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-macos", text], { encoding: "utf8" });
+      const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
+      if (!ok) failures.push(`self-test: setup-check.mjs gcm-macos ${JSON.stringify(text)} gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    }
+    {
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-macos"], { encoding: "utf8" });
+      if (run.status !== 1 || run.stdout !== "") failures.push(`self-test: setup-check.mjs gcm-macos with no text gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
     }
     // The Git Credential Manager words rule: red on a fixture of each kind, then the installers on the repository.
     const literal = (what, rel, text, count) => {
@@ -2654,10 +3566,134 @@ function lint() {
     literal("a PowerShell stop that holds the Windows sentence", "scripts/install/install-windows.ps1", `Stop-Setup "${STOPS.windows.missing}"\n`, 1);
     literal("a Mac stop that holds the won't-start sentence", "scripts/install/install-mac.sh", `stop "${STOPS.mac["wont-start"]}"\n`, 1);
     literal("a Node.js stop that holds the tail alone", "scripts/install/install-windows.mjs", 'stopSetup("To go on, download the .pkg file for your Mac and open it.");\n', 1);
+    literal("a Mac question that holds the replace cause line", "scripts/install/install-mac.sh", `confirm "${ASKS.replace}" "Download"\n`, 1);
+    literal("a Mac stop that holds the mismatch sentence", "scripts/install/install-mac.sh", `stop "${STOPS.mac.mismatch}"\n`, 1);
+    literal("a Mac stop that holds the download failure's first sentence", "scripts/install/install-mac.sh", 'stop "Couldn\'t download Git Credential Manager from GitHub."\n', 1);
+    literal("a Mac stop that holds the couldn't-check sentence's start", "scripts/install/install-mac.sh", 'stop "Setup couldn\'t check the Git Credential Manager download."\n', 1);
+    literal("a Mac stop that holds the unpack sentence", "scripts/install/install-mac.sh", 'stop "Couldn\'t unpack Git Credential Manager into the setup folder."\n', 1);
+    literal("a Mac stop that holds the won't-run sentence", "scripts/install/install-mac.sh", 'stop "Git Credential Manager was downloaded, but this Mac wouldn\'t run it from the setup folder."\n', 1);
+    literal("a Mac stop that holds the too-old sentence", "scripts/install/install-mac.sh", 'stop "This needs macOS 14 or newer. This Mac has macOS $v."\n', 1);
+    literal("the step line the check prints is not a stop", "scripts/install/install-mac.sh", 'step "Checking the download against $checksum"\n', 0);
+    literal("a Mac question that holds the replace cause alone", "scripts/install/install-mac.sh", 'ask="Your copy: the copy in the setup folder is out of date or won\'t start."\n', 1);
     literal("a stop that takes the sentence from the Module", "scripts/install/install-mac.sh", 'gcm="$(node "$SETUP_CHECK" gcm-said mac < "$MS_ERRORS")"\n', 0);
     literal("a comment that names the sentence", "scripts/install/install-mac.sh", `# the stop says "${STOPS.mac.missing}"\n`, 0);
     literal("the Module itself", "scripts/install/setup-check.mjs", `const S = "${STOPS.windows.missing}";\n`, 0);
     for (const rel of files) failures.push(...gcmLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
+  }
+  // The registration stop (setup-check.mjs msStop, msStopText, the command ms-stop; spec #281, ticket #291): one table reads what the
+  // setup tool printed on its error stream after a failed `app init` and picks the stop; the first row that matches the reason wins. The
+  // sentences are written out here in full, as the spec has them: a change to the words is a change to these fixtures too. All the text is made up.
+  {
+    const FALLBACK = "Microsoft didn't register the app.";
+    const SETTING = '"Allow app creation with the Copilot Managed Runtime command line interface (CLI)"';
+    const WHERE = "(in the admin center, under Copilot > Settings > Managed apps)";
+    const SENTENCE = {
+      accounts:
+        "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen. It is your move: send the line below to whoever supports Mordecai, who can clear the extra accounts.",
+      aadsts:
+        "Microsoft didn't register the app: Microsoft refused the request. This is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs.",
+      timeout:
+        "Microsoft didn't register the app: it took too long to set up your developer environment. It is your move: wait a few minutes, then run setup again. If it stops here again, this is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks.",
+      noEnvironment:
+        "Microsoft didn't register the app: it couldn't give you a developer environment. This is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks. If your organization uses environment routing, they can also add you to a group that a routing rule covers, so that you get an environment of your own.",
+      creation: `Microsoft didn't register the app: that environment doesn't let people create apps with the setup tool. This is for your IT admin: ask them to turn on ${SETTING} for that environment ${WHERE}, or to make you an admin of that environment.`,
+      nothingId: `Microsoft didn't register the app. Check the environment ID first. If it is right, this is for your IT admin: ask them to check that ${SETTING} is on for that environment ${WHERE}, and that Copilot Managed Runtime is available to your organization.`,
+      nothingNoId:
+        "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you. If it is, ask them for an environment ID for Mordecai, then run setup again and paste it when it asks. This is for your IT admin: show them this message.",
+    };
+    const ACCOUNTS = red("Multiple accounts are cached and no active account is selected.\n  ana@contoso.example\n  ben@fabrikam.example\nRun `ms auth switch` to choose the account to use.") + SESSION;
+    const ACCOUNTS_SAID = "Multiple accounts are cached and no active account is selected. <email> <email> Run `ms auth switch` to choose the account to use.";
+    const AADSTS_53003 =
+      "AADSTS53003: Access has been blocked by Conditional Access policies. The access policy does not allow token issuance. Trace ID: 0f8e3c2a-1b4d-4e5f-8a9b-0c1d2e3f4a5b Correlation ID: 9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d Timestamp: 2026-12-10 09:41:07Z";
+    const AADSTS_53003_SAID = "AADSTS53003: Access has been blocked by Conditional Access policies. The access policy does not allow token issuance. Timestamp: 2026-12-10 09:41:07Z";
+    const TIMEOUT =
+      red("Failed to resolve a developer environment.\n  Timed out waiting for a Developer environment to provision. Try again.\nTo retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment.") +
+      red("Command failed: app init.") + SESSION;
+    const NOT_PLACED = red("The environment is not enabled for Copilot Managed Runtime (fake).") + SESSION;
+    const CREATION = red("App creation with the Copilot Managed Runtime command line interface (CLI) is disabled for this environment (assumed wording).") + SESSION;
+    const stopWith = (sentence, line) => (line ? `${sentence}\n\nMicrosoft said: ${line}` : sentence);
+    const REGISTER_TESTS = [
+      // one per row, on text of that wording
+      ["several cached accounts, no ID", ACCOUNTS, false, "accounts", SENTENCE.accounts, ACCOUNTS_SAID],
+      ["several cached accounts, with an ID", ACCOUNTS, true, "accounts", SENTENCE.accounts, ACCOUNTS_SAID],
+      ["an AADSTS code, no ID", red(AADSTS_53003) + SESSION, false, "aadsts", SENTENCE.aadsts, AADSTS_53003_SAID],
+      ["an AADSTS code, with an ID", red(AADSTS_53003) + SESSION, true, "aadsts", SENTENCE.aadsts, AADSTS_53003_SAID],
+      ["too slow, no ID", TIMEOUT, false, "timeout", SENTENCE.timeout, "Failed to resolve a developer environment. Timed out waiting for a Developer environment to provision. Try again. To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment."],
+      ["no developer environment, no ID", NO_ENVIRONMENT, false, "no-environment", SENTENCE.noEnvironment, NO_ENVIRONMENT_SAID],
+      ["app creation refused (assumed wording), with an ID", CREATION, true, "creation-refused", SENTENCE.creation, "App creation with the Copilot Managed Runtime command line interface (CLI) is disabled for this environment (assumed wording)."],
+      ["nothing placed, no ID", NOT_PLACED, false, "nothing", SENTENCE.nothingNoId, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+      ["nothing placed, with an ID", NOT_PLACED, true, "nothing", SENTENCE.nothingId, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+      // the order: accounts, then AADSTS, then too slow, then no environment
+      ["accounts text that also says developer environment", red("Multiple accounts are cached and no active account is selected. Could not provision a Developer environment (status 400).") + SESSION, false, "accounts", SENTENCE.accounts,
+        "Multiple accounts are cached and no active account is selected. Could not provision a Developer environment (status 400)."],
+      ["AADSTS text that also says developer environment", red("AADSTS50076: Could not provision a developer environment (fake).") + SESSION, false, "aadsts", SENTENCE.aadsts, "AADSTS50076: Could not provision a developer environment (fake)."],
+      // the capital D alone is the no-environment row (matched ignoring case)
+      ["only a capital D developer environment", red("Could not provision a Developer environment for your tenant (status 400).") + SESSION, false, "no-environment", SENTENCE.noEnvironment, "Could not provision a Developer environment for your tenant (status 400)."],
+      // the path limits: with an ID the tool skips the lookup, so these words cannot be the cause there
+      ["too slow text, with an ID", TIMEOUT, true, "nothing", SENTENCE.nothingId, "Failed to resolve a developer environment. Timed out waiting for a Developer environment to provision. Try again. To retry, run the same command again. Alternatively, pass --environment-id <id> to use a known environment."],
+      ["no developer environment text, with an ID", NO_ENVIRONMENT, true, "nothing", SENTENCE.nothingId, NO_ENVIRONMENT_SAID],
+      ["the creation-refused text, no ID", CREATION, false, "nothing", SENTENCE.nothingNoId, "App creation with the Copilot Managed Runtime command line interface (CLI) is disabled for this environment (assumed wording)."],
+      // a code in an earlier print or a warning is not the reason
+      ["an AADSTS code only in an earlier print", red("AADSTS50020: an earlier problem (fake).") + "Retrying\n" + red("The environment is not enabled for Copilot Managed Runtime (fake).") + SESSION, false, "nothing", SENTENCE.nothingNoId, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+      ["an AADSTS code only in a yellow warning", yellow("AADSTS50076 asks for more (fake).") + red("The environment is not enabled for Copilot Managed Runtime (fake).") + SESSION, false, "nothing", SENTENCE.nothingNoId, "The environment is not enabled for Copilot Managed Runtime (fake)."],
+      // a 400-character print with the code after character 300: the AADSTS stop, the code whole in the line
+      ["an AADSTS code after character 300", red(AADSTS_LATE) + SESSION, false, "aadsts", SENTENCE.aadsts, `${AADSTS_LATE.slice(0, 300 - "... AADSTS50076".length).trimEnd()}... AADSTS50076`],
+      // nothing the tool said: the sentence for the path, no "Microsoft said" part
+      ["no text, no ID", "", false, "nothing", SENTENCE.nothingNoId, ""],
+      ["no text, with an ID", "", true, "nothing", SENTENCE.nothingId, ""],
+      ["only a session line", SESSION, false, "nothing", SENTENCE.nothingNoId, ""],
+    ];
+    for (const [what, text, withId, cause, sentence, line] of REGISTER_TESTS) {
+      const got = msStop("register", text, { withId, platform: "windows" });
+      const want = { cause, sentence, line };
+      if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: msStop register (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      // the command prints the sentence, then a blank line and "Microsoft said: <line>" when there is a line
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", "register", withId ? "with-id" : "no-id", "windows", FALLBACK], { input: text, encoding: "utf8" });
+      if (run.status !== 0 || run.stdout !== `${stopWith(sentence, line)}\n`) failures.push(`self-test: setup-check.mjs ms-stop register (${what}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+      if (msStopText(got) !== stopWith(sentence, line)) failures.push(`self-test: msStopText (${what}) gave ${JSON.stringify(msStopText(got))}`);
+    }
+    // a 150-character service message: the cut drops "--environment-id" from the line, and the stop's own sentence still says what to ask for
+    {
+      const got = msStop("register", LONG_PRINT, { withId: false, platform: "windows" });
+      if (got.line.includes("--environment-id")) failures.push("self-test: msStop register (a 150-character service message) kept --environment-id in the line");
+      if (got.cause !== "no-environment" || !msStopText(got).includes("environment ID for Mordecai")) failures.push(`self-test: msStop register (a 150-character service message) gave ${JSON.stringify(got)}`);
+    }
+    // the first row's readings come first and stay theirs: Git Credential Manager (each platform's stop alone, as gcm-said gives it), and a certificate
+    {
+      const gcmText = red("Git Credential Manager is required for the native app flow but was not found. Install Git Credential Manager, then run `git-credential-manager configure` and retry.") + SESSION;
+      for (const platform of ["windows", "mac"]) {
+        const got = msStop("register", gcmText, { withId: false, platform });
+        if (got.cause !== "gcm" || got.sentence !== gcmSaid(gcmText, platform)) failures.push(`self-test: msStop register (Git Credential Manager, ${platform}) gave ${JSON.stringify(got)}`);
+      }
+      const certificate = red("TLS certificate trust failed. Configure your operating system and Node.js to trust your organization's certificate authority, then try again.") + SESSION;
+      const got = msStop("register", certificate, { withId: false, platform: "windows", fallback: FALLBACK });
+      if (got.cause !== "tool" || got.sentence !== `${FALLBACK} ${TOOL_CERTIFICATE_LEAD}`) failures.push(`self-test: msStop register (a certificate the network showed) gave ${JSON.stringify(got)}`);
+      // an unreachable service with a run that carries a proxy: the proxy sentence (package 4), in the Module's order
+      const offline = red("Network request failed for POST https://api.fake-ms.invalid/apps. DNS lookup failed - unable to resolve hostname.") + SESSION;
+      const viaProxy = msStop("register", offline, { withId: false, platform: "windows", fallback: FALLBACK, env: { HTTPS_PROXY: "http://proxy.fake-ms.invalid:8080" } });
+      if (viaProxy.cause !== "tool" || viaProxy.sentence !== `${FALLBACK} ${proxySentence("Microsoft's setup service", "the line below")}`) failures.push(`self-test: msStop register (unreachable through a proxy) gave ${JSON.stringify(viaProxy)}`);
+    }
+    // an unknown step, or a path that is neither with-id nor no-id: null, and exit 2 from the command
+    if (msStop("frobnicate", "", { withId: false }) !== null) failures.push("self-test: msStop for an unknown step gave something");
+    for (const args of [["frobnicate", "no-id", "windows"], ["register", "maybe-id", "windows"], ["register"], ["sign-in", "no-id", "windows"]]) {
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "ms-stop", ...args], { input: "", encoding: "utf8" });
+      if (run.status !== 2) failures.push(`self-test: setup-check.mjs ms-stop ${args.join(" ")} gave exit ${run.status}, expected 2 (usage)`);
+    }
+    // The registration words rule: red on a fixture that puts a no-ID stop sentence back in a shell, then the installers on the repository.
+    const registerLiteral = (what, rel, text, count) => {
+      const got = registerLiteralProblems(rel, text);
+      if (got.length !== count) failures.push(`self-test: registration words rule, ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
+    };
+    registerLiteral("a PowerShell stop that holds the no-ID sentence", "scripts/install/install-windows.ps1", `Stop-Setup "${SENTENCE.nothingNoId}"\n`, 1);
+    registerLiteral("a Mac stop that holds the no-ID advice", "scripts/install/install-mac.sh", `register_stop "Microsoft didn't register the app." "Ask your IT admin whether Copilot Managed Runtime is turned on for you."\n`, 1);
+    registerLiteral("a Node.js stop that holds the no-developer-environment words", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft couldn\'t give you a developer environment.");\n', 1);
+    registerLiteral("a Node.js stop that holds the too-slow words", "scripts/install/install-windows.mjs", 'stopSetup("Microsoft didn\'t register the app: it took too long to set up your developer environment.");\n', 1);
+    registerLiteral("a stop that is the fallback clause alone", "scripts/install/install-windows.ps1", `Stop-Setup "${FALLBACK}" -Said $MsSaid\n`, 0);
+    registerLiteral("the ID path's own advice, which stays in the shells", "scripts/install/install-mac.sh", `register_stop "${FALLBACK}" "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."\n`, 0);
+    registerLiteral("the sign-in sentence, which keeps today's words", "scripts/install/install-mac.sh", `ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."\n`, 0);
+    registerLiteral("a comment that names the sentence", "scripts/install/install-windows.ps1", `# the stop says "${SENTENCE.accounts}"\n`, 0);
+    registerLiteral("the Module itself", "scripts/install/setup-check.mjs", `const S = "${SENTENCE.accounts}";\n`, 0);
+    for (const rel of files) failures.push(...registerLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
   }
   // The stop for a blocked setup tool (setup-check.mjs blockedToolStop, setupFolderShown, the command blocked-tool; spec #275, ticket #278):
   // Windows' refusal "This program is blocked by group policy" on the tool's error stream gives the stop that says Windows blocked it and
@@ -3490,6 +4526,20 @@ function lint() {
       const ruleTest = callProblems([{ where: "fixture", args: ["app", "deploy"] }, { where: "fixture", args: ["app", "deploy", "--mordecai-stray"] }], repoContract);
       if (ruleTest.length !== 1) failures.push(`self-test: expected one call that doesn't fit the contract, got ${JSON.stringify(ruleTest)}`);
 
+      // The stand-ins' logs (FAKE_MS_LOG, FAKE_NPM_LOG) are read by the Windows harness with ConvertFrom-Json, which refuses an
+      // object holding two keys that differ only in letter case: a record with every proxy spelling set must have none (#379).
+      if (caseClashKeys({ a: { HTTPS_PROXY: "x", https_proxy: "x" } }).length !== 1 || caseClashKeys({ upper: { https: "x" }, lower: { https: "x" } }).length) {
+        failures.push("self-test: caseClashKeys doesn't find HTTPS_PROXY beside https_proxy, or finds a clash between two objects");
+      }
+      const spellings = Object.fromEntries(["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY"].flatMap((n) => [[n, "http://127.0.0.1:9"], [n.toLowerCase(), "http://127.0.0.1:9"]]));
+      const msLog = path.join(checkFolder, "fake-ms-proxy.jsonl");
+      spawnSync(process.execPath, [FAKE_MS, "--version"], { cwd: checkFolder, encoding: "utf8", env: { ...process.env, ...spellings, FAKE_MS_CONTRACT: repoContract, FAKE_MS_LOG: msLog, FAKE_MS_STATE: checkFolder, FORCE_COLOR: "0" } });
+      const msRecords = fs.existsSync(msLog) ? fs.readFileSync(msLog, "utf8").split("\n").filter(Boolean).map((line) => JSON.parse(line)) : [];
+      if (!msRecords.length) failures.push("self-test: the fake ms logged nothing for --version with FAKE_MS_LOG set");
+      for (const [who, record] of [...msRecords.map((r) => ["FAKE_MS_LOG", r]), ["FAKE_NPM_LOG's proxy", { proxy: proxyOf(spellings) }]]) {
+        for (const clash of caseClashKeys(record)) failures.push(`${who}: ${clash} (the Windows harness's ConvertFrom-Json refuses keys that differ only in letter case)`);
+      }
+
       // The installers: every call through its helper and written out, the snapshot's paths and version theirs, and every
       // call, with its variables as sample values, one the fake accepts.
       const { calls, problems } = installerMsCalls(APP);
@@ -3516,6 +4566,7 @@ function lint() {
   const expectProblems = (what, got, count) => {
     if (got.length !== count) failures.push(`self-test: ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
   };
+  let macParityFixtures = 0;
 
   // Tenth: frozen file names. A listing of folders, as readdir would give them.
   const listingOf = (files) => (dir) => files.filter((rel) => path.posix.dirname(rel) === dir).map((rel) => path.posix.basename(rel));
@@ -3537,6 +4588,37 @@ function lint() {
   expectProblems("a variable named only in a comment", frozenEnvProblems(envTable, envRead({ ...envTexts, "a.cmd": "rem MORDECAI_REPO\n" })), 1);
   expectProblems("a reader that is gone", frozenEnvProblems(envTable, envRead({ ...envTexts, "c.sh": undefined })), 1);
   const readApp = (rel) => (fs.existsSync(path.join(APP, rel)) ? fs.readFileSync(path.join(APP, rel), "utf8") : null);
+  // The Mac installer is a reader of the two download levers (#375): red where it no longer names one.
+  const macReads = { MORDECAI_DOWNLOADS: ["scripts/install/install-mac.sh"], MORDECAI_DOWNLOAD_DIR: ["scripts/install/install-mac.sh"] };
+  expectProblems("the Mac installer reads both download levers", frozenEnvProblems(macReads, envRead({ "scripts/install/install-mac.sh": 'LIST="${MORDECAI_DOWNLOADS:-$APP_DIR/scripts/install/downloads.txt}"\n[ -z "${MORDECAI_DOWNLOAD_DIR:-}" ] || cp x y\n' })), 0);
+  expectProblems("a Mac installer that no longer reads MORDECAI_DOWNLOAD_DIR", frozenEnvProblems(macReads, envRead({ "scripts/install/install-mac.sh": 'LIST="${MORDECAI_DOWNLOADS:-$APP_DIR/scripts/install/downloads.txt}"\n' })), 1);
+  expectProblems("the levers list the Mac installer as a reader", ["MORDECAI_DOWNLOADS", "MORDECAI_DOWNLOAD_DIR"].filter((name) => !FROZEN_ENV[name].includes("scripts/install/install-mac.sh")), 0);
+  // The announcement: once, in read_pin, behind a flag read_pin sets.
+  const MAC = "scripts/install/install-mac.sh";
+  const announce = `  [ -z "\${MORDECAI_DOWNLOADS:-}" ] || [ -n "$DOWNLOADS_ANNOUNCED" ] || { printf '\\n%s\\n' "${DOWNLOADS_ANNOUNCED}"; DOWNLOADS_ANNOUNCED=yes; }`;
+  const reader = (line = announce) => `DOWNLOADS_ANNOUNCED=""\nread_pin() {\n  local list="\${MORDECAI_DOWNLOADS:-x}"\n${line}\n}\n`;
+  expectProblems("the announcement once, in read_pin, behind its flag", macAnnouncementProblems(MAC, reader()), 0);
+  expectProblems("no announcement", macAnnouncementProblems(MAC, reader("  :")), 1);
+  expectProblems("the announcement twice", macAnnouncementProblems(MAC, `${reader()}printf '%s\\n' "${DOWNLOADS_ANNOUNCED}"\n`), 1);
+  expectProblems("the announcement outside read_pin", macAnnouncementProblems(MAC, `${reader("  :")}printf '%s\\n' "${DOWNLOADS_ANNOUNCED}"\n`), 1);
+  expectProblems("the announcement on every read (no flag)", macAnnouncementProblems(MAC, reader(`  [ -z "\${MORDECAI_DOWNLOADS:-}" ] || printf '%s\\n' "${DOWNLOADS_ANNOUNCED}"`)), 1);
+  expectProblems("the announcement with no lever (printed for its own list too)", macAnnouncementProblems(MAC, reader(`  [ -n "$DOWNLOADS_ANNOUNCED" ] || { printf '%s\\n' "${DOWNLOADS_ANNOUNCED}"; DOWNLOADS_ANNOUNCED=yes; }`)), 1);
+  failures.push(...macAnnouncementProblems(MAC, readApp(MAC) ?? ""));
+  // The Mac uninstaller's lists name setup's own Git Credential Manager.
+  const UNINSTALL = "scripts/install/uninstall-mac.sh";
+  const lists = (files, marks) => `SETUP_FILES=(app-dir ${files.join(" ")} node_modules)\nSETUP_MARKS=(app-dir "Update Mordecai.command" ${marks.join(" ")})\n`;
+  const allFiles = MAC_UNINSTALL_NAMES.SETUP_FILES;
+  const allMarks = MAC_UNINSTALL_NAMES.SETUP_MARKS;
+  expectProblems("the Mac uninstaller lists the eight names and three marks", macUninstallNameProblems(UNINSTALL, lists(allFiles, allMarks)), 0);
+  expectProblems("the Mac uninstaller without node-unpack", macUninstallNameProblems(UNINSTALL, lists(allFiles.filter((n) => n !== "node-unpack"), allMarks)), 1);
+  expectProblems("the Mac uninstaller without node-download.tar.gz", macUninstallNameProblems(UNINSTALL, lists(allFiles.filter((n) => n !== "node-download.tar.gz"), allMarks)), 1);
+  expectProblems("the Mac uninstaller without node-version as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, allMarks.filter((n) => n !== "node-version"))), 1);
+  expectProblems("the Mac uninstaller with node/bin/node as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, [...allMarks, "node/bin/node"])), 1);
+  expectProblems("the Mac uninstaller with the node folder as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, [...allMarks, "node"])), 1);
+  expectProblems("the Mac uninstaller without gcm-unpack", macUninstallNameProblems(UNINSTALL, lists(allFiles.filter((n) => n !== "gcm-unpack"), allMarks)), 1);
+  expectProblems("the Mac uninstaller without the program as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, ["gcm-version", "node-version"])), 1);
+  expectProblems("the Mac uninstaller with no lists", macUninstallNameProblems(UNINSTALL, "echo hello\n"), 2);
+  failures.push(...macUninstallNameProblems(UNINSTALL, readApp(UNINSTALL) ?? ""));
   failures.push(...frozenEnvProblems(FROZEN_ENV, readApp));
 
   // Twelfth: PowerShell started as the bare program name only.
@@ -3736,6 +4818,44 @@ function lint() {
     fallbackCase("the real shells with one stop's floor written out in the PowerShell route", { ...realFallback, ps: realFallback.ps.replace("install Node.js $NodeFloor or newer (an LTS version), then", "install Node.js 24 or newer (an LTS version), then") }, both, 1);
     // The real shells: the winget step's sentences and the fallback's, through the one rule.
     failures.push(...fallbackSentenceProblems(realFallback));
+
+    // The Mac joins the rule (#368): the Mac installer's Node.js step sentences against their Windows twins. Each fixture edits the
+    // real Mac installer in one place (made-up values), and the real files give no problem.
+    const realMac = { cmd: realFallback.cmd, ps: realFallback.ps, mac: readApp(MAC_INSTALLER) };
+    const macCase = (what, mac, count, lists) => {
+      macParityFixtures++;
+      expectProblems(what, macSentenceProblems({ ...realMac, mac }, lists), count);
+    };
+    const macEdit = (from, to) => {
+      if (!realMac.mac.includes(from)) failures.push(`self-test: ${MAC_INSTALLER} no longer holds ${JSON.stringify(from)}, which a sentence-parity fixture edits`);
+      return realMac.mac.replace(from, to);
+    };
+    macCase("the real files, every Mac Node.js sentence the Windows twin's after the substitution table", realMac.mac, 0);
+    const unpackStop = "Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer";
+    const downloadStop = "Check your internet connection and double-click Install-Mordecai again.";
+    const inFolder = ', or Install-Mordecai in your Mordecai folder (\\"/Users/example/Mordecai\\")';
+    macCase("a Mac sentence one word different from its twin", macEdit("Setup uses it for Mordecai only.", "Setup runs it for Mordecai only."), 1);
+    macCase("a Mac sentence with Windows left in it", macEdit("but this Mac wouldn't run it from your home folder", "but Windows wouldn't run it from your home folder"), 1);
+    macCase("a Mac sentence that says user folder", macEdit("wouldn't run it from your home folder", "wouldn't run it from your user folder"), 1);
+    macCase("a Mac sentence with the floor written out as a different number", macEdit(unpackStop, unpackStop.replace("$NODE_FLOOR", "23")), 1);
+    macCase("a Mac floor constant that is not the Windows one", macEdit("NODE_FLOOR=24", "NODE_FLOOR=22"), 6);
+    macCase("a Mac sentence with the update icon's re-run phrase", macEdit(downloadStop, `Check your internet connection and double-click Update Mordecai again${inFolder}.`), 0);
+    macCase("a Mac sentence with the Terminal line's re-run phrase", macEdit(downloadStop, `Check your internet connection and paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder (\\"/Users/example/Mordecai\\").`), 0);
+    macCase("a Mac sentence with a phrase variable", macEdit(downloadStop, "Check your internet connection and ${RERUN}."), 0);
+    macCase("a Mac sentence with a phrase from a function", macEdit(downloadStop, "Check your internet connection and $(rerun_words mac $ENTRY)."), 0);
+    macCase("a Mac sentence with another sentence where the phrase was", macEdit(downloadStop, "Check your internet connection and try later."), 1);
+    macCase("a Mac twin sentence missing", macEdit("Node.js $version is ready in the setup folder. Setup uses it for Mordecai only.", "Node.js is done."), 1);
+    macCase("a Mac twin sentence twice", macEdit("  printf '\\n%s\\n' \"Node.js $version is ready in the setup folder. Setup uses it for Mordecai only.\"", "  printf '\\n%s\\n' \"Node.js $version is ready in the setup folder. Setup uses it for Mordecai only.\"\n  printf '%s\\n' \"Node.js $version is ready in the setup folder.\""), 1);
+    const pageEnd = "choose Download Node.js for Mordecai only instead.";
+    macCase("a Node.js step sentence that names $HOME", macEdit(pageEnd, `${pageEnd} Setup keeps it in $HOME.`), 1);
+    macCase("a Node.js step sentence that names the setup folder's path", macEdit(pageEnd, `${pageEnd} Setup keeps it in $TOOLS.`), 1);
+    macCase("a Node.js step sentence that names the app folder's path", macEdit(pageEnd, `${pageEnd} Setup keeps it in \${APP_DIR}.`), 1);
+    macCase("a Node.js step sentence that says the setup folder (allowed)", macEdit(pageEnd, `${pageEnd} Setup keeps it in the setup folder.`), 0);
+    macCase("a Mac-only sentence gone from the installer", macEdit("Setup couldn't tell which Node.js build fits this computer", "Setup couldn't tell which chip this is"), 1);
+    macCase("a Windows sentence in neither list", realMac.mac, 1, { windows: [...WINDOWS_SENTENCES, "Windows has a new sentence"] });
+    macCase("a Windows sentence in both lists", realMac.mac, 1, { noTwin: [...MAC_NO_TWIN_SENTENCES, MAC_TWIN_SENTENCES[0]] });
+    macCase("a Mac installer that fills nothing in the fetch's words", macEdit("source=nodejs.org checksum=", "source=nodejs.org sum="), 3);
+    failures.push(...macSentenceProblems(realMac));
   }
 
   // ---- Fifteenth rule: the released getters that ran where they were double-clicked land in Get-Mordecai.cmd's colons ----
@@ -3823,7 +4943,7 @@ function lint() {
   // ---- Twenty-first rule: the setup's check of the connector code (setup-check.mjs actions, actions-connectors, actions-again; spec #317) ----
   // A Power Platform data policy can make Microsoft's setup tool leave single actions out of the generated code. The setup Module reads
   // src/lib/connector-actions.json (the actions Mordecai calls, linted against the source by tests/lint/check.mjs) and says which are
-  // missing. These fixtures are folders made from the committed generated folder with methods taken out of the service files.
+  // missing. These fixtures are folders made from the committed generated folder with methods taken out of the client files.
   {
     const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-actions-lint-"));
     try {
@@ -3852,6 +4972,7 @@ function lint() {
       const CANT_CHECK = "Setup couldn't check which actions your organization's data policy allows, so it goes on.";
       const blocked = (action, connector, feature) => `Your organization's data policy blocks ${action} on ${connector}, so ${feature} won't work.`;
       const AFTER = (n) => `Ask your IT admin to allow ${n === 1 ? "it" : "them"}, then update Mordecai.`;
+      if (BLOCKED_ACTIONS_SHOWN !== 5) failures.push("self-test: the spec shows five blocked actions");
       const SEVEN = [
         ["Office365OutlookService", "SendEmailV2", blocked("Send an email (V2)", "Office 365 Outlook", "sending email")],
         ["Office365OutlookService", "V4CalendarPostItem", blocked("Create event (V4)", "Office 365 Outlook", "adding check-ins to your calendar")],
@@ -3870,10 +4991,10 @@ function lint() {
       ask("on a copy of it", ["actions", copyApp("whole")], 0, []);
       ask("with one action out", ["actions", holes("one", 1)], 1, [SEVEN[0][2], AFTER(1)]);
       ask("with two actions out", ["actions", holes("two", 2)], 1, [SEVEN[0][2], SEVEN[1][2], AFTER(2)]);
-      ask("with five actions out (all shown)", ["actions", holes("five", 5)], 1, [...SEVEN.slice(0, 5).map((s) => s[2]), AFTER(5)]);
+      ask("with five actions out (all shown)", ["actions", holes("five", 5)], 1, [...SEVEN.slice(0, BLOCKED_ACTIONS_SHOWN).map((s) => s[2]), AFTER(5)]);
       const sixDir = holes("six", 6);
-      ask("with six actions out (five shown, one counted)", ["actions", sixDir], 1, [...SEVEN.slice(0, 5).map((s) => s[2]), "And 1 more action is blocked.", AFTER(6)]);
-      ask("with seven actions out (five shown, two counted)", ["actions", holes("seven", 7)], 1, [...SEVEN.slice(0, 5).map((s) => s[2]), "And 2 more actions are blocked.", AFTER(7)]);
+      ask("with six actions out (five shown, one counted)", ["actions", sixDir], 1, [...SEVEN.slice(0, BLOCKED_ACTIONS_SHOWN).map((s) => s[2]), "And 1 more action is blocked.", AFTER(6)]);
+      ask("with seven actions out (five shown, two counted)", ["actions", holes("seven", 7)], 1, [...SEVEN.slice(0, BLOCKED_ACTIONS_SHOWN).map((s) => s[2]), "And 2 more actions are blocked.", AFTER(7)]);
       // Copilot Studio: optional. Absent is skipped; present is held to ExecuteCopilotAsyncV2.
       const noCopilot = copyApp("no-copilot");
       fs.rmSync(service(noCopilot, "MicrosoftCopilotStudioService"));
@@ -3894,69 +5015,85 @@ function lint() {
       const folderService = copyApp("folder-service");
       fs.rmSync(service(folderService, "SharePointService"));
       fs.mkdirSync(service(folderService, "SharePointService"));
-      ask("with a service file that is a folder", ["actions", folderService], 2, [CANT_CHECK]);
+      ask("with a client file that is a folder", ["actions", folderService], 2, [CANT_CHECK]);
       const literal = copyApp("literal");
       fs.writeFileSync(service(literal, "Office365OutlookService"), "export const Office365OutlookService = {\n  async SendEmailV2() {},\n  async CalendarGetTables() {},\n};\n");
-      ask("with a service file whose methods are an object literal", ["actions", literal], 2, [CANT_CHECK]);
+      ask("with a client file whose methods are an object literal", ["actions", literal], 2, [CANT_CHECK]);
       ask("with no such folder", ["actions", path.join(scratch, "nowhere")], 2, [CANT_CHECK]);
       // An unexpected throw inside the check is 2, never node's own 1.
       const thrown = actionsCheck(copyApp("thrown"), () => {}, () => { throw "not even an Error"; });
       if (thrown !== 2) failures.push(`self-test: an unexpected throw inside actionsCheck gave ${thrown}, not 2`);
+      // A client file the injected reader reports absent (ENOENT) is skipped, as an absent one is; any other read error is "can't check".
+      const readWith = (code) => (file, enc) => {
+        if (file.endsWith("MicrosoftCopilotStudioService.ts")) throw Object.assign(new Error("read failed"), { code });
+        return fs.readFileSync(file, enc);
+      };
+      const absentRead = actionsCheck(copyApp("absent-read"), () => {}, readWith("ENOENT"));
+      if (absentRead !== 0) failures.push(`self-test: a client file the reader reports absent gave ${absentRead} from actionsCheck, not 0 (skipped)`);
+      const deniedRead = actionsCheck(copyApp("denied-read"), () => {}, readWith("EACCES"));
+      if (deniedRead !== 2) failures.push(`self-test: a client file the reader can't read gave ${deniedRead} from actionsCheck, not 2 (can't check)`);
       // actions-connectors: the connectors with a hole.
       ask("(actions-connectors) on the committed folder", ["actions-connectors", APP], 0, []);
       ask("(actions-connectors) on six actions out", ["actions-connectors", sixDir], 1, ["office365", "office365users"]);
       ask("(actions-connectors) with the ids asked about", ["actions-connectors", sixDir, "office365users", "sharepointonline"], 1, ["office365users"]);
       ask("(actions-connectors) with an id that has no hole", ["actions-connectors", sixDir, "sharepointonline"], 0, []);
       ask("(actions-connectors) with no list", ["actions-connectors", noList], 2, []);
-      ask("(actions-connectors) with a service file that is a folder", ["actions-connectors", folderService], 2, []);
+      ask("(actions-connectors) with a client file that is a folder", ["actions-connectors", folderService], 2, []);
       // The two sentences of the second connection.
       ask("(actions-again)", ["actions-again", "office365"], 0, ["Setup connects office365 again, in case your IT admin has allowed the blocked action since. If it asks which connection to use, choose the one you chose before."]);
       ask("(actions-again-failed)", ["actions-again-failed", "office365"], 0, ["Setup couldn't connect office365 again, so that part stays as it was."]);
       const noConnector = run(["actions-again"]);
       if (noConnector.status !== 2) failures.push(`self-test: setup-check.mjs actions-again with no connector gave exit ${noConnector.status}, not 2 (usage)`);
-      // The shells' second connection (ticket #334), proven on made-up changes to each real shell, then on the shells themselves.
+      // Each shell is proven on made-up changes to the real shell, then on the shell itself. `needles(r)` lists what the fixtures edit
+      // ([name, text, fewest, most] in the shell's text); `makeCases(r, real, eol)` lists [what, text, wanted problems].
+      const proveOnShells = (table, problemsOf, needles, makeCases, what) => {
+        for (const [rel, r] of Object.entries(table)) {
+          const real = fs.readFileSync(path.join(APP, rel), "utf8");
+          const eol = /\r\n/.test(real) ? "\r\n" : "\n";
+          const counts = needles(r).map(([name, text, fewest, most]) => [name, real.split(text).length - 1, fewest, most]);
+          if (counts.some(([, n, fewest, most]) => n < fewest || n > most)) {
+            failures.push(`self-test: ${rel} no longer holds what the ${what} fixtures edit as they expect (${counts.map(([name, n]) => `${n} ${name}`).join(", ")})`);
+            continue;
+          }
+          for (const [which, text, want] of makeCases(r, real, eol)) {
+            const got = problemsOf(rel, text).length;
+            if (got !== want) failures.push(`self-test: expected ${want} ${what} problem(s) in ${rel} with ${which}, got ${got}: ${problemsOf(rel, text).join(" | ")}`);
+          }
+          failures.push(...problemsOf(rel, real));
+        }
+      };
+      // The shells' second connection (ticket #334).
       const REPEATS = {
         "scripts/install/install-windows.ps1": { call: 'Invoke-Ms app add data-source --connector "shared_$again" --as action', test: "if ($Update -and $held.Count -gt 0) {", sentence: 'Write-Host "Setup connects x again, in case your IT admin has allowed the blocked action since."', loop: "  while ($true) { break }" },
         "scripts/install/install-windows.mjs": { call: 'ms("app", "add", "data-source", "--connector", `shared_${again}`, "--as", "action")', test: "if (isUpdate && held.length > 0) {", sentence: 'console.log("Setup could not connect x again, so that part stays as it was.");', loop: "  for (;;) { break; }" },
-        "scripts/install/install-mac.sh": { call: 'ms_with_retry app add data-source --connector "shared_$again" --as action', test: 'if [ "$UPDATE" = yes ] && [ "${#HELD[@]}" -gt 0 ]; then', sentence: 'printf "in case your IT admin has allowed it\\n"', loop: "  until true; do break; done" },
+        "scripts/install/install-mac.sh": { call: 'ms_with_retry app add data-source --connector "shared_$again" --as action', test: 'if [ "$UPDATE" = yes ] && [ "${#HELD[@]}" -gt 0 ]; then', sentence: 'printf "in case your IT admin has allowed it\\n"', loop: "  until true; do break; done", stdin: ['done 4<<< "$HOLES"', 'done <<< "$HOLES"'] },
       };
-      for (const [rel, r] of Object.entries(REPEATS)) {
-        const real = fs.readFileSync(path.join(APP, rel), "utf8");
-        const eol = /\r\n/.test(real) ? "\r\n" : "\n";
-        const count = (text, needle) => text.split(needle).length - 1;
-        if (count(real, r.call) !== 1 || count(real, r.test) !== 1) {
-          failures.push(`self-test: ${rel} no longer holds the second connection's call and test as the lint fixtures expect (${count(real, r.call)} calls, ${count(real, r.test)} tests)`);
-          continue;
-        }
-        const cases = [
+      proveOnShells(
+        REPEATS,
+        secondConnectionProblems,
+        (r) => [["connector calls", r.call, 1, 1], ["tests", r.test, 1, 1]],
+        (r, real, eol) => [
           ["the shell as it is", real, 0],
           ["one of the sentences added", `${real}${eol}${r.sentence}${eol}`, 1],
           ["a second call inside the test", real.replace(r.call, `${r.call}${eol}      ${r.call}`), 2],
           ["a call outside the test", `${real}${eol}${r.call}${eol}`, 1],
           ["a loop that could repeat it", real.replace(r.test, `${r.test}${eol}${r.loop}`), 1],
           ["a test that is not for held connectors", real.replace(r.test, r.test.replace(/held/i, "other")), 1],
-        ];
-        for (const [what, text, want] of cases) {
-          const got = secondConnectionProblems(rel, text).length;
-          if (got !== want) failures.push(`self-test: expected ${want} second connection problem(s) in ${rel} with ${what}, got ${got}: ${secondConnectionProblems(rel, text).join(" | ")}`);
-        }
-        failures.push(...secondConnectionProblems(rel, real));
-      }
-      // The shells' run of the connector-code check (ticket #336), proven on made-up changes to each real shell, then on the shells themselves.
+          ...(r.stdin ? [["the ids read from the setup tool's own standard input", real.replace(...r.stdin), 1]] : []),
+        ],
+        "second connection",
+      );
+      // The shells' run of the connector-code check (ticket #336).
       const RUNS = {
         "scripts/install/install-windows.ps1": { run: "$said = @(& node $SetupCheck actions $AppDir)", build: "Write-Step 'Building the app (a few minutes)'", test: "if ($Update -and $held.Count -gt 0) {", sentence: "Write-Host \"Your organization's data policy blocks x\"", guard: "$saidLines.Count -gt 0" },
-        "scripts/install/install-windows.mjs": { run: "const actionsStatus = actionsCheck(appDir, (line) => {", build: 'step("Building the app (a few minutes)");', test: "if (isUpdate && held.length > 0) {", sentence: 'console.log("Ask your IT admin to allow it, then update Mordecai.");', guard: "actionsStatus !== 1" },
+        "scripts/install/install-windows.mjs": { run: "const actionsStatus = actionsCheck(appDir, (line) => {", build: 'step("Building the app (a few minutes)");', test: "if (isUpdate && held.length > 0) {", sentence: 'console.log("Ask your IT admin to allow it, then update Mordecai.");', guard: "actionsStatus === 1" },
         "scripts/install/install-mac.sh": { run: 'ACTIONS_OUT="$(node "$SETUP_CHECK" actions "$APP_DIR")"', build: 'step "Building the app (a few minutes)"', test: 'if [ "$UPDATE" = yes ] && [ "${#HELD[@]}" -gt 0 ]; then', sentence: 'printf "blocks x: the data policy blocks it\\n"', guard: '[ -n "$ACTIONS_OUT" ]' },
       };
-      for (const [rel, r] of Object.entries(RUNS)) {
-        const real = fs.readFileSync(path.join(APP, rel), "utf8");
-        const eol = /\r\n/.test(real) ? "\r\n" : "\n";
-        const count = (text, needle) => text.split(needle).length - 1;
-        if (count(real, r.run) !== 1 || count(real, r.build) !== 1 || count(real, r.test) !== 1 || count(real, r.guard) < 1) {
-          failures.push(`self-test: ${rel} no longer holds the connector-code check's run, guard, build line and second connection test as the lint fixtures expect (${count(real, r.run)} runs, ${count(real, r.build)} build lines, ${count(real, r.test)} tests, ${count(real, r.guard)} guards)`);
-          continue;
-        }
-        const cases = [
+      proveOnShells(
+        RUNS,
+        actionsRunProblems,
+        (r) => [["runs", r.run, 1, 1], ["build lines", r.build, 1, 1], ["tests", r.test, 1, 1], ["guards", r.guard, 1, Infinity]],
+        (r, real, eol) => [
           ["the shell as it is", real, 0],
           ["a second run", real.replace(r.run, `${r.run}${eol}${r.run}`), 1],
           ["no run", real.replace(r.run, "// no run"), 1],
@@ -3964,13 +5101,9 @@ function lint() {
           ["the run before the second connection", real.replace(r.run, "// moved").replace(r.test, `${r.run}${eol}${r.test}`), 1],
           ["a sentence of the warning added", `${real}${eol}${r.sentence}${eol}`, 1],
           ["no guard on what it printed", real.split(r.guard).join("false"), 1],
-        ];
-        for (const [what, text, want] of cases) {
-          const got = actionsRunProblems(rel, text).length;
-          if (got !== want) failures.push(`self-test: expected ${want} connector-code check problem(s) in ${rel} with ${what}, got ${got}: ${actionsRunProblems(rel, text).join(" | ")}`);
-        }
-        failures.push(...actionsRunProblems(rel, real));
-      }
+        ],
+        "connector-code check",
+      );
     } finally {
       fs.rmSync(scratch, { recursive: true, force: true });
     }
@@ -4070,6 +5203,9 @@ function lint() {
       "", "## Next", "", "| Not | a troubleshooting row |",
     ].join("\n"));
     expectProblems("the reader's rows (a table in another section is not read)", sample.rows.length === 4 ? [] : [sample.rows.length], 0);
+    // Items: each list item with its continuation lines, and each table row, with its own line (not its block's first line).
+    const itemsGuide = readGuide(["# Guide", "", "- first item", "  continued", "- second item", "", "| a | b |", "|---|---|", "| c | d |"].join("\n"));
+    expectProblems("the reader's items, each with its own line", itemsGuide.items.map((i) => `${i.line}:${i.text.replace(/\n/g, "/")}`).join(" ") === "1:# Guide 3:- first item/  continued 5:- second item 7:| a | b | 8:|---|---| 9:| c | d |" ? [] : [JSON.stringify(itemsGuide.items)], 0);
     expectProblems("the reader's first cell and whole row", sample.rows[1].first === "`ms` isn't found" && sample.rows[1].whole.includes("a|b") ? [] : [sample.rows[1]], 0);
     expectProblems("the reader's blocks", sample.blocks.some((b) => b.text === "**Where it lives.** It stays on the disk." && b.line === 3) ? [] : ["no block"], 0);
     expectProblems("a row that opens with the words, past its quote", findGuideRow(sample, { opens: "Mordecai isn't unzipped yet" }), 1);
@@ -4077,10 +5213,6 @@ function lint() {
     expectProblems("a row that contains the phrase", findGuideRow(sample, { contains: "Extract it" }), 1);
     expectProblems("a heading constant that starts a paragraph (bold lead)", findGuideRow(sample, { paragraphStart: "Where it lives." }), 1);
     expectProblems("a heading constant that is only inside a paragraph", findGuideRow(sample, { paragraphStart: "It stays" }), 0);
-    expectProblems("one row per cause, each in its own row", findGuideRow(sample, { perCause: ["Extract it", "Open a new terminal"] }), 0);
-    expectProblems("one row per cause, a cause with no row", findGuideRow(sample, { perCause: ["Extract it", "no such cause"] }), 1);
-    expectProblems("one row per cause, a phrase in two rows", findGuideRow(sample, { perCause: ["alpha"] }), 1);
-    expectProblems("one row per cause, two causes in one row", findGuideRow(sample, { perCause: ["alpha", "beta"] }), 2);
   }
 
   // ---- The Smart App Control wording rule: every "Run anyway" sentence has the way on beside it ----
@@ -4103,7 +5235,6 @@ function lint() {
       over.row ?? row, "",
     ]));
     expectProblems("a guide with the way on at every Run anyway sentence, the uninstall link and the row", guideSmartAppControlProblems(sample()), 0);
-    expectProblems("a guide naming Team Strengths Tracker (the rule does not read the word team)", guideSmartAppControlProblems(sample()).concat(sample().text.includes("Team Strengths Tracker") ? [] : ["no team fixture"]), 0);
     expectProblems("the one-file way's Run anyway with no Smart App Control sentence", guideSmartAppControlProblems(sample({ one })), 1);
     expectProblems("the ZIP way's Run anyway with no Smart App Control sentence", guideSmartAppControlProblems(sample({ zip: zipItem })), 1);
     expectProblems("a Smart App Control sentence with no Unblock in it", guideSmartAppControlProblems(sample({ one: one + " " + sacOne.replace("tick **Unblock**, ", "") })), 1);
@@ -4118,6 +5249,124 @@ function lint() {
     expectProblems("a sentence advising to disable Smart App Control, wrapped over two lines", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " You can disable\nSmart App Control." })), 1);
     expectProblems("a sentence that says to leave Smart App Control as it is", guideSmartAppControlProblems(sample({ one: one + " " + sacOne + " Leave Smart App Control as it is." })), 0);
     failures.push(...guideSmartAppControlProblems(readGuide()));
+  }
+
+  // ---- The npm stops' guide rows (#331) ----
+  {
+    const real = readGuide().text;
+    expectProblems("the guide's npm rows as they are", npmGuideProblems(readGuide(real)), 0);
+    expectProblems("no row for the sign-in stop", npmGuideProblems(readGuide(real.replace(NPM_PHRASES["sign-in"], "refused the login"))), 1);
+    expectProblems("no row for the files stop", npmGuideProblems(readGuide(real.replace(NPM_PHRASES.files, "holding a thing"))), 1);
+    expectProblems("a sign-in row that says no one's move", npmGuideProblems(readGuide(real.replace("Your IT admin's. The package source wants a sign-in", "The package source wants a sign-in"))), 1);
+    expectProblems("two rows for the disk stop", npmGuideProblems(readGuide(real.replace(`| "... this computer's ${NPM_PHRASES.disk}"`, `| "... this computer's ${NPM_PHRASES.disk}" | x |\n| "... this computer's ${NPM_PHRASES.disk}"`))), 1);
+    failures.push(...npmGuideProblems(readGuide()));
+  }
+
+  // ---- The proxy guide check (#377, #378) ----
+  {
+    const real = readGuide().text;
+    expectProblems("the guide as it is", proxyGuideProblems(readGuide(real)), 0);
+    expectProblems("a paragraph without one clause", proxyGuideProblems(readGuide(real.replace(PROXY_GUIDE_CLAUSES[0], "connects"))), 1);
+    expectProblems("a paragraph wrapped over lines still holds its clauses", proxyGuideProblems(readGuide(real.replace("Nothing is saved and no setting changes", "Nothing is saved\nand no setting changes"))), 0);
+    expectProblems("no proxy paragraph", proxyGuideProblems(readGuide(real.replace(`**${PROXY_GUIDE_HEAD}**`, "**For IT.**"))), 1);
+    expectProblems("a paragraph that says team", proxyGuideProblems(readGuide(real.replace("the Manager's account", "the team's account"))), 2);
+    expectProblems("no row for the script sentence", proxyGuideProblems(readGuide(real.replace(`"... ${PROXY_GUIDE_ROWS[1]}`, `"... A proxy script`))), 1);
+    expectProblems("two rows for the proxy sentence", proxyGuideProblems(readGuide(real.replace(`| "... ${PROXY_GUIDE_ROWS[0]}`, `| "... ${PROXY_GUIDE_ROWS[0]}" | Your IT admin's. |\n| "... ${PROXY_GUIDE_ROWS[0]}`))), 1);
+    expectProblems("no row for the getter's connection stop", proxyGuideProblems(readGuide(real.replace(GETTER_GUIDE_ROWS[2], `${GETTER_GUIDE_STOP}Check your network"`))), 1);
+    expectProblems("two rows for the getter's proxy stop", proxyGuideProblems(readGuide(real.replace(`| ${GETTER_GUIDE_ROWS[0]}`, `| ${GETTER_GUIDE_ROWS[0]} | Your IT admin's. |\n| ${GETTER_GUIDE_ROWS[0]}`))), 1);
+    expectProblems("a getter row that says no one's move", proxyGuideProblems(readGuide(real.replace("Your IT admin's. Get-Mordecai.cmd (or the **Update Mordecai** icon) couldn't connect to GitHub directly, and", "Get-Mordecai.cmd (or the **Update Mordecai** icon) couldn't connect to GitHub directly, and"))), 1);
+    expectProblems("no row for the Mac Update icon's script stop", proxyGuideProblems(readGuide(real.replace(MAC_ICON_GUIDE_ROWS[1], `${MAC_ICON_GUIDE_STOP}A proxy script"`))), 1);
+    expectProblems("a Mac Update icon row that says no one's move", proxyGuideProblems(readGuide(real.replace(`${MAC_ICON_GUIDE_ROWS[0]} | Your IT admin's.`, `${MAC_ICON_GUIDE_ROWS[0]} | Ask someone.`))), 1);
+    failures.push(...proxyGuideProblems(readGuide()));
+    // The Mac's Terminal-line row (#379).
+    const row = real.split("\n").find((line) => line.includes(TERMINAL_LINE_ROW)) ?? "";
+    expectProblems("the Terminal line's row as it is", terminalLineGuideProblems(readGuide(real)), 0);
+    expectProblems("no Terminal line row", terminalLineGuideProblems(readGuide(real.replace(TERMINAL_LINE_ROW, "On a Mac: something else"))), 1);
+    expectProblems("two Terminal line rows", terminalLineGuideProblems(readGuide(real.replace(row, `${row}\n${row}`))), 1);
+    expectProblems("an update half that copies the steps", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(TERMINAL_LINE_HALVES[2], "download the newest Mordecai.zip, unzip it, copy everything into your app folder except ms.config.json")))), 2);
+    expectProblems("a row without Install-Mordecai.command", terminalLineGuideProblems(readGuide(real.replace(row, row.replaceAll(TERMINAL_LINE_HALVES[1], "the installer")))), 1);
+    expectProblems("a row without the proxy clause", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_STOP_CLAUSES[1], "may need something")))), 1);
+    expectProblems("a row without the stop's blocking clause", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_STOP_CLAUSES[0], "may be in the way")))), 1);
+    expectProblems("a row that doesn't say whose move it is", terminalLineGuideProblems(readGuide(real.replace(row, row.replace("Yours first", "Check")))), 1);
+    expectProblems("a row that opens with today's words only (a curl: line)", terminalLineGuideProblems(readGuide(real.replace(TERMINAL_LINE_ROW, "On a Mac: the Terminal line stops with a `curl:` line"))), 1);
+    expectProblems("the row's words are the generator's stop", [TERMINAL_LINE_ROW].filter((w) => !w.includes(MAC_STOP_LEADS.install)), 0);
+    expectProblems("a row without the hosts sentence", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_HOSTS_SENTENCE, "")))), 1);
+    expectProblems("a row without the second-address update sentence", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_SECOND_UPDATE_SENTENCE, "")))), 1);
+    expectProblems("a row that says the host count went down", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_HOSTS_SENTENCE, `${MAC_HOSTS_SENTENCE} That is one fewer host.`)))), 1);
+    expectProblems("a row that says team", terminalLineGuideProblems(readGuide(real.replace(row, row.replace("|", "| team")))), 1);
+    failures.push(...terminalLineGuideProblems(readGuide()));
+    // The Mac's pasted lines (#315): each published copy equals the generator, and each rule is red on a fixture of today's text.
+    {
+      const guideReal = readGuide().text;
+      const install = macLine({ repo: MAC_LINE_REPO, kind: "install" });
+      const gestalt = macLine({ repo: MAC_LINE_REPO, kind: "gestalt" });
+      const uninstall = macLine({ repo: MAC_LINE_REPO, kind: "uninstall" });
+      const addr = (file) => `https://raw.githubusercontent.com/${MAC_LINE_REPO}/main/scripts/install/${file}`;
+      const todays = (file, gest = "") => `${gest}/bin/bash -c "$(curl -fsSL ${addr(file)})"`;
+      const sameLine = (rel) => fs.readFileSync(path.join(APP, rel), "utf8");
+      // The line the ticket quotes as the product's published text, exactly.
+      expectProblems("the generator's install line is the line the ticket quotes", [install].filter((l) => l !== `for u in ${addr("get-mordecai.sh")} https://github.com/${MAC_LINE_REPO}/releases/download/installer/get-mordecai.sh; do s="$(curl -fsSL "$u")" || s=""; case "$s" in '#!'*) break;; esac; done; case "$s" in '#!'*) /bin/bash -c "$s";; *) echo "Setup stopped: couldn't download Mordecai's setup program. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address). Or download Mordecai.zip in your browser from https://github.com/${MAC_LINE_REPO}/releases/latest/download/Mordecai.zip and do what INSTALL.md says for this message (under If something goes wrong)."; (exit 1);; esac`), 0);
+      expectProblems("the generator's Gestalt line writes MORDECAI_GESTALT=1 before bash", [gestalt].filter((l) => l !== install.replace('/bin/bash -c "$s";;', 'MORDECAI_GESTALT=1 /bin/bash -c "$s";;')), 0);
+      expectProblems("the generator's uninstall line has its own stop", [uninstall].filter((l) => !l.includes("Uninstall stopped: couldn't download Mordecai's uninstaller, so nothing was removed. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address).\"; (exit 1);;")), 0);
+      expectProblems("the generator's lines pass their own shape rules", macLineShapeProblems(), 0);
+      expectProblems("the generator refuses a repository or a kind it doesn't know", [["x", "install"], ["a/b", "sideways"]].filter(([repo, kind]) => { try { macLine({ repo, kind }); return true; } catch { return false; } }), 0);
+      // The "!" rule.
+      expectProblems("a ! inside single quotes ('#!')", ["echo '#!'"].filter((l) => bangOutsideSingleQuotes(l) >= 0), 0);
+      expectProblems("a ! in double quotes", ['echo "Setup stopped!"'].filter((l) => bangOutsideSingleQuotes(l) < 0), 0);
+      expectProblems("a ! bare", ["echo hi!"].filter((l) => bangOutsideSingleQuotes(l) < 0), 0);
+      expectProblems("a ' inside double quotes doesn't start a quote", ['echo "couldn\'t" !'].filter((l) => bangOutsideSingleQuotes(l) < 0), 0);
+      // Each place, as it is, and then today's form in each.
+      expectProblems("the guide's three lines, as they are", macLineGuideProblems(readGuide()), 0);
+      expectProblems("the README's line, as it is", macLinePlaceProblems({ rel: "README.md", text: sameLine("README.md"), kinds: ["install"] }), 0);
+      expectProblems("the getter's header, as it is", macLinePlaceProblems({ rel: "get-mordecai.sh", text: sameLine("scripts/install/get-mordecai.sh"), kinds: ["install"] }), 0);
+      expectProblems("the uninstaller's header, as it is", macLinePlaceProblems({ rel: "uninstall-mac.sh", text: sameLine("scripts/install/uninstall-mac.sh"), kinds: ["uninstall"] }), 0);
+      expectProblems("the workflow, as it is", macLineWorkflowProblems(sameLine(MAC_LINE_WORKFLOW)), 0);
+      expectProblems("the guide's install line in today's form", macLineGuideProblems(readGuide(guideReal.replace(install, todays("get-mordecai.sh")))), 3);
+      expectProblems("the guide's Gestalt line in today's form", macLineGuideProblems(readGuide(guideReal.replace(gestalt, todays("get-mordecai.sh", "MORDECAI_GESTALT=1 ")))), 2);
+      expectProblems("the guide's uninstall line in today's form", macLineGuideProblems(readGuide(guideReal.replace(uninstall, todays("uninstall-mac.sh")))), 2);
+      expectProblems("the guide's install line changed by one word", macLineGuideProblems(readGuide(guideReal.replace("Check that this Mac is online", "Check that this computer is online"))), 3);
+      expectProblems("the README's line in today's form", macLinePlaceProblems({ rel: "README.md", text: sameLine("README.md").replace(install, todays("get-mordecai.sh")), kinds: ["install"] }), 2);
+      expectProblems("the README with no line", macLinePlaceProblems({ rel: "README.md", text: "Nothing.", kinds: ["install"] }), 1);
+      expectProblems("the getter's header in today's form", macLinePlaceProblems({ rel: "get-mordecai.sh", text: sameLine("scripts/install/get-mordecai.sh").replace(install, todays("get-mordecai.sh")), kinds: ["install"] }), 2);
+      expectProblems("the uninstaller's header in today's form", macLinePlaceProblems({ rel: "uninstall-mac.sh", text: sameLine("scripts/install/uninstall-mac.sh").replace(uninstall, todays("uninstall-mac.sh")), kinds: ["uninstall"] }), 2);
+      expectProblems("the guide's install line twice", macLineGuideProblems(readGuide(guideReal.replace(install, `${install}\n${install}`))), 1);
+      expectProblems("the guide's install line without words before it that name its stop", macLineGuideProblems(readGuide(guideReal.replace(/it stops with "Setup stopped: couldn't download\s+Mordecai's setup program" and/, "it stops and"))), 1);
+      expectProblems("the guide's uninstall line without words before it that name its stop", macLineGuideProblems(readGuide(guideReal.replace(/it stops with "Uninstall\s+stopped: couldn't download Mordecai's uninstaller" and/, "it stops and"))), 1);
+      expectProblems("the guide's Gestalt line without words before it that name its stop", macLineGuideProblems(readGuide(guideReal.replace(/it stops with the same "Setup stopped: couldn't\s+download Mordecai's setup program" words/, "it stops"))), 1);
+      // The release workflow.
+      const workflow = sameLine(MAC_LINE_WORKFLOW);
+      const oldNotes = `printf -- '- **Mac:** paste this into Terminal and press Return:\\n  \`/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/%s/main/scripts/install/get-mordecai.sh)"\`\\n' \\\n              "$GITHUB_REPOSITORY"`;
+      const callPrinted = /printf -- '- \*\*Mac:\*\*[^\n]*\n\s*"\$\(node scripts\/install\/setup-check\.mjs mac-line "\$GITHUB_REPOSITORY" install\)"/.exec(workflow)?.[0];
+      expectProblems("the workflow's notes line in today's form (a curl copy and no call)", macLineWorkflowProblems(callPrinted ? workflow.replace(callPrinted, oldNotes) : workflow), 2);
+      expectProblems("the workflow's line printed inside the printf format", macLineWorkflowProblems(workflow.replace(/printf -- '- \*\*Mac:\*\*[^']*'\s*\\\n\s*"\$\(node scripts\/install\/setup-check\.mjs mac-line "\$GITHUB_REPOSITORY" install\)"/, "printf \"- **Mac:** paste this into Terminal and press Return:\\n  `$(node scripts/install/setup-check.mjs mac-line \"$GITHUB_REPOSITORY\" install)`\\n\"")), 1);
+      expectProblems("the workflow's call for another kind", macLineWorkflowProblems(workflow.replace('mac-line "$GITHUB_REPOSITORY" install', 'mac-line "$GITHUB_REPOSITORY" gestalt')), 1);
+      expectProblems("the workflow's notes with another repository than the one the line is made for", macLineWorkflowProblems(workflow, () => `- **Mac:** paste this into Terminal and press Return:\n  \`${macLine({ repo: "other/repo", kind: "install" })}\`\n`), 1);
+      expectProblems("the workflow's notes that print no Mac line", macLineWorkflowProblems(workflow, () => "- **Windows:** nothing\n"), 1);
+      expectProblems("the workflow's notes line rendered (bash) for a made-up repository", macLineWorkflowProblems(workflow, renderReleaseNotes), 0);
+      // The second address (#316): the shape, the guide, and the installer release's workflow, each red on #315's one-address text.
+      const oneAddressOf = ({ repo, kind }) => {
+        return macLine({ repo, kind }).replace(/^for u in (\S+) \S+; do s="\$\(curl -fsSL "\$u"\)" \|\| s=""; case "\$s" in '#!'\*\) break;; esac; done; /, `s="$(curl -fsSL $1)" || s=""; `);
+      };
+      expectProblems("the one-address line fixture is #315's text (the fixture holds)", [oneAddressOf({ repo: MAC_LINE_REPO, kind: "install" })].filter((l) => !l.startsWith(`s="$(curl -fsSL ${addr("get-mordecai.sh")})" || s=""; case "$s" in`)), 0);
+      expectProblems("the one-address form of each line against the shape rules", macLineShapeProblems(MAC_LINE_REPO, oneAddressOf), 6);
+      expectProblems("the guide's install line with one address only", macLineGuideProblems(readGuide(guideReal.replace(install, oneAddressOf({ repo: MAC_LINE_REPO, kind: "install" })))), 3);
+      expectProblems("the README's line with one address only", macLinePlaceProblems({ rel: "README.md", text: sameLine("README.md").replace(install, oneAddressOf({ repo: MAC_LINE_REPO, kind: "install" })), kinds: ["install"] }), 2);
+      expectProblems("the second address is the release download of the same file", [install, uninstall].filter((l, n) => !l.includes(` https://github.com/${MAC_LINE_REPO}/releases/download/installer/${["get-mordecai.sh", "uninstall-mac.sh"][n]}; do `)), 0);
+      const installerYml = sameLine(INSTALLER_WORKFLOW);
+      const notesOf = /NOTES="[^"]*"/.exec(installerYml)?.[0] ?? "";
+      expectProblems("the installer workflow, as it is", installerWorkflowProblems(installerYml), 0);
+      expectProblems("the installer workflow in today's form (Windows files only)", installerWorkflowProblems(installerYml
+        .replace(/paths: \[[^\]]*\]/, "paths: [Get-Mordecai.cmd, Uninstall-Mordecai.cmd, .github/workflows/installer.yml]")
+        .replace(/gh release upload installer [^\n]*/, "gh release upload installer Get-Mordecai.cmd Uninstall-Mordecai.cmd --clobber")
+        .replace(notesOf, 'NOTES="Windows: download Get-Mordecai.cmd and double-click it to install or update Mordecai. Mac and the full guide: see INSTALL.md."')), 6);
+      expectProblems("the path filter without the getter", installerWorkflowProblems(installerYml.replace(/(paths: \[[^\]]*?)scripts\/install\/get-mordecai\.sh,?\s*/, "$1")), 1);
+      expectProblems("the path filter without the uninstaller", installerWorkflowProblems(installerYml.replace(/(paths: \[[^\]]*?),?\s*scripts\/install\/uninstall-mac\.sh/, "$1")), 1);
+      expectProblems("the upload line without the uninstaller", installerWorkflowProblems(installerYml.replace(/(gh release upload installer [^\n]*?)\s*scripts\/install\/uninstall-mac\.sh/, "$1")), 1);
+      expectProblems("the upload line without the getter", installerWorkflowProblems(installerYml.replace(/(gh release upload installer [^\n]*?) scripts\/install\/get-mordecai\.sh/, "$1")), 1);
+      expectProblems("the release notes without the getter's name", installerWorkflowProblems(installerYml.replace(notesOf, notesOf.replaceAll("get-mordecai.sh", "the getter"))), 1);
+      expectProblems("a workflow with no path filter or upload line", installerWorkflowProblems("name: x\n"), 6);
+      failures.push(...macLineProblems());
+    }
   }
 
   // ---- The AppLocker start-places rule: the guide's IT paragraph names every place the installers start something from ----
@@ -4163,6 +5412,20 @@ function lint() {
     expectProblems("a new subfolder under a listed root", problemsOf({ files: installers({ "scripts/install/install-windows.cmd": win + 'set "X=%LOCALAPPDATA%\\Programs\\Other"\n' }) }), 1);
     expectProblems("a PowerShell spelling of the temporary folder in a new place", problemsOf({ files: installers({ "scripts/install/x.ps1": "Copy-Item $a (Join-Path $env:TEMP 'run.ps1')\n" }) }), 1);
     expectProblems("a Node spelling of the user profile in a new place", problemsOf({ files: installers({ "scripts/install/x.mjs": "const r = path.join(os.homedir(), 'run');\n" }) }), 1);
+    expectProblems("a Node bracket spelling of the temporary folder in a new place", problemsOf({ files: installers({ "scripts/install/x.mjs": "const r = path.join(process.env['TEMP'], 'run.cmd');\n" }) }), 1);
+    expectProblems("a PowerShell GetEnvironmentVariable spelling in a new place", problemsOf({ files: installers({ "scripts/install/x.ps1": "$a = [Environment]::GetEnvironmentVariable('LOCALAPPDATA')\n" }) }), 1);
+    expectProblems("the Desktop lookup by its enum name", problemsOf({ files: installers({ "scripts/install/x.ps1": "$d = [Environment]::GetFolderPath([Environment+SpecialFolder]::Desktop)\n" }) }), 0);
+    expectProblems("the Start menu lookup by its enum name", problemsOf({ files: installers({ "scripts/install/x.ps1": "$d = [Environment]::GetFolderPath([Environment+SpecialFolder]::Programs)\n" }) }), 0);
+    expectProblems("the local data folder by its enum name in a new place", problemsOf({ files: installers({ "scripts/install/x.ps1": "$d = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)\n" }) }), 1);
+    expectProblems("the application data folder by its enum name in a new place", problemsOf({ files: installers({ "scripts/install/x.ps1": "$d = [Environment]::GetFolderPath([Environment+SpecialFolder]::ApplicationData)\n" }) }), 1);
+    expectProblems("the user profile by its enum name in a new place", problemsOf({ files: installers({ "scripts/install/x.ps1": "$d = [Environment]::GetFolderPath([Environment+SpecialFolder]::UserProfile)\n" }) }), 1);
+    expectProblems("the common data folder by its enum name in a new place", problemsOf({ files: installers({ "scripts/install/x.ps1": "$d = [Environment]::GetFolderPath([Environment+SpecialFolder]::CommonApplicationData)\n" }) }), 1);
+    for (const [ext, line] of [["psm1", "Copy-Item $a (Join-Path $env:TEMP 'run.ps1')\n"], ["bat", "copy a %PROGRAMDATA%\\x.cmd\n"], ["cjs", "const r = path.join(os.homedir(), 'run');\n"], ["js", "const r = path.join(os.homedir(), 'run');\n"]]) {
+      expectProblems(`a .${ext} installer file is read too`, problemsOf({ files: installers({ [`scripts/install/x.${ext}`]: line }) }), 1);
+    }
+    expectProblems("a temporary copy written as a .ps1", problemsOf({ files: installers({ "scripts/install/x.cmd": 'set "RUN=%TEMP%\\mordecai-get-%RANDOM%.ps1"\n' }) }), 1);
+    expectProblems("a sibling of the setup folder", problemsOf({ files: installers({ "scripts/install/x.cmd": 'call "%LOCALAPPDATA%\\MordecaiSetup-x\\run.cmd"\n' }) }), 1);
+    expectProblems("the setup folder's own file", problemsOf({ files: installers({ "scripts/install/x.cmd": 'call "%LOCALAPPDATA%\\MordecaiSetup\\run.cmd"\n' }) }), 0);
     expectProblems("the temporary folder's mordecai-update copy in PowerShell", problemsOf({ files: installers({ "scripts/install/x.ps1": "'set \"RUN=%TEMP%\\mordecai-update-%RANDOM%.cmd\"'\n" }) }), 0);
     expectProblems("APPDATA used only for the listed Start menu folder", problemsOf({ files: installers({ "scripts/install/x.cmd": 'copy a "%APPDATA%\\Microsoft\\Windows\\Start Menu\\Programs\\Update Mordecai.cmd"\n' }) }), 0);
     expectProblems("APPDATA used for a folder that isn't the Start menu's", problemsOf({ files: installers({ "scripts/install/x.cmd": 'copy a "%APPDATA%\\Mordecai\\Update Mordecai.cmd"\n' }) }), 1);
@@ -4329,8 +5592,214 @@ function lint() {
     failures.push(...harnessSlotsProblems("tests/installer/run.ps1", readApp("tests/installer/run.ps1") ?? ""));
     if (!/MORDECAI_HARNESS_SLOTS/.test(readApp("tests/README.md") ?? "")) failures.push("tests/README.md: the installer harness section must name MORDECAI_HARNESS_SLOTS, its default and the rule about the first run.");
   }
+  // ---- The folder rules (the thirty-second rule, spec #304, ticket #308): the Module's answer and words, the shells' place for the call, no sentence in a shell, the dialog, the guide ----
+  {
+    const SETUP = "C:\\Users\\Ana\\AppData\\Local\\MordecaiSetup";
+    const USER = "C:\\Users\\Ana";
+    const kindOf = (app, over = {}) => folderKind(app, over.setup ?? SETUP);
+    const wordsOf = (app, over = {}) => folderStopWords({ app, setup: over.setup ?? SETUP, user: over.user ?? USER, drive: over.drive ?? "C:" });
+    const kindCase = (what, app, want, over) => {
+      const got = kindOf(app, over);
+      if (got !== want) failures.push(`self-test: folderKind (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    };
+    if (FOLDER_REFUSED !== "&^;") failures.push(`self-test: FOLDER_REFUSED is ${JSON.stringify(FOLDER_REFUSED)}, the characters npm's launcher for the build tool can't take: &, ^ and ;`);
+    // A path that builds is never turned away: a clean one, accents and a space, each of !%(),=[]$ and ', a drive root, a mapped drive, a long-path drive form.
+    kindCase("a clean path", "C:\\Users\\Ana\\Mordecai-1.15.5", "fine");
+    kindCase("an accent and a space", "C:\\Users\\Ana\\Zo\u00eb N\u00fa\u00f1ez\\Mordecai", "fine");
+    for (const c of "!%(),=[]$'") kindCase(`a ${c} in the leaf`, `C:\\Users\\Ana\\a${c}b\\Mordecai`, "fine");
+    kindCase("a drive root", "C:\\", "fine");
+    kindCase("a mapped drive letter", "Z:\\Mordecai", "fine");
+    kindCase("a long-path drive form", "\\\\?\\C:\\x", "fine");
+    kindCase("the provider-qualified drive form", "Microsoft.PowerShell.Core\\FileSystem::C:\\Users\\Ana\\x", "fine");
+    // The characters, in the leaf and in an ancestor.
+    for (const [c, name] of [["&", "&"], ["^", "^"], [";", ";"]]) {
+      kindCase(`a ${name} in the leaf`, `C:\\Users\\Ana\\Smith ${c} Jones`, "characters");
+      kindCase(`a ${name} in an ancestor`, `C:\\Users\\Ana\\OneDrive - Smith ${c} Jones\\Documents\\Mordecai-1.15.5`, "characters");
+    }
+    kindCase("an & in the long-path drive form", "\\\\?\\C:\\Users\\Ana\\a&b", "characters");
+    // A network share, in each form PowerShell and Windows give it.
+    kindCase("a share", "\\\\server\\share\\x", "network share");
+    kindCase("a share in the long-path form", "\\\\?\\UNC\\server\\share\\x", "network share");
+    kindCase("a share in the provider-qualified form", "Microsoft.PowerShell.Core\\FileSystem::\\\\server\\share\\x", "network share");
+    kindCase("a share in the provider-qualified long-path form", "Microsoft.PowerShell.Core\\FileSystem::\\\\?\\UNC\\server\\share\\x", "network share");
+    kindCase("a share whose path also holds an &: the share is named first", "\\\\fileserver\\home\\ana\\a&b", "network share");
+    // The setup folder first, then the share, then the characters.
+    const AMP_USER = "C:\\Users\\Smith & Jones";
+    kindCase("a user folder with an &: the setup folder under it", "C:\\Users\\Smith & Jones\\Mordecai", "setup folder", { user: AMP_USER, setup: `${AMP_USER}\\AppData\\Local\\MordecaiSetup` });
+    kindCase("a user folder and an app folder that both hold an &", "C:\\Users\\Smith & Jones\\OneDrive - A & B\\Mordecai", "setup folder", { user: AMP_USER, setup: `${AMP_USER}\\AppData\\Local\\MordecaiSetup` });
+    kindCase("a setup folder with a ; and a share", "\\\\server\\share\\x", "setup folder", { setup: "C:\\a;b\\MordecaiSetup" });
+    kindCase("a user folder with an & and a clean setup folder (set elsewhere)", "C:\\Users\\Smith & Jones\\Mordecai", "characters", { user: AMP_USER });
+    kindCase("no setup folder given", "C:\\Users\\Ana\\a&b", "characters", { setup: "" });
+
+    // The words, as the spec has them (made-up paths), and where they send the Manager.
+    const AMP_APP = "C:\\Users\\Ana\\OneDrive - Smith & Jones\\Documents\\Mordecai-1.15.5";
+    const wordCase = (what, got, want) => {
+      if (got !== want) failures.push(`self-test: the folder stop (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    };
+    wordCase("characters", wordsOf(AMP_APP), "Mordecai can't be set up in this folder: its path has an &, a ^ or a ; in it (C:\\Users\\Ana\\OneDrive - Smith & Jones\\Documents\\Mordecai-1.15.5), and the app can't be built from a path like that. It is your move: move the Mordecai folder to a folder whose path has none of them, such as your user folder (C:\\Users\\Ana), then double-click Install-Mordecai in the moved folder. If the folder's own name has one of them, rename it first.");
+    wordCase("a network share", wordsOf("\\\\fileserver\\home\\ana\\Documents\\Mordecai-1.15.5"), "Mordecai can't be set up in this folder: it is on a network share (\\\\fileserver\\home\\ana\\Documents\\Mordecai-1.15.5), and Windows can't run setup's programs from there. It is your move: move the Mordecai folder to your own computer, such as your user folder (C:\\Users\\Ana), then double-click Install-Mordecai in the moved folder.");
+    wordCase("the setup folder", wordsOf("C:\\Users\\Smith & Jones\\OneDrive - A & B\\Mordecai", { user: AMP_USER, setup: `${AMP_USER}\\AppData\\Local\\MordecaiSetup` }), "Mordecai can't be set up on this computer yet: the setup folder (C:\\Users\\Smith & Jones\\AppData\\Local\\MordecaiSetup) has an &, a ^ or a ; in its path, and the tool can't start from a path like that. This is for your IT admin: ask them to set up Mordecai from a Windows account whose user folder name has none of them.");
+    // An unfit user folder sends the Manager to the system drive's own Mordecai folder, whichever drive it is, on both sentences.
+    wordCase("characters, a user folder with a ;", wordsOf(AMP_APP, { user: "C:\\Users\\a;b" }), `Mordecai can't be set up in this folder: its path has an &, a ^ or a ; in it (${AMP_APP}), and the app can't be built from a path like that. It is your move: move the Mordecai folder to a folder whose path has none of them, such as the Mordecai folder on your system drive (C:\\Mordecai), then double-click Install-Mordecai in the moved folder. If the folder's own name has one of them, rename it first.`);
+    if (!wordsOf("\\\\fileserver\\home\\ana\\x", { user: "\\\\fileserver\\home\\ana" }).includes(" such as the Mordecai folder on your system drive (C:\\Mordecai), then double-click Install-Mordecai in the moved folder.")) failures.push("self-test: the network stop with a user folder on a share doesn't send the Manager to the system drive");
+    if (!wordsOf(AMP_APP, { user: "C:\\Users\\a&b", drive: "D:" }).includes("(D:\\Mordecai)")) failures.push("self-test: the system-drive destination doesn't use the system drive's own letter (D:)");
+    if (!wordsOf(AMP_APP, { user: "", drive: "" }).includes("(C:\\Mordecai)")) failures.push("self-test: a user folder and a system drive that can't be read don't fall back to C:\\Mordecai");
+    if (!wordsOf("Microsoft.PowerShell.Core\\FileSystem::\\\\?\\UNC\\server\\share\\x").includes("(\\\\server\\share\\x)")) failures.push("self-test: a share's words show the provider's prefix or the long-path prefix; they show the path as a person reads it");
+    if (wordsOf("C:\\Users\\Ana\\Mordecai-1.15.5") !== "") failures.push("self-test: a path that builds has stop words");
+    if (/picks up where it stopped|double-click Install-Mordecai again/.test(`${wordsOf(AMP_APP)}${wordsOf("\\\\s\\h\\x")}`)) failures.push("self-test: a folder stop tells the Manager to run setup again in the same folder");
+    if (folderStop("fine", AMP_APP, SETUP, USER, "C:") !== "") failures.push("self-test: folderStop for a path that is fine gave words");
+    // A run from a network share is a run, not an import: node's URL for such a file has the computer's name in lower case.
+    if (!samePath("\\\\DESKTOP-X\\E$\\a\\setup-check.mjs", "\\\\desktop-x\\E$\\a\\setup-check.mjs", "win32")) failures.push("self-test: samePath doesn't match a Windows path whose computer name differs in case (setup-check.mjs would do nothing when run from a network share)");
+    if (samePath("/a/setup-check.mjs", "/a/Setup-Check.mjs", "linux")) failures.push("self-test: samePath ignores case on a platform whose paths are case-sensitive");
+    // The command: the words go to a file as UTF-8 and the exit code is 3; a path that is fine is exit 0 and an empty file; anything else is not 3.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-folder-"));
+    try {
+      const run = (words, ...rest) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "folder-stop", words, ...rest], { encoding: "utf8" });
+      const wordsFile = path.join(dir, "words.txt");
+      const accent = "C:\\Users\\Ana\\Zo\u00eb & Jones\\Mordecai";
+      const stopRun = run(wordsFile, accent, SETUP, USER, "C:");
+      const bytes = fs.existsSync(wordsFile) ? fs.readFileSync(wordsFile) : Buffer.alloc(0);
+      if (stopRun.status !== 3 || bytes.toString("utf8") !== wordsOf(accent) || bytes[0] === 0xef) failures.push(`self-test: setup-check.mjs folder-stop on a path with an & gave exit ${stopRun.status} and ${JSON.stringify(bytes.toString("utf8"))}, expected exit 3 and the stop's words in UTF-8 without a byte-order mark`);
+      if (stopRun.stdout !== "") failures.push("self-test: setup-check.mjs folder-stop prints on its own output; the words go to the file");
+      const fineRun = run(wordsFile, "C:\\Users\\Ana\\Mordecai", SETUP, USER, "C:");
+      if (fineRun.status !== 0 || fs.readFileSync(wordsFile).length !== 0) failures.push(`self-test: setup-check.mjs folder-stop on a path that builds gave exit ${fineRun.status} and ${fs.readFileSync(wordsFile).length} bytes, expected exit 0 and an empty file`);
+      // A check that fails to run gives no stop: a missing argument, a file that can't be written. Neither is exit 3.
+      const missing = run(wordsFile, "C:\\Users\\Ana\\a&b", SETUP);
+      if (missing.status === 3 || missing.status === null) failures.push(`self-test: setup-check.mjs folder-stop with a missing argument gave exit ${missing.status}; only a stop is exit 3`);
+      const unwritable = run(path.join(dir, "no-such-folder", "words.txt"), AMP_APP, SETUP, USER, "C:");
+      if (unwritable.status === 3) failures.push("self-test: setup-check.mjs folder-stop gave exit 3 though it could not write the words file; a stop with no words is no stop");
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+
+    // The shells' place for the call: after the Node.js check, before the Git Credential Manager check, the setup-tool step and the first call of the tool or npm.
+    const PS = "scripts/install/install-windows.ps1";
+    const MJS = "scripts/install/install-windows.mjs";
+    const real = Object.fromEntries(Object.keys(FOLDER_ORDER).map((rel) => [rel, fs.readFileSync(path.join(APP, rel), "utf8")]));
+    const orderCase = (what, texts, count) => expectProblems(`the folder check's place, ${what}`, folderOrderProblems(texts), count);
+    const NODE_PS = "Write-Step 'Checking for Node.js'";
+    const FOLDER_PS = "& node $SetupCheck folder-stop $FolderWords $AppDir $Tools $env:USERPROFILE $env:SystemDrive";
+    const GCM_PS = "$gcmKind = Read-GcmState";
+    const TOOL_PS = "Write-Step \"Getting Microsoft's setup tool\"";
+    const NPM_PS = "Invoke-Npm -Kind tool install --prefix $Tools $CliPackage";
+    const psFixture = (...steps) => ({ ...real, [PS]: steps.join("\r\n") });
+    orderCase("the real installers", real, 0);
+    orderCase("the PowerShell route in order", psFixture(NODE_PS, FOLDER_PS, GCM_PS, TOOL_PS, NPM_PS), 0);
+    orderCase("the PowerShell route with no check", psFixture(NODE_PS, GCM_PS, TOOL_PS, NPM_PS), 1);
+    orderCase("the PowerShell route's check before the Node.js check", psFixture(FOLDER_PS, NODE_PS, GCM_PS, TOOL_PS, NPM_PS), 1);
+    orderCase("the PowerShell route's check after the Git Credential Manager check", psFixture(NODE_PS, GCM_PS, FOLDER_PS, TOOL_PS, NPM_PS), 1);
+    orderCase("the PowerShell route's check after the setup-tool step", psFixture(NODE_PS, GCM_PS, TOOL_PS, FOLDER_PS, NPM_PS), 2);
+    orderCase("the PowerShell route's check after npm", psFixture(NODE_PS, NPM_PS, FOLDER_PS, GCM_PS, TOOL_PS), 1);
+    orderCase("a comment that names the check doesn't count", psFixture(NODE_PS, `# ${FOLDER_PS}`, GCM_PS, TOOL_PS, NPM_PS), 1);
+    const mjsFixture = (...steps) => ({ ...real, [MJS]: steps.join("\n") });
+    const FOLDER_MJS = "words = folderStopWords({ app: appDir, setup: tools, user: env.USERPROFILE, drive: env.SystemDrive });";
+    const GCM_MJS = "const { status, text } = gcmStateAnswer();";
+    const TOOL_MJS = 'step("Getting Microsoft\'s setup tool");';
+    const NPM_MJS = 'const failed = npmCall("tool", ["ci"]);';
+    orderCase("the route without PowerShell in order", mjsFixture(FOLDER_MJS, GCM_MJS, TOOL_MJS, NPM_MJS), 0);
+    orderCase("the route without PowerShell with no check", mjsFixture(GCM_MJS, TOOL_MJS, NPM_MJS), 1);
+    orderCase("the route without PowerShell's check after the Git Credential Manager check", mjsFixture(GCM_MJS, FOLDER_MJS, TOOL_MJS, NPM_MJS), 1);
+    orderCase("the route without PowerShell's check after the setup-tool step", mjsFixture(GCM_MJS, TOOL_MJS, FOLDER_MJS, NPM_MJS), 2);
+    orderCase("the route without PowerShell's check after a call of npm", mjsFixture(NPM_MJS, FOLDER_MJS, GCM_MJS, TOOL_MJS), 1);
+    failures.push(...folderOrderProblems(real));
+
+    // No shell holds the stop's sentences or the character list.
+    const literal = (what, rel, text, count) => expectProblems(`the folder words rule, ${what}`, folderLiteralProblems(rel, text), count);
+    literal("a PowerShell stop that holds a sentence", PS, `Stop-Setup "Mordecai can't be set up in this folder: its path has an &."\r\n`, 1);
+    literal("a Node.js stop that holds the network sentence", MJS, 'stopSetup("it is on a network share (x)");\n', 1);
+    literal("a Node.js stop that holds the setup folder sentence", MJS, 'stopSetup(`the setup folder (${tools}) has an &`);\n', 1);
+    literal("a PowerShell check of the characters", PS, "if ($AppDir -match '[&^;]') { exit 1 }\r\n", 1);
+    literal("a Node.js check of the characters", MJS, 'if (/[;&^]/.test(appDir)) process.exit(1);\n', 1);
+    literal("a Node.js list of the characters", MJS, 'const REFUSED = "&^;";\n', 1);
+    literal("a comment that names the sentence", PS, "# the stop says it can't be set up in this folder\r\n", 0);
+    literal("the Module itself", "scripts/install/setup-check.mjs", 'const S = "can\'t be set up in this folder";\n', 0);
+    literal("a call of the Module's command", PS, FOLDER_PS + "\r\n", 0);
+    for (const rel of files) failures.push(...folderLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
+
+    // The dialog's label doesn't read an & as a shortcut mark.
+    const label = "  $label = New-Object System.Windows.Forms.Label\r\n  $label.Text = $prompt\r\n  $label.AutoSize = $true\r\n";
+    expectProblems("the dialog rule, a label that turns the mark off", dialogMnemonicProblems(PS, `${label}  $label.UseMnemonic = $false\r\n`), 0);
+    expectProblems("the dialog rule, a label that leaves it on", dialogMnemonicProblems(PS, label), 1);
+    expectProblems("the dialog rule, a label that turns it on", dialogMnemonicProblems(PS, `${label}  $label.UseMnemonic = $true\r\n`), 1);
+    expectProblems("the dialog rule, the setting only in a comment", dialogMnemonicProblems(PS, `${label}  # $label.UseMnemonic = $false\r\n`), 1);
+    expectProblems("the dialog rule, a second label without it", dialogMnemonicProblems(PS, `${label}  $label.UseMnemonic = $false\r\n${label}`), 1);
+    expectProblems("the dialog rule, no label at all", dialogMnemonicProblems(PS, "$x = 1\r\n"), 1);
+    failures.push(...dialogMnemonicProblems(PS, real[PS]));
+
+    // The PowerShell route's first lines read and enter the app folder by literal path (the twenty-ninth rule, ticket #309).
+    const OLD_FIRST_LINES = "$AppDir = (Resolve-Path (Join-Path $PSScriptRoot '..\\..')).Path\r\nSet-Location $AppDir\r\n";
+    const NEW_FIRST_LINES = "$AppDir = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\\..')).Path\r\nSet-Location -LiteralPath $AppDir\r\n";
+    expectProblems("the literal path rule, the old two lines", literalPathProblems(PS, OLD_FIRST_LINES), 2);
+    expectProblems("the literal path rule, the two lines by literal path", literalPathProblems(PS, NEW_FIRST_LINES), 0);
+    expectProblems("the literal path rule, the folder read by pattern only", literalPathProblems(PS, NEW_FIRST_LINES.replace("Resolve-Path -LiteralPath", "Resolve-Path")), 1);
+    expectProblems("the literal path rule, the folder entered by pattern only", literalPathProblems(PS, NEW_FIRST_LINES.replace("Set-Location -LiteralPath", "Set-Location")), 1);
+    expectProblems("the literal path rule, a later Push-Location by pattern", literalPathProblems(PS, `${NEW_FIRST_LINES}Push-Location $Tools\r\n`), 1);
+    expectProblems("the literal path rule, a Copy-Item from the app folder by pattern", literalPathProblems(PS, `${NEW_FIRST_LINES}Copy-Item -Path (Join-Path $PSScriptRoot 'x.ps1') -Destination $y\r\n`), 1);
+    expectProblems("the literal path rule, a Copy-Item from the app folder by literal path", literalPathProblems(PS, `${NEW_FIRST_LINES}Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'x.ps1') -Destination $y\r\n`), 0);
+    expectProblems("the literal path rule, a later Push-Location by literal path", literalPathProblems(PS, `${NEW_FIRST_LINES}Push-Location -LiteralPath $Tools\r\n`), 0);
+    expectProblems("the literal path rule, the lines only in comments", literalPathProblems(PS, "# $AppDir = Resolve-Path -LiteralPath x\r\n# Set-Location -LiteralPath $AppDir\r\n"), 2);
+    expectProblems("the literal path rule, no first lines", literalPathProblems(PS, "$x = 1\r\n"), 2);
+    failures.push(...literalPathProblems(PS, real[PS]));
+
+    // The guide: a row opens with each stop's first words, held to the Module's list.
+    const guideOf = (rows) => readGuide(["# Guide", "", "## If something goes wrong", "", "| What you see | What to do |", "|---|---|", ...rows, ""].join("\n"));
+    const rowsFor = (openers) => openers.map((words) => `| "${words} ..." | Yours. |`);
+    expectProblems("the guide rule, a row for every stop", folderGuideProblems(guideOf(rowsFor(FOLDER_STOP_OPENERS))), 0);
+    expectProblems("the guide rule, one row missing", folderGuideProblems(guideOf(rowsFor(FOLDER_STOP_OPENERS.slice(1)))), 1);
+    expectProblems("the guide rule, no rows", folderGuideProblems(guideOf([])), FOLDER_STOP_OPENERS.length);
+    expectProblems("the guide rule, a row that only holds the words", folderGuideProblems(guideOf(FOLDER_STOP_OPENERS.map((words) => `| Something else | Says ${words}. |`))), FOLDER_STOP_OPENERS.length);
+    if (FOLDER_STOP_OPENERS.length !== 3 || !FOLDER_STOP_OPENERS.every((words) => wordsOf(AMP_APP).startsWith(words) || wordsOf("\\\\s\\h\\x").startsWith(words) || folderStop("setup folder", AMP_APP, SETUP, USER, "C:").startsWith(words))) failures.push("self-test: FOLDER_STOP_OPENERS isn't the first words of the three stops (characters, network share, setup folder)");
+    failures.push(...folderGuideProblems(readGuide()));
+  }
+  // ---- Thirtieth rule: the hand-over without PowerShell reads a ^ or a % (spec #304, ticket #310) ----
+  {
+    const SHELLS = Object.entries(HANDOVER_SHELLS);
+    // A shell's hand-over, as the rule holds it: `over` changes a part. The old form is today's: the full-path call alone.
+    const handover = (m, over = {}) => {
+      const parts = {
+        copy: `set "HANDOVER_DIR=${m.folder}"`,
+        delayed: "setlocal enabledelayedexpansion",
+        caret: 'if not "!HANDOVER_DIR:^=!"=="!HANDOVER_DIR!" goto handover_relative',
+        percent: 'if not "!HANDOVER_DIR:%%=!"=="!HANDOVER_DIR!" goto handover_relative',
+        none: "endlocal\ngoto handover_full_path",
+        entered: "endlocal\ncd /d \"%HANDOVER_DIR%\" 2>nul || goto handover_full_path\nset \"HANDOVER_DIR=\"",
+        relative: "call scripts\\install\\install-windows.cmd\ngoto finished",
+        label: `:handover_full_path\nset "HANDOVER_DIR="\n${m.full}`,
+        ...over,
+      };
+      return ["@echo off", ":install_without_powershell", parts.copy, parts.delayed, parts.caret, parts.percent, parts.none, ":handover_relative", parts.entered, parts.relative, parts.label, ":finished", "pause", ""].filter((line) => line !== null).join("\n");
+    };
+    const oldForm = (m) => `@echo off\ngoto finished\n:install_without_powershell\n${m.full}\n:finished\npause\n`;
+    const caseOf = (what, build, count) => {
+      for (const [rel, m] of SHELLS) expectProblems(`the hand-over rule, ${what} (${rel})`, handoverProblems({ [rel]: build(m) }, { [rel]: m }), count);
+    };
+    caseOf("the new form", (m) => handover(m), 0);
+    caseOf("the old call alone", oldForm, 4);
+    // Relative with no test: the cd and the call, and nothing that finds a ^ or a %.
+    caseOf("a relative call with no test", (m) => handover(m, { delayed: null, caret: null, percent: null, none: null }).replace(/endlocal\n(cd \/d)/, "$1"), 3);
+    caseOf("a || after the launcher call", (m) => handover(m, { relative: `call scripts\\install\\install-windows.cmd || ${m.full}\ngoto finished` }), 1);
+    caseOf("a && after the launcher call", (m) => handover(m, { relative: `call scripts\\install\\install-windows.cmd && goto finished\ngoto finished` }), 1);
+    caseOf("only the ^ tested", (m) => handover(m, { percent: null }), 1);
+    caseOf("only the % tested", (m) => handover(m, { caret: null }), 1);
+    caseOf("the folder copied after delayed expansion is on", (m) => handover(m, { copy: null, delayed: `setlocal enabledelayedexpansion\nset "HANDOVER_DIR=${m.folder}"` }), 1);
+    caseOf("the delayed expansion never ended before the cd", (m) => handover(m, { entered: 'cd /d "%HANDOVER_DIR%" 2>nul || goto handover_full_path\nset "HANDOVER_DIR="', none: "endlocal\ngoto handover_full_path" }).replace("endlocal\ngoto handover_full_path\n", "goto handover_full_path\n"), 1);
+    caseOf("no goto to the full-path label when the test finds nothing", (m) => handover(m, { none: "endlocal" }), 1);
+    caseOf("a cd that doesn't fall back to the full-path call", (m) => handover(m, { entered: 'endlocal\ncd /d "%HANDOVER_DIR%" 2>nul\nset "HANDOVER_DIR="' }), 1);
+    caseOf("the relative call without a goto to the end after it", (m) => handover(m, { relative: "call scripts\\install\\install-windows.cmd" }), 2);
+    caseOf("the relative call that goes on into the full-path call", (m) => handover(m, { relative: "call scripts\\install\\install-windows.cmd\ngoto handover_full_path" }), 1);
+    caseOf("the full-path call changed", (m) => handover(m, { label: `:handover_full_path\nset "HANDOVER_DIR="\n${m.full.replace("install-windows.cmd", "install-windows.cmd\" 2>nul")}` }), 1);
+    caseOf("the copy never cleared", (m) => handover(m, { entered: 'endlocal\ncd /d "%HANDOVER_DIR%" 2>nul || goto handover_full_path' }), 1);
+    caseOf("the full-path label fallen into from above", (m) => handover(m).replace("pause", "pause").replace("goto finished\n:handover_full_path", ":handover_full_path"), 2);
+    failures.push(...handoverProblems(Object.fromEntries(SHELLS.map(([rel]) => [rel, fs.readFileSync(path.join(APP, rel), "utf8")]))));
+  }
   failures.push(...networkFailures(APP, files, harnessFiles(APP)));
-  // ---- Twenty-sixth rule: the CI split of the Windows installer harness (spec #394) ----
+  // The sharing words and the link test (spec #295): the Module's fixtures, in tests/lint/installer-sharing.mjs.
+  failures.push(...sharingFailures({ codeLines, readGuide, files, read: (rel) => fs.readFileSync(path.join(APP, rel), "utf8") }));
+  // What npm reported and what each stop says about it (spec #329, ticket #331): the Module's fixtures, in tests/lint/installer-npm.mjs.
+  failures.push(...npmFailures());
+  // The re-run words and the Module half of the re-run rule (spec #305, ticket #311): the table's fixtures, in tests/lint/installer-rerun.mjs.
+  failures.push(...rerunFailures());
+  // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----
   let notOnHostedList = [];
   {
     // run.ps1 -List's own shape: the name padded to 20, the description, then [expect ...].
@@ -4487,7 +5956,7 @@ function lint() {
     console.error(failures.join("\n"));
     process.exit(1);
   }
-  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
+  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${npmFailures.fixtures} npm-reader fixtures, ${rerunFailures.fixtures} re-run words fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
 // node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route

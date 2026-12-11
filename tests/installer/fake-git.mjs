@@ -30,7 +30,11 @@
 //              no real name in it. Nothing trusts it, so curl refuses the connection, as it refuses an inspecting device's
 //              certificate that Windows doesn't accept
 //       reset  it closes the connection when the secure handshake starts (a firewall or proxy that resets it)
+//       refuse  it refuses the request (403), as a proxy that blocks the site does (#380)
+//       sign-in it asks for a sign-in (407, Proxy-Authenticate Negotiate and NTLM), as a company proxy does (#380)
 //       (none) it refuses the request (403)
+//     A proxy settings fixture names this host too (#380, scenarios.ps1 ProxyAnswer), so a getter's retry through the computer's
+//     proxy reaches it; the log's path is the host:port each CONNECT asked for.
 //     No installer file and no other scenario names the test certificate (the installer lint holds it).
 //
 //   node fake-git.mjs credential <get|store|erase>        (Git runs it: the copy's credential.helper)
@@ -47,6 +51,10 @@
 //     store keeps the password Git hands it; erase forgets it (the way to renew stays). State: <FAKE_MS_STATE>/fake-gcm.json; every call
 //     is logged to <FAKE_MS_STATE>/fake-gcm.jsonl, with whether a window opened.
 //
+//   node fake-git.mjs pushes <GIT_TRACE2_EVENT file> <held address> <stand-in address>
+//     Each git push the event trace records, one a line, by the proxy it ran with (pushRoute): direct, held, stand-in, stand-in+loopback or other (#382).
+//   node fake-git.mjs hide-credentials <GIT_TRACE2_EVENT file>
+//     Writes the event trace again with each proxy variable's user name and password as <credentials> (hideTraceCredentials).
 //   node fake-git.mjs other-helpers <GIT_TRACE file> [<sandbox folder> ...]
 //     Prints every credential helper Git ran that isn't this stand-in, one per line; exit 1 when there is one, 0 when none. A launcher the
 //     harness wrote under a sandbox folder named here (git-credential-manager, tests/README.md) counts as the stand-in.
@@ -81,6 +89,80 @@ const appendJson = (file, record) => {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.appendFileSync(file, `${JSON.stringify({ at: new Date().toISOString(), ...record })}\n`);
 };
+
+/**
+ * The proxy variables both harnesses have Git's event trace record for every Git run (#377, #382): GIT_TRACE2_EVENT names a file in the
+ * sandbox and GIT_TRACE2_ENV_VARS this list, next to GIT_TRACE. Git writes each one it was started with as a def_param event.
+ */
+export const GIT_TRACE2_ENV_VARS = "HTTPS_PROXY,HTTP_PROXY,NO_PROXY,NODE_USE_ENV_PROXY,https_proxy,http_proxy,no_proxy";
+
+/**
+ * Each `git push` Git's event trace (GIT_TRACE2_EVENT, JSON lines) records, in order: { sid, env }, env the proxy variables it ran with
+ * (GIT_TRACE2_ENV_VARS' def_param events of that process; a variable it didn't have is absent). Only the push itself: the programs it
+ * starts (remote-https) are left out. A line that isn't JSON is skipped.
+ */
+export function tracedPushes(trace) {
+  const events = String(trace ?? "")
+    .split(/\r?\n/)
+    .flatMap((line) => {
+      try {
+        return line.trim() ? [JSON.parse(line)] : [];
+      } catch {
+        return [];
+      }
+    });
+  // The command word: the first argument after the program that isn't an option or an option's value (-c name=value, -C folder).
+  const commandOf = (argv) => {
+    for (let i = 1; i < argv.length; i++) {
+      if (argv[i] === "-c" || argv[i] === "-C") i++;
+      else if (!argv[i].startsWith("-")) return argv[i];
+    }
+    return "";
+  };
+  const pushes = events.filter((e) => e.event === "start" && Array.isArray(e.argv) && commandOf(e.argv) === "push").map((e) => ({ sid: e.sid, env: {} }));
+  for (const e of events) {
+    const push = e.event === "def_param" && pushes.find((p) => p.sid === e.sid);
+    if (push && GIT_TRACE2_ENV_VARS.split(",").includes(e.param) && !(e.param in push.env)) push.env[e.param] = String(e.value ?? "");
+  }
+  return pushes;
+}
+
+/**
+ * Writes Git's event trace `file` again with the user name and password of every proxy variable it recorded (the def_param events of
+ * GIT_TRACE2_ENV_VARS) as <credentials>, as the stand-ins log a proxy address (#381). Those values are the run's own variables as the
+ * harness set them (RunProxy credential's made-up user:secret@), so after this no harness log holds them and NotLogged still reads every
+ * file; a credential setup put anywhere else (a Git command line, which GIT_TRACE and the "start" events record) stays as it was.
+ */
+export function hideTraceCredentials(file) {
+  if (!fs.existsSync(file)) return;
+  const names = GIT_TRACE2_ENV_VARS.split(",");
+  const lines = fs.readFileSync(file, "utf8").split("\n").map((line) => {
+    let e;
+    try {
+      e = JSON.parse(line);
+    } catch {
+      return line;
+    }
+    if (e?.event !== "def_param" || !names.includes(e.param) || typeof e.value !== "string" || !e.value.includes("@")) return line;
+    return JSON.stringify({ ...e, value: e.value.replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^@/]*@/i, "$1<credentials>@") });
+  });
+  fs.writeFileSync(file, lines.join("\n"));
+}
+
+/**
+ * How one traced push (tracedPushes) went: "direct" with no HTTPS_PROXY; "held" through `held` (the closed port the phase holds); "stand-in"
+ * through `standIn` (the stand-in Git host's proxy), and "stand-in+loopback" when NO_PROXY also holds localhost, 127.0.0.1 and ::1 (as
+ * setup's retry sets it); else "other <its HTTPS_PROXY>". Addresses are compared without a trailing slash.
+ */
+export function pushRoute(push, { held = "", standIn = "" } = {}) {
+  const bare = (v) => String(v ?? "").replace(/\/+$/, "");
+  const https = bare(push.env.HTTPS_PROXY ?? push.env.https_proxy);
+  const noProxy = String(push.env.NO_PROXY ?? push.env.no_proxy ?? "").split(",").map((e) => e.trim().toLowerCase());
+  if (!https) return "direct";
+  if (held && https === bare(held)) return "held";
+  if (standIn && https === bare(standIn)) return ["localhost", "127.0.0.1", "::1"].every((e) => noProxy.includes(e)) ? "stand-in+loopback" : "stand-in";
+  return `other ${https}`;
+}
 
 /**
  * The credential helpers a GIT_TRACE file shows Git ran that aren't this stand-in: what each was started as. Git starts a helper with
@@ -219,9 +301,10 @@ const utcTime = (d) => der(0x17, `${d.toISOString().slice(2, 19).replace(/[-T:]/
 /**
  * The test certificate the proxy shows in `cert` mode, made fresh each time: { key, cert } in PEM. One self-signed leaf for
  * PROXY_CERTIFICATE_NAME alone (subject and subject alternative name), basic constraints CA:FALSE (marked critical), for servers
- * only, valid from ten minutes ago for two hours, on a P-256 key that exists only in this process.
+ * only, valid from ten minutes ago for two hours, on a P-256 key that exists only in this process. `serial`: the 16 random bytes its
+ * serial number is made from (the self-test names them).
  */
-export function testCertificate(now = new Date()) {
+export function testCertificate(now = new Date(), { serial: given = crypto.randomBytes(16) } = {}) {
   const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
   const ecdsaSha256 = seq(oid("1.2.840.10045.4.3.2"));
   const name = seq(der(0x31, seq(oid("2.5.4.3"), der(0x0c, PROXY_CERTIFICATE_NAME))));
@@ -235,8 +318,10 @@ export function testCertificate(now = new Date()) {
       extension("2.5.29.17", false, seq(der(0x82, PROXY_CERTIFICATE_NAME))), // subject alternative name: the .invalid name
     ),
   );
-  const serial = crypto.randomBytes(16);
-  serial[0] &= 0x7f;
+  // DER's INTEGER is minimal and signed: a first byte from 40 to 7f is never a leading zero (which OpenSSL refuses as "illegal
+  // padding") and never negative.
+  const serial = Buffer.from(given);
+  serial[0] = (serial[0] & 0x3f) | 0x40;
   const tbs = seq(
     der(0xa0, der(0x02, Buffer.from([2]))),
     der(0x02, serial),
@@ -254,11 +339,15 @@ export function testCertificate(now = new Date()) {
 }
 
 /**
- * Answers one CONNECT request as an inspecting proxy in `mode` (cert, reset, or none), never connecting anywhere: `socket` is the
+ * Answers one CONNECT request as an inspecting proxy in `mode` (cert, reset, refuse, sign-in, or none), never connecting anywhere: `socket` is the
  * client's connection, `head` what it already sent past the request, `context` the secure context holding the test certificate.
  */
 export function answerConnect(mode, socket, head, context) {
   socket.on("error", () => {});
+  if (mode === "sign-in") {
+    socket.end("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Negotiate\r\nProxy-Authenticate: NTLM\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    return;
+  }
   if (mode !== "cert" && mode !== "reset") {
     socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     return;
@@ -447,7 +536,7 @@ function hostMain(harness) {
   const context = tls.createSecureContext(testCertificate());
   server.on("connect", (req, socket, head) => {
     const { run, proxy } = phase();
-    appendJson(logFile, { run, method: "CONNECT", path: req.url ?? "", service: "", auth: "none", status: proxy === "cert" || proxy === "reset" ? 200 : 403, outcome: proxy || "refused" });
+    appendJson(logFile, { run, method: "CONNECT", path: req.url ?? "", service: "", auth: "none", status: proxy === "cert" || proxy === "reset" ? 200 : proxy === "sign-in" ? 407 : 403, outcome: proxy || "refused" });
     answerConnect(proxy, socket, head, context);
   });
   server.listen(0, "127.0.0.1", () => {
@@ -533,12 +622,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === FAKE_GIT) {
   if (command === "path-git" && process.argv.length >= 5) pathGit(process.argv.slice(3));
   else if (command === "credential") credential(arg);
   else if (command === "host" && arg) hostMain(path.resolve(arg));
+  else if (command === "pushes" && arg) {
+    // Each traced push's route (pushRoute), one a line: pushes <GIT_TRACE2_EVENT file> <held address> <stand-in address>.
+    const trace = fs.existsSync(arg) ? fs.readFileSync(arg, "utf8") : "";
+    for (const push of tracedPushes(trace)) console.log(pushRoute(push, { held: process.argv[4] ?? "", standIn: process.argv[5] ?? "" }));
+  } else if (command === "hide-credentials" && arg) hideTraceCredentials(arg);
   else if (command === "other-helpers" && arg) {
     const found = otherHelpers(fs.existsSync(arg) ? fs.readFileSync(arg, "utf8") : "", process.argv.slice(4));
     for (const h of found) console.log(h);
     process.exit(found.length ? 1 : 0);
   } else {
-    console.log("Usage: node fake-git.mjs host <harness folder> | credential <get|store|erase> | other-helpers <GIT_TRACE file> [<sandbox folder> ...] | path-git <mode> <real git> [<argument> ...]");
+    console.log("Usage: node fake-git.mjs host <harness folder> | credential <get|store|erase> | other-helpers <GIT_TRACE file> [<sandbox folder> ...] | pushes <GIT_TRACE2_EVENT file> <held address> <stand-in address> | hide-credentials <GIT_TRACE2_EVENT file> | path-git <mode> <real git> [<argument> ...]");
     process.exit(2);
   }
 }

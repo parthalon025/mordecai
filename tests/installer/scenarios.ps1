@@ -62,7 +62,17 @@
 #               NO_PROXY, ALL_PROXY and CURL_HOME are absent (harness.psm1 Get-ProxyGuardRisk, Get-GetterArchiveRisk); a yes to
 #               "Download it now?" with no MORDECAI_DOWNLOAD_DIR, or Download, is allowed only under that guard (#343)
 #   Connects    how many CONNECT requests the stand-in proxy answered in this run
+#   ConnectTo   the host:port every CONNECT of the run names (#380: github.com:443)
+#   ProxyAnswer refuse (403) | sign-in (407, Negotiate and NTLM): how the stand-in proxy answers each CONNECT; not with Proxy (#380)
+#   FirstTry    held (#380, getter entries): no MORDECAI_ARCHIVE, and the first try goes to a closed port the phase holds, through
+#               the sandbox home's .curlrc (proxy = that port) so the run has no HTTPS_PROXY, or through HTTPS_PROXY with RunProxy canary.
+#               The run is refused unless NO_PROXY, ALL_PROXY, CURL_HOME and XDG_CONFIG_HOME are absent and curl is shown to read the
+#               .curlrc (harness.psm1 Get-HeldPortGuardRisk, Test-CurlSettingsRead)
+#               On an installer entry (#384) it is the Node.js download's first try, with no MORDECAI_DOWNLOAD_DIR: that curl reads no
+#               curl settings (-q), so the run's own HTTPS_PROXY is the held port; not with RunProxy, NodeDownload or Proxy. A yes
+#               to the download is allowed only under that guard or the stand-in proxy's (harness.psm1 Test-DownloadProxyGuard)
 #   Archive     broken: the getter's MORDECAI_ARCHIVE is a file that isn't a zip (tar fails)
+#   ShareLater  yes | absent: the setup folder's 'share-later' setting after the phase (first line, trimmed, any letter case; yes asks the sharing question at the next update)
 #   SetupHas/SetupLacks  names in the setup folder that must (not) be there afterwards ('node\node.exe', 'node-download.zip')
 #   NoLocalPath  $true: the black window and the dialogs never show the sandbox's local app-data path
 #   Git         a stand-in git first on PATH (fake-git.mjs path-git, harness.psm1 New-Shims -Git): old = Git 2.20.1, which refuses
@@ -110,7 +120,27 @@
 #   MsTrust     @{ <regex> = 'plain'/'trust' for each ms call of that kind, in order }, matched as MsCalls (trust: NODE_OPTIONS held
 #               --use-system-ca): '^auth login$' = @('plain', 'trust') signs in once without the option and once with it
 #   GlobalUnchanged  $true: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, read only; the
-#               sandbox home's .npmrc and .gitconfig)
+#               sandbox home's .npmrc and .gitconfig), and (#377) a SHA-256 of each current-user internet settings value and of each
+#               User and Machine proxy variable
+#   ProxySettings  none (default) | manual | manual-source | script | stand-in | stand-in-scheme | stand-in-http-only (the last three
+#               name the stand-in Git host, #380): the settings fixture every installer of the phase reads as this
+#               computer's proxy (MORDECAI_PROXY_SETTINGS; tests/installer/proxy-samples.mjs), its proxy a closed port on 127.0.0.1 the
+#               harness holds for the phase. A phase whose fixture or HTTPS_PROXY/HTTP_PROXY names anything but 127.0.0.1 is refused.
+#   RunProxy    fixture: the run's own HTTPS_PROXY and HTTP_PROXY are the fixture's proxy (the held port, with any ProxySettings);
+#               credential (#381): the same behind a made-up user:secret@; canary (with FirstTry held): the run's HTTPS_PROXY is the
+#               held port with a user name holding & and echo (it must never run as a command or show); held (#382): they are the closed port the phase holds; stand-in (#382): they are the stand-in Git host's proxy (ProxyAnswer)
+#   GitProxy    held (#382): Git's own proxy setting for the run (GIT_CONFIG_COUNT, no settings file) is the held closed port, and the
+#               run has no proxy variable
+#   PushProxied 'direct'/'held'/'stand-in'/'stand-in+loopback' for each git push of the run, in order, from Git's event trace
+#               (GIT_TRACE2_EVENT with the proxy variables, fake-git.mjs pushes): no HTTPS_PROXY, the held port, the stand-in proxy, or
+#               the stand-in proxy with localhost, 127.0.0.1 and ::1 in NO_PROXY (as setup's retry sets it)
+#   HandOn      $true: the run starts with the getter's hand-on (HTTPS_PROXY, HTTP_PROXY, NO_PROXY with loopback, NODE_USE_ENV_PROXY=1)
+#   NpmProxied  'direct'/'proxy' for each npm install and npm ci of the run, in order (proxy: through the fixture's proxy, loopback
+#               left out, NODE_USE_ENV_PROXY=1)
+#   ProxyStays  $true: every npm and ms call from the first one through the proxy on goes through it too
+#   NoProxyHas  a host every npm install after the first holds in NO_PROXY
+#   MsProxied   @{ <regex> = 'direct'/'proxy' for each ms call of that kind, in order }, matched as MsCalls (#381; proxy as NpmProxied)
+#   NotLogged   text no harness log of the run holds, in any letter case: the stand-ins' logs, Git's trace, the run's log (#381)
 #   Gcm         this computer's Git Credential Manager in the phase (harness.psm1 Set-GcmPhase): set-up (default) the stand-in's
 #               launcher (gcm-standin.cs) on PATH and the sandbox's own Git settings set to use it; not-set-up the launcher on PATH
 #               and no helper setting; wont-run a git-credential-manager.exe and a -core.exe on PATH, ahead of Git's own folder,
@@ -246,6 +276,9 @@ $GestaltFileNamedNotSaw = @('put your agent in gestalt\.config\.json')
 $NoCopilotStudioWords = @('Copilot Studio', 'Gestalt')
 # A run that blocks nothing says nothing of a data policy (#336): the check of the connector code prints nothing when every action is there.
 $NoDataPolicyWords = @('data policy blocks')
+# A computer whose Git already uses Git Credential Manager (the default) never shows a line or question about it on fresh and update
+# (spec #369, #374), and reads no downloads list. The upload's "small window named Git Credential Manager" words are the upload's, not here.
+$NoGcmWords = @("Microsoft's setup tool needs Git Credential Manager", 'Git Credential Manager is on this', 'Using Git Credential Manager', '==== Downloading Git Credential Manager', 'Setup is using the downloads list named by MORDECAI_DOWNLOADS')
 # An organization's own Gestalt, named in the copy's gestalt.config.json (the release's own file names none).
 $OwnGestaltSettings = {
   param($Sandbox, $AppDir)
@@ -275,6 +308,9 @@ $GitTooOldStop = "Couldn't prepare this folder with Git\. Mordecai needs Git 2\.
 $GitTooOldMove = @('Update Git \(git-scm\.com has the newest\), or ask your IT admin to update it')
 # The sentence a stop adds when running again would get further. A stop that says to start over must not carry it.
 $PicksUpWhereItStopped = @('picks up where it stopped')
+# The line setup shows before it runs a failed npm call once more to read what npm says (setup-check.mjs NPM_RERUN_LINE, #331), any run of
+# spaces between words. A successful install never shows it, and never leaves npm-error.txt in the setup folder.
+$NpmRerunLine = ([regex]::Escape("npm stopped. Setup is running it once more to read what it says.")) -replace '\\ ', '\s+'
 # A copy whose setup tool lock (scripts\install\cli\package-lock.json) is gone, or no longer pins the tool the installers
 # need. Setup must stop before installing anything: without the lock npm would pick the newest parts of the day, which a
 # company package feed may not have yet.
@@ -297,6 +333,20 @@ $SaidBlocked = "Microsoft said: The API 'shared_office365' is blocked by your or
 $SaidCopilotStudioBlocked = "Microsoft said: The API 'shared_microsoftcopilotstudio' is blocked by your organization's data loss prevention \(DLP\) policy"
 $SaidInit = 'Microsoft said: The environment is not enabled for Copilot Managed Runtime \(fake, FAKE_MS_FAIL=init\)\.'
 $SaidSignIn = 'Microsoft said: AADSTS50020: User account from identity provider does not exist in tenant \(fake, FAKE_MS_FAIL=login\)\.'
+# Microsoft's tool, asked for a developer environment with no environment ID typed (FAKE_MS_FAIL=init-no-environment, #284): the stop's line holds the
+# status, the service's words and the way past it, and no session ID or GUID-shaped id.
+$SaidNoEnvironment = 'Microsoft said: Failed to resolve a developer environment\. Could not provision a Developer environment for your tenant \(status 403\): Routing is off \(fake, FAKE_MS_FAIL=init-no-environment\)\. To retry, run the same command again\. Alternatively, pass --environment-id <id> to use a known environment\.'
+# The registration stops of the path with no environment ID (spec #281, ticket #291), as the Module words them: each one's distinguishing
+# clause, and the sentence's other halves.
+$StopNothingPlacedNoId = @('Ask your IT admin whether Copilot Managed Runtime is turned on for you\. If it is, ask them for an environment ID for Mordecai', 'This is for your IT admin:')
+$StopNoEnvironment = "Microsoft didn't register the app: it couldn't give you a developer environment\. This is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks\."
+$StopTimeout = "Microsoft didn't register the app: it took too long to set up your developer environment\. It is your move: wait a few minutes, then run setup again\. If it stops here again, this is for your IT admin: ask them for an environment ID for Mordecai"
+$StopRefusedCode = "Microsoft didn't register the app: Microsoft refused the request\. This is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs\."
+$StopAccounts = "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen\. It is your move: send the line below to whoever supports Mordecai, who can clear the extra accounts\."
+$SaidTimeout = 'Microsoft said: Failed to resolve a developer environment\. Timed out waiting for a Developer environment to provision\. Try again\. To retry, run the same command again\. Alternatively, pass --environment-id <id> to use a known environment\.'
+$SaidRefusedCode = 'Microsoft said: AADSTS53003: Access has been blocked by Conditional Access policies\. The access policy does not allow token issuance\. Timestamp: 2026-12-10 09:41:07Z \(fake, FAKE_MS_FAIL=init-aadsts\)'
+$SaidAccounts = 'Microsoft said: Multiple accounts are cached and no active account is selected\. <email> <email> Run `ms auth switch` to choose the account to use \(fake, FAKE_MS_FAIL=init-accounts\)\.'
+$NoGuid = @('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 $NoSessionId = @('Session ID', 'Operation ID')
 $WindowShowsSessionId = @('Session ID: [0-9a-f-]{36}')
 # A made-up environment ID, and made-up people to share with.
@@ -311,6 +361,15 @@ $SharePeopleConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "2`r`n" },
 $SharePeopleCall = '^app share ana@example\.com,ben@example\.com$'
 $ShareLinkDialogs = @(@{ Match = '^Mordecai is published\. Who else'; Choose = 'Anyone in my organization who has the link'; Click = 'OK' })
 $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
+# What the closing message says about who can open the link, by the state of the run (spec #295; the words are setup-check.mjs
+# shareClosing's): a first install that chose "Just me", one that shared with the two example people, an update that asked nothing,
+# and an update that asked and added the two example people. The paste sentence belongs to a made share link alone.
+$PasteWords = 'so you can paste it into an email or chat'
+$ClosingJustMe = @('Its link is copied\. Only you can open it for now:', 'see "Share it later" in INSTALL\.md')
+$ClosingPeople = 'Its link is copied\. Only you and the people you shared it with \(ana@example\.com,ben@example\.com\) can open it:'
+$ClosingUpdate = 'Its link is copied\. It opens for you and for anyone who already has access:'
+$ClosingUpdatePeople = 'Its link is copied\. It opens for you, for ana@example\.com,ben@example\.com and for anyone who already has access:'
+$NoPasteWords = @('paste it into an email')
 # The line the black window shows on each way into the Node.js route: where PowerShell is blocked outright (Get-Mordecai.cmd
 # says it before downloading; Install-Mordecai.cmd says nothing), and where PowerShell starts but won't run Mordecai's setup
 # script (a Group Policy execution policy; both shells say it after their second question). The PowerShell route shows neither.
@@ -396,7 +455,7 @@ $Scenarios = @{
   'fresh-ps' = @{
     Description = 'First install from the unzipped release (Install-Mordecai.cmd), PowerShell dialogs, fake build.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords + $NoRouteLines + @($NpmRerunLine); SetupLacks = @('npm-error.txt'); LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'fault-deploy' = @{
     Description = 'fresh-ps where publishing fails (FAKE_MS_FAIL=deploy): setup stops in plain words, adds what Microsoft said with its details on one line and never the session ID, and goes no further.'
@@ -421,12 +480,16 @@ $Scenarios = @{
   'fault-register' = @{
     Description = 'fresh-ps where Microsoft refuses to register the app (FAKE_MS_FAIL=init): setup stops in plain words, adds what Microsoft said, and connects nothing.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init' }; ExpectStop = "Microsoft didn't register the app\. Ask your IT admin"; LastSaw = @($SaidInit); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') })
+    Phases = @(
+      @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init' }; ExpectStop = "Microsoft didn't register the app\. Ask your IT admin"; LastSaw = @($SaidInit) + $StopNothingPlacedNoId; LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+      @{ Entry = 'package'; Check = 'fresh' })
   }
   'fault-register-node' = @{
     Description = 'fault-register where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'init' }; ExpectStop = "Microsoft didn't register the app\. Ask your IT admin"; LastSaw = @($SaidInit); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') })
+    Phases = @(
+      @{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'init' }; ExpectStop = "Microsoft didn't register the app\. Ask your IT admin"; LastSaw = @($SaidInit) + $StopNothingPlacedNoId; LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' })
   }
   'fault-register-env-id' = @{
     Description = 'fault-register with a made-up environment ID typed in: the call carries it, and the stop says to check it and adds what Microsoft said.'
@@ -451,22 +514,22 @@ $Scenarios = @{
   'env-id-share-ps' = @{
     Description = 'fresh-ps registering in a made-up environment ID, then sharing with two made-up example.com addresses: both calls carry what was typed.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Dialogs = $EnvIdDialogs + $SharePeopleDialogs; MsCalls = @($EnvIdCall, $SharePeopleCall); Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; Dialogs = $EnvIdDialogs + $SharePeopleDialogs; MsCalls = @($EnvIdCall, $SharePeopleCall); LastSaw = @($ClosingPeople); LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'env-id-share-node' = @{
     Description = 'env-id-share-ps where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $EnvIdConsole + $SharePeopleConsole; MsCalls = @($EnvIdCall, $SharePeopleCall); Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $EnvIdConsole + $SharePeopleConsole; MsCalls = @($EnvIdCall, $SharePeopleCall); LastSaw = @($ClosingPeople); LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'share-link-ps' = @{
     Description = 'fresh-ps sharing with anyone in the organization who has the link: a link is created, and the closing message gives it.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Dialogs = $ShareLinkDialogs; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/'); Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; Dialogs = $ShareLinkDialogs; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/', "Its link is copied, $PasteWords"); Check = 'fresh' })
   }
   'share-link-node' = @{
     Description = 'share-link-ps where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $ShareLinkConsole; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/'); Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $ShareLinkConsole; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/', "Its link is copied, $PasteWords"); Check = 'fresh' })
   }
   'fault-build' = @{
     Description = 'fresh-ps where the app does not build (FAKE_NPM_FAIL=build).'
@@ -476,7 +539,7 @@ $Scenarios = @{
   'update-ps' = @{
     Description = 'fresh-ps, then Install-Mordecai.cmd again in the same folder: an update that keeps the registered app.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'package'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'package'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; LastSaw = @($ClosingUpdate); LastNotSaw = $NoPasteWords; Check = 'update' })
   }
   'get-mordecai-local' = @{
     Description = 'First install through Get-Mordecai.cmd, a local zip of this working tree standing in for the GitHub download.'
@@ -521,13 +584,13 @@ $Scenarios = @{
   'fresh-node' = @{
     Description = 'First install where PowerShell is blocked by a file Windows refuses to start (the others record every start instead): Install-Mordecai.cmd takes install-windows.cmd + .mjs.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked-file'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked-file'; NotSaw = $NoCopilotStudioWords + $NoRouteLines + @($NpmRerunLine); SetupLacks = @('npm-error.txt'); LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'update-node' = @{
     Description = 'A first install where PowerShell is blocked, then Install-Mordecai.cmd again with PowerShell still blocked.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
-      @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
+      @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; LastSaw = @($ClosingUpdate); LastNotSaw = $NoPasteWords; Check = 'update' })
   }
   'get-mordecai-node' = @{
     Description = 'Get-Mordecai.cmd (local zip) where PowerShell is blocked.'
@@ -916,8 +979,12 @@ $Scenarios = @{
   }
 }
 # A run that blocks nothing says nothing of a data policy (#336): the plain installs, their updates and every Gestalt scenario never show the warning.
-foreach ($name in @('fresh-ps', 'fresh-node', 'update-ps', 'update-node') + @($Scenarios.Keys | Where-Object { $_ -like 'gestalt-*' })) {
+foreach ($name in @('fresh-ps', 'fresh-node', 'update-ps', 'update-node') + @($Scenarios.Keys | Where-Object { $_ -like 'gestalt-*' -or $_ -like 'update-keeps-gestalt-*' })) {
   foreach ($ph in $Scenarios[$name].Phases) { $ph.NotSaw = @($ph.NotSaw | Where-Object { $_ }) + $NoDataPolicyWords }
+}
+# fresh and update on each route show no Git Credential Manager line (spec #369, #374's criterion).
+foreach ($name in @('fresh-ps', 'fresh-node', 'update-ps', 'update-node', 'update-icon')) {
+  foreach ($ph in $Scenarios[$name].Phases) { $ph.NotSaw = @($ph.NotSaw | Where-Object { $_ }) + $NoGcmWords }
 }
 
 # ---- Setup's upload (#214): the stand-in Git host and Git Credential Manager (fake-git.mjs) fail it the ways the platform does ----
@@ -962,7 +1029,7 @@ $SecondRemoteSortsFirst = {
 $ResumeAfterUploadStop = @{ Entry = 'package'; Check = 'resume' }
 
 # One scenario on both Windows routes: <name>-ps and <name>-node, the phases the same but for the route and its words (a key
-# ending in -ps or -node adds to that key on that route only). $Expect and $ExpectSymptom as a scenario's. With -BarePs the
+# ending in -ps or -node adds to that key on that route only: Saw, NotSaw, SawInWindow, LastSaw and Console). $Expect and $ExpectSymptom as a scenario's. With -BarePs the
 # PowerShell route's is just <name>.
 function Add-RouteScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '', [switch]$BarePs) {
   foreach ($route in 'ps', 'node') {
@@ -971,7 +1038,7 @@ function Add-RouteScenario([hashtable]$To, [string]$Name, [string]$Description, 
       $copy = @{}
       foreach ($k in $ph.Keys) { $copy[$k] = $ph[$k] }
       if ($route -eq 'node') { $copy['PowerShell'] = 'blocked' }
-      foreach ($k in 'Saw', 'NotSaw', 'SawInWindow', 'LastSaw') {
+      foreach ($k in 'Saw', 'NotSaw', 'SawInWindow', 'LastSaw', 'Console') {
         if ($copy.ContainsKey("$k-$route")) { $copy[$k] = @($copy[$k] | Where-Object { $_ }) + @($copy["$k-$route"]) }
       }
       foreach ($k in @($copy.Keys | Where-Object { $_ -match '-(ps|node)$' })) { $copy.Remove($k) }
@@ -987,7 +1054,8 @@ function Add-RouteScenario([hashtable]$To, [string]$Name, [string]$Description, 
 }
 
 # One upload scenario on both routes (mac-scenarios.mjs has each one's Mac twin, under the same name).
-function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) { Add-RouteScenario $To $Name $Description $Phases }
+# $Expect and $ExpectSymptom as a scenario's (default green), so a scenario can be written red first (#331).
+function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '') { Add-RouteScenario $To $Name $Description $Phases $Expect $ExpectSymptom }
 
 $Upload = @{}
 Add-UploadScenario $Upload 'upload-told-first' 'A first install: before the upload, setup says Git may ask for a sign-in in a window named Git Credential Manager (which button, which account, not to close it), in the black window before the window opens.' @(
@@ -1041,6 +1109,95 @@ Add-UploadScenario $Upload 'upload-tracked-remote' 'An update where the copy als
   @{ Entry = 'package'; Before = $SecondRemoteSortsFirst; Upstream = 'origin'; Check = 'update' })
 foreach ($k in $Upload.Keys) { $Scenarios[$k] = $Upload[$k] }
 
+# ---- Registering: what Microsoft refused and whose move it is (spec #281) ----
+# Each on both routes (fault-register-<kind> and fault-register-<kind>-node; mac-scenarios.mjs FAULT_SCENARIOS has each one's Mac twin under the
+# same name). The second phase removes the fault: the fresh check, and exactly one registration.
+$Register = @{}
+Add-RouteScenario $Register 'fault-register-no-environment' 'Microsoft gives the Manager no developer environment (FAKE_MS_FAIL=init-no-environment, no ID typed): setup stops with today''s lead sentence, and the line after "Microsoft said:" holds the status, the service''s words and the way past it (never the session ID); nothing is connected. Run again with the fault gone: one registration.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-no-environment' }; ExpectStop = $StopNoEnvironment; LastSaw = @($SaidNoEnvironment, 'If your organization uses environment routing, they can also add you to a group that a routing rule covers'); LastNotSaw = $NoSessionId + $NoGuid; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Check = 'fresh' }) -BarePs
+Add-RouteScenario $Register 'fault-register-timeout' 'The developer environment took too long (FAKE_MS_FAIL=init-timeout, no ID typed): setup stops with the too-slow sentence (wait, run again, then ask IT for an environment ID), the line after "Microsoft said:" keeps the tool''s timeout sentence, and nothing is connected. Run again with the fault gone: one registration.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-timeout' }; ExpectStop = $StopTimeout; LastSaw = @($SaidTimeout); LastNotSaw = $NoSessionId + $NoGuid; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Check = 'fresh' }) -BarePs
+Add-RouteScenario $Register 'fault-register-refused-code' 'Microsoft refuses registering with a Microsoft error code (FAKE_MS_FAIL=init-aadsts): setup stops with the AADSTS sentence, the code whole in the line after "Microsoft said:" (no trace or correlation id, no session id), and nothing is connected. Run again with the fault gone: one registration.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-aadsts' }; ExpectStop = $StopRefusedCode; LastSaw = @($SaidRefusedCode); LastNotSaw = $NoSessionId + $NoGuid + @('Trace ID', 'Correlation ID'); Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Check = 'fresh' }) -BarePs
+Add-RouteScenario $Register 'fault-register-accounts' 'Microsoft''s setup tool holds several accounts and none is chosen (FAKE_MS_FAIL=init-accounts): setup stops with the several-accounts sentence (the Manager''s move), the line after "Microsoft said:" shows both addresses as <email> and never in full, and nothing is connected. Run again with the fault gone: one registration.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-accounts' }; ExpectStop = $StopAccounts; LastSaw = @($SaidAccounts); LastNotSaw = $NoSessionId + $NoGuid + @('ana@contoso\.example', 'ben@fabrikam\.example'); Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Check = 'fresh' }) -BarePs
+foreach ($k in $Register.Keys) { $Scenarios[$k] = $Register[$k] }
+
+# ---- Sharing (spec #295): who can open the link, and the question an update asks only when sharing is open ----
+# Each scenario runs on the PowerShell route (-ps) and the Node.js route (-node), declared through one helper so a Mac self-test can
+# scan them (mac-scenarios.mjs has each one's Mac twin, under the same name). ShareLater (yes | absent) reads the setup folder's
+# 'share-later' setting after the phase.
+
+# One sharing scenario on both routes: <name>-ps and <name>-node.
+function Add-ShareScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) { Add-RouteScenario $To $Name $Description $Phases }
+
+# What the INSTALL.md line writes into the setup folder (echo yes>share-later: the word and a line break), made before a phase.
+$WriteShareLater = { param($Sandbox, $AppDir) [IO.File]::WriteAllText((Join-Path $Sandbox.Setup 'share-later'), "yes`r`n", [Text.ASCIIEncoding]::new()) }
+$AskedWhoElse = 'Who else should be able to open it'
+$NothingShared = @('app share', 'app share link create')
+$UninstallNodeConsole = @(@{ Prompt = 'Press Y to uninstall or N to cancel: '; Send = 'Y' }, @{ Prompt = 'Press any key to continue \. \. \. '; Close = $true; Done = $true })
+
+$Share = @{}
+Add-ShareScenario $Share 'share-later' 'A first install that chose "Just me" says only the Manager can open the link and where to read how to share later. The INSTALL.md line then writes yes into share-later: the update asks who else should open it, shares with two people, ends with the people it added and anyone who already has access, and the setting is gone. A third run asks nothing. A fourth is the uninstall, with the setting written again: no setup folder is left.' @(
+  @{ Entry = 'package'; LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'fresh' },
+  @{ Entry = 'package'; Before = $WriteShareLater; Dialogs = $SharePeopleDialogs; Console = $SharePeopleConsole; Saw = @($AskedWhoElse); MsCallCounts = @{ $SharePeopleCall = 1 }; LastSaw = @($ClosingUpdatePeople); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'update' },
+  @{ Entry = 'package'; NotSaw = @($AskedWhoElse); NoMsCalls = $NothingShared; LastSaw = @($ClosingUpdate); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'update' },
+  @{ Entry = 'uninstall'; Before = $WriteShareLater; 'Console-node' = $UninstallNodeConsole; Check = 'uninstalled' })
+# The stop for a refused share with named people (spec #295, shareStop kind people): the addresses setup sent, Microsoft's line, and, on the
+# PowerShell route alone, where the details are. No bare setup-tool command, and no advice to type one. The dialog rule clicks OK, so a
+# failure shows as the asserted words and not as "unexpected dialog".
+$StopPeople = "Sharing with ana@example\.com,ben@example\.com didn't work, so these people were not added\."
+$SaidShare = 'Microsoft said: The fake ms CLI was told to fail \(FAKE_MS_FAIL=share\)\.'
+$BlackWindowDetails = 'The black window shows the details\.'
+$NoShareAdvice = @('you can share later with', 'ms app ')
+$PeopleStopDialog = @{ Match = '^Sharing with ana@example\.com,ben@example\.com didn''t work'; Click = 'OK' }
+$ClosingFailed = @('Its link is copied\. Only you can open it for now, because sharing didn''t work:', 'Setup asks about sharing again the next time you update Mordecai\.')
+$ClosingUpdateFailed = @($ClosingUpdate, 'Sharing didn''t work this time\. Setup asks about sharing again the next time you update Mordecai\.')
+# "Specific people" with nothing typed: an update's answer that adds nobody and refuses nothing.
+$ShareNobodyDialogs = @(@{ Match = '^Mordecai is published\. Who else'; Choose = "Specific people (I'll type their work emails)"; Click = 'OK' }, @{ Match = '^Type their work emails'; Fill = ''; Click = 'OK' })
+$ShareNobodyConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "2`r`n" }, @{ Prompt = 'Type their work emails, separated by commas: '; Send = "`r`n" })
+Add-ShareScenario $Share 'share-people-fail' 'Sharing with two people is refused (FAKE_MS_FAIL=share): the stop names the addresses setup sent and repeats Microsoft''s line (on the PowerShell route it says where the details are), gives no command to type, and the closing words say only the Manager can open the link because sharing didn''t work, with the setting left on. An update with no fault asks the sharing question again: "Specific people" with nothing typed makes no share call, ends with the update words, and the setting is gone. An update where the share is refused again ends with the update-failed words, never "Only you", and the setting stays.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'share' }; Dialogs = $SharePeopleDialogs + @($PeopleStopDialog); Console = $SharePeopleConsole; MsCalls = @($SharePeopleCall)
+    Saw = @($StopPeople, $SaidShare); NotSaw = $NoShareAdvice; 'Saw-ps' = @($BlackWindowDetails); 'NotSaw-node' = @($BlackWindowDetails)
+    LastSaw = $ClosingFailed; LastNotSaw = $NoPasteWords; ShareLater = 'yes'; Check = 'fresh' },
+  @{ Entry = 'package'; Dialogs = $ShareNobodyDialogs; Console = $ShareNobodyConsole; Saw = @($AskedWhoElse); NoMsCalls = @('app share', 'app share link create'); NotSaw = $NoShareAdvice
+    LastSaw = @($ClosingUpdate); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'update' },
+  @{ Entry = 'package'; Before = $WriteShareLater; Env = @{ FAKE_MS_FAIL = 'share' }; Dialogs = $SharePeopleDialogs + @($PeopleStopDialog); Console = $SharePeopleConsole; MsCalls = @($SharePeopleCall)
+    Saw = @($StopPeople, $SaidShare); NotSaw = $NoShareAdvice; LastSaw = $ClosingUpdateFailed; LastNotSaw = @('Only you'); ShareLater = 'yes'; Check = 'update' })
+
+# The link for the whole organization counts as made only when the call exited 0 and printed an address that is not the app's own (spec #295,
+# shareLink). When it was not made, setup shows the link stop (Microsoft's line only when the call failed) and the offer in the same window:
+# one dialog on the PowerShell route (buttons Cancel and "Share with people"), the stop printed and a yes/no question on the Node.js route.
+# The dialog rules click OK or the named button, so a failure shows as the asserted words and not as "unexpected dialog".
+$StopLink = "Microsoft didn't make a link for your whole organization\."
+$OfferWords = 'Share it with specific people instead\?'
+$SaidLink = 'Microsoft said: The fake ms CLI was told to fail \(FAKE_MS_FAIL=link\)\.'
+$SaidLinkUrlFail = 'Microsoft said: The fake ms CLI was told to fail \(FAKE_MS_FAIL=link-url-fail\)\.'
+$ShareAddress = 'apps\.fake-ms\.invalid/share/'
+$LinkStopDialog = @{ Match = "^Microsoft didn't make a link for your whole organization"; Click = 'Share with people' }
+$LinkStopDecline = @{ Match = "^Microsoft didn't make a link for your whole organization"; Click = 'Cancel' }
+$OfferConsole = @{ Prompt = 'Share it with specific people instead\? Press Y and Enter for yes, or just Enter for no: ' }
+$OfferYes = $OfferConsole + @{ Send = "y`r`n" }
+$OfferNo = $OfferConsole + @{ Send = "`r`n" }
+Add-ShareScenario $Share 'share-link-fail' 'The link for the whole organization is refused (FAKE_MS_FAIL=link) and the offer is declined: the dialog says Microsoft made no link, repeats Microsoft''s line and ends with the offer; the last message says only the Manager can open the link because sharing didn''t work, with no paste sentence; no share call is made; the setting is left on.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link' }; Dialogs = $ShareLinkDialogs + @($LinkStopDecline); Console = $ShareLinkConsole + @($OfferNo); MsCalls = @('^app share link create$'); NoMsCalls = @('app share')
+    Saw = @($StopLink, $SaidLink, $OfferWords); LastSaw = $ClosingFailed; LastNotSaw = $NoPasteWords; ShareLater = 'yes'; Check = 'fresh' })
+Add-ShareScenario $Share 'share-link-url-fail' 'The link call prints a share address and exits 1 (FAKE_MS_FAIL=link-url-fail), the offer is declined: the exit code is read, so the address is not taken as a share link. The same words as share-link-fail, and the last message does not hold the address.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link-url-fail' }; Dialogs = $ShareLinkDialogs + @($LinkStopDecline); Console = $ShareLinkConsole + @($OfferNo); MsCalls = @('^app share link create$'); NoMsCalls = @('app share')
+    Saw = @($StopLink, $SaidLinkUrlFail, $OfferWords); LastSaw = $ClosingFailed; LastNotSaw = $NoPasteWords + @($ShareAddress); ShareLater = 'yes'; Check = 'fresh' })
+Add-ShareScenario $Share 'share-link-no-url' 'The link call exits 0, prints no address and writes one warning line to its error stream (FAKE_MS_FAIL=link-no-url), and the offer is accepted with two addresses: the dialog has the same first sentence and no "Microsoft said:" (the call did not fail, so its warning is not a refusal from Microsoft), the one share call carries the cleaned addresses, the last message is the people words, and the setting is gone.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link-no-url' }; Dialogs = $ShareLinkDialogs + @($LinkStopDialog) + @($SharePeopleDialogs[1]); Console = $ShareLinkConsole + @($OfferYes) + @($SharePeopleConsole[1]); MsCalls = @('^app share link create$', $SharePeopleCall); MsCallCounts = @{ $SharePeopleCall = 1 }
+    Saw = @($StopLink, $OfferWords, "Share link created for"); NotSaw = @('Microsoft said:'); LastSaw = @($ClosingPeople); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'fresh' })
+Add-ShareScenario $Share 'share-link-and-people-fail' 'Both shares are refused (FAKE_MS_FAIL=link,share) and the offer is accepted: the link stop and then the people stop, in that order; the last message is the failed words and the setting is left on.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link,share' }; Dialogs = $ShareLinkDialogs + @($LinkStopDialog) + @($SharePeopleDialogs[1], $PeopleStopDialog); Console = $ShareLinkConsole + @($OfferYes) + @($SharePeopleConsole[1]); MsCalls = @('^app share link create$', $SharePeopleCall)
+    Saw = @("$StopLink[\s\S]*$StopPeople", $SaidLink, $SaidShare); LastSaw = $ClosingFailed; LastNotSaw = $NoPasteWords; ShareLater = 'yes'; Check = 'fresh' })
+
+foreach ($k in $Share.Keys) { $Scenarios[$k] = $Share[$k] }
+
 # ---- The app folder (#307, spec #304): names the build or the hand-over can't read, a network share, a user folder with an & ----
 # The app folder sits under an organization-style OneDrive name (Folder, relative to the sandbox), the user folder staying clean.
 # FAKE_NPM_BUILD=shim makes the build the real one's: the stand-in npm lays a stub vite with the launcher npm itself writes, and
@@ -1053,30 +1210,48 @@ $Semicolon = & $AppFolder 'OneDrive - Smith; Jones'
 $Percent = & $AppFolder 'OneDrive - Smith%Jones'
 $Bracket = & $AppFolder 'OneDrive - Smith [Jones]'
 $OddName = & $AppFolder "OneDrive - Zoë Núñez (Org), Inc! a=b O'Brien"
+# The stops of the folder check (#308, setup-check.mjs folderStop): the sentence's opening, as the spec words it, any run of spaces
+# between words (a window may wrap them). The destination is the user folder here (the sandbox's own, which passes the check). An & is
+# optional in them: the harness reads a pop-up through UI Automation, whose name for a label leaves out an & even where the screen shows it
+# (UseMnemonic off), so the gate's text rule holds that setting (tests/lint/installer.mjs dialogMnemonicProblems), not a scenario.
+$FolderWordsOf = { param($t) (([regex]::Escape($t)) -replace '\\ ', '\s+') -replace '&', '&?' }
+$StopCharacters = & $FolderWordsOf "Mordecai can't be set up in this folder: its path has an &, a ^ or a ;"
+$StopShare = & $FolderWordsOf "Mordecai can't be set up in this folder: it is on a network share ("
+$StopSetupFolder = & $FolderWordsOf "Mordecai can't be set up on this computer yet: the setup folder ("
+$ToUserFolder = 'such\s+as\s+your\s+user\s+folder\s+\(.+\),\s+then\s+double-click\s+Install-Mordecai\s+in\s+the\s+moved\s+folder'
+$NotTheBuild = @("The app didn't build", 'is not recognized as an internal or external command', 'cannot find the path specified')
+# One phase that stops at the folder check: the route it must take, the stop, the destination, none of today's symptoms, and no call of
+# Microsoft's setup tool or npm (a stop before the app is installed).
+function New-FolderStopPhase([string]$Route, [string]$Stop, [string[]]$Said, [hashtable]$More) {
+  $phase = @{ Entry = 'package'; Route = $Route; ExpectStop = $Stop; LastSaw = $Said; NotSaw = $NotTheBuild; NoMsCalls = $EveryMsVerb; NoNpmCalls = $true }
+  if ($Route -eq 'node') { $phase.PowerShell = 'blocked' }
+  foreach ($k in $More.Keys) { $phase[$k] = $More[$k] }
+  return $phase
+}
 $Scenarios['amp-ps'] = @{
-  Description = 'First install from a folder whose parent has an & (OneDrive - Smith & Jones), PowerShell route, the build as the real one runs it: cmd cuts npm''s launcher for the build tool at the &.'
-  Expect = "red: Setup stopped: The app didn't build."
-  Phases = @(@{ Entry = 'package'; Folder = $Amp; Env = $Shim; Check = 'fresh' })
+  Description = 'First install from a folder whose parent has an & (OneDrive - Smith & Jones), PowerShell route: setup stops before the setup tool and npm and says the path has an &, a ^ or a ; and where to move the Mordecai folder. (Before #308: cmd cut npm''s launcher for the build tool at the &, and the build failed.)'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'ps' $StopCharacters @($StopCharacters, $ToUserFolder, 'Smith\s+&?\s*Jones') @{ Folder = $Amp; Env = $Shim }))
 }
 $Scenarios['amp-node'] = @{
   Description = 'amp-ps where PowerShell is blocked (install-windows.cmd and .mjs).'
-  Expect = "red: Setup stopped: The app didn't build."
-  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Amp; Env = $Shim; Check = 'fresh' })
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'node' $StopCharacters @($StopCharacters, $ToUserFolder, 'Smith\s+&?\s*Jones') @{ Folder = $Amp; Env = $Shim }))
 }
 $Scenarios['caret-ps'] = @{
-  Description = 'amp-ps with a ^ in the parent: cmd mangles the launcher''s path.'
-  Expect = "red: Setup stopped: The app didn't build."
-  Phases = @(@{ Entry = 'package'; Folder = $Caret; Env = $Shim; Check = 'fresh' })
+  Description = 'amp-ps with a ^ in the parent: the same stop (before #308 cmd mangled the launcher''s path).'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'ps' $StopCharacters @($StopCharacters, $ToUserFolder) @{ Folder = $Caret; Env = $Shim }))
 }
 $Scenarios['caret-node'] = @{
-  Description = 'caret-ps where PowerShell is blocked: Install-Mordecai.cmd hands over to install-windows.cmd with call "<full path>", which reads the path a second time and eats the ^.'
-  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
-  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Caret; Env = $Shim; Check = 'fresh' })
+  Description = 'caret-ps where PowerShell is blocked: Install-Mordecai.cmd enters a folder whose path has a ^ and starts install-windows.cmd by a relative name (call "<full path>" reads the path a second time and eats the ^), so setup reaches the same stop as caret-ps. (Before #310 the hand-over printed "The system cannot find the path specified.")'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'node' $StopCharacters @($StopCharacters, $ToUserFolder) @{ Folder = $Caret; Env = $Shim }))
 }
 $Scenarios['semicolon-ps'] = @{
-  Description = 'amp-ps with a ; in the parent: npm puts <folder>\node_modules\.bin on the search path and the ; splits it, so the build tool is never found.'
-  Expect = "red: Setup stopped: The app didn't build."
-  Phases = @(@{ Entry = 'package'; Folder = $Semicolon; Env = $Shim; Check = 'fresh' })
+  Description = 'amp-ps with a ; in the parent: the same stop (before #308 npm put <folder>\node_modules\.bin on the search path and the ; split it, so the build tool was never found).'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'ps' $StopCharacters @($StopCharacters, $ToUserFolder) @{ Folder = $Semicolon; Env = $Shim }))
 }
 $Scenarios['percent-ps'] = @{
   Description = 'Control: a % in the parent, PowerShell route. The PowerShell route installs from it today.'
@@ -1084,18 +1259,18 @@ $Scenarios['percent-ps'] = @{
   Phases = @(@{ Entry = 'package'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['percent-node'] = @{
-  Description = 'percent-ps where PowerShell is blocked: the hand-over to install-windows.cmd reads the path a second time and eats the %.'
-  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
+  Description = 'percent-ps where PowerShell is blocked: Install-Mordecai.cmd enters a folder whose path has a % and starts install-windows.cmd by a relative name, so the hand-over no longer reads the path a second time and eats the %. (Before #310 it printed "The system cannot find the path specified.")'
+  Expect = 'green'
   Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['percent-get-node'] = @{
-  Description = 'Get-Mordecai.cmd where PowerShell is blocked, copying the app into a folder with a % in its path (MORDECAI_DIR), then handing over to install-windows.cmd.'
-  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
+  Description = 'Get-Mordecai.cmd where PowerShell is blocked, copying the app into a folder with a % in its path (MORDECAI_DIR), then handing over to install-windows.cmd by a relative name from inside that folder (#310).'
+  Expect = 'green'
   Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['bracket-ps'] = @{
-  Description = 'A [ and ] in the parent, PowerShell route: Resolve-Path and Set-Location in the first two lines of install-windows.ps1 read the path as a wildcard pattern.'
-  Expect = "red: Setup stopped: Couldn't prepare this folder with Git."
+  Description = 'A [ and ] in the parent, PowerShell route: the first two lines of install-windows.ps1 read and enter the app folder by literal path (before #309 Resolve-Path and Set-Location read it as a wildcard pattern, found nothing, and Git ran in the Windows PowerShell folder: Setup stopped at "Couldn''t prepare this folder with Git."). The Windows-folder guard stays: a red run would have run Git there.'
+  Expect = 'green'
   Phases = @(@{ Entry = 'package'; Folder = $Bracket; WindowsFolder = $true; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['bracket-node'] = @{
@@ -1104,20 +1279,20 @@ $Scenarios['bracket-node'] = @{
   Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Bracket; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['unc-ps'] = @{
-  Description = 'The app folder reached through its network form (\\<this computer>\<drive>$\...), PowerShell route: cmd can''t use a network path as its working folder ("UNC paths are not supported. Defaulting to Windows directory.") and runs in the Windows folder, and setup goes on to the build. Nothing of the stand-ins may appear in the Windows folder.'
-  Expect = "red: Setup stopped: The app didn't build."
-  Phases = @(@{ Entry = 'package'; Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim; Check = 'fresh' })
+  Description = 'The app folder reached through its network form (\\<this computer>\<drive>$\...), PowerShell route: setup stops before the setup tool and npm and says the folder is on a network share and where to move it. Nothing of the stand-ins may appear in the Windows folder (before #308 cmd fell back to the Windows folder and setup went on to the build).'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'ps' $StopShare @($StopShare, $ToUserFolder) @{ Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim }))
 }
 $Scenarios['unc-node'] = @{
-  Description = 'unc-ps where PowerShell is blocked: the launcher can''t enter the network folder ("CMD does not support UNC paths as current directories.") and runs on in the Windows folder, where Git has no repository to prepare.'
-  Expect = "red: Setup stopped: Couldn't prepare this folder with Git."
-  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim; Check = 'fresh' })
+  Description = 'unc-ps where PowerShell is blocked: install-windows.mjs reads its own folder as a network path and stops with the same words (before #308 the launcher could not enter the network folder, ran on in the Windows folder, and Git had no repository to prepare there).'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'node' $StopShare @($StopShare, $ToUserFolder) @{ Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim }))
 }
 $Scenarios['home-amp-get'] = @{
-  Description = 'Get-Mordecai.cmd, PowerShell route, for a person whose Windows user folder has an & (C:\Users\Smith & Jones): the setup folder and the default app folder both hold it. Red today because npm''s launcher for the setup tool (MordecaiSetup\node_modules\.bin\ms.cmd) is cut at the &, before the app folder matters.'
-  Expect = "red: Setup stopped: Microsoft's setup tool didn't start."
+  Description = 'Get-Mordecai.cmd, PowerShell route, for a person whose Windows user folder has an & (C:\Users\Smith & Jones): the setup folder and the default app folder both hold it. Setup stops before the setup tool (whose launcher is cut at the &) with the setup folder''s words, for IT, and never the characters sentence.'
+  Expect = 'green'
   Home = 'Smith & Jones'
-  Phases = @(@{ Entry = 'get-mordecai'; Env = $Shim; Check = 'fresh' })
+  Phases = @((New-FolderStopPhase 'ps' $StopSetupFolder @($StopSetupFolder, 'for\s+your\s+IT\s+admin') @{ Entry = 'get-mordecai'; Env = $Shim; NotSaw = $NotTheBuild + @('its path has an &') }))
 }
 $Scenarios['odd-name-ps'] = @{
   Description = 'Control: a parent with spaces, accents, parentheses, a comma, an exclamation mark, an equals sign and an apostrophe, PowerShell route. Nothing stops a name that builds.'
@@ -1277,12 +1452,13 @@ Add-RouteScenario $Cert 'cert-always' 'A certificate this computer doesn''t trus
 Add-RouteScenario $Cert 'cert-keeps-node-options' 'The Manager''s own NODE_OPTIONS (--max-old-space-size=4096) on such a network: the retry adds the trust option after it, and every later call carries both.' @(
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert'; NODE_OPTIONS = '--max-old-space-size=4096' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); TrustStays = $true
     NodeOptionsKept = '--max-old-space-size=4096'; SawInWindow = @($CertRetried); Check = 'fresh' }) -BarePs
-Add-RouteScenario $Cert 'cert-already-trusted' 'A computer whose NODE_OPTIONS already trusts its certificates (--use-system-ca), on a network whose certificate it doesn''t trust (cert-always): no retry and no retry line, one install of the setup tool, and the certificate stop with npm''s line (read from npm''s debug log).' @(
+Add-RouteScenario $Cert 'cert-already-trusted' 'A computer whose NODE_OPTIONS already trusts its certificates (--use-system-ca), on a network whose certificate it doesn''t trust (cert-always): no retry and no retry line, but the rerun line (#331) and the setup tool''s install once more (two installs, both with the option), then the certificate stop with npm''s line.' @(
   (@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert-always'; NODE_OPTIONS = '--use-system-ca' }; NpmLogs = 'sandbox'; ExpectStop = $CertToolStop; NotSaw = @($CertRetryLine)
-    NpmInstalls = @('trust'); NoMsCalls = $EveryMsVerb } + $CertToolStopWhole)) -BarePs
-Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry, no certificate words, no call with the trust option, and today''s stop.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\. $NpmNetworkWords"; NotSaw = @($CertRetryLine, 'NODE_EXTRA_CA_CERTS')
-    NoTrust = $true; NpmInstalls = @('plain', 'plain'); NoMsCalls = @('app deploy') }) -BarePs
+    NpmInstalls = @('trust', 'trust'); SawInWindow = @("$NpmRerunLine[\s\S]*Setup stopped"); NoMsCalls = $EveryMsVerb } + $CertToolStopWhole)) -BarePs
+# Only its purpose (the #340 cross-spec check), as the Mac twin: the stop's wording and the npm calls are other tickets' (#331, #378).
+Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry line, no certificate words, and no call with the trust option.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\."; NotSaw = @($CertRetryLine, $CertNpmWords, 'NODE_EXTRA_CA_CERTS')
+    NoTrust = $true }) -BarePs
 # Microsoft's setup tool on such a network (#342), with the pinned tool's own sentences (FAKE_MS_FAIL cert-login, cert-init-always,
 # cert-init-presented, offline-init): sign-in recovers with the trust option; registering that still fails names certificates or the
 # network, never Copilot Managed Runtime, and keeps "Microsoft said:". Exact counts of the tool's calls (MsCallCounts) and which ran with
@@ -1318,11 +1494,181 @@ Add-RouteScenario $Cert 'offline-register' 'Microsoft''s setup tool can''t reach
     LastNotSaw = $NoCmr; NotSaw = @($CertRetryLine); MsCallCounts = @{ '^app init' = 1; '^app add data-source' = 0 }; NoTrust = $true; NoMsCalls = $NothingAfterRegister }) -BarePs
 foreach ($k in $Cert.Keys) { $Scenarios[$k] = $Cert[$k] }
 
+# ---- A network that needs a proxy: npm (#377, #378) ----
+# Every phase reads the computer's proxy from a settings fixture (ProxySettings: none by default, manual, manual-source or script),
+# whose proxy is a closed port on 127.0.0.1 the harness holds for the phase. The stand-in npm fails every install the way npm does
+# when it can't connect (FAKE_NPM_FAIL=offline) until the call goes through that proxy with loopback left out of it, or always
+# (offline-always), or until the company source is left out (offline-source), or with a proxy's 407 (proxy-407). Setup tries once
+# more through the computer's proxy, keeps it for the rest of the run, and changes nothing outside the run (GlobalUnchanged also
+# compares this computer's internet settings and proxy variables). NpmProxied, ProxyStays and NoProxyHas read the stand-ins' logs.
+$ProxyRetryLine = Get-WordsPattern "Setup couldn't connect directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run."
+$TrustAddOn = Get-WordsPattern "For the rest of this run it also trusts the certificates this computer already trusts, as your browser does."
+$LeaveOutLine = Get-WordsPattern "Setup tries once more and leaves out of the proxy the addresses this computer leaves out, as your browser does."
+$ProxyAddOn = Get-WordsPattern "It also goes through the proxy this computer is set to use, as your browser does."
+$NpmProxyWords = Get-WordsPattern "This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block npm's package source. Show them the lines starting with ""npm error"" in"
+$NpmScriptWords = Get-WordsPattern "This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them the lines starting with ""npm error"" in"
+$ToolCouldnt = "Couldn't download Microsoft's setup tool \(@microsoft/cmr-cli@1\.1\.0\)\."
+# The route's own window word after the sentence (ROUTE_WORDS).
+$NpmWindowWords = @{ 'LastSaw-ps' = @('in\s+the\s+black\s+window\.'); 'LastSaw-node' = @('in\s+this\s+window\.') }
+# The same, then npm's own paragraph after an empty line (#331): what a connection that couldn't find its package source reads like.
+$NpmSaidNotFound = 'npm said: getaddrinfo ENOTFOUND <address> \(ENOTFOUND\)'
+$NpmSaid407 = 'npm said: E407'
+# Today's connection words end "... in <window> say what went wrong."; then npm's paragraph.
+$NpmNetworkWindowSaid = @{ 'LastSaw-ps' = @("in\s+the\s+black\s+window\s+say\s+what\s+went\s+wrong\.\r?\n\r?\n$NpmSaidNotFound"); 'LastSaw-node' = @("in\s+this\s+window\s+say\s+what\s+went\s+wrong\.\r?\n\r?\n$NpmSaidNotFound") }
+$NpmWindowWordsSaid407 = @{ 'LastSaw-ps' = @("in\s+the\s+black\s+window\.\r?\n\r?\n$NpmSaid407"); 'LastSaw-node' = @("in\s+this\s+window\.\r?\n\r?\n$NpmSaid407") }
+$NpmWindowWordsSaid = @{ 'LastSaw-ps' = @("in\s+the\s+black\s+window\.\r?\n\r?\n$NpmSaidNotFound"); 'LastSaw-node' = @("in\s+this\s+window\.\r?\n\r?\n$NpmSaidNotFound") }
+$ProxyRetried = "$ProxyRetryLine\s*$TrustAddOn"
+$ProxyRecovers = @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'offline' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); NpmProxied = @('direct', 'proxy', 'proxy')
+  ProxyStays = $true; TrustStays = $true; GlobalUnchanged = $true; SawInWindow = @($ProxyRetried); MsCallCounts = @{ '^app init' = 1; '^app deploy$' = 1 }; Check = 'fresh' }
+$ProxyNet = @{}
+Add-RouteScenario $ProxyNet 'proxy-npm' 'A network that only works through the proxy this computer is set to use (FAKE_NPM_FAIL=offline, a manual proxy in its settings): the setup tool''s npm ci fails once, setup says it tries once more through that proxy and trusts the computer''s certificates, and every later npm and ms call goes through it with loopback left out; the upload to the loopback Git host works; one registration, one publish; nothing outside the run changed.' @(
+  $ProxyRecovers) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-again' 'Nothing is remembered: a first install on such a network retries the setup tool''s install through the proxy; the update after it starts direct again, retries the app''s install through the proxy, and publishes.' @(
+  $ProxyRecovers,
+  @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'offline' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust'); NpmProxied = @('direct', 'proxy'); ProxyStays = $true; GlobalUnchanged = $true
+    SawInWindow = @($ProxyRetried); Check = 'update' }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-fails' 'The proxy this computer is set to use doesn''t get through either (offline-always): one retry through it, then "Couldn''t download Microsoft''s setup tool (...)." and the proxy sentence with npm''s package source and the route''s window; exactly two npm calls and nothing after.' @(
+  (@{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'offline-always' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmProxyWords"; SawInWindow = @($ProxyRetried)
+    NpmInstalls = @('plain', 'trust'); NpmProxied = @('direct', 'proxy'); NoMsCalls = $EveryMsVerb; NotSaw = @($NpmRerunLine); GlobalUnchanged = $true } + $NpmWindowWordsSaid)) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-407' 'The run already goes through the computer''s proxy (its HTTPS_PROXY is the settings'' proxy), which asks for a sign-in (proxy-407): no retry, and the proxy sentence.' @(
+  (@{ Entry = 'package'; ProxySettings = 'manual'; RunProxy = 'fixture'; Env = @{ FAKE_NPM_FAIL = 'proxy-407' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmProxyWords"
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine); NpmInstalls = @('plain', 'plain'); SawInWindow = @($NpmRerunLine); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmWindowWordsSaid407)) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-script' 'The computer finds its proxy through a proxy script (ProxySettings script), and npm can''t connect directly: no retry line, and the script sentence; two npm calls (the second reads npm''s words, #331), the rerun line, then the script sentence and npm''s own paragraph.' @(
+  (@{ Entry = 'package'; ProxySettings = 'script'; Env = @{ FAKE_NPM_FAIL = 'offline-always' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmScriptWords"
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine); NpmInstalls = @('plain', 'plain'); SawInWindow = @($NpmRerunLine); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmWindowWordsSaid)) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-none' 'No proxy setting at all (the default fixture), and npm can''t connect (offline-always): no retry, today''s words byte for byte, then npm''s own paragraph (#331), and two npm calls (the rerun line, then the second run that reads npm''s words).' @(
+  (@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'offline-always' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmNetworkWords"
+    NotSaw = @($ProxyRetryLine, $NpmProxyWords, $NpmScriptWords); NpmInstalls = @('plain', 'plain'); SawInWindow = @($NpmRerunLine); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmNetworkWindowSaid)) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-handoff' 'The run starts with what the getter hands on after its retry through the proxy (HTTPS_PROXY, HTTP_PROXY, NO_PROXY with loopback, NODE_USE_ENV_PROXY=1) on a network that only works through it (offline): no retry line, every call passes the first time through the proxy, and it publishes. It holds the hand-on.' @(
+  @{ Entry = 'package'; ProxySettings = 'manual'; HandOn = $true; Env = @{ FAKE_NPM_FAIL = 'offline' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'plain'); NpmProxied = @('proxy', 'proxy'); ProxyStays = $true
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine); GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-handoff-source' 'As proxy-handoff, where the computer leaves a made-up company package source out of the proxy and npm reaches it only direct (offline-source): one failed npm call, the leave-out retry line, and the second call''s NO_PROXY holds the source; it publishes.' @(
+  @{ Entry = 'package'; ProxySettings = 'manual-source'; HandOn = $true; Env = @{ FAKE_NPM_FAIL = 'offline-source' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); NpmProxied = @('proxy', 'proxy', 'proxy')
+    NoProxyHas = 'packages.contoso.invalid'; SawInWindow = @("$LeaveOutLine\s*$TrustAddOn"); NotSaw = @($ProxyRetryLine); GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-cert' 'A network that checks secure connections (FAKE_NPM_FAIL=cert) on a computer set to use a proxy (manual): the certificate retry line plus the proxy add-on, and the one retry carries both the trust option and the proxy; it publishes.' @(
+  @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); NpmProxied = @('direct', 'proxy', 'proxy'); ProxyStays = $true; TrustStays = $true
+    SawInWindow = @("$CertRetryLine\s*$ProxyAddOn"); GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+# Microsoft's setup tool on such a network (#381): the stand-in tool fails the way the pinned tool does when it can't reach the service
+# ("Network request failed for ...") until the call runs with NODE_USE_ENV_PROXY=1 and an HTTPS_PROXY (offline-login, offline-init), or
+# always, with a line naming a made-up proxy address and user:secret@ (offline-init-always). Setup tries once more through the computer's
+# proxy, or tells the tool to use the run's own HTTPS_PROXY when it carries no user name; a stop names the proxy and quotes the tool's line
+# cleaned. MsProxied reads the stand-in tool's log; NotLogged holds every harness log to the made-up password. Recorded red on the code
+# before #381: proxy-login stopped at "Sign-in didn't finish." with one auth login, proxy-tool-env at "Microsoft didn't register the app."
+# with one app init, proxy-tool-env-credential with the unreachable lead ("Check your internet connection"), and proxy-init-fails with
+# one app init and the proxy's address in the dialog.
+$ToolProxyWords = Get-WordsPattern "This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block Microsoft's setup service. Show them the line below."
+$ToolEnvLine = Get-WordsPattern "Microsoft's setup tool doesn't use the proxy in the HTTPS_PROXY setting by itself, so setup tries once more and tells it to, for the rest of this run."
+$SaidOfflineProxy = 'Microsoft said: Network request failed for POST https://api\.fake-ms\.invalid/apps\. Proxy <address> refused the tunnel - connect ECONNREFUSED <address>\.'
+Add-RouteScenario $ProxyNet 'proxy-login' 'Microsoft''s setup tool can''t reach the service at sign-in until it goes through the proxy this computer is set to use (FAKE_MS_FAIL=offline-login, a manual proxy): setup says it tries once more through that proxy, that a browser opens again, signs in once more through it, keeps it for every later call, and publishes; nothing outside the run changed.' @(
+  @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_MS_FAIL = 'offline-login' }; SawInWindow = @("$ProxyRetried\s*$SignInAgain[\s\S]*\(fake ms: window check"); NotSaw = @("Sign-in didn't finish")
+    MsCallCounts = @{ '^auth login$' = 2; '^app deploy$' = 1 }; MsProxied = @{ '^auth login$' = @('direct', 'proxy') }; ProxyStays = $true; TrustStays = $true; GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-tool-env' 'The run''s own HTTPS_PROXY (a held closed port on 127.0.0.1) with no proxy in this computer''s settings, and Microsoft''s setup tool can''t reach the service while it ignores that setting (offline-init): setup says the tool doesn''t use HTTPS_PROXY by itself and tries once more telling it to; registering recovers, and the install publishes.' @(
+  @{ Entry = 'package'; RunProxy = 'fixture'; Env = @{ FAKE_MS_FAIL = 'offline-init' }; SawInWindow = @("$ToolEnvLine\s*$TrustAddOn"); NotSaw = @($ProxyRetryLine, "Microsoft didn't register the app")
+    MsCallCounts = @{ '^app init' = 2; '^app deploy$' = 1 }; MsProxied = @{ '^app init' = @('direct', 'proxy') }; ProxyStays = $true; GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-tool-env-credential' 'The run''s own HTTPS_PROXY carries a made-up user name and password (before a held 127.0.0.1 port), and the setup tool can''t reach the service (offline-init): no retry, so setup never makes the tool send a password; the stop names the proxy, and neither the user name nor the password shows in the window, the dialog or any harness log.' @(
+  @{ Entry = 'package'; RunProxy = 'credential'; Env = @{ FAKE_MS_FAIL = 'offline-init' }; ExpectStop = "Microsoft didn't register the app\. $ToolProxyWords"; LastSaw = @("$RegisterNot$ToolProxyWords\r?\n\r?\n$SaidOffline")
+    LastNotSaw = $NoCmr; NotSaw = @($ToolEnvLine, $ProxyRetryLine, 'secret', 'user:'); NotLogged = @('secret'); MsCallCounts = @{ '^app init' = 1; '^app add data-source' = 0 }; NoTrust = $true
+    NoMsCalls = $NothingAfterRegister; GlobalUnchanged = $true }) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-init-fails' 'Registering fails even through the proxy this computer is set to use (offline-init-always, a manual proxy), with a line that names a made-up proxy address and user:secret@: one retry through the proxy, then "Microsoft didn''t register the app." with the proxy sentence and "Microsoft said:" with the line cleaned, never the address, the user name or the password; nothing is connected.' @(
+  @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_MS_FAIL = 'offline-init-always' }; ExpectStop = "Microsoft didn't register the app\. $ToolProxyWords"; LastSaw = @("$RegisterNot$ToolProxyWords\r?\n\r?\n$SaidOfflineProxy")
+    LastNotSaw = $NoCmr + @('secret', 'proxy\.fake-ms\.invalid', '10\.0\.0\.5'); SawInWindow = @($ProxyRetried); MsCallCounts = @{ '^app init' = 2; '^app add data-source' = 0 }
+    MsProxied = @{ '^app init' = @('direct', 'proxy') }; NoMsCalls = $NothingAfterRegister; GlobalUnchanged = $true }) -BarePs
+foreach ($k in $ProxyNet.Keys) { $Scenarios[$k] = $ProxyNet[$k] }
+
+# ---- What npm said (#329, #331): one stop for what npm reported, and one more run that reads it ----
+# The stand-in npm fails the app's install (install:<sample>) or the setup tool's npm ci from its lock (tool:<sample>) with the npm 11
+# error a sample of tests/installer/npm-samples.mjs holds, and writes npm's debug log too (:once fails the first call only; the
+# harness gives each phase its own FAKE_NPM_STATE). Each run shows the failed call, the rerun line (#331) and the second run, which
+# keeps npm's text for the stop: the Module's words, then npm's own paragraph. Each scenario names one step and one cause; the
+# causes are proven in the gate (tests/lint/installer-npm.mjs). The company-source ones set npm_config_registry as company-feed
+# does, to a made-up source; none is RealBuild (the stand-in fakes the app's install only when it is off). #387 turns npm-network,
+# npm-files and npm-app-control (the app's step on the public source) into skip scenarios later.
+$CompanyFeed = 'https://packages.contoso.invalid/npm/'
+$FeedHost = 'packages\.contoso\.invalid'
+$AppParts = 'the parts the app is built from'
+$NoWeek = @('(?i)\bweek\b')
+$NoInternetWords = @('Check your internet connection', 'ask your IT admin whether a proxy')
+$NoForce = @('(?i)\bforc(e|ing)\b')
+$HeldBackFirst = Get-WordsPattern "Couldn't download $AppParts. Your organization's package source (packages.contoso.invalid) didn't have a part this version needs. Such sources often hold new versions back for about a week."
+$NetworkFirst = Get-WordsPattern "Couldn't download $AppParts. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with ""npm error"" in"
+$SignInFirst = Get-WordsPattern "Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0). Your organization's package source (packages.contoso.invalid) refused this computer's sign-in, so waiting won't help."
+$SignInSecond = Get-WordsPattern "This is for your IT admin: ask them to refresh your npm sign-in for packages.contoso.invalid. They can read the lines starting with ""npm error"" in"
+$FilesFirst = Get-WordsPattern "Couldn't install $AppParts`: a program on this computer is holding a file npm needs to change. Antivirus or other security software is the usual cause."
+$FilesSecond = Get-WordsPattern "Wait a minute and close any program that has files in"
+$FilesThird = Get-WordsPattern "open. If it stops here again, ask your IT admin to let your antivirus skip that folder."
+$BlockedFirst = Get-WordsPattern "Couldn't install $AppParts. Your organization's app control, or its security software, stopped a program the build needs from starting (esbuild.exe)."
+$BlockedSecond = Get-WordsPattern "This is for your IT admin: ask them to allow programs to run from"
+$NpmStops = @{}
+# Held back by a company source: today's two sentences with each route's own join, then npm's code.
+Add-UploadScenario $NpmStops 'npm-held-back' 'The company package source has no such version yet (install:E404, a made-up company source), at the app''s step: today''s held-back words word for word, each route''s own join (a blank line in the dialog, the next line in the black window), then "npm said: E404", the rerun line first, npm''s own line in the window, no npm-error.txt left.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:E404'; npm_config_registry = $CompanyFeed }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download $AppParts\."
+    LastSaw = @($HeldBackFirst, 'npm said: E404'); 'LastSaw-ps' = @('about\s+a\s+week\.\r?\n\r?\nDownload\s+the\s+newest\s+Get-Mordecai\.cmd\s+and\s+run\s+it\s+again,\s+or\s+show\s+your\s+IT\s+admin\s+the\s+lines\s+starting\s+with\s+"npm\s+error"\s+in\s+the\s+black\s+window\.\r?\n\r?\nnpm said: E404')
+    'LastSaw-node' = @('about\s+a\s+week\.\r?\nDownload\s+the\s+newest\s+Get-Mordecai\.cmd\s+and\s+run\s+it\s+again,\s+or\s+show\s+your\s+IT\s+admin\s+the\s+lines\s+starting\s+with\s+"npm\s+error"\s+in\s+this\s+window\.\r?\n\r?\nnpm said: E404')
+    LastNotSaw = $NoInternetWords; SawInWindow = @($NpmRerunLine, 'npm error code E404'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload })
+# A connection that dropped on the public source: today's words, then npm's own line, cleaned.
+Add-UploadScenario $NpmStops 'npm-network' 'The connection drops while npm gets the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET, the public source): today''s connection words word for word, each route''s window, then "npm said: read ECONNRESET (ECONNRESET)".' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download $AppParts\."
+    LastSaw = @($NetworkFirst, 'say\s+what\s+went\s+wrong\.\r?\n\r?\nnpm said: read ECONNRESET \(ECONNRESET\)'); LastNotSaw = $NoWeek
+    SawInWindow = @($NpmRerunLine, 'npm error code ECONNRESET'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload })
+# A sign-in the company source refused, at the setup tool's own step (the lock's npm ci).
+Add-UploadScenario $NpmStops 'npm-sign-in-tool' 'The company package source refuses the sign-in at the setup tool''s npm ci (tool:E401, a made-up company source): the sign-in sentence (waiting won''t help, the IT admin refreshes it) and "npm said: Unable to authenticate, ... (E401)", never "Check your internet" or "a week".' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'tool:E401'; npm_config_registry = $CompanyFeed }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download Microsoft's setup tool"
+    LastSaw = @($SignInFirst, $SignInSecond, 'npm said: Unable to authenticate, your authentication token seems to be invalid\. \(E401\)'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce
+    SawInWindow = @($NpmRerunLine, 'npm error code E401'); NpmInstalls = @('plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $EveryMsVerb })
+# A file another program holds: the folder is named; with the fault gone the second run of setup finishes with one registration.
+Add-UploadScenario $NpmStops 'npm-files' 'Antivirus holds a file while npm installs the app''s parts (install:EBUSY, the public source): the stop says a program is holding a file, names the app folder and what to do, then npm''s own line; run again with the fault gone, setup finishes and registers once.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:EBUSY' }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't install $AppParts`:"
+    LastSaw = @($FilesFirst, "$FilesSecond\s+[A-Za-z]:\\[^\r\n]+?\s+$FilesThird", 'npm said: EBUSY: resource busy or locked, rename ''<path>'' -> ''<path>'' \(EBUSY\)'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce + @('(?i)run setup again')
+    SawInWindow = @($NpmRerunLine, 'npm error code EBUSY'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload },
+  $ResumeAfterUploadStop)
+# A program application control stopped: esbuild.exe is named, and the app folder, and it is IT's move.
+Add-UploadScenario $NpmStops 'npm-app-control' 'Application control stops the build''s program (install:ESBUILD_UNKNOWN: a nested spawn of esbuild.exe that failed with UNKNOWN, the public source): the stop names esbuild.exe and the app folder and says it is the IT admin''s move, then npm''s own line.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:ESBUILD_UNKNOWN' }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't install $AppParts\."
+    LastSaw = @($BlockedFirst, "$BlockedSecond\s+[A-Za-z]:\\[^\r\n]+?\.", 'npm said: spawnSync <path> UNKNOWN'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce
+    SawInWindow = @($NpmRerunLine, 'npm error code 1'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload })
+# A lock that clears: the first run fails, the second passes, setup finishes, no stop.
+Add-UploadScenario $NpmStops 'npm-transient' 'The first install of the app''s parts fails and the second run passes (install:EBUSY:once): the window shows the rerun line, setup finishes, no stop, and no npm-error.txt is left.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:EBUSY:once' }; NpmLogs = 'sandbox'; SawInWindow = @($NpmRerunLine, 'npm error code EBUSY'); NotSaw = @("Setup stopped"); NpmInstalls = @('plain', 'plain', 'plain')
+    SetupLacks = @('npm-error.txt'); Check = 'fresh' })
+foreach ($k in $NpmStops.Keys) { $Scenarios[$k] = $NpmStops[$k] }
+
+# ---- A network that needs a proxy: setup's upload (#377, #382) ----
+# The stand-in setup tool links the copy to an https:// address on a .invalid host (FAKE_MS_FAIL=init-remote-proxy), so the push goes
+# to the run's proxy and nowhere else: the closed port the phase holds (RunProxy held: "Failed to connect", at once), or the stand-in Git
+# host's proxy, which refuses (403) or asks for a sign-in (407) and counts each CONNECT (ProxySettings stand-in, ProxyAnswer). Setup asks
+# the network retry first (retry-env git), tries once more through the computer's proxy, and stops with the upload's proxy sentence;
+# PushProxied reads each push's proxy variables from Git's event trace. Each was recorded red on today's code first; proxy-upload-none
+# was green there (it holds today's path: Git's own proxy setting, GitProxy held, which setup never reads, and no proxy variable).
+$UploadProxyStop = Get-WordsPattern "Couldn't upload your copy to Microsoft. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block Git's upload to Microsoft. Show them the line below. Running setup again asks no question it already asked: it builds the app again, then uploads. Git said:"
+$UploadTodayStop = Get-WordsPattern "Couldn't upload your copy to Microsoft. This computer couldn't reach Microsoft to upload. Check the network, or ask your IT admin whether it lets Git upload to Microsoft. Running setup again asks no question it already asked: it builds the app again, then uploads. Git said: fatal: unable to access '<address>': Failed to connect to <address> port"
+$PushFailedHeld = 'Failed to connect to 127\.0\.0\.1 port \d+'
+$ProxyUpload = @{}
+# The first push to the held port fails at once; the retry goes through the stand-in proxy, which answers $Answer ($Code), once.
+function New-UploadThroughProxy([string]$Answer, [string]$Code) {
+  @{ Entry = 'package'; ProxySettings = 'stand-in'; ProxyAnswer = $Answer; RunProxy = 'held'; Env = @{ FAKE_MS_FAIL = 'init-remote-proxy' }; ExpectStop = $UploadProxyStop
+    SawInWindow = @("$PushFailedHeld[\s\S]*$ProxyRetried"); LastSaw = @("Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response $Code") + $UploadStopWords
+    LastNotSaw = @('127\.0\.0\.1', 'fake-ms\.invalid'); NoPrivateText = $true; PushProxied = @('held', 'stand-in+loopback'); Connects = 1; ConnectTo = 'git.fake-ms.invalid:443'
+    NoMsCalls = $NothingAfterUpload; GlobalUnchanged = $true }
+}
+Add-RouteScenario $ProxyUpload 'proxy-upload-sign-in' 'The run''s own HTTPS_PROXY is a closed port and the computer is set to use the stand-in proxy, which asks for a sign-in (407): the first push fails with "Failed to connect", setup says it tries once more through the computer''s proxy, the second push goes through it with loopback left out (one CONNECT to the .invalid host), and the stop is the upload''s proxy sentence with "Git said:" and no address. Nothing is published.' @(
+  (New-UploadThroughProxy 'sign-in' '407')) -BarePs
+Add-RouteScenario $ProxyUpload 'proxy-upload-refuse' 'As proxy-upload-sign-in, where the stand-in proxy refuses (403): one retry through the computer''s proxy, then the upload''s proxy sentence.' @(
+  (New-UploadThroughProxy 'refuse' '403')) -BarePs
+Add-RouteScenario $ProxyUpload 'proxy-upload-direct' 'The run''s own HTTPS_PROXY is the stand-in proxy, which asks for a sign-in (407), and the computer is set to use the same one: one push, no retry, and the upload''s proxy sentence (today it said the cause was unknown).' @(
+  @{ Entry = 'package'; ProxySettings = 'stand-in'; ProxyAnswer = 'sign-in'; RunProxy = 'stand-in'; Env = @{ FAKE_MS_FAIL = 'init-remote-proxy' }; ExpectStop = $UploadProxyStop
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine); LastSaw = @("Git said: fatal: unable to access '<address>': CONNECT tunnel failed, response 407") + $UploadStopWords
+    LastNotSaw = @('127\.0\.0\.1'); NoPrivateText = $true; PushProxied = @('stand-in'); Connects = 1; ConnectTo = 'git.fake-ms.invalid:443'; NoMsCalls = $NothingAfterUpload; GlobalUnchanged = $true }) -BarePs
+Add-RouteScenario $ProxyUpload 'proxy-upload-none' 'No proxy setting (the default fixture) and no proxy variable; Git''s own proxy setting is a closed port, so the push can''t connect: one push, no retry, today''s unreachable words byte for byte. It holds today''s path.' @(
+  @{ Entry = 'package'; GitProxy = 'held'; Env = @{ FAKE_MS_FAIL = 'init-remote-proxy' }; ExpectStop = $UploadTodayStop
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine, (Get-WordsPattern 'This computer is set to use a proxy')); LastSaw = $UploadStopWords; NoPrivateText = $true
+    PushProxied = @('direct'); Connects = 0; NoMsCalls = $NothingAfterUpload; GlobalUnchanged = $true }) -BarePs
+foreach ($k in $ProxyUpload.Keys) { $Scenarios[$k] = $ProxyUpload[$k] }
+
 # ---- A data policy that leaves one action out of a connector (spec #317) ----
 # The stand-in setup tool (FAKE_MS_SKIP, tests/installer/fake-ms/bin/ms.mjs) does what a data policy does: an add for office365 leaves the
-# listed method out of the connector's service file, prints "Skipped <n> of <m> actions ...", and exits 0. Setup checks only that exit code,
-# so it finishes and publishes with nothing said. Each scenario is a first install (Pristine: the stand-in can put a trimmed file back, for the
-# later tickets' updates). The Mac twins are mac-scenarios.mjs CONNECTOR_ACTION_SCENARIOS, under the same names.
+# listed method out of the connector's client file, prints "Skipped <n> of <m> actions ...", and exits 0. Setup's connector-code check
+# (setup-check.mjs actions, #336) names the action in the window and the closing message. The first two are first installs; the four #334
+# scenarios add an update phase (Pristine lets the stand-in put a trimmed file back). The Mac twins are mac-scenarios.mjs CONNECTOR_ACTION_SCENARIOS, under the same names.
 $SkippedLine = Get-WordsPattern 'Skipped 1 of'
 $BlocksOutlookSend = Get-WordsPattern "Your organization's data policy blocks Send an email (V2) on Office 365 Outlook, so sending email won't work."
 $AskItAllow = Get-WordsPattern 'Ask your IT admin to allow it, then update Mordecai.'
@@ -1362,11 +1708,11 @@ $StillBlockedWords = @{ SawInWindow = @($BlocksOutlookSend, $AskItAllow); LastSa
 $UpdateAllowed = $UpdateAgain.Clone()
 $UpdateAllowed.NotSaw = $UpdateAgain.NotSaw + $NoDataPolicyWords
 $UpdateAllowed.LastNotSaw = $NoDataPolicyWords
-Add-ConnectorActionScenario $ConnectorAction 'connector-action-allowed-again' 'A first install where the data policy leaves Send an email (V2) out (FAKE_MS_SKIP), then IT allows it and the update runs (no skip): office365 is connected exactly once more, the step line and the sentence show in the window, setup does not stop, the service file holds SendEmailV2 again, and the registration holds one office365 reference.' @(
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-allowed-again' 'A first install where the data policy leaves Send an email (V2) out (FAKE_MS_SKIP), then IT allows it and the update runs (no skip): office365 is connected exactly once more, the step line and the sentence show in the window, setup does not stop, the client file holds SendEmailV2 again, and the registration holds one office365 reference.' @(
   $FirstSkipped,
   ($UpdateAllowed + @{ SawInWindow = @($ConnectingAgain, $ConnectAgainSentence); MsCallCounts = @{ $AddOffice365 = 1 }
     AppFileCounts = @{ $OutlookFile = @{ $SendEmailMethod = 1 }; 'ms.config.json' = @{ $Office365Reference = 1 } } }))
-Add-ConnectorActionScenario $ConnectorAction 'connector-action-still-blocked' 'The same first install, then an update where the action is still blocked (FAKE_MS_SKIP still on): one second connection of office365, no loop, no stop, and the service file is still without the method.' @(
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-still-blocked' 'The same first install, then an update where the action is still blocked (FAKE_MS_SKIP still on): one second connection of office365, no loop, no stop, and the client file is still without the method.' @(
   $FirstSkipped,
   ($UpdateAgain + @{ Env = @{ FAKE_MS_SKIP = 'office365:SendEmailV2' }; SawInWindow = @($ConnectingAgain, $ConnectAgainSentence) + $StillBlockedWords.SawInWindow; LastSaw = $StillBlockedWords.LastSaw; MsCallCounts = @{ $AddOffice365 = 1 }
     AppFileCounts = @{ $OutlookFile = @{ $SendEmailMethod = 0 }; 'ms.config.json' = @{ $Office365Reference = 1 } } }))
@@ -1374,10 +1720,15 @@ Add-ConnectorActionScenario $ConnectorAction 'connector-action-resume' 'A first 
   @{ Entry = 'package'; Env = @{ FAKE_MS_SKIP = 'office365:SendEmailV2'; FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; MsCallCounts = @{ $AddOffice365 = 1 } },
   @{ Entry = 'package'; 'Saw-ps' = $FirstInstallWordsPs; 'Saw-node' = $FirstInstallWordsNode; NotSaw = $NoUpdateWords + @('Setup stopped', 'Connecting office365 again', 'connects office365 again', 'connect office365 again')
     MsCallCounts = @{ $AddOffice365 = 0 }; SawInWindow = $StillBlockedWords.SawInWindow; LastSaw = $StillBlockedWords.LastSaw; Check = 'resume' })
-Add-ConnectorActionScenario $ConnectorAction 'connector-action-reconnect-failed' 'An update where the second connection fails late (FAKE_MS_FAIL=data-source-late:office365: a half-written service file and registration, then the failure): the update finishes, says the tool could not connect office365 again, and the service file and ms.config.json equal their state before the update, byte for byte.' @(
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-reconnect-failed' 'An update where the second connection fails late (FAKE_MS_FAIL=data-source-late:office365: a half-written client file and registration, then the failure): the update finishes, says the tool could not connect office365 again, and the client file and ms.config.json equal their state before the update, byte for byte.' @(
   $FirstSkipped,
   ($UpdateAgain + @{ Env = @{ FAKE_MS_FAIL = 'data-source-late:office365' }; SawInWindow = @($ConnectingAgain, $ConnectAgainSentence, $ConnectAgainFailed); MsCallCounts = @{ $AddOffice365 = 1 }
     AppFilesKept = @($OutlookFile, 'ms.config.json') }))
+Add-ConnectorActionScenario $ConnectorAction 'connector-action-reconnect-keeps-added' 'The same first install, then an update that turns Ask Gestalt on (MORDECAI_GESTALT=1) and whose second connection of office365 fails late (FAKE_MS_FAIL=data-source-late:office365): the rollback puts back what the second connection changed, not the connector the update had just added, so ms.config.json still holds one Copilot Studio reference and the connector code of office365 equals its state before that call.' @(
+  $FirstSkipped,
+  ($UpdateAgain + @{ Env = @{ MORDECAI_GESTALT = '1'; FAKE_MS_FAIL = 'data-source-late:office365' }; SawInWindow = @($ConnectingAgain, $ConnectAgainSentence, $ConnectAgainFailed); Gestalt = 'added'
+    MsCallCounts = @{ $AddOffice365 = 1; '^app add data-source --connector shared_microsoftcopilotstudio ' = 1 }
+    AppFileCounts = @{ 'ms.config.json' = @{ 'apis/shared_microsoftcopilotstudio"' = 1 } } }))
 foreach ($k in $ConnectorAction.Keys) { $Scenarios[$k] = $ConnectorAction[$k] }
 
 # Git installed for one user (#322), route without PowerShell only: Git for Windows installs into the per-user Git folder for a
@@ -1639,6 +1990,55 @@ $Scenarios['get-mordecai-broken-archive'] = @{
   Expect = 'green'
   Phases = @(Join-Phase $GetterProxyPhase @{ Archive = 'broken'; Connects = 0; ExpectStop = $GetterTodayStop; SawInWindow = @("\r?\n$GetterTodayStop"); NotSaw = @($GetterRetryLine) })
 }
+# On a network that needs a proxy (#377, #380): the getter with no archive, its first try at a closed port the phase holds (FirstTry =
+# held: through the sandbox's curl settings, so the run has no HTTPS_PROXY, or the canary's own HTTPS_PROXY), so it fails at once
+# with curl exit 7 and reaches nothing. The computer's proxy comes from a settings fixture: stand-in (a plain address), stand-in-scheme
+# (a per-scheme list) or stand-in-http-only (only http=, which Windows doesn't use for secure connections) name the stand-in Git host,
+# which answers each CONNECT with refuse (403) or sign-in (407, Negotiate and NTLM) and counts it; script and none as for npm. When
+# the computer's proxy differs from the run's, the getter says so in one line and tries the lookup and the download once more
+# through it, then stops: the proxy stop after a retry, the script stop, or the connection stop with curl's code. Each scenario has a
+# twin where PowerShell is blocked (-node). Nothing is copied or installed, and nothing outside the run changes.
+$GetterStopHead = "Setup stopped: couldn't download Mordecai\."
+$GetterProxyRetry = [regex]::Escape("Windows couldn't connect to GitHub directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it.")
+$GetterProxyStop = [regex]::Escape("This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.")
+$GetterScriptStop = [regex]::Escape("This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your Windows account.")
+$GetterConnectionStop = [regex]::Escape("Check your internet connection and try again.") + '\r?\n' +
+  [regex]::Escape("If websites open in your browser but this still stops, a company proxy or filter may be in the way. This is for your IT admin: tell them curl ended with code ")
+# The retry line, the retry's own curl line (-S, from the download), a blank line and the proxy stop that sends IT to it.
+$GetterProxyStopped = "$GetterProxyRetry\r?\ncurl: \(\d+\) [^\r\n]*\r?\n\r?\n$GetterStopHead\r?\n$GetterProxyStop\r?\nShow them the curl line above\.\r?\n"
+$GetterHeldPhase = @{ Entry = 'get-mordecai'; Route = 'none'; FirstTry = 'held'; NoMsCalls = $EveryMsVerb; NoNpmCalls = $true; GlobalUnchanged = $true; Check = $null }
+$GetterThroughProxy = @{ ProxySettings = 'stand-in'; ProxyAnswer = 'refuse'; Connects = 2; ConnectTo = 'github.com:443'; ExpectStop = "$GetterStopHead\r?\n$GetterProxyStop"
+  SawInWindow = @($GetterProxyStopped); NotSaw = @("Windows didn't accept the certificate") }
+$GetterNoRetry = @{ Connects = 0; NotSaw = @($GetterProxyRetry, "Windows didn't accept the certificate") }
+$GetterProxyNet = [ordered]@{
+  'get-proxy' = @('Get-Mordecai.cmd on a computer set to use a proxy in Windows'' internet settings (a plain address naming the stand-in, which refuses with 403): the first try fails, the getter says in one line that it tries once more through that proxy, the lookup and the download each send one CONNECT for github.com:443, and the proxy stop ends "Show them the curl line above." under curl''s own line. Nothing copied or installed.',
+    (Join-Phase $GetterHeldPhase $GetterThroughProxy))
+  'get-proxy-scheme' = @('get-proxy where the setting is a per-scheme list (http=, https= and socks= each naming the stand-in): the same retry through its https= address and the same stop.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterThroughProxy @{ ProxySettings = 'stand-in-scheme' })))
+  'get-proxy-http-only' = @('get-proxy where the setting names only an http= proxy, which Windows doesn''t use for secure connections: no retry, no CONNECT, and the connection stop with curl''s code 7.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterNoRetry @{ ProxySettings = 'stand-in-http-only'; ProxyAnswer = 'refuse'; ExpectStop = "$GetterStopHead\r?\n$GetterConnectionStop"
+        SawInWindow = @("\r?\n$GetterStopHead\r?\n${GetterConnectionStop}7\.\r?\n") })))
+  'get-proxy-sign-in' = @('get-proxy where the proxy asks for a sign-in (407, Negotiate and NTLM): the retry through it, then the proxy stop; curl''s line names 407.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterThroughProxy @{ ProxyAnswer = 'sign-in'; SawInWindow = @($GetterProxyStopped, 'curl: \(\d+\) [^\r\n]*407') })))
+  'get-proxy-script' = @('Get-Mordecai.cmd on a computer that finds its proxy through a proxy script: no retry line, no CONNECT, and the script stop, "Tell them curl ended with code 7."',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterNoRetry @{ ProxySettings = 'script'; ExpectStop = "$GetterStopHead\r?\n$GetterScriptStop"
+        SawInWindow = @("\r?\n$GetterStopHead\r?\n$GetterScriptStop\r?\nTell them curl ended with code 7\.\r?\n") })))
+  'get-proxy-none' = @('Get-Mordecai.cmd on a computer with no proxy setting: today''s two lines, then the line for IT with curl''s code 7. No retry, no CONNECT.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterNoRetry @{ ExpectStop = "$GetterStopHead\r?\n$GetterConnectionStop"
+        SawInWindow = @("\r?\n$GetterStopHead\r?\n${GetterConnectionStop}7\.\r?\n") })))
+  'get-proxy-canary' = @('get-proxy where the run''s own HTTPS_PROXY is the held closed port behind a user name and a password that would run as a command if cmd expanded it (http://user:secret&echo&CANARY@127.0.0.1:<port>): the retry goes through the computer''s proxy, and neither CANARY nor the password appears in the window.',
+    (Join-Phase $GetterHeldPhase (Join-Phase $GetterThroughProxy @{ RunProxy = 'canary'; NotSaw = @('CANARY', 'secret', "Windows didn't accept the certificate") })))
+  'update-icon-proxy' = @('get-proxy through the Update icon after a first install: the same retry and the same proxy stop, and nothing is published.',
+    @{ Entry = 'package'; Check = 'fresh' }, (Join-Phase $GetterHeldPhase (Join-Phase $GetterThroughProxy @{ Entry = 'update-icon' })))
+}
+foreach ($name in $GetterProxyNet.Keys) {
+  $description = $GetterProxyNet[$name][0]
+  $phases = @($GetterProxyNet[$name] | Select-Object -Skip 1)
+  $Scenarios[$name] = @{ Description = $description; Expect = 'green'; Phases = $phases }
+  $Scenarios["$name-node"] = @{ Description = "$name where PowerShell is blocked."; Expect = 'green'
+    Phases = @(@($phases | Select-Object -SkipLast 1) + @(Join-Phase $phases[-1] @{ PowerShell = 'blocked' })) }
+}
+
 # The Node.js download behind the proxy in cert mode, with no download folder (the answer guard allows the yes only under the proxy guard):
 # the download fails with exit 60, the retry line, the retry fails, and the Node.js certificate stop; nothing is kept.
 $NodeCertStop = "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate this network showed for the download. On a company network, this is for your IT admin: show them the curl line above. On any other network, don't download Node.js over it. They can also install Node.js 24 or newer (an LTS version) on this computer."
@@ -1712,4 +2112,36 @@ $Scenarios['update-default-folder'] = @{
       Saw = @('Updating your Mordecai in') + $UpdateWordsPs; NotSaw = @($FolderGoneStop) + $NoFirstInstallWords; MsCallCounts = $NoInitAfterInstall; Check = 'update' })
 }
 
+# The Node.js download on a network that needs a proxy (#377, #384), with no download folder: its first try goes to a closed port the
+# phase holds (FirstTry = held, through the run's own HTTPS_PROXY: the download's curl takes -q and reads no curl settings), so it fails
+# at once with curl exit 7 and reaches nothing. The computer's proxy comes from a settings fixture: stand-in names the stand-in Git host,
+# which refuses each CONNECT (403) and counts it. The retry line, one CONNECT for nodejs.org:443, curl's line, then the Node.js proxy stop
+# with the route's detail. With a proxy script instead (script): no retry line and no CONNECT, and the proxy stop as well, because the
+# proxy that failed is the run's own. The script sentence itself needs a first try with no proxy of the run's own, which would reach
+# nodejs.org, so it is proven at the setup Module's seam (nodeDownloadProxyStop, in the installer lint's self-test), and the lint holds
+# each route's copy of that choice (NODE_STOP_CHOICE) and its words. Nothing is unpacked or run, and the download and the unpack folder are gone.
+$NodeProxyRetryLine = [regex]::Escape("Windows couldn't connect to nodejs.org directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run.")
+$NodeProxyStops = @{
+  node = "Couldn't download Node.js from nodejs.org. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block nodejs.org. Show them the curl line above. They can also install Node.js 24 or newer (an LTS version) on this computer."
+  ps = "Couldn't download Node.js from nodejs.org. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block nodejs.org. Show them the curl line in the window behind this message. They can also install Node.js 24 or newer (an LTS version) on this computer."
+}
+$NodeProxyHeld = @{ NodeDownload = $null; FirstTry = 'held'; Saw = @(); SetupHas = @(); SetupLacks = $NodeLeftovers + @('node', 'node-download-error.txt'); NoMsCalls = $EveryMsVerb; NoNpmCalls = $true; Check = $null }
+$NodeProxyThrough = @{ ProxySettings = 'stand-in'; ProxyAnswer = 'refuse'; Connects = 1; ConnectTo = 'nodejs.org:443'; NotSaw = @('==== Checking the download', "Windows didn't accept the certificate", 'Check your internet connection')
+  SawInWindow = @("==== Downloading Node\.js[^\r\n]*\r?\n[\s\S]*$NodeProxyRetryLine\r?\ncurl: \(\d+\) [^\r\n]*") }
+$NodeProxyScript = @{ ProxySettings = 'script'; Connects = 0; NotSaw = @($NodeProxyRetryLine, '==== Checking the download', "Windows didn't accept the certificate", 'finds its proxy through a proxy script') }
+foreach ($route in 'node', 'ps') {
+  $base = if ($route -eq 'node') { $NodeFallbackPhase } else { $NodeFallbackPhasePs }
+  $stop = [regex]::Escape($NodeProxyStops[$route]) -replace '\\ ', '\s+'
+  $last = if ($route -eq 'ps') { @{ LastSaw = @($stop) } } else { @{} }
+  $Scenarios["node-fallback-proxy-$route"] = @{
+    Description = "Setup's own Node.js on the $(if ($route -eq 'node') { 'route without PowerShell' } else { 'PowerShell route' }), on a computer set to use a proxy in Windows' internet settings (the stand-in, which refuses with 403), with no download folder: the first try fails at the held port, the retry line, one CONNECT for nodejs.org:443, curl's line, and the Node.js proxy stop with this route's detail. Nothing unpacked, run or left."
+    Expect = 'green'
+    Phases = @(Join-Phase $base ((Join-Phase $NodeProxyHeld $NodeProxyThrough) + @{ ExpectStop = "Setup stopped: $stop" } + $last))
+  }
+  $Scenarios["node-fallback-script-$route"] = @{
+    Description = "node-fallback-proxy-$route on a computer that finds its proxy through a proxy script: no retry line and no CONNECT (the script names no proxy to try), and the Node.js proxy stop, since the proxy that failed is the run's own (the held port). The script sentence needs a first try with no proxy of the run's own, which would reach nodejs.org, so the setup Module proves it instead (nodeDownloadProxyStop). Nothing unpacked, run or left."
+    Expect = 'green'
+    Phases = @(Join-Phase $base ((Join-Phase $NodeProxyHeld $NodeProxyScript) + @{ ExpectStop = "Setup stopped: $stop" } + $last))
+  }
+}
 $Scenarios

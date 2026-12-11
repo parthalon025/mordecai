@@ -17,19 +17,33 @@ import {
   activeAccount,
   blockedToolStop,
   errorLine,
+  folderStopWords,
   gcmReading,
   gcmSaid,
   gcmStateAnswer,
   gcmStop,
   gestaltNamed,
   gitFloorStop,
+  gitNetworkCause,
   keepNpmLog,
+  msStop,
+  msStopText,
   NPM_ERRORS,
+  NPM_RERUN_LINE,
   npmStop,
+  npmStopText,
   prepareSdk,
   prepareTool,
+  regExe,
+  RETRY_NAMES,
   retryEnv,
   setupFolderShown,
+  SHARE_LATER,
+  SHARE_OFFER_QUESTION,
+  shareClosing,
+  shareLink,
+  shareState,
+  shareStop,
   signedOut,
   toolCause,
   toolStop,
@@ -88,6 +102,15 @@ function gestaltAsked() {
 }
 const wantGestalt = gestaltAsked();
 
+// Is sharing still open? The setup folder's 'share-later' setting, read the way 'gestalt' is: first line, trimmed, any letter case;
+// 'yes' only (the 'yes' and line break that INSTALL.md's echo writes work). An update asks the sharing question only then; a first
+// install always asks. install-windows.ps1 and install-mac.sh read it the same way.
+const shareLaterFile = path.join(tools, SHARE_LATER);
+function shareLaterAsked() {
+  if (!fs.existsSync(shareLaterFile)) return false;
+  return fs.readFileSync(shareLaterFile, "utf8").split(/\r?\n/)[0].trim().toLowerCase() === "yes";
+}
+
 // ---- Running programs ----
 
 // Every command goes through cmd.exe (Node runs .cmd files, such as npm and ms, no other way), so each
@@ -109,23 +132,29 @@ function run(program, args, mode = "show") {
  * the call failed, said is the line a stop adds after "Microsoft said:" (errorLine in setup-check.mjs), or "" when the tool
  * said nothing a person can use. FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found.
  * ms.read(...) also returns what the tool printed, without colour codes (whether anyone is signed in, the app's link, a
- * share link). errors is what a failed call printed on its error stream, colour codes and all (registerStop reads it); blocked is the stop for a tool Windows
- * refused to start (blockedToolStop), or "".
- * A call (not ms.read) that failed on a certificate Node.js doesn't trust (toolCause of said) gets one more try, as npmCall's does:
- * retryEnv says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the lines to show, the sign-in line
- * too before a repeated auth login. Registering is tried again only while this copy has no ms.config.json. No retry applies to any
- * other line, or when the run already trusts the computer's certificates.
+ * share link), and code, the tool's exit code (null when it was stopped by a signal; shareLink reads it). errors is what a failed call printed on its error stream, colour codes and all (registerStop and blockedStop read it).
+ * A call (not ms.read) that failed on a certificate Node.js doesn't trust, or couldn't reach the service (toolCause of said: certificate,
+ * or unreachable asked as the cause network), gets one more try, as npmCall's does: retryEnv says what to set for the rest of this run
+ * (NODE_OPTIONS with the trust option; the proxy this computer is set to use, or the run's own HTTPS_PROXY for the tool, with NO_PROXY and
+ * NODE_USE_ENV_PROXY) and the lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while
+ * this copy has no ms.config.json. No retry applies to any other line, or when retryEnv finds nothing the run doesn't have yet.
  */
 function msCall(read, args) {
   for (let tried = false; ; tried = true) {
     const call = msRun(read, args);
-    if (call.ok || read || tried || toolCause(call.said) !== "certificate") return call;
+    const cause = { certificate: "certificate", unreachable: "network" }[toolCause(call.said)];
+    if (call.ok || read || tried || !cause) return call;
     if (args[0] === "app" && args[1] === "init" && fs.existsSync("ms.config.json")) return call;
-    const retry = retryEnv("tool", env, { signIn: args[0] === "auth" && args[1] === "login" });
+    const retry = retryEnv("tool", env, { signIn: args[0] === "auth" && args[1] === "login", cause });
     if (!retry) return call;
-    for (const line of retry.says) console.log(line);
-    Object.assign(env, retry.vars);
+    applyRetry(retry);
   }
+}
+// Shows a retry's lines and sets its variables (only names in RETRY_NAMES) in this process for the rest of the run: npm, the setup
+// tool, Git and Node.js after it inherit them. Nothing is saved.
+function applyRetry(retry) {
+  for (const line of retry.says) console.log(line);
+  for (const name of RETRY_NAMES) if (name in retry.vars) env[name] = retry.vars[name];
 }
 // One run of the tool, as msCall describes it.
 function msRun(read, args) {
@@ -154,7 +183,7 @@ function msRun(read, args) {
     fs.rmSync(errorsFile, { force: true });
   }
   const ok = result.status === 0;
-  return { ok, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors), errors: ok ? "" : errors, blocked: ok ? "" : blockedStop(errors) };
+  return { ok, code: result.status, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors), errors: ok ? "" : errors };
 }
 // The stop for a setup tool Windows refused to start (blockedToolStop), from what a failed call printed on its error stream: "" when it
 // wasn't that refusal, and when the check throws (the stop keeps its own words then).
@@ -165,17 +194,30 @@ function blockedStop(errors) {
     return "";
   }
 }
+// What a setup tool stop's lead reads (toolStop): the run's variables after any retry (the setup Module reads this computer's proxy
+// with them, only when the stop choice needs it).
+const toolRun = () => ({ env });
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
 
 // The registration stop after a failed app init: the Git Credential Manager stop (gcmSaid) when the tool refused with one of its Git
 // Credential Manager sentences, else toolStop's words from first and advice (a check that throws keeps those too).
 function registerStop(init, first, advice) {
-  const today = toolStop(first, advice, init.said);
+  const today = toolStop(first, advice, init.said, toolRun());
   try {
     return gcmSaid(init.errors, "windows") || today;
   } catch {
     return today;
+  }
+}
+
+// The registration stop of the path with no environment ID (spec #281): msStop reads what the failed call printed on its error stream and
+// gives the whole stop, the sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the check throws.
+function noIdRegisterStop(init) {
+  try {
+    return msStopText(msStop("register", init.errors, { withId: false, platform: "windows", fallback: "Microsoft didn't register the app.", ...toolRun() }));
+  } catch {
+    return "";
   }
 }
 
@@ -198,6 +240,19 @@ function upload(remote) {
   const said = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
   fs.rmSync(errorsFile, { force: true });
   return { ok: result.status === 0, said };
+}
+
+/**
+ * The upload's network step (#377, #382): when what Git said (`said`) is a connection that failed or a proxy that refused
+ * (gitNetworkCause), retryEnv says whether the upload can go a different way (the proxy this computer is set to use, the addresses it
+ * leaves out, with the trust option); applyRetry shows its lines and sets its variables for the rest of the run. true when it did.
+ */
+function uploadThroughProxy(said) {
+  const cause = gitNetworkCause(said);
+  const retry = cause ? retryEnv("git", env, { cause }) : null;
+  if (!retry) return false;
+  applyRetry(retry);
+  return true;
 }
 
 // The remote setup uploads to: the one this copy's branch tracks, else origin (the name Microsoft's setup tool gives the remote it
@@ -266,6 +321,7 @@ function step(text) {
 // freshStart: running again would stop at the same place (the text says to start over). said: what Microsoft's setup tool
 // said when the call before the stop failed (ms(...).said), added after the plain words; nothing when it said nothing.
 function stopSetup(text, { freshStart = false, said = "" } = {}) {
+  fs.rmSync(path.join(tools, NPM_ERRORS), { force: true }); // npm's error text an npm call kept for its stop (npmCall): the stop's words are made
   console.log(`\nSetup stopped: ${text}${said ? `\n\nMicrosoft said: ${said}` : ""}`);
   if (!freshStart) console.log("Fix the problem and double-click Install-Mordecai again: it picks up where it stopped.");
   process.exit(1);
@@ -276,32 +332,59 @@ const firstUrl = (text) => /https:\/\/[^\s"'<>]+/.exec(text)?.[0] ?? null;
 /**
  * Every npm install and npm ci, through one helper (tests/lint/installer.mjs holds the installer to it): `kind` "tool" (Microsoft's
  * setup tool, cliPackage) or "app" (the parts the app is built from), `args` npm's arguments. npm's output stays on this window.
- * Returns "" when npm finished, else the stop's whole words (npmStop in setup-check.mjs). When npm fails, its debug log of the call
- * gives the cause (keepNpmLog). A certificate Node.js doesn't trust (a company network that checks secure connections) gets one
- * more try: retryEnv says what to set for the rest of this run (NODE_OPTIONS with the trust option, so Node.js trusts the
- * certificates this computer trusts, as the browser does) and the line to show, and the call runs again through the relay, which
- * keeps npm's error text. Nothing is set outside this run. No retry applies to any other cause, or when the run already trusts
- * the computer's certificates.
+ * Each call runs first exactly as it always did. Returns "" when npm finished, else the stop's whole words (npmStop and npmStopText
+ * in setup-check.mjs: what npm reported). When npm fails, its debug log of the call gives the cause (keepNpmLog). A certificate
+ * Node.js doesn't trust (a company network that checks secure connections), a connection that failed, or a proxy that refused gets
+ * one more try when retryEnv says one applies: it says what to set for the rest of this run (the proxy this computer is set to
+ * use, the addresses to leave out of it, NODE_USE_ENV_PROXY, NODE_OPTIONS with the trust option) and the lines to show
+ * (applyRetry), and the call runs again through the relay, which keeps npm's error text in npm-error.txt. When no such retry ran
+ * for the failure, setup says so (npmRerunLine) and runs the same call once more through the relay, to read what npm says (#331).
+ * Never a third run. Nothing is set outside this run. npm-error.txt stays until the stop's exit (stopSetup) removes it: neither
+ * this helper nor the relay deletes it on a failure.
  */
 function npmCall(kind, args) {
   const errorsFile = path.join(tools, NPM_ERRORS);
   const ask = (key) => npm(["config", "get", key], "capture").out.trim();
+  const relay = () =>
+    spawnSync(process.execPath, [path.join(here, "setup-check.mjs"), "tee-errors", errorsFile, "npm", ...args], { stdio: "inherit" }).status === 0;
   const since = Date.now();
   let ok = npm(args).ok;
-  if (!ok && keepNpmLog(ask, since, args[0], errorsFile) === "certificate") {
-    const retry = retryEnv("npm", env);
-    if (retry) {
-      for (const line of retry.says) console.log(line);
-      Object.assign(env, retry.vars);
-      ok = spawnSync(process.execPath, [path.join(here, "setup-check.mjs"), "tee-errors", errorsFile, "npm", ...args], { stdio: "inherit" }).status === 0;
-    }
+  if (!ok) {
+    const cause = keepNpmLog(ask, since, args[0], errorsFile);
+    const retry = ["certificate", "network", "proxy-refused"].includes(cause) ? retryEnv("npm", env, { cause }) : null;
+    if (retry) applyRetry(retry);
+    else console.log(NPM_RERUN_LINE);
+    ok = relay();
   }
-  const errors = !ok && fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
-  fs.rmSync(errorsFile, { force: true });
-  return ok ? "" : npmStop("node", kind, { spec: cliPackage, errors, ask });
+  if (ok) {
+    fs.rmSync(errorsFile, { force: true });
+    return "";
+  }
+  try {
+    const errors = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
+    const folder = kind === "tool" ? tools : appDir;
+    return npmStopText("node", npmStop("node", kind, { spec: cliPackage, folder, errors, ask, env }));
+  } catch {
+    const what = kind === "tool" ? `Microsoft's setup tool (${cliPackage})` : "the parts the app is built from";
+    return `Couldn't install ${what}. The lines starting with "npm error" in this window say what went wrong.`;
+  }
 }
 
 // ---- 2. Microsoft's setup tool (Git and Node.js are ready: install-windows.cmd checked) ----
+
+// The app folder's path (setup-check.mjs folderStopWords, the Module's; spec #304): where the build can't work (an &, a ^ or a ; in
+// the path, or a network share) or the setup tool can't start (those characters in the setup folder's path), setup stops here, before it
+// installs anything for the app and before every npm call, saying whose move it is and where to move the Mordecai folder. Nothing is shown
+// when the path is fine, and a check that throws goes on as today.
+{
+  let words = "";
+  try {
+    words = folderStopWords({ app: appDir, setup: tools, user: env.USERPROFILE, drive: env.SystemDrive });
+  } catch {
+    words = "";
+  }
+  if (words) stopSetup(words, { freshStart: true });
+}
 
 // Git Credential Manager, checked the setup tool's way (gcmStateAnswer, read as every route reads it, gcmReading; spec #369): the tool
 // won't register the app without it, so a computer whose Git doesn't use it, or where Windows won't start it, stops here, before the
@@ -359,8 +442,9 @@ if (toolReady === "install") {
 const toolStarts = ms("--version");
 // Windows refusing to start the tool (an AppLocker rule on the setup folder) is Windows' words, for the IT admin: blockedToolStop's stop, no "Microsoft said:".
 if (!toolStarts.ok) {
-  if (toolStarts.blocked) stopSetup(toolStarts.blocked);
-  stopSetup(toolStop("Microsoft's setup tool didn't start.", "", toolStarts.said), { said: toolStarts.said });
+  const blocked = blockedStop(toolStarts.errors);
+  if (blocked) stopSetup(blocked);
+  stopSetup(toolStop("Microsoft's setup tool didn't start.", "", toolStarts.said, toolRun()), { said: toolStarts.said });
 }
 // An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
 // a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
@@ -380,7 +464,7 @@ if (!authStatus.ok || signedOut(authStatus.out)) {
   const login = ms("auth", "login");
   if (!login.ok) {
     stopSetup(
-      toolStop("Sign-in didn't finish.", "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.", login.said),
+      toolStop("Sign-in didn't finish.", "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.", login.said, toolRun()),
       { said: login.said },
     );
   }
@@ -447,20 +531,40 @@ if (!fs.existsSync("ms.config.json")) {
   } else {
     const init = ms("app", "init", "--display-name", name, "--repo", "native");
     if (!init.ok) {
-      stopSetup(registerStop(init, "Microsoft didn't register the app.", "Ask your IT admin whether Copilot Managed Runtime is turned on for you."), { said: init.said });
+      const stop = noIdRegisterStop(init);
+      if (stop) stopSetup(stop);
+      stopSetup("Microsoft didn't register the app.", { said: init.said });
     }
   }
 }
 
 // ---- 5. Connectors ----
 
+/** Copies ms.config.json and generated into the setup folder: returns what puts them back as they are now, or null when the copy failed. */
+function copyConnections() {
+  const copy = path.join(tools, "before-again");
+  try {
+    fs.rmSync(copy, { recursive: true, force: true });
+    fs.mkdirSync(copy, { recursive: true });
+    fs.cpSync("ms.config.json", path.join(copy, "ms.config.json"));
+    fs.cpSync("generated", path.join(copy, "generated"), { recursive: true });
+  } catch {
+    return null;
+  }
+  return () => {
+    fs.rmSync("generated", { recursive: true, force: true });
+    fs.cpSync(path.join(copy, "generated"), "generated", { recursive: true });
+    fs.cpSync(path.join(copy, "ms.config.json"), "ms.config.json");
+  };
+}
+
 const config = readConfig();
 // The connectors this copy already holds when the run begins, by the loop's own test and read before it adds any: an update connects one
 // of them once more when an action Mordecai calls is still left out of it (below).
 const held = [...connectors, gestaltConnector].filter((c) => new RegExp(`"(shared_)?${c}"`).test(config));
-const toConnect = connectors.filter((c) => !new RegExp(`"(shared_)?${c}"`).test(config));
+const toConnect = connectors.filter((c) => !held.includes(c));
 // Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
-if (wantGestalt && !new RegExp(`"(shared_)?${gestaltConnector}"`).test(config)) toConnect.push(gestaltConnector);
+if (wantGestalt && !held.includes(gestaltConnector)) toConnect.push(gestaltConnector);
 let gestaltOff = false;
 let gestaltSaid = "";
 if (toConnect.length > 0) {
@@ -484,7 +588,7 @@ if (toConnect.length > 0) {
       );
       continue;
     }
-    stopSetup(toolStop(`Couldn't connect ${c}.`, "If the message says it's blocked by policy, ask your IT admin to allow that connector.", added.said), { said: added.said });
+    stopSetup(toolStop(`Couldn't connect ${c}.`, "If the message says it's blocked by policy, ask your IT admin to allow that connector.", added.said, toolRun()), { said: added.said });
   }
 }
 // Remembered, so an update asks for the same: yes tries Copilot Studio again (once Microsoft allows it, it connects).
@@ -493,18 +597,21 @@ fs.writeFileSync(path.join(tools, "gestalt"), wantGestalt ? "yes" : "no");
 // An update connects a held connector once more when the connector code still lacks an action Mordecai calls (a data policy left it out),
 // in case IT has allowed it since (setup-check.mjs actionsConnectors names the connectors, actionsAgain and actionsAgainFailed say the
 // words). Once per connector per run, with the call the loop above uses; a first install, and one run again after it stopped, never get
-// here (isUpdate is false: the policy has not changed). A failed call puts the registration and the connector code back as the run began
-// (the "Mordecai as downloaded" commit) and goes on.
+// here (isUpdate is false: the policy has not changed). Before each call the registration and the connector code are copied into the setup
+// folder, so a failed call puts them back as they were before that call (not as downloaded: a connector this run just added stays) and
+// goes on.
 if (isUpdate && held.length > 0) {
   const { ids, status } = actionsConnectors(appDir, held);
   if (status === 1) {
     for (const again of ids) {
       step(`Connecting ${again} again`);
       console.log(actionsAgain(again));
+      const putBack = copyConnections();
       if (!ms("app", "add", "data-source", "--connector", `shared_${again}`, "--as", "action").ok) {
-        git(["checkout", "-q", "HEAD", "--", "ms.config.json", "generated"], "quiet");
+        putBack?.();
         console.log(actionsAgainFailed(again));
       }
+      fs.rmSync(path.join(tools, "before-again"), { recursive: true, force: true });
     }
   }
 }
@@ -512,12 +619,12 @@ if (isUpdate && held.length > 0) {
 // Does the connector code still hold every action Mordecai calls? A data policy can leave single actions out of it while the tool exits 0
 // (setup-check.mjs actionsCheck says the words; this shell holds none of them). They show here and again in the closing message. Exit 2
 // is one line for this window only; a missing action never stops setup.
-const actionsSaid = [];
+const shown = [];
 const actionsStatus = actionsCheck(appDir, (line) => {
   console.log(line);
-  actionsSaid.push(line);
+  shown.push(line);
 });
-if (actionsStatus !== 1) actionsSaid.length = 0;
+const actionsSaid = actionsStatus === 1 ? shown : [];
 
 // ---- 6. Build and publish ----
 
@@ -556,14 +663,21 @@ if (!remote) {
 // The words are setup-check.mjs's uploadWords, the same on every route.
 if (isUpdate) console.log(uploadWords("update", "this window", account).join(" "));
 else pressEnter(uploadWords("first", "this window", account).join("\n"));
-// One more upload when what Git said calls for it (setup-check.mjs uploadRetry, given the kinds already made: each once a run,
-// never after the sign-in window was closed), after the wait it names.
+// One more upload when what Git said calls for it: first the network step (uploadThroughProxy: Git couldn't connect or a proxy refused,
+// and the computer's proxy is a way the push didn't go; once it applied, never again), else setup-check.mjs uploadRetry, given the kinds
+// already made (each once a run, never after the sign-in window was closed), after the wait it names. The stop reads the run's proxy
+// variables.
 const retried = [];
+let throughProxy = false;
 for (;;) {
   const pushed = upload(remote);
   if (pushed.ok) break;
+  if (!throughProxy && uploadThroughProxy(pushed.said)) {
+    throughProxy = true;
+    continue;
+  }
   const retry = uploadRetry(pushed.said, retried);
-  if (!retry) stopSetup(uploadStop(pushed.said, account));
+  if (!retry) stopSetup(uploadStop(pushed.said, account, { env }));
   retried.push(retry.kind);
   console.log(retry.says);
   if (retry.wait) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, retry.wait * 1000);
@@ -571,7 +685,7 @@ for (;;) {
 
 step("Publishing");
 const deploy = ms("app", "deploy");
-if (!deploy.ok) stopSetup(toolStop("Publishing didn't finish.", "", deploy.said), { said: deploy.said });
+if (!deploy.ok) stopSetup(toolStop("Publishing didn't finish.", "", deploy.said, toolRun()), { said: deploy.said });
 
 let url = firstUrl(ms.read("app", "play", "--no-browser").out);
 
@@ -626,10 +740,11 @@ function writeIfChanged(file, text) {
   fs.writeFileSync(file, text);
 }
 
-// The Desktop folder, wherever Windows keeps it (often inside OneDrive).
+// The Desktop folder, wherever Windows keeps it (often inside OneDrive). reg.exe runs by its full path in the system folder: a bare
+// name would find a reg.exe in the current folder or earlier on PATH first (#377).
 function desktopFolder() {
   const key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
-  const result = spawnSync("reg", ["query", key, "/v", "Desktop"], { encoding: "utf8" });
+  const result = spawnSync(regExe(env), ["query", key, "/v", "Desktop"], { encoding: "utf8" });
   const value = /Desktop\s+REG_(?:EXPAND_)?SZ\s+(.+)/.exec(result.stdout ?? "")?.[1]?.trim();
   if (!value) return path.join(env.USERPROFILE || "", "Desktop");
   return value.replace(/%([^%]+)%/g, (whole, name) => env[name] ?? whole);
@@ -688,7 +803,30 @@ if (updates.files === "made") console.log("The weekly check for new versions nee
 
 // ---- 8. Sharing ----
 
-if (!isUpdate) {
+// A first install always asks. An update asks only when sharing is still open: the 'share-later' setting reads yes.
+const askedShare = !isUpdate || shareLaterAsked();
+let sharedWith = "";
+let linkMade = false;
+let shareFailed = false;
+// A refused share leaves sharing open: the setting reads yes (the bare word, no line break), so the next update asks again.
+const markShareLater = () => fs.writeFileSync(shareLaterFile, "yes");
+if (askedShare) {
+  // Asks for the addresses and shares with them. A refused share writes the setting first, so a window closed on the stop loses nothing:
+  // the next update asks about sharing again. Sets sharedWith when it worked, shareFailed when it was refused; an empty list does neither.
+  const shareWithPeople = () => {
+    const emails = typed(ask("Type their work emails, separated by commas")).replace(/\s/g, "");
+    if (!emails) return;
+    step(`Sharing with ${emails}`);
+    const shared = ms("app", "share", emails);
+    if (!shared.ok) {
+      shareFailed = true;
+      markShareLater();
+      console.log(`\n${shareStop("people", shared.said, emails, "node")}\n`);
+    } else {
+      shareFailed = false;
+      sharedWith = emails;
+    }
+  };
   const who = ask(
     "Mordecai is published. Who else should be able to open it?\n" +
       "Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive.\n" +
@@ -699,20 +837,30 @@ if (!isUpdate) {
     "1",
   );
   if (who === "2") {
-    const emails = typed(ask("Type their work emails, separated by commas")).replace(/\s/g, "");
-    if (emails) {
-      step(`Sharing with ${emails}`);
-      if (!ms("app", "share", emails).ok) {
-        console.log("Sharing didn't work. Check the emails; you can share later with: ms app share their@email");
-      }
-    }
+    shareWithPeople();
   } else if (who === "3") {
     step("Creating a link for your organization");
-    const out = ms.read("app", "share", "link", "create").out;
-    console.log(out);
-    url = firstUrl(out) ?? url;
+    const call = ms.read("app", "share", "link", "create");
+    console.log(call.out);
+    // The exit code is read right after the call. A link counts as made only when the call exited 0 and printed an address that is
+    // not the app's own link (the Module's shareLink): the app's own link is never presented as one to share.
+    const made = shareLink(call.out, call.code, url ?? "");
+    if (made) {
+      url = made;
+      linkMade = true;
+    } else {
+      // Nobody is added yet: the setting first, then the stop and the offer, as the other routes do.
+      shareFailed = true;
+      markShareLater();
+      console.log(`\n${shareStop("link", call.said, "", "node")}`);
+      if (confirm(SHARE_OFFER_QUESTION)) shareWithPeople();
+    }
   }
+  // The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
+  if (!shareFailed) fs.rmSync(shareLaterFile, { force: true });
 }
+// Who can open the link, in the Module's words: the state is what this run did.
+const closingState = shareState({ linkMade, sharedWith, failed: shareFailed, update: isUpdate });
 
 // ---- 9. Done ----
 
@@ -724,7 +872,10 @@ console.log(
     ? `Mordecai${version} is published. Everyone who uses it gets this version the next time they open it.`
     : "Mordecai is published.",
 );
-if (url) console.log(`Its link is copied, so you can paste it into an email or chat:\n${url}`);
+// The sentence before the link and the paragraph after it come from the Module.
+const shareWords = shareClosing(closingState, sharedWith, Boolean(url));
+if (url) console.log(`${shareWords.before}\n${url}`);
+if (shareWords.after) console.log(`\n${shareWords.after}`);
 // Ask Gestalt needs the connector and an agent named in gestalt.config.json (read when the app is built): say which is still missing.
 const agentNamed = wantGestalt && gestaltNamed(appDir);
 if (gestaltOff) {

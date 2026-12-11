@@ -23,6 +23,27 @@ trap 'rm -f "$MS_ERRORS" "$GIT_ERRORS" "$NPM_ERRORS"' EXIT   # the setup folder 
 GIT_SETTINGS="${GIT_CONFIG_COUNT:-0}"
 case "$GIT_SETTINGS" in '' | *[!0-9]*) GIT_SETTINGS=0 ;; esac
 export "GIT_CONFIG_KEY_$GIT_SETTINGS=commit.gpgsign" "GIT_CONFIG_VALUE_$GIT_SETTINGS=false" "GIT_CONFIG_COUNT=$((GIT_SETTINGS + 1))"
+# The pinned downloads (docs/adr/0021): program, version, platform-chip, SHA-256 and the publisher's file name, one per line, in this
+# copy's scripts/install/downloads.txt, or the list MORDECAI_DOWNLOADS names. MORDECAI_DOWNLOAD_DIR (the installer harness, tests/installer)
+# stands in for the publisher: the listed file is copied from that folder in place of curl; the hash, unpack and run checks run either way.
+DOWNLOADS="${MORDECAI_DOWNLOADS:-$APP_DIR/scripts/install/downloads.txt}"
+DOWNLOADS_ANNOUNCED=""   # read_pin says once per run that MORDECAI_DOWNLOADS named the list
+DOWNLOADS_LINE=""        # and keeps that line, so the Node.js question can lead with it
+# A download gives up when it can't connect within DOWNLOAD_CONNECT_WAIT seconds, or when the transfer stays below DOWNLOAD_LOW_SPEED
+# bytes a second for DOWNLOAD_LOW_SPEED_TIME seconds. The two Windows shells name the same three; the installer lint holds them equal.
+DOWNLOAD_CONNECT_WAIT=30
+DOWNLOAD_LOW_SPEED=1000
+DOWNLOAD_LOW_SPEED_TIME=60
+# The Node.js floor: the one place this installer names it, the same number as the two Windows shells' (the installer lint holds them
+# equal). Every Node.js sentence builds its number from it.
+NODE_FLOOR=24
+# Node.js's releases on nodejs.org (spec #361). The download follows no redirect: the release folder answers the file itself.
+NODE_RELEASES="https://nodejs.org/dist"
+# Git Credential Manager's releases on GitHub (spec #369). GitHub answers a release download with one redirect to its download host, so
+# the fetch follows redirects over HTTPS only, at most this many, and must end there (docs/adr/0021).
+GCM_RELEASES="https://github.com/git-ecosystem/git-credential-manager/releases/download"
+GCM_REDIRECT_HOST="release-assets.githubusercontent.com"
+GCM_MOST_REDIRECTS=1
 # The original author's app: a copy still carrying this id hasn't been registered as the user's own yet.
 ORIGINAL_APP_ID="ae965b09-e8d9-4df7-838a-94b9628c18d7"
 # The six connectors every copy needs. Microsoft Copilot Studio is optional: only an organization with its own Gestalt adds it
@@ -131,29 +152,44 @@ ms_call() {
   return "$status"
 }
 
+# use_retry_env: what retry-env printed ($1), for the rest of this run. The one reader of retry-env's output (ms_with_retry, npm_call
+# and upload_through_proxy call it). Each line is read with IFS='=' read -r, and only a name on the fixed list (setup-check.mjs RETRY_NAMES_MAC: the proxy
+# variables in both letter cases, NODE_USE_ENV_PROXY, NODE_OPTIONS) is exported, as it is: nothing it prints ever runs as shell code
+# (no eval, no source; #379). Every other line is shown on the Terminal window. Call it in this shell, never in a subshell (no $(...)
+# and no pipe), so what it exports lasts. Nothing is saved outside the run.
+use_retry_env() {
+  local name value
+  while IFS='=' read -r name value; do
+    case "$name" in
+      HTTPS_PROXY | https_proxy | HTTP_PROXY | http_proxy | NO_PROXY | no_proxy | NODE_USE_ENV_PROXY | NODE_OPTIONS) export "$name=$value" ;;
+      '') ;;
+      *) printf '%s%s\n' "$name" "${value:+=$value}" ;;
+    esac
+  done <<< "$1"
+}
+
 # ms_with_retry: how every setup tool call that isn't read goes (ms_read reads): ms_call, and when the call failed on a certificate
-# Node.js doesn't trust (setup-check.mjs tool-cause reads the line error-line gives), one more try, as npm_call's: retry-env tool says
-# what to export for the rest of this run (NODE_OPTIONS with the trust option) and the lines to show, the sign-in line too before a
-# repeated auth login. Registering is tried again only while this copy has no ms.config.json. No retry applies to any other line, or
-# when the run already trusts the computer's certificates. It runs in this shell (never in a subshell), so what it exports lasts.
-# The exit code is the tool's, from the last try.
+# Node.js doesn't trust or couldn't reach the service (setup-check.mjs tool-cause reads the line error-line gives: certificate, or
+# unreachable asked as the cause network), one more try, as npm_call's: retry-env tool <cause> says what to export for the rest of this
+# run (NODE_OPTIONS with the trust option; the Mac's proxy, or the run's own HTTPS_PROXY for the tool, with NO_PROXY and
+# NODE_USE_ENV_PROXY) and the lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while
+# this copy has no ms.config.json. No retry applies to any other line, or when retry-env finds nothing the run doesn't have yet. It
+# runs in this shell (never in a subshell), so what it exports lasts. The exit code is the tool's, from the last try.
 ms_with_retry() {
-  local status said retry line sign_in=""
+  local status said cause retry sign_in=""
   ms_call "$@"
   status=$?
   [ "$status" -ne 0 ] || return 0
   [ "${1:-} ${2:-}" != "app init" ] || [ ! -f ms.config.json ] || return "$status"
   said="$(node "$SETUP_CHECK" error-line 2>/dev/null < "$MS_ERRORS")" || return "$status"
-  [ "$(printf '%s\n' "$said" | node "$SETUP_CHECK" tool-cause 2>/dev/null)" = certificate ] || return "$status"
+  case "$(printf '%s\n' "$said" | node "$SETUP_CHECK" tool-cause 2>/dev/null)" in
+    certificate) cause=certificate ;;
+    unreachable) cause=network ;;
+    *) return "$status" ;;
+  esac
   [ "${1:-} ${2:-}" != "auth login" ] || sign_in=sign-in
-  retry="$(node "$SETUP_CHECK" retry-env tool ${sign_in:+"$sign_in"} 2>/dev/null)" || return "$status"
-  # retry-env prints NAME=value lines, then the lines to show.
-  while IFS= read -r line; do
-    case "${line%%=*}" in
-      "$line" | '' | [0-9]* | *[!A-Za-z0-9_]*) [ -z "$line" ] || printf '%s\n' "$line" ;;
-      *) export "$line" ;;
-    esac
-  done <<< "$retry"
+  retry="$(node "$SETUP_CHECK" retry-env tool "$cause" ${sign_in:+"$sign_in"} 2>/dev/null)" || return "$status"
+  use_retry_env "$retry"
   ms_call "$@"
 }
 
@@ -173,6 +209,17 @@ git_call() {
   local status
   { ( export GIT_TERMINAL_PROMPT=0; exec git "$@" ) 2>&1 1>&3 3>&- | tee "$GIT_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
   return "$status"
+}
+
+# upload_through_proxy: the upload's network step (#377, #382), after a failed push: when Git couldn't connect or a proxy refused,
+# retry-env git (it reads git-error.txt) says whether the upload can go a different way (the proxy this Mac is set to use, the addresses
+# it leaves out, with the trust option) and what to export for the rest of this run (use_retry_env). Exit 0 when it did, so the loop
+# uploads once more; 1 when nothing applies. It runs in this shell (never in a subshell), so what it exports lasts.
+upload_through_proxy() {
+  local answer
+  answer="$(node "$SETUP_CHECK" retry-env git < "$GIT_ERRORS" 2>/dev/null)" || return 1
+  [ -n "$answer" ] || return 1
+  use_retry_env "$answer"
 }
 
 # upload_remote: the remote setup uploads to: the one this copy's branch tracks, else origin (the name Microsoft's setup tool gives
@@ -214,6 +261,15 @@ register_stop() {
   ms_stop "$1" "$2"
 }
 
+# register_stop_no_id: the stop after a failed app init with no environment ID (spec #281): setup-check.mjs ms-stop reads ms-error.txt and
+# gives the whole stop, the sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the Module
+# cannot run (the "Microsoft said:" line follows it, as for any stop).
+register_stop_no_id() {
+  local words
+  if words="$(node "$SETUP_CHECK" ms-stop register no-id mac "Microsoft didn't register the app." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
+  stop "Microsoft didn't register the app.$(ms_said)"
+}
+
 # gcm_state: what setup-check.mjs gcm-state says, read the way every route reads it (gcmReading). GCM_KIND is ready, missing, wont-start or
 # not-set-up (GCM_HELPER then holds the helper value for the program it found), only on exit 0 with a known word; else GCM_KIND is
 # empty, which means go on as today (the check couldn't run; the setup tool's own check still stands behind it).
@@ -228,44 +284,287 @@ gcm_state() {
   esac
 }
 
-# gcm_stop <missing|wont-start>: the Git Credential Manager stop for this Mac (setup-check.mjs gcm-stop), or, when the Module prints
-# nothing, a stop that names no program and asks for an issue (the maintainer's move).
+# gcm_stop <kind> [<curl exit code>]: the Git Credential Manager stop for this Mac (setup-check.mjs gcm-stop: missing, wont-start, or
+# a kind fetch_pinned left in FETCH_STOP; a failed download hands on curl's exit code too, FETCH_CODE, so the stop names this Mac's proxy
+# when it was the way), or, when the Module prints nothing, a stop that names no program and asks for an issue (the maintainer's move).
 gcm_stop() {
   local words
-  words="$(node "$SETUP_CHECK" gcm-stop mac "$1" 2>/dev/null)" || words=""
+  words="$(node "$SETUP_CHECK" gcm-stop mac "$1" ${2:+"$2"} 2>/dev/null)" || words=""
   [ -n "$words" ] || words="Setup couldn't finish getting ready to sign in. Please open an issue on Mordecai's GitHub page with the text in the Terminal window."
   stop "$words"
+}
+
+# gcm_use_helper <helper value>: setup's own Git calls, and every setup tool call, use that Git Credential Manager for this run only,
+# through two more per-process Git settings after the ones above: an empty credential.helper, which clears the helpers Git found
+# before it, then the helper value (setup-check.mjs gcm-helper's !'<full path>' form). Every Git run and setup tool call from here
+# inherits them; no Git settings file is written. The caller checks once more (gcm_state): when it still isn't ready, setup goes
+# on and the registration stop names the cause.
+gcm_use_helper() {
+  GIT_SETTINGS="$GIT_CONFIG_COUNT"
+  export "GIT_CONFIG_KEY_$GIT_SETTINGS=credential.helper" "GIT_CONFIG_VALUE_$GIT_SETTINGS=" \
+    "GIT_CONFIG_KEY_$((GIT_SETTINGS + 1))=credential.helper" "GIT_CONFIG_VALUE_$((GIT_SETTINGS + 1))=$1" \
+    "GIT_CONFIG_COUNT=$((GIT_SETTINGS + 2))"
+}
+
+# mac_chip: this Mac's chip as the downloads list names it (darwin-arm64, darwin-x64), or nothing when it can't be told. sysctl
+# comes first: it says 1 on Apple silicon, under Rosetta too, where uname -m says x86_64.
+mac_chip() {
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = 1 ]; then
+    printf darwin-arm64
+    return 0
+  fi
+  case "$(uname -m 2>/dev/null)" in
+    arm64) printf darwin-arm64 ;;
+    x86_64) printf darwin-x64 ;;
+  esac
+}
+
+# read_pin <program>: the one reader of the downloads list. This chip's line for the program goes into PIN_VERSION, PIN_HASH and
+# PIN_FILE only when the list has exactly one such line, of five fields, whose version is three dot-separated numbers, whose SHA-256
+# is exactly 64 lowercase hex characters and whose file name is the publisher's for that version and chip; else it fails and nothing
+# is fetched; the chip it read stays in PIN_CHIP (empty when it can't be told). The first time it reads a list MORDECAI_DOWNLOADS names, one Terminal line says so (once per run).
+read_pin() {
+  local chip found want p v c h f extra
+  PIN_VERSION="" PIN_HASH="" PIN_FILE="" PIN_CHIP=""
+  [ -n "${MORDECAI_DOWNLOADS:-}" ] && [ -z "$DOWNLOADS_ANNOUNCED" ] && DOWNLOADS_LINE="Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own." && printf '\n%s\n' "$DOWNLOADS_LINE" && DOWNLOADS_ANNOUNCED=yes
+  chip="$(mac_chip)"
+  PIN_CHIP="$chip"
+  [ -n "$chip" ] && [ -f "$DOWNLOADS" ] || return 1
+  found="$(awk -v p="$1" -v c="$chip" '$1 !~ /^#/ && $1 == p && $3 == c' "$DOWNLOADS" 2>/dev/null)" || return 1
+  [ -n "$found" ] && [ "$(printf '%s\n' "$found" | wc -l | tr -d ' ')" = 1 ] || return 1
+  read -r p v c h f extra <<< "$found"
+  [ -n "$f" ] && [ -z "$extra" ] || return 1
+  case "$1" in
+    git-credential-manager) want="gcm-osx-${chip#darwin-}-$v.tar.gz" ;;
+    node) want="node-v$v-$chip.tar.gz" ;;
+    *) return 1 ;;
+  esac
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$h" =~ ^[0-9a-f]{64}$ ]] && [ "$f" = "$want" ] || return 1
+  PIN_VERSION="$v" PIN_HASH="$h" PIN_FILE="$f"
+}
+
+# fetch_pinned <program> <unpack folder> <version switch> <words> <mark> <folder> <download file> <redirect host> <most redirects>:
+# the one way setup gets a pinned program into the setup folder (docs/adr/0021), with the pin read_pin read. It writes the mark (the
+# version being fetched) first, so the uninstaller counts the setup folder as Mordecai's even if the run stops; downloads the listed
+# file from the publisher's release (or copies it from MORDECAI_DOWNLOAD_DIR); checks it against the pinned SHA-256; unpacks it into a
+# fresh unpack folder (Node.js's one top folder stripped); runs the program there with its version switch, whose first line, up to any "+",
+# must be the pinned version (Node.js prints it as v<version>);
+# and only then puts it in place of the folder and deletes the download. curl is /usr/bin/curl with -q first (no personal settings
+# file) and the certificate and settings variables unset for the call: HTTPS only, a failed HTTP answer a failure, the connect wait
+# and the low-speed limit, redirects HTTPS only, at most the most, ending at the redirect host. No certificate check is weakened.
+# curl, shasum and tar work in the setup folder on bare file names, and what shasum and tar print is never shown. The result is 0
+# (finished), or 1 with FETCH_STOP the kind of stop (download, unchecked, mismatch, unpack, wont-run); every stop removes the
+# download and the unpack folder and keeps the mark. FETCH_CODE keeps curl's exit code when the download itself failed ("" otherwise),
+# so the download stop can name a proxy (setup-check.mjs gcm-stop mac download <code>).
+# Git Credential Manager's download that couldn't connect gets one more try (#383): retry-env curl <code> says whether this Mac's proxy
+# would go a different way, and what to export for the rest of this run (use_retry_env); the same call then runs once more with -x and
+# that proxy. The Node.js download never does (spec #377: it runs before setup's Node.js is known to work).
+FETCH_STOP=""
+FETCH_CODE=""
+fetch_pinned() {
+  local program="$1" unpack="$2" switch="$3" what="$4" mark="$5" folder="$6" download="$7" host="$8" most="$9"
+  local url source checksum got said final retry exe="$program" strip="" shown="$PIN_VERSION"
+  case "$program" in
+    git-credential-manager) url="$GCM_RELEASES/v$PIN_VERSION/$PIN_FILE" source=GitHub checksum="the checksum GitHub lists for it" ;;
+    # nodejs.org's tarball holds one top folder (the program is bin/node in it), and its version switch prints v<version>.
+    node) url="$NODE_RELEASES/v$PIN_VERSION/$PIN_FILE" source=nodejs.org checksum="the checksum nodejs.org published" exe=bin/node strip=--strip-components=1 shown="v$PIN_VERSION" ;;
+    *) FETCH_STOP=unchecked; return 1 ;;
+  esac
+  FETCH_STOP=""
+  FETCH_CODE=""
+  mkdir -p "$TOOLS" 2>/dev/null && printf '%s\n' "$PIN_VERSION" > "$TOOLS/$mark" || { FETCH_STOP=unpack; return 1; }
+  rm -rf "${TOOLS:?}/${download:?}" "${TOOLS:?}/${unpack:?}"
+  step "Downloading $what $PIN_VERSION from $source"
+  if [ -n "${MORDECAI_DOWNLOAD_DIR:-}" ]; then
+    cp "$MORDECAI_DOWNLOAD_DIR/$PIN_FILE" "$TOOLS/$download" 2>/dev/null || { rm -f "${TOOLS:?}/${download:?}"; FETCH_STOP=download; return 1; }
+  else
+    final="$(cd "$TOOLS" && /usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl -q --proto =https --fail --show-error --progress-bar --connect-timeout "$DOWNLOAD_CONNECT_WAIT" --speed-limit "$DOWNLOAD_LOW_SPEED" --speed-time "$DOWNLOAD_LOW_SPEED_TIME" -L --proto-redir =https --max-redirs "$most" -w '%{url_effective}' -o "$download" "$url")" || { FETCH_CODE=$?; final=""; }
+    if [ -n "$FETCH_CODE" ] && [ "$program" = git-credential-manager ] && retry="$(node "$SETUP_CHECK" retry-env curl "$FETCH_CODE" 2>/dev/null)"; then
+      use_retry_env "$retry"
+      if [ -n "${HTTPS_PROXY:-}" ]; then
+        FETCH_CODE=""
+        final="$(cd "$TOOLS" && /usr/bin/env -u CURL_CA_BUNDLE -u SSL_CERT_FILE -u SSL_CERT_DIR -u CURL_HOME /usr/bin/curl -q -x "$HTTPS_PROXY" --proto =https --fail --show-error --progress-bar --connect-timeout "$DOWNLOAD_CONNECT_WAIT" --speed-limit "$DOWNLOAD_LOW_SPEED" --speed-time "$DOWNLOAD_LOW_SPEED_TIME" -L --proto-redir =https --max-redirs "$most" -w '%{url_effective}' -o "$download" "$url")" || { FETCH_CODE=$?; final=""; }
+      fi
+    fi
+    case "$final" in
+      "$url" | "https://$host/"*) ;;
+      *) rm -f "${TOOLS:?}/${download:?}"; FETCH_STOP=download; return 1 ;;
+    esac
+  fi
+  [ -f "$TOOLS/$download" ] || { FETCH_STOP=download; return 1; }
+  step "Checking the download against $checksum"
+  got="$(cd "$TOOLS" && /usr/bin/shasum -a 256 "$download" 2>/dev/null | awk '{ print tolower($1) }')"
+  if ! [[ "$got" =~ ^[0-9a-f]{64}$ ]]; then
+    rm -f "${TOOLS:?}/${download:?}"
+    FETCH_STOP=unchecked
+    return 1
+  fi
+  [ "$got" = "$PIN_HASH" ] || { rm -f "${TOOLS:?}/${download:?}"; FETCH_STOP=mismatch; return 1; }
+  step "Unpacking $what into the setup folder"
+  (cd "$TOOLS" && mkdir "$unpack" && /usr/bin/tar -xzf "$download" -C "$unpack" $strip) >/dev/null 2>&1 ||
+    { rm -rf "${TOOLS:?}/${download:?}" "${TOOLS:?}/${unpack:?}"; FETCH_STOP=unpack; return 1; }
+  said="$("$TOOLS/$unpack/$exe" "$switch" 2>/dev/null | head -1)"
+  said="${said%%+*}"
+  if [ "$(printf '%s' "$said" | tr -d '[:space:]')" != "$shown" ]; then
+    rm -rf "${TOOLS:?}/${download:?}" "${TOOLS:?}/${unpack:?}"
+    FETCH_STOP=wont-run
+    return 1
+  fi
+  rm -rf "${TOOLS:?}/${folder:?}" 2>/dev/null
+  if [ -e "$TOOLS/$folder" ] || ! mv "$TOOLS/$unpack" "$TOOLS/$folder" 2>/dev/null; then
+    rm -rf "${TOOLS:?}/${download:?}" "${TOOLS:?}/${unpack:?}"
+    FETCH_STOP=unpack
+    return 1
+  fi
+  rm -f "${TOOLS:?}/${download:?}"
+  return 0
+}
+
+# gcm_own: setup's own Git Credential Manager, for a Mac that has none (spec #369 decision 3). It reads this chip's pin. The copy an
+# earlier run put in the setup folder (gcm) is used, with one line and no question, when it runs and reports the pinned version; else
+# setup asks (missing, or replace when that copy won't start or reports another version), downloads it with fetch_pinned, and uses
+# it: gcm goes first on PATH for this run, so Microsoft's setup tool finds it by name, and setup's Git calls get its helper value
+# (gcm_use_helper). It needs no administrator and writes no Git settings file. A pin it can't use gives the couldn't-check stop before
+# any question; a Mac older than the macOS the pinned copy needs (setup-check.mjs gcm-macos, sw_vers's version) is told so before the
+# question and any download; Cancel gives the missing stop; and each failure of the download gives its own stop (#376).
+gcm_own() {
+  local own="$TOOLS/gcm/git-credential-manager" cause=missing said ask helper old
+  read_pin git-credential-manager || gcm_stop unchecked
+  if [ -e "$own" ]; then
+    said="$("$own" --version 2>/dev/null | head -1)"
+    said="${said%%+*}"
+    if [ "$(printf '%s' "$said" | tr -d '[:space:]')" = "$PIN_VERSION" ]; then cause=""; else cause=replace; fi
+  fi
+  if [ -n "$cause" ]; then
+    if old="$(node "$SETUP_CHECK" gcm-macos "$(sw_vers -productVersion 2>/dev/null)" 2>/dev/null)" && [ -n "$old" ]; then stop "$old"; fi
+    ask="$(node "$SETUP_CHECK" gcm-ask mac "$cause" 2>/dev/null)" || ask=""
+    [ -n "$ask" ] || gcm_stop ""
+    confirm "$ask
+
+Setup can download Git Credential Manager $PIN_VERSION from its makers' release page on GitHub into the setup folder and use it for Mordecai setup only. That needs no administrator password and changes none of your Git settings." "Download" || gcm_stop missing
+    fetch_pinned git-credential-manager gcm-unpack --version "Git Credential Manager" gcm-version gcm gcm-download.tar.gz "$GCM_REDIRECT_HOST" "$GCM_MOST_REDIRECTS" || gcm_stop "$FETCH_STOP" "$FETCH_CODE"
+    printf '\n%s\n' "Git Credential Manager $PIN_VERSION is ready in the setup folder. Setup uses it for Mordecai setup only."
+  else
+    printf '\n%s\n' "Using Git Credential Manager $PIN_VERSION from the setup folder, where setup put it earlier."
+  fi
+  PATH="$TOOLS/gcm:$PATH"
+  export PATH
+  helper="$(node "$SETUP_CHECK" gcm-helper "$own" 2>/dev/null)" || helper=""
+  [ -z "$helper" ] || gcm_use_helper "$helper"
+}
+
+# node_stop <kind>: the stop for a Node.js download that failed (fetch_pinned's FETCH_STOP: download, unchecked, mismatch, unpack, or wont-run
+# for a Node.js that won't run or reports another version). Each sentence is the Windows setup's where the advice is the same; each
+# passes stop its second word, as the sentence already says what to do. The mark stays, the download and the unpack folder are gone.
+node_stop() {
+  local words
+  case "$1" in
+    download) words="Couldn't download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
+    mismatch) words="The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. Double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
+    unchecked) words="Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer, then double-click Install-Mordecai again." ;;
+    unpack) words="Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
+    wont-run | *) words="Node.js was downloaded, but this Mac wouldn't run it from your home folder. Installing Node.js for everyone on this computer needs an administrator: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version), then double-click Install-Mordecai again." ;;
+  esac
+  stop "$words" fresh
+}
+
+# node_use_own: setup's own Node.js, its bin folder first on PATH for this run only.
+node_use_own() {
+  PATH="$TOOLS/node/bin:$PATH"
+  export PATH
+}
+
+# node_own: this Mac has no Node.js at or above the floor on PATH (NODE_MAJOR holds the older major, or nothing). In order: setup's own
+# Node.js from an earlier run (the setup folder's node folder, when it runs and reports the floor or newer) is used, with one line and no
+# question; else the chip and this chip's list line decide whether the question can be asked; then the question, whose download choice
+# fetches Node.js into the setup folder with fetch_pinned (no administrator, nothing outside the setup folder). Its bin folder goes first
+# on PATH for this run only. The page choice and Cancel end as they always did, with exit 0. When the chip or the pin can't be read,
+# nothing is offered: the Terminal says why and today's dialog follows, word for word.
+node_own() {
+  local own="$TOOLS/node/bin/node" said version chip_line page choice question words
+  if [ -x "$own" ]; then
+    said="$("$own" --version 2>/dev/null | head -1 | tr -d '[:space:]')"
+    if [[ "$said" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+$ ]] && [ "${BASH_REMATCH[1]}" -ge "$NODE_FLOOR" ]; then
+      printf '\n%s\n' "Using Node.js ${said#v} from the setup folder, where setup put it earlier."
+      node_use_own
+      return 0
+    fi
+  fi
+  page="https://nodejs.org/en/download"
+  if ! read_pin node; then
+    if [ -z "$PIN_CHIP" ]; then chip_line="Setup couldn't tell which Node.js build fits this computer, so it can't offer to download Node.js."
+    else chip_line="Setup couldn't check which Node.js build to download (its list of downloads is missing or damaged), so it can't offer to download Node.js."; fi
+    printf '\n%s\n%s\n' "$chip_line" "If the download page's installer asks for an administrator's name and password and you don't have them, ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer."
+    if confirm "Mordecai needs Node.js, version $NODE_FLOOR or newer.
+
+Click Open download page, download the LTS version for Mac and install it. Then double-click Install-Mordecai again." "Open download page"; then
+      open "$page"
+    fi
+    exit 0
+  fi
+  version="$PIN_VERSION"
+  words="Mordecai needs Node.js, version $NODE_FLOOR or newer."
+  [ -z "$NODE_MAJOR" ] || words="$words
+
+This computer has Node.js $NODE_MAJOR, and Mordecai needs $NODE_FLOOR or newer."
+  words="$words
+
+Setup can download Node.js $version from nodejs.org into the setup folder and use it for Mordecai only. That needs no administrator and changes nothing else on this computer.
+
+Or choose the download page, download the LTS version for Mac and install it. Its installer needs an administrator's name and password: if you don't have them, choose Download Node.js for Mordecai only instead. Then double-click Install-Mordecai again."
+  question="$words"
+  # The announced line (the reader printed it in the Terminal) leads the dialog when MORDECAI_DOWNLOADS names the list.
+  [ -z "$DOWNLOADS_LINE" ] || question="$DOWNLOADS_LINE
+
+$words"
+  printf '\n%s\n' "$words"
+  choice="$(choose "$question" "Download Node.js for Mordecai only" "Open the download page")" || exit 0
+  if [ "$choice" != "Download Node.js for Mordecai only" ]; then
+    open "$page"
+    exit 0
+  fi
+  fetch_pinned node node-unpack --version "Node.js" node-version node node-download.tar.gz nodejs.org 0 || node_stop "$FETCH_STOP"
+  printf '\n%s\n' "Node.js $version is ready in the setup folder. Setup uses it for Mordecai only."
+  node_use_own
 }
 
 # Every npm install and npm ci goes through npm_call (tests/lint/installer-network.mjs holds the installer to it): npm_call <tool|app>
 # <npm's arguments>, tool for Microsoft's setup tool ($CLI_PACKAGE), app for the parts the app is built from. npm runs exactly as
 # written, its output on the Terminal window. When it fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause
-# (npm names each log by the time it started, so the time is noted first, in whole seconds as the Mac's date gives it). A certificate
-# Node.js doesn't trust (a company network that checks secure connections) gets one more try: retry-env says what to export for the
-# rest of this run (NODE_OPTIONS with the trust option, so Node.js trusts the certificates this Mac trusts, as the browser does) and
-# the line to show, and the call runs again with its error stream through tee to npm-error.txt and on to the window as it comes.
-# Nothing is set outside this run. No retry applies to any other cause, or when the run already trusts the computer's certificates.
-# When the call still fails, NPM_STOP holds the stop's whole words (setup-check.mjs npm-stop). The exit code is npm's.
+# (npm names each log by the time it started, so the time is noted first, in milliseconds as on Windows; whole seconds from date
+# only if node can't say). A certificate Node.js doesn't trust (a company network that checks secure connections), a connection that
+# failed, or a proxy that refused gets one more try when retry-env npm <cause> says one applies: it says what to export for the rest of
+# this run (the proxy this Mac is set to use, in both letter cases, the addresses to leave out of it, NODE_USE_ENV_PROXY, NODE_OPTIONS
+# with the trust option, so Node.js trusts the certificates this Mac trusts, as the browser does) and the lines to show
+# (use_retry_env), and the call runs again with its error stream through tee to npm-error.txt and on to the window as it comes.
+# Nothing is set outside this run. No retry applies to any other cause, or when nothing would go a different way. When the call still
+# fails, NPM_STOP holds the stop's whole words (setup-check.mjs npm-stop: the certificate stop, the proxy or script sentence, or
+# today's words; plain words of the same kind when it printed nothing). The exit code is npm's.
 NPM_STOP=""
 npm_call() {
-  local kind="$1" since status retry line
+  local kind="$1" since status cause retry
   shift
   NPM_STOP=""
-  since="$(date +%s)000"
+  since="$(node -e 'process.stdout.write(String(Date.now()))' 2>/dev/null)" || since="$(date +%s)000"
   npm "$@"
   status=$?
-  if [ "$status" -ne 0 ] && [ "$(node "$SETUP_CHECK" npm-log "$since" "$1" "$TOOLS" 2>/dev/null)" = certificate ] &&
-    retry="$(node "$SETUP_CHECK" retry-env npm 2>/dev/null)"; then
-    # retry-env prints NAME=value lines, then the lines to show.
-    while IFS= read -r line; do
-      case "${line%%=*}" in
-        "$line" | '' | [0-9]* | *[!A-Za-z0-9_]*) [ -z "$line" ] || printf '%s\n' "$line" ;;
-        *) export "$line" ;;
-      esac
-    done <<< "$retry"
-    { npm "$@" 2>&1 1>&3 3>&- | tee "$NPM_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
+  cause=""
+  [ "$status" -eq 0 ] || cause="$(node "$SETUP_CHECK" npm-log "$since" "$1" "$TOOLS" 2>/dev/null)"
+  case "$cause" in
+    certificate | network | proxy-refused)
+      if retry="$(node "$SETUP_CHECK" retry-env npm "$cause" 2>/dev/null)"; then
+        use_retry_env "$retry"
+        { npm "$@" 2>&1 1>&3 3>&- | tee "$NPM_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
+      fi
+      ;;
+  esac
+  if [ "$status" -ne 0 ]; then
+    NPM_STOP="$(node "$SETUP_CHECK" npm-stop mac "$kind" "$TOOLS" "$CLI_PACKAGE")"
+    if [ -z "$NPM_STOP" ]; then
+      if [ "$kind" = tool ]; then NPM_STOP="Microsoft's setup tool ($CLI_PACKAGE)"; else NPM_STOP="the parts the app is built from"; fi
+      NPM_STOP="Couldn't download $NPM_STOP. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong."
+    fi
   fi
-  [ "$status" -eq 0 ] || NPM_STOP="$(node "$SETUP_CHECK" npm-stop mac "$kind" "$TOOLS" "$CLI_PACKAGE")"
   rm -f "$NPM_ERRORS"
   return "$status"
 }
@@ -325,33 +624,24 @@ fi
 
 step "Checking for Node.js"
 NODE_MAJOR="$(node --version 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/')"
-if [ -z "$NODE_MAJOR" ] || [ "$NODE_MAJOR" -lt 24 ]; then
-  if confirm "Mordecai needs Node.js, version 24 or newer.
-
-Click Open download page, download the LTS version for Mac and install it. Then double-click Install-Mordecai again." "Open download page"; then
-    open "https://nodejs.org/en/download"
-  fi
-  exit 0
-fi
+if [ -z "$NODE_MAJOR" ] || [ "$NODE_MAJOR" -lt "$NODE_FLOOR" ]; then node_own; fi
 
 # Git Credential Manager, checked the setup tool's way (gcm_state; spec #369): the tool won't register the app without it. Nothing is
 # shown when it is ready, and a check that couldn't run goes on as today. Found but not set up: setup's own Git calls use the program
-# found, for this run only, through two more per-process Git settings after the one above (an empty credential.helper, which clears
-# the helpers Git found before it, then the found program). Every Git run and setup tool call from here inherits them; no Git
-# settings file is written. Then it is checked once more: when it still isn't ready, setup goes on and the registration stop names
-# the cause. One that won't start stops here, before the setup tool and the sign-in: setup never works around it. Missing stops
-# here too, with where to get it.
+# found, for this run only (gcm_use_helper). One that won't start stops here, before the setup tool and the sign-in: setup never works
+# around it and downloads nothing. Missing: setup's own copy in the setup folder, after a question (gcm_own).
 gcm_state
 case "$GCM_KIND" in
   not-set-up)
-    GIT_SETTINGS="$GIT_CONFIG_COUNT"
-    export "GIT_CONFIG_KEY_$GIT_SETTINGS=credential.helper" "GIT_CONFIG_VALUE_$GIT_SETTINGS=" \
-      "GIT_CONFIG_KEY_$((GIT_SETTINGS + 1))=credential.helper" "GIT_CONFIG_VALUE_$((GIT_SETTINGS + 1))=$GCM_HELPER" \
-      "GIT_CONFIG_COUNT=$((GIT_SETTINGS + 2))"
     printf '\n%s\n' "Git Credential Manager is on this Mac, but Git isn't set to use it, so setup has Git use it for Mordecai setup only."
+    gcm_use_helper "$GCM_HELPER"
     gcm_state
     ;;
-  wont-start | missing) gcm_stop "$GCM_KIND" ;;
+  wont-start) gcm_stop wont-start ;;
+  missing)
+    gcm_own
+    gcm_state
+    ;;
 esac
 
 step "Getting Microsoft's setup tool"
@@ -442,7 +732,7 @@ If not, leave this empty: Mordecai goes in your own developer environment." "")"
   if [ -n "$ENV_ID" ]; then
     ms_with_retry app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || register_stop "Microsoft didn't register the app." "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."
   else
-    ms_with_retry app init --display-name "$NAME" --repo native || register_stop "Microsoft didn't register the app." "Ask your IT admin whether Copilot Managed Runtime is turned on for you."
+    ms_with_retry app init --display-name "$NAME" --repo native || register_stop_no_id
   fi
 fi
 
@@ -451,15 +741,14 @@ fi
 # The connectors this copy already holds when the run begins, by the loop's own test and read before it adds any: an update connects one
 # of them once more when an action Mordecai calls is still left out of it (below).
 HELD=()
-for c in "${CONNECTORS[@]}" "$GESTALT_CONNECTOR"; do
-  ! grep -Eq "\"(shared_)?$c\"" ms.config.json 2>/dev/null || HELD+=("$c")
-done
 MISSING=()
 for c in "${CONNECTORS[@]}"; do
-  grep -Eq "\"(shared_)?$c\"" ms.config.json 2>/dev/null || MISSING+=("$c")
+  if grep -Eq "\"(shared_)?$c\"" ms.config.json 2>/dev/null; then HELD+=("$c"); else MISSING+=("$c"); fi
 done
 # Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
-if [ "$WANT_GESTALT" = yes ] && ! grep -Eq "\"(shared_)?$GESTALT_CONNECTOR\"" ms.config.json 2>/dev/null; then
+if grep -Eq "\"(shared_)?$GESTALT_CONNECTOR\"" ms.config.json 2>/dev/null; then
+  HELD+=("$GESTALT_CONNECTOR")
+elif [ "$WANT_GESTALT" = yes ]; then
   MISSING+=("$GESTALT_CONNECTOR")
 fi
 GESTALT_OFF=no
@@ -490,20 +779,31 @@ mkdir -p "$TOOLS" && printf '%s\n' "$WANT_GESTALT" > "$TOOLS/gestalt"
 # An update connects a held connector once more when the connector code still lacks an action Mordecai calls (a data policy left it out),
 # in case IT has allowed it since (setup-check.mjs actions-connectors names the connectors, actions-again and actions-again-failed say the
 # words). Once per connector per run, with the call the loop above uses; a first install, and one run again after it stopped, never get
-# here (UPDATE is no: the policy has not changed). A failed call puts the registration and the connector code back as the run began (the
-# "Mordecai as downloaded" commit) and goes on. Exit 1 with nothing printed is nothing to say; exit 2 starts nothing.
+# here (UPDATE is no: the policy has not changed). Before each call the registration and the connector code are copied into the setup
+# folder, so a failed call puts them back as they were before that call (not as downloaded: a connector this run just added stays) and
+# goes on. The ids are read on file descriptor 4, so the setup tool keeps the Terminal window for its questions. Exit 1 with nothing
+# printed is nothing to say; exit 2 starts nothing.
 if [ "$UPDATE" = yes ] && [ "${#HELD[@]}" -gt 0 ]; then
   HOLES="$(node "$SETUP_CHECK" actions-connectors "$APP_DIR" "${HELD[@]}")"
   if [ "$?" -eq 1 ]; then
-    while IFS= read -r again; do
+    while IFS= read -r again <&4; do
       [ -n "$again" ] || continue
       step "Connecting $again again"
       node "$SETUP_CHECK" actions-again "$again"
+      SNAP="$TOOLS/before-again"
+      SNAPPED=no
+      rm -rf "$SNAP"
+      mkdir -p "$SNAP" && cp -R ms.config.json generated "$SNAP/" && SNAPPED=yes
       if ! ms_with_retry app add data-source --connector "shared_$again" --as action; then
-        git checkout -q HEAD -- ms.config.json generated
+        if [ "$SNAPPED" = yes ]; then
+          rm -rf generated
+          cp -R "$SNAP/generated" generated
+          cp "$SNAP/ms.config.json" ms.config.json
+        fi
         node "$SETUP_CHECK" actions-again-failed "$again"
       fi
-    done <<< "$HOLES"
+      rm -rf "$SNAP"
+    done 4<<< "$HOLES"
   fi
 fi
 
@@ -552,10 +852,16 @@ NL='
 '
 printf '%s\n' "${UPLOAD_WORDS//$NL/ }"
 [ "$UPDATE" = yes ] || info "${UPLOAD_WORDS//$NL/$NL$NL}"
-# One more upload when what Git said calls for it (setup-check.mjs git-retry, given the kinds already made: each once a run, never
-# after the sign-in window was closed). It prints the kind, the seconds to wait first and the line to show.
+# One more upload when what Git said calls for it: first the network step (upload_through_proxy: Git couldn't connect or a proxy refused,
+# and the Mac's proxy is a way the push didn't go; once it applied, never again), else setup-check.mjs git-retry, given the kinds already
+# made (each once a run, never after the sign-in window was closed), which prints the kind, the seconds to wait first and the line to show.
 RETRIED=""
+THROUGH_PROXY=""
 until git_call push -u "$REMOTE" HEAD; do
+  if [ -z "$THROUGH_PROXY" ] && upload_through_proxy; then
+    THROUGH_PROXY=yes
+    continue
+  fi
   RETRY="$(node "$SETUP_CHECK" git-retry "$RETRIED" < "$GIT_ERRORS" 2>/dev/null)" || RETRY=""
   if [ -z "$RETRY" ]; then
     UPLOAD_STOP="$(node "$SETUP_CHECK" upload-stop "$ACCOUNT" < "$GIT_ERRORS" 2>/dev/null)" || UPLOAD_STOP=""
@@ -617,8 +923,9 @@ clear_download_mark() {
 # running script at its old byte count: each Update icon is written to a hidden file beside it, made runnable and moved over it, so a
 # running icon keeps the file it opened and finishes its own text (the installer lint's nineteenth rule). No MORDECAI_BRANCH in it: set,
 # it would make every update download the branch instead of the newest release. The downloader reads the branch from the setup folder
-# when it needs one. The Uninstall copy is the app's own uninstaller, so it still works after the app folder is gone; it runs from a
-# temporary copy of itself, so it can remove the folder it's in.
+# when it needs one. Its first fetch is today's line (the installer lint holds it); only a failed fetch runs the lines after it, which
+# try once more through this Mac's proxy (#383). The Uninstall copy is the app's own uninstaller, so it still works after the app
+# folder is gone; it runs from a temporary copy of itself, so it can remove the folder it's in.
 write_setup_files() {
   mkdir -p "$TOOLS" || return 1
   # The version in this folder's versions.ts: exactly what was downloaded (a release's tag names the
@@ -633,7 +940,56 @@ write_setup_files() {
     printf '#!/bin/bash\n# Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.\n'
     printf 'export MORDECAI_DIR=%q MORDECAI_SETUP_DIR=%q MORDECAI_REPO=%q\n' "$APP_DIR" "$TOOLS" "$REPO"
     printf 'if script="$(curl -fsSL %q)"; then\n  /bin/bash -c "$script"\n' "https://raw.githubusercontent.com/$REPO/$BRANCH/scripts/install/get-mordecai.sh"
-    printf 'else\n  echo "Couldn'"'"'t download the Mordecai updater. Check your internet connection and try again."\nfi\n'
+    printf 'else\n  code=$?\n  url=%q floor=%q\n' "https://raw.githubusercontent.com/$REPO/$BRANCH/scripts/install/get-mordecai.sh" "$NODE_FLOOR"
+    # After a failed fetch only (#383): the app folder's setup Module, run with the setup folder's own Node.js when it runs and meets
+    # the floor, else node on PATH, says whether this Mac's proxy would go a different way (retry-env curl <code> update-icon). Its
+    # answer is applied as use_retry_env applies it (read, a case on the fixed names, export; never eval or source), the getter is
+    # fetched once more with -x and that proxy, and it runs with the variables, which the installer, npm, the setup tool and Git
+    # inherit. Otherwise the Module's stop for the fetch (curl-stop update-icon <code>), or today's words when there is no Node.js, no
+    # Module, or a Module without the Update icon's stop call (curl-stop: an app folder from before #383, which may know retry-env
+    # from #379 but not this; it would print its usage text).
+    cat <<'ICON'
+  node=""
+  module="$MORDECAI_DIR/scripts/install/setup-check.mjs"
+  own="$MORDECAI_SETUP_DIR/node/bin/node"
+  if [ -x "$own" ]; then
+    major="$("$own" --version 2>/dev/null)"
+    major="${major#v}"
+    major="${major%%.*}"
+    case "$major" in
+      '' | *[!0-9]*) ;;
+      *) [ "$major" -lt "$floor" ] || node="$own" ;;
+    esac
+  fi
+  [ -n "$node" ] || node="$(command -v node 2>/dev/null)"
+  fetched=no
+  said=""
+  if [ -n "$node" ] && [ -f "$module" ] && grep -q 'curl-stop' "$module" 2>/dev/null; then
+    if answer="$("$node" "$module" retry-env curl "$code" update-icon 2>/dev/null)"; then
+      while IFS='=' read -r name value; do
+        case "$name" in
+          HTTPS_PROXY | https_proxy | HTTP_PROXY | http_proxy | NO_PROXY | no_proxy | NODE_USE_ENV_PROXY | NODE_OPTIONS) export "$name=$value" ;;
+          '') ;;
+          *) printf '%s%s\n' "$name" "${value:+=$value}" ;;
+        esac
+      done <<< "$answer"
+      if [ -n "${HTTPS_PROXY:-}" ] && script="$(curl -fsSL -x "$HTTPS_PROXY" "$url")"; then
+        fetched=yes
+      else
+        code=$?
+      fi
+    fi
+    [ "$fetched" = yes ] || said="$("$node" "$module" curl-stop update-icon "$code" 2>/dev/null)" || said=""
+  fi
+  if [ "$fetched" = yes ]; then
+    /bin/bash -c "$script"
+  elif [ -n "$said" ]; then
+    echo "$said"
+  else
+    echo "Couldn't download the Mordecai updater. Check your internet connection and try again."
+  fi
+ICON
+    printf 'fi\n'
     printf 'echo\nread -r -p "Press Return to close this window. " _\n'
   } > "$next" && chmod +x "$next" && mv -f "$next" "$updater" || { rm -f "$next"; return 1; }
   local uninstaller="$TOOLS/Uninstall Mordecai.command"
@@ -733,33 +1089,110 @@ if [ -n "$UPDATES_WARNING" ]; then
   info "$UPDATES_WARNING"
 fi
 
+# share_words <module command> <fixed words>...: the setup Module's words (setup-check.mjs share-closing, ...) for what this run did about
+# sharing. Everything a Manager typed goes in on standard input as plain lines, never on the command line (an address may hold any
+# character), and only fixed words and digits are arguments. Prints what the Module says, and fails when it can't answer, so the caller says
+# only what is true without it. Runs under bash 3.2 by itself (the macOS job runs it with a hostile address).
+share_words() {
+  node "$SETUP_CHECK" "$@" 2>/dev/null
+}
+
 # ---- 8. Sharing ----
 
-if [ "$UPDATE" = no ]; then
-WHO="$(choose "Mordecai is published. Who else should be able to open it?
+# Is sharing still open? The setup folder's 'share-later' setting, read the way 'gestalt' is: first line, trimmed at both ends, any letter
+# case; 'yes' only (the 'yes' and line break that INSTALL.md's echo writes work). A first install always asks; an update asks only then.
+# install-windows.ps1 and install-windows.mjs read it the same way.
+SHARE_LATER_FILE="$TOOLS/share-later"
+SHARE_LATER_ANSWER="$(head -1 "$SHARE_LATER_FILE" 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+ASKED_SHARE=no
+if [ "$UPDATE" = no ] || [ "$SHARE_LATER_ANSWER" = yes ]; then ASKED_SHARE=yes; fi
+SHARED_WITH=""
+LINK_MADE=no
+SHARE_FAILED=no
 
-Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive." \
-  "Just me for now" \
-  "Specific people (I'll type their work emails)" \
-  "Anyone in my organization who has the link")" || WHO="Just me for now"
+# share_stop <link|people> <addresses> <1|0>: the Module's stop for a refused share (setup-check.mjs share-stop <kind> mac), with the typed
+# addresses and Microsoft's line on standard input as plain lines. Microsoft's line is passed only when the third word is 1 (the call
+# failed), so a call that exited 0 and only printed on its error stream gets no "Microsoft said:" line. When the Module can't answer, words
+# that need none, so a refusal is never silent.
+share_stop() {
+  local said=""
+  if [ "$3" = 1 ]; then said="$(node "$SETUP_CHECK" error-line 2>/dev/null < "$MS_ERRORS")" || said=""; fi
+  printf '%s\n%s\n' "$2" "$said" | share_words share-stop "$1" mac && return 0
+  if [ "$1" = link ]; then printf "Microsoft didn't make a link for your whole organization. Mordecai is published and works for you."
+  else printf "Sharing with %s didn't work, so these people were not added." "$2"; fi
+  [ -z "$said" ] || printf '\n\nMicrosoft said: %s' "$said"
+  printf '\n\nThe Terminal window shows the details.\n'
+}
 
-case "$WHO" in
-  Specific*)
-    EMAILS="$(ask "Type their work emails, separated by commas." "")" || EMAILS=""
-    EMAILS="$(printf '%s' "$EMAILS" | tr -d '[:space:]')"
-    if [ -n "$EMAILS" ]; then
-      step "Sharing with $EMAILS"
-      ms_with_retry app share "$EMAILS" || info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email"
-    fi
-    ;;
-  Anyone*)
-    step "Creating a link for your organization"
-    OUT="$(ms_read app share link create)"; printf '%s\n' "$OUT"
-    LINK="$(printf '%s' "$OUT" | first_url)"
-    [ -n "$LINK" ] && URL="$LINK"
-    ;;
-esac
+# mark_share_later: a refused share leaves sharing open. The setting reads yes (the bare word, no line break), so the next update asks again.
+mark_share_later() {
+  mkdir -p "$TOOLS" && printf 'yes' > "$SHARE_LATER_FILE"
+}
+
+# share_with_people: asks for the addresses and shares with them. A refused share writes the setting first, so a dialog closed on the stop
+# loses nothing: the next update asks about sharing again. Sets SHARED_WITH when it worked and SHARE_FAILED when it was refused; an empty
+# list does neither.
+share_with_people() {
+  local emails
+  emails="$(ask "Type their work emails, separated by commas." "")" || emails=""
+  emails="$(printf '%s' "$emails" | tr -d '[:space:]')"
+  [ -n "$emails" ] || return 0
+  step "Sharing with $emails"
+  if ms_with_retry app share "$emails"; then
+    SHARE_FAILED=no
+    SHARED_WITH="$emails"
+  else
+    SHARE_FAILED=yes
+    mark_share_later
+    info "$(share_stop people "$emails" 1)"
+  fi
+}
+
+if [ "$ASKED_SHARE" = yes ]; then
+  WHO="$(choose "Mordecai is published. Who else should be able to open it?"$'\n\n'"Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive." \
+    "Just me for now" \
+    "Specific people (I'll type their work emails)" \
+    "Anyone in my organization who has the link")" || WHO="Just me for now"
+
+  case "$WHO" in
+    Specific*)
+      share_with_people
+      ;;
+    Anyone*)
+      step "Creating a link for your organization"
+      OUT="$(ms_read app share link create)"
+      LINK_STATUS=$?
+      printf '%s\n' "$OUT"
+      # A link counts as made only when the call exited 0 and printed an address that is not the app's own (the Module's share-link): the
+      # exit code was read on the line right after the call, before the print above overwrote it.
+      LINK="$(printf '%s\n%s\n' "$URL" "$OUT" | share_words share-link "$LINK_STATUS")" || LINK=""
+      if [ -n "$LINK" ]; then
+        URL="$LINK"
+        LINK_MADE=yes
+      else
+        # Nobody is added yet: the setting first, then the stop and the offer in one dialog (Cancel declines).
+        SHARE_FAILED=yes
+        mark_share_later
+        OFFER="$(share_words share-offer)" || OFFER="Share it with specific people instead?"$'\n'"Share with people"
+        OFFER_QUESTION="$(printf '%s\n' "$OFFER" | sed -n 1p)"
+        OFFER_BUTTON="$(printf '%s\n' "$OFFER" | sed -n 2p)"
+        # Microsoft's line is said only when the call failed (exit code not 0): a call that exited 0 and printed no address says none.
+        LINK_FAILED=0
+        [ "$LINK_STATUS" = 0 ] || LINK_FAILED=1
+        if confirm "$(share_stop link "" "$LINK_FAILED")"$'\n\n'"$OFFER_QUESTION" "$OFFER_BUTTON"; then share_with_people; fi
+      fi
+      ;;
+  esac
+  # The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
+  [ "$SHARE_FAILED" = yes ] || rm -f "$SHARE_LATER_FILE"
 fi
+# Who can open the link, in the Module's words: the state is what the run did, said to the Module as facts (the Module's share-state).
+SHARE_MADE=none; SHARE_PEOPLE=none; SHARE_REFUSED=ok; SHARE_WHEN=first
+[ "$LINK_MADE" != yes ] || SHARE_MADE=made
+[ -z "$SHARED_WITH" ] || SHARE_PEOPLE=people
+[ "$SHARE_FAILED" != yes ] || SHARE_REFUSED=failed
+[ "$UPDATE" != yes ] || SHARE_WHEN=update
+SHARE_STATE="$(share_words share-state "$SHARE_MADE" "$SHARE_PEOPLE" "$SHARE_REFUSED" "$SHARE_WHEN")" || SHARE_STATE=""
 
 # ---- 9. Done ----
 
@@ -796,10 +1229,21 @@ fi
 updates_words closing
 CLOSING="$UPDATES_TEXT"
 [ -n "$CLOSING" ] || CLOSING="To update later, update the way you installed."
-if confirm "$DONE${URL:+
+# The sentence before the link and the paragraph after it come from the Module (share_words); if it can't run, only words that are true
+# without it.
+HAS_LINK=0
+[ -z "$URL" ] || HAS_LINK=1
+SHARE_BEFORE="$(printf '%s\n' "$SHARED_WITH" | share_words share-closing "$SHARE_STATE" "$HAS_LINK" before)" || SHARE_BEFORE="${URL:+Its link:}"
+SHARE_AFTER="$(printf '%s\n' "$SHARED_WITH" | share_words share-closing "$SHARE_STATE" "$HAS_LINK" after)" || SHARE_AFTER=""
+SHARE_TEXT=""
+[ -z "$URL" ] || SHARE_TEXT="
 
-Its link is copied, so you can paste it into an email or chat:
-$URL}
+$SHARE_BEFORE
+$URL"
+[ -z "$SHARE_AFTER" ] || SHARE_TEXT="$SHARE_TEXT
+
+$SHARE_AFTER"
+if confirm "$DONE$SHARE_TEXT
 
 The first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md.
 

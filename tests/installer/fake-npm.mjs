@@ -12,8 +12,26 @@
 // option, as Node.js does once it trusts the computer's certificates; cert-always fails them even then (a certificate the
 // computer doesn't trust either). Like npm, it writes a debug log for every call it answers itself: <time>-debug-0.log in
 // npm_config_logs_dir, else in _logs under npm_config_cache, with the failure's "<n> error" lines (tests/installer/npm-samples.mjs).
-//   FAKE_NPM_LOG   JSON lines, one per call: { at, argv, cwd, faked, exit, trust, nodeOptions, refused? }
-//   FAKE_NPM_FAIL  comma list: install (a dropped connection, ECONNRESET), build, cert, cert-always
+// A network that only works through a proxy (#377): offline fails every install and ci (the setup tool's from its lock and the
+// app's) the way npm does when it can't connect (ENOTFOUND) until the call runs with HTTPS_PROXY equal to the settings fixture's
+// proxy (FAKE_NPM_PROXY, which the harness sets from the phase's MORDECAI_PROXY_SETTINGS) and NO_PROXY holding the loopback entries;
+// offline-always fails them either way; offline-source fails them until NO_PROXY holds the made-up company source the fixture leaves
+// out of the proxy (proxy-samples.mjs HARNESS_SOURCE_HOST); proxy-407 fails them with npm's E407 (a proxy that asks for a sign-in).
+// A call passed to the real npm loses the proxy variables first, so nothing reaches the network.
+//   FAKE_NPM_LOG   JSON lines, one per call: { at, argv, cwd, faked, exit, trust, nodeOptions, proxy: { https, http, noProxy,
+//                  useEnvProxy, exact }, refused? } (proxy: HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY as the call had them;
+//                  exact: { upper, lower }, each { https, http, noProxy }: the first three in each letter case as it was, which a Mac
+//                  keeps apart. No object holds two keys that differ only in letter case, since the Windows harness reads these
+//                  lines with ConvertFrom-Json, which refuses them.)
+//   FAKE_NPM_FAIL  comma list: install (a dropped connection, ECONNRESET), tool (the same, on the setup tool's install from its lock
+//                  only: npm ci or install with --prefix), build, cert, cert-always, offline, offline-always,
+//                  offline-source, proxy-407; and (#331) install:<sample> (the app's install fails with that npm error, a name in
+//                  npm-samples.mjs: E401, EBUSY, ESBUILD_UNKNOWN ...), tool:<sample> (the setup tool's npm ci --prefix from its lock;
+//                  the by-name install keeps its refusal), each with an optional :once suffix (the first matching call fails, the next
+//                  pass: the marker is a file in FAKE_NPM_STATE, a folder the scenario hands the stand-in). The plain words install,
+//                  tool and build are whole words, never the start of these: the new words are read apart (SAMPLE_MODE).
+//   FAKE_NPM_STATE a folder for :once's markers, one file a mode word
+//   FAKE_NPM_PROXY the settings fixture's proxy (http://127.0.0.1:<port>), for offline
 //   FAKE_NPM_BUILD  shim: the app's install lays a stub vite package and the launcher npm itself writes for it (npm's own cmd-shim
 //                   module, found next to the real npm; nothing is downloaded), and `run build` goes to the real npm, which runs
 //                   `vite build` through cmd.exe against that launcher, as it does on a Manager's computer. A plain fake can't see
@@ -27,6 +45,32 @@ import { fileURLToPath } from "node:url";
 import { trustsComputerCertificates } from "../../scripts/install/setup-check.mjs";
 import { npmCliPath } from "./mac-harness.mjs";
 import { NPM_SAMPLES, npmDebugLogName, npmDebugLogText, npmErrorText } from "./npm-samples.mjs";
+import { HARNESS_SOURCE_HOST } from "./proxy-samples.mjs";
+
+// The proxy variables a call had, in any letter case (Windows keeps one per name).
+const PROXY_NAMES = ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "ALL_PROXY"];
+const envOf = (env, name) => {
+  const key = Object.keys(env).find((k) => k.toUpperCase() === name);
+  return key ? String(env[key] ?? "") : "";
+};
+// Each spelling a Mac keeps apart (a retry there sets both, #379); on Windows each reads the one variable of that name. Kept as two
+// objects with the same keys, never as HTTPS_PROXY beside https_proxy: PowerShell's ConvertFrom-Json refuses keys that differ only in case.
+const exactOf = (env, spell) => ({ https: withoutCredentials(env[spell("HTTPS_PROXY")]), http: withoutCredentials(env[spell("HTTP_PROXY")]), noProxy: String(env[spell("NO_PROXY")] ?? "") });
+/** A proxy address with any user name and password written <credentials> (#381): no harness log ever holds one. */
+export const withoutCredentials = (value) => String(value ?? "").replace(/^([a-z][a-z0-9+.-]*:\/\/)?[^@/]*@/i, "$1<credentials>@");
+/**
+ * The proxy variables of a call, as FAKE_NPM_LOG and FAKE_MS_LOG record them (`exact`: each letter case as it is, in `upper` and
+ * `lower`; a user name and password in an address written <credentials>).
+ */
+export const proxyOf = (env) => ({
+  https: withoutCredentials(envOf(env, "HTTPS_PROXY")),
+  http: withoutCredentials(envOf(env, "HTTP_PROXY")),
+  noProxy: envOf(env, "NO_PROXY"),
+  useEnvProxy: envOf(env, "NODE_USE_ENV_PROXY"),
+  exact: { upper: exactOf(env, (n) => n), lower: exactOf(env, (n) => n.toLowerCase()) },
+});
+const noProxyHas = (proxy, names) => names.every((name) => proxy.noProxy.split(",").map((e) => e.trim().toLowerCase()).includes(name));
+const sameProxy = (a, b) => Boolean(a && b) && a.trim().replace(/\/+$/, "").toLowerCase() === b.trim().replace(/\/+$/, "").toLowerCase();
 
 // What the real build does with code in generated/ that imports a package package.json doesn't depend on (a setup
 // tool for another SDK wrote it, or an earlier one that the installers' conversion didn't cover): Rollup can't
@@ -77,15 +121,41 @@ function layStubVite(cwd) {
   return done.status === 0 ? null : `harness: cmd-shim failed: ${done.stderr}`;
 }
 
+// The words of FAKE_NPM_FAIL that name a sample (#331): install:<sample> or tool:<sample>, then an optional :once.
+const SAMPLE_MODE = /^(install|tool):([A-Za-z0-9_]+)(:once)?$/;
+
+/**
+ * The failure a sample word of `fails` asks of this kind of call ("install": the app's install; "tool": the setup tool's install
+ * from its lock): { sample } to fail with, { problem } for a word the harness can't carry out (an unknown sample, :once with no state
+ * folder), or null for none. A :once word fails the first call it matches and records that in `state`, a folder.
+ */
+function sampleFailure(fails, kind, state) {
+  for (const word of fails) {
+    const m = SAMPLE_MODE.exec(word);
+    if (!m || m[1] !== kind) continue;
+    const sample = NPM_SAMPLES[m[2]];
+    if (!sample) return { problem: `harness: FAKE_NPM_FAIL=${word} names no sample in tests/installer/npm-samples.mjs` };
+    if (!m[3]) return { sample };
+    if (!state) return { problem: `harness: FAKE_NPM_FAIL=${word} needs FAKE_NPM_STATE, a folder for its marker` };
+    const marker = path.join(state, `once-${word.replace(/[^A-Za-z0-9]/g, "-")}`);
+    if (fs.existsSync(marker)) return null;
+    fs.mkdirSync(state, { recursive: true });
+    fs.writeFileSync(marker, "failed once (tests/installer/fake-npm.mjs)\n");
+    return { sample };
+  }
+  return null;
+}
+
 /**
  * The stand-in npm's answer to one call, made in `cwd`: { exit, stdout, stderr, faked: true, refused? } for a call it fakes or
  * refuses (the app's install or build is done in `cwd`), or null for one the real npm would get. `fails` holds "install",
- * "build", "cert" and "cert-always" for the calls that fail the way the network or the build does; `trusting`: whether Node.js
+ * "tool", "build", "cert" and "cert-always" for the calls that fail the way the network or the build does; `trusting`: whether Node.js
  * trusts the computer's certificates (the trust option in NODE_OPTIONS); `realBuild` fakes nothing but the refusal and the
- * certificate failures. A failure from npm-samples.mjs carries its `sample`, for the debug log. `build` is FAKE_NPM_BUILD: "shim"
- * lays a stub build tool with a real launcher on install and leaves `run build` to the real npm.
+ * certificate and network failures. A failure from npm-samples.mjs carries its `sample`, for the debug log. `build` is FAKE_NPM_BUILD:
+ * "shim" lays a stub build tool with a real launcher on install and leaves `run build` to the real npm. `proxy` is the call's proxy
+ * variables (proxyOf) and `wantProxy` the settings fixture's proxy, for offline, offline-always, offline-source and proxy-407.
  */
-export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBuild = false, trusting = false, build = "" } = {}) {
+export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBuild = false, trusting = false, build = "", proxy = proxyOf({}), wantProxy = "", state = "" } = {}) {
   const positional = argv.filter((a) => !a.startsWith("-"));
   const answer = (exit, { stdout = "", stderr = "", refused, sample } = {}) => ({ exit, stdout, stderr, faked: true, ...(refused ? { refused } : {}), ...(sample ? { sample } : {}) });
   const failWith = (sample) => answer(1, { stderr: npmErrorText(sample), sample });
@@ -98,10 +168,30 @@ export function npmAnswer(argv, { cwd = process.cwd(), fails = new Set(), realBu
   // doesn't trust.
   const installs = ["install", "i", "ci"].includes(positional[0]);
   if (installs && (fails.has("cert-always") || (fails.has("cert") && !trusting))) return failWith(NPM_SAMPLES.SELF_SIGNED_CERT_IN_CHAIN);
+  // A network that only works through a proxy (#377): no connection until the call goes through the fixture's proxy with loopback
+  // left out of it (offline), never (offline-always), until the company source is left out (offline-source); or a proxy that asks for
+  // a sign-in (proxy-407).
+  if (installs && fails.has("proxy-407")) return failWith(NPM_SAMPLES.E407);
+  if (installs && fails.has("offline-always")) return failWith(NPM_SAMPLES.ENOTFOUND);
+  if (installs && fails.has("offline") && !(sameProxy(proxy.https, wantProxy) && noProxyHas(proxy, ["localhost", "127.0.0.1", "::1"]))) return failWith(NPM_SAMPLES.ENOTFOUND);
+  if (installs && fails.has("offline-source") && !noProxyHas(proxy, [HARNESS_SOURCE_HOST])) return failWith(NPM_SAMPLES.ENOTFOUND);
+
+  // FAKE_NPM_FAIL=tool: the setup tool's install from its lock (npm ci --prefix <setup folder>) meets a dropped connection; the
+  // app's own install is untouched.
+  if (installs && argv.includes("--prefix") && fails.has("tool")) return failWith(NPM_SAMPLES.ECONNRESET);
+  // FAKE_NPM_FAIL=tool:<sample> (#331): the same call fails with that npm error instead.
+  if (installs && argv.includes("--prefix")) {
+    const failure = sampleFailure(fails, "tool", state);
+    if (failure?.problem) return answer(1, { stderr: `${failure.problem}\n` });
+    if (failure) return failWith(failure.sample);
+  }
 
   const appInstall = !realBuild && ["install", "i", "ci"].includes(positional[0]) && positional.length === 1 && !argv.includes("--prefix");
   if (appInstall) {
     if (fails.has("install")) return failWith(NPM_SAMPLES.ECONNRESET);
+    const failure = sampleFailure(fails, "install", state);
+    if (failure?.problem) return answer(1, { stderr: `${failure.problem}\n` });
+    if (failure) return failWith(failure.sample);
     fs.mkdirSync(path.join(cwd, "node_modules"), { recursive: true });
     fs.writeFileSync(path.join(cwd, "node_modules", ".fake-npm-install"), "Installed by tests/installer/fake-npm.mjs\n");
     if (build === "shim") {
@@ -130,16 +220,17 @@ function main() {
   const fails = new Set((process.env.FAKE_NPM_FAIL || "").split(",").map((s) => s.trim()).filter(Boolean));
   const nodeOptions = process.env.NODE_OPTIONS ?? "";
   const trust = trustsComputerCertificates(nodeOptions);
+  const proxy = proxyOf(process.env);
   const started = new Date();
 
   function finish(code, faked, refused = false) {
     if (process.env.FAKE_NPM_LOG) {
-      fs.appendFileSync(process.env.FAKE_NPM_LOG, `${JSON.stringify({ at: new Date().toISOString(), argv, cwd: process.cwd(), faked, exit: code, trust, nodeOptions, ...(refused ? { refused } : {}) })}\n`);
+      fs.appendFileSync(process.env.FAKE_NPM_LOG, `${JSON.stringify({ at: new Date().toISOString(), argv, cwd: process.cwd(), faked, exit: code, trust, nodeOptions, proxy, ...(refused ? { refused } : {}) })}\n`);
     }
     process.exit(code);
   }
 
-  const answered = npmAnswer(argv, { cwd: process.cwd(), fails, realBuild, trusting: trust, build: process.env.FAKE_NPM_BUILD || "" });
+  const answered = npmAnswer(argv, { cwd: process.cwd(), fails, realBuild, trusting: trust, build: process.env.FAKE_NPM_BUILD || "", proxy, wantProxy: process.env.FAKE_NPM_PROXY || "", state: process.env.FAKE_NPM_STATE || "" });
   if (answered) {
     writeDebugLog(argv, started, answered.sample ?? null);
     process.stdout.write(answered.stdout);
@@ -156,7 +247,10 @@ function main() {
     console.error(`harness: ${error.message}`);
     finish(1, false);
   }
-  const result = spawnSync(process.execPath, [realNpm, ...argv], { stdio: "inherit" });
+  // The real npm never sees a proxy: a run's proxy is a closed port or the stand-in, and nothing may reach the network.
+  const realEnv = { ...process.env };
+  for (const name of Object.keys(realEnv)) if (PROXY_NAMES.includes(name.toUpperCase())) delete realEnv[name];
+  const result = spawnSync(process.execPath, [realNpm, ...argv], { stdio: "inherit", env: realEnv });
   finish(result.status ?? 1, false);
 }
 

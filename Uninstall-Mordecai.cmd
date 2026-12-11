@@ -39,9 +39,10 @@ if not defined APPDIR set "APPDIR=%USERPROFILE%\Mordecai"
 for %%i in ("%APPDIR%\.") do set "APPDIR=%%~fi"
 for %%i in ("%TOOLS%\.") do set "TOOLS=%%~fi"
 
-rem The desktop, wherever Windows keeps it (often inside OneDrive), and the Start menu.
+rem The desktop, wherever Windows keeps it (often inside OneDrive), and the Start menu. reg.exe by its full path: a bare name would
+rem find a reg.exe in the current folder or earlier on PATH first.
 set "DESKTOP2="
-for /f "tokens=2,*" %%a in ('reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" /v Desktop 2^>nul ^| find "REG_"') do set "DESKTOP2=%%b"
+for /f "tokens=2,*" %%a in ('%SystemRoot%\System32\reg.exe query "HKCU\Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders" /v Desktop 2^>nul ^| find "REG_"') do set "DESKTOP2=%%b"
 if defined DESKTOP2 call set "DESKTOP2=%DESKTOP2%"
 set "DESKTOP3="
 if defined OneDrive set "DESKTOP3=%OneDrive%\Desktop"
@@ -53,7 +54,7 @@ if defined MORDECAI_SHORTCUT_DIR set "PROGRAMS=%MORDECAI_SHORTCUT_DIR%\Programs"
 set ICON_NAMES="Update Mordecai.lnk" "Update Mordecai.cmd" "Uninstall Mordecai.lnk" "Uninstall Mordecai.cmd"
 
 rem What the installers put in the setup folder. Only these are removed from it.
-set SETUP_FILES="app-dir" "installed-version" "repo" "branch" "gestalt" "check-updates" "Update Mordecai.cmd" "Uninstall Mordecai.cmd" "check-update.ps1" "package.json" "package-lock.json" "ms-error.txt" "npm-error.txt" "git-error.txt" "node-version" "node-download.zip"
+set SETUP_FILES="app-dir" "installed-version" "repo" "branch" "gestalt" "check-updates" "share-later" "Update Mordecai.cmd" "Uninstall Mordecai.cmd" "check-update.ps1" "package.json" "package-lock.json" "ms-error.txt" "npm-error.txt" "git-error.txt" "node-version" "node-download.zip"
 set SETUP_FOLDERS="node_modules" "node" "node-unpack"
 set SETUP_MARKS="app-dir" "installed-version" "Update Mordecai.cmd" "Uninstall Mordecai.cmd" "check-update.ps1" "node_modules\@microsoft\cmr-cli" "node_modules\@microsoft\managed-apps-cli" "node-version" "node\node.exe"
 

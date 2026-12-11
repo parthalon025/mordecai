@@ -5,8 +5,8 @@
 
 $ErrorActionPreference = 'Continue'   # native tools write to stderr; check $LASTEXITCODE instead
 
-$AppDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-Set-Location $AppDir
+$AppDir = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+Set-Location -LiteralPath $AppDir
 
 $Tools = if ($env:MORDECAI_SETUP_DIR) { $env:MORDECAI_SETUP_DIR } else { Join-Path $env:LOCALAPPDATA 'MordecaiSetup' }
 # Microsoft's setup tool, pinned: the one whose code generator writes for the SDK in package.json
@@ -81,6 +81,16 @@ function Get-GestaltAsked {
 }
 $WantGestalt = Get-GestaltAsked
 
+# Is sharing still open? The setup folder's 'share-later' setting, read the way 'gestalt' is: first line, trimmed, any letter case;
+# 'yes' only (the 'yes' and line break that INSTALL.md's echo writes work). An update asks the sharing question only then; a first
+# install always asks. install-windows.mjs and install-mac.sh read it the same way.
+$ShareLaterFile = Join-Path $Tools 'share-later'
+function Get-ShareLaterAsked {
+  if (-not (Test-Path -LiteralPath $ShareLaterFile)) { return $false }
+  $first = @(([IO.File]::ReadAllText($ShareLaterFile)) -split '\r?\n')[0]
+  return ($first.Trim().ToLower() -eq 'yes')
+}
+
 # ---- Dialogs ----
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -108,6 +118,7 @@ function New-Dialog([string]$prompt) {
   $label = New-Object System.Windows.Forms.Label
   $label.Text = $prompt
   $label.AutoSize = $true
+  $label.UseMnemonic = $false   # an & in a stop (a folder named Smith & Jones) shows; the label would read it as a shortcut mark
   $label.MaximumSize = New-Object System.Drawing.Size(520, 0)
   $label.Margin = New-Object System.Windows.Forms.Padding(0, 0, 0, 10)
   $panel.Controls.Add($label)
@@ -174,10 +185,15 @@ function Write-Setting([string]$name, [string]$value) {
   [IO.File]::WriteAllText((Join-Path $Tools $name), $value, (New-Object Text.UTF8Encoding $false))
 }
 
+# A refused share leaves sharing open: the 'share-later' setting reads yes (the bare word, no line break), so the next update asks again.
+function Set-ShareLater { Write-Setting 'share-later' 'yes' }
+
 # -FreshStart: the text itself says what to do next (start over, or a fix and then running again), so the dialog doesn't add
 # that running again picks up where it stopped. -Said: what Microsoft's setup tool said when the call before the stop failed ($MsSaid), added
 # after the plain words. Nothing is added when it said nothing a person can use.
 function Stop-Setup([string]$text, [switch]$FreshStart, [string]$Said = '') {
+  # The one failure exit: npm's error text an npm call kept for its stop (Invoke-Npm) goes now, the stop's words being made.
+  if ($NpmErrors) { Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue }
   if ($Said) { $text += "`r`n`r`nMicrosoft said: $Said" }
   Write-Host ''
   Write-Host "Setup stopped: $text" -ForegroundColor Yellow
@@ -200,16 +216,27 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 # "Microsoft said:" (setup-check.mjs error-line), or '' when the tool said nothing a person can use. FORCE_COLOR=1 keeps
 # the tool's errors red in the file, which is how that line is found. -Read also returns what the tool printed, without
 # colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's. $MsErrorText keeps what a failed call
-# printed on its error stream, colour codes and all, for the registration stop (Get-GcmSaid). $MsBlocked is the stop for a tool Windows
-# refused to start (setup-check.mjs blocked-tool, read before the saved error text is deleted), or '' (its line breaks are the Module's).
-# A call (not -Read) that failed on a certificate Node.js doesn't trust (setup-check.mjs tool-cause reads $MsSaid) gets one more
-# try, as Invoke-Npm's does: retry-env tool says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the
-# lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while this copy has no
-# ms.config.json. No retry applies to any other line, or when the run already trusts the computer's certificates.
+# printed on its error stream, colour codes and all, for the registration stop (Get-GcmSaid).
+# A call (not -Read) that failed on a certificate Node.js doesn't trust, or couldn't reach the service (setup-check.mjs tool-cause reads
+# $MsSaid: certificate or unreachable, asked as the cause network), gets one more try, as Invoke-Npm's does: retry-env tool <cause> says
+# what to set for the rest of this run (NODE_OPTIONS with the trust option; the proxy this computer is set to use, or the run's own
+# HTTPS_PROXY for the tool, with NO_PROXY and NODE_USE_ENV_PROXY) and the lines to show, the sign-in line too before a repeated auth
+# login. Registering is tried again only while this copy has no ms.config.json. No retry applies to any other line, or when retry-env
+# finds nothing the run doesn't have yet.
+# A retry sets only the names in $RetryNames (setup-check.mjs RETRY_NAMES; tests/lint/installer-network.mjs holds the two lists equal),
+# in this process for the rest of the run: the npm and tool calls, Git and Node.js after it inherit them. Nothing is saved.
+$RetryNames = @('HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY', 'NODE_OPTIONS')
 $MsErrors = Join-Path $Tools 'ms-error.txt'
 $MsSaid = ''
 $MsErrorText = ''
-$MsBlocked = ''
+# What retry-env printed ($Retry), for the rest of this run: each NAME=value line sets that variable in this process, and every
+# other line is shown on the black window. The one reader of retry-env's output (Invoke-Ms, Invoke-Npm and Use-UploadProxy call it).
+function Set-RunVariables([string]$Retry) {
+  foreach ($line in ($Retry -split "`r?`n")) {
+    if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { if ($RetryNames -ccontains $Matches[1]) { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] } }
+    elseif ($line) { Write-Host $line }
+  }
+}
 function Invoke-Ms {
   param([switch]$Read)
   $callArgs = @($args)
@@ -234,7 +261,6 @@ function Invoke-Ms {
       if ($null -ne $ci) { [Environment]::SetEnvironmentVariable('CI', $ci) }
     }
     $script:MsSaid = ''
-    $script:MsBlocked = ''
     $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }
     $script:MsErrorText = if ($code -ne 0) { $errors } else { '' }
     if ($Read -and $errors.Trim()) { Write-Host (Remove-Ansi $errors).TrimEnd() }
@@ -244,11 +270,6 @@ function Invoke-Ms {
       $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" error-line <"' + $MsErrors + '" >"' + $saidFile + '"'
       & cmd.exe /d /c '%MORDECAI_MS_CALL%'
       if ($LASTEXITCODE -eq 0) { $script:MsSaid = ([IO.File]::ReadAllText($saidFile)).Trim() }
-      # Windows refusing to start the tool (an AppLocker rule on the setup folder): the stop's words, before the saved error text goes.
-      # blocked-tool reads MORDECAI_SETUP_DIR from this run's environment for the setup folder it shows (else the default, as $Tools is).
-      $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" blocked-tool <"' + $MsErrors + '" >"' + $saidFile + '"'
-      & cmd.exe /d /c '%MORDECAI_MS_CALL%'
-      if ($LASTEXITCODE -eq 0) { $script:MsBlocked = ([IO.File]::ReadAllText($saidFile)).Trim() }
       Remove-Item -LiteralPath $saidFile -Force -ErrorAction SilentlyContinue
     }
     Remove-Item Env:MORDECAI_MS_CALL -ErrorAction SilentlyContinue
@@ -256,13 +277,11 @@ function Invoke-Ms {
     if ($code -eq 0 -or $Read -or $try -gt 1 -or -not $script:MsSaid) { break }
     $verb = "$($callArgs[0]) $($callArgs[1])"
     if ($verb -eq 'app init' -and (Test-Path 'ms.config.json')) { break }
-    if ((Read-ToolLine tool-cause $script:MsSaid) -ne 'certificate') { break }
-    $retry = if ($verb -eq 'auth login') { Read-SetupCheck retry-env tool sign-in } else { Read-SetupCheck retry-env tool }
+    $cause = switch (Read-ToolLine tool-cause $script:MsSaid) { 'certificate' { 'certificate' } 'unreachable' { 'network' } default { '' } }
+    if (-not $cause) { break }
+    $retry = if ($verb -eq 'auth login') { Read-SetupCheck retry-env tool $cause sign-in } else { Read-SetupCheck retry-env tool $cause }
     if ($LASTEXITCODE -ne 0) { break }
-    foreach ($line in ($retry -split "`r?`n")) {
-      if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] }
-      elseif ($line) { Write-Host $line }
-    }
+    Set-RunVariables $retry
   }
   $global:LASTEXITCODE = $code
   if ($Read) { return (Remove-Ansi $out) }
@@ -311,6 +330,38 @@ function Get-RegisterStop([string]$First, [string]$Advice) {
   return $today
 }
 
+# The registration stop of the path with no environment ID (spec #281): setup-check.mjs ms-stop reads the failed call's error text
+# ($MsErrorText, which may be empty) and gives the whole stop, the sentence and its "Microsoft said:" paragraph, with the line breaks the
+# dialog shows. The shell holds only the fallback clause, used when the Module cannot run ('' is returned and the caller stops with the
+# clause and $MsSaid). Through files, as Get-RegisterStop's.
+function Get-NoIdRegisterStop([string]$Fallback) {
+  $inFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" ms-stop register no-id windows "' + $Fallback + '" <"' + $inFile + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() -replace "`r?`n", "`r`n" } else { '' }
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+  return $stop
+}
+
+# The stop for a tool Windows refused to start (an AppLocker rule on the setup folder): setup-check.mjs blocked-tool on the failed call's
+# error text, or '' when the tool's error isn't that refusal. Through files, as Get-RegisterStop's. blocked-tool reads MORDECAI_SETUP_DIR
+# from this run's environment for the setup folder it shows (else the default, as $Tools is). Its line breaks are the Module's.
+function Get-BlockedStop {
+  if (-not $MsErrorText.Trim()) { return '' }
+  $inFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" blocked-tool <"' + $inFile + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() } else { '' }
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+  return $stop
+}
+
 # What setup-check.mjs gcm-state says, read the way every route reads it (gcmReading): ready, missing, wont-start or not-set-up, only on
 # exit 0 with a known word; '' for anything else (the check couldn't run), which means go on as today.
 function Read-GcmState {
@@ -352,35 +403,112 @@ function Read-SetupCheck {
   return $out.TrimEnd("`r", "`n")
 }
 
+# The state of this run's sharing (the Module's shareState, one of its states), from what the run did: setup-check.mjs share-state. Returns
+# $null when the Module can't answer, and Get-ShareClosing then says only words that are true without it.
+function Get-ShareState([bool]$LinkMade, [string]$SharedWith, [bool]$Failed, [bool]$IsUpdate) {
+  try {
+    $state = Read-SetupCheck share-state $(if ($LinkMade) { 'made' } else { 'none' }) $(if ($SharedWith) { 'people' } else { 'none' }) $(if ($Failed) { 'failed' } else { 'ok' }) $(if ($IsUpdate) { 'update' } else { 'first' })
+    if ($LASTEXITCODE -eq 0 -and $state) { return $state }
+    return $null
+  } catch {
+    return $null
+  }
+}
+
+# What the closing words say about who can open the link: setup-check.mjs share-closing, one part at a time (the sentence before the
+# link, or the paragraph after it). The typed addresses go on its standard input, in a file, because they may hold characters the
+# command interpreter reads. Returns '' when there is nothing to say, and $null when the Module can't answer.
+function Get-ShareClosing([string]$State, [string]$Emails, [bool]$HasLink, [string]$Part) {
+  $inFile = [IO.Path]::GetTempFileName()
+  try {
+    [IO.File]::WriteAllText($inFile, $Emails + "`n", (New-Object Text.UTF8Encoding $false))
+    $words = Read-SetupCheck -InFile $inFile share-closing $State $(if ($HasLink) { '1' } else { '0' }) $Part
+    if ($LASTEXITCODE -eq 0) { return $words }
+    return $null
+  } catch {
+    return $null
+  } finally {
+    Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue
+  }
+}
+
+# The link the setup tool's link call made, or '' when none was: setup-check.mjs share-link <exit code>, with the app's own link and what the
+# call printed on its standard input (in a file, as for Get-ShareClosing). The Module decides (exit 0, and an address that is not the app's
+# own); when it can't answer, no link counts as made, so a link is never claimed that was not made.
+function Get-ShareLink([string]$Output, [int]$ExitCode, [string]$OwnLink) {
+  $inFile = [IO.Path]::GetTempFileName()
+  try {
+    [IO.File]::WriteAllText($inFile, $OwnLink + "`n" + $Output, (New-Object Text.UTF8Encoding $false))
+    $link = Read-SetupCheck -InFile $inFile share-link "$ExitCode"
+    if ($LASTEXITCODE -eq 0 -and $link) { return $link.Trim() }
+  } catch { }
+  finally { Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue }
+  return ''
+}
+
+# The offer made after the link for the whole organization was refused: setup-check.mjs share-offer prints the question and then the button's
+# label. Returns @(question, button); without the Module, the same two words.
+function Get-ShareOffer {
+  $lines = @((Read-SetupCheck share-offer) -split '\r?\n')
+  if ($LASTEXITCODE -eq 0 -and $lines.Count -ge 2 -and $lines[0] -and $lines[1]) { return @($lines[0], $lines[1]) }
+  return @('Share it with specific people instead?', 'Share with people')
+}
+
+# The stop for a refused share: setup-check.mjs share-stop <kind> ps, with the typed addresses and Microsoft's line on its standard
+# input (in a file, as for Get-ShareClosing). $Said is passed only when the call failed ($MsSaid is empty otherwise). Returns the words
+# in the dialog's line breaks; when the Module can't answer, words that need none, so a refusal is never silent.
+function Get-ShareStop([string]$Kind, [string]$Emails, [string]$Said) {
+  $inFile = [IO.Path]::GetTempFileName()
+  try {
+    [IO.File]::WriteAllText($inFile, $Emails + "`n" + ($Said -replace '\r?\n', ' ') + "`n", (New-Object Text.UTF8Encoding $false))
+    $words = Read-SetupCheck -InFile $inFile share-stop $Kind ps
+    if ($LASTEXITCODE -eq 0 -and $words) { return ($words -replace '\r?\n', "`r`n") }
+  } catch { }
+  finally { Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue }
+  $text = if ($Kind -eq 'link') { "Microsoft didn't make a link for your whole organization. Mordecai is published and works for you." } else { "Sharing with $Emails didn't work, so these people were not added." }
+  if ($Said) { $text += "`r`n`r`nMicrosoft said: $Said" }
+  return "$text`r`n`r`nThe black window shows the details."
+}
+
 # Every npm install and npm ci goes through Invoke-Npm (tests/lint/installer.mjs holds the installer to it): -Kind tool (Microsoft's
 # setup tool, $CliPackage) or app (the parts the app is built from), then npm's arguments. Call it as a statement of its own, so
-# npm's output stays on the black window. When npm fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause.
-# A certificate Node.js doesn't trust (a company network that checks secure connections) gets one more try: retry-env says what
-# to set for the rest of this run (NODE_OPTIONS with the trust option, so Node.js trusts the certificates this computer trusts,
-# as the browser does) and the line to show, and the call runs again through the relay, which keeps npm's error text in
-# npm-error.txt. Nothing is set outside this run. No retry applies to any other cause, or when the run already trusts the
-# computer's certificates. When the call still fails, $NpmStop is the stop's whole words (npm-stop), else ''.
+# npm's output stays on the black window. Each call runs first exactly as it always did. When it fails, setup-check.mjs npm-log reads
+# npm's debug log of the call for the cause. A certificate Node.js doesn't trust (a company network that checks secure connections), a
+# connection that failed, or a proxy that refused gets one more try when retry-env npm <cause> says one applies: it says what to set
+# for the rest of this run (the proxy this computer is set to use, the addresses to leave out of it, NODE_USE_ENV_PROXY, NODE_OPTIONS
+# with the trust option; only names in $RetryNames are set) and the lines to show, and the call runs again through the relay, which
+# keeps npm's error text in npm-error.txt. When no such retry ran for the failure, setup says so (npm-rerun-line) and runs the same call
+# once more through the relay, to read what npm says (#331). Never a third run. Nothing is set outside this run. When the call still
+# fails, $NpmStop is the stop's whole words (npm-stop: what npm reported, in the dialog's line breaks); the stop's exit (Stop-Setup, at
+# the call) deletes npm-error.txt, so neither this helper nor the relay does on a failure.
 $NpmErrors = Join-Path $Tools 'npm-error.txt'
 $NpmStop = ''
 function Invoke-Npm([string]$Kind) {
   $npmArgs = @($args)
   $script:NpmStop = ''
+  Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue
   $since = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   & npm @npmArgs
   $code = $LASTEXITCODE
-  if ($code -ne 0 -and (Read-SetupCheck npm-log "$since" $npmArgs[0] $Tools) -eq 'certificate') {
-    $retry = Read-SetupCheck retry-env npm
-    if ($LASTEXITCODE -eq 0) {
-      foreach ($line in ($retry -split "`r?`n")) {
-        if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] }
-        elseif ($line) { Write-Host $line }
-      }
-      & node $SetupCheck tee-errors $NpmErrors npm @npmArgs
-      $code = $LASTEXITCODE
+  if ($code -ne 0) {
+    $cause = Read-SetupCheck npm-log "$since" $npmArgs[0] $Tools
+    $retry = $null
+    if ($cause -cin 'certificate', 'network', 'proxy-refused') {
+      $retry = Read-SetupCheck retry-env npm $cause
+      if ($LASTEXITCODE -ne 0) { $retry = $null }
     }
+    if ($retry) { Set-RunVariables $retry } else { Write-Host (Read-SetupCheck npm-rerun-line) }
+    & node $SetupCheck tee-errors $NpmErrors npm @npmArgs
+    $code = $LASTEXITCODE
   }
-  if ($code -ne 0) { $script:NpmStop = Read-SetupCheck npm-stop ps $Kind $Tools $CliPackage }
-  Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue
+  if ($code -eq 0) {
+    Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue
+  } else {
+    $folder = if ($Kind -eq 'tool') { $Tools } else { $AppDir }
+    $said = Read-SetupCheck npm-stop ps $Kind $Tools $CliPackage $folder
+    $what = if ($Kind -eq 'tool') { "Microsoft's setup tool ($CliPackage)" } else { 'the parts the app is built from' }
+    $script:NpmStop = if ($LASTEXITCODE -eq 0 -and $said) { $said -replace '\r?\n', "`r`n" } else { "Couldn't install $what. The lines starting with ""npm error"" in the black window say what went wrong." }
+  }
   $global:LASTEXITCODE = $code
 }
 
@@ -440,8 +568,8 @@ function Invoke-Upload([string]$Remote) {
 }
 
 # What setup-check.mjs prints for what Git said in git-error.txt, given its command and words: git-retry and the kinds of retry
-# already made (whether to upload once more), or upload-stop and the account (the stop's words). Through files, so the text keeps
-# every character (PowerShell 5.1 pipes text to a program in ASCII).
+# already made (whether to upload once more), retry-env git (the network retry), or upload-stop and the account (the stop's words).
+# Through files, so the text keeps every character (PowerShell 5.1 pipes text to a program in ASCII).
 function Read-GitSaid([string[]]$Words) {
   $outFile = [IO.Path]::GetTempFileName()
   $quoted = @($Words | Where-Object { $_ } | ForEach-Object { '"' + ($_ -replace '"', '') + '"' }) -join ' '
@@ -451,6 +579,17 @@ function Read-GitSaid([string[]]$Words) {
   Remove-Item Env:MORDECAI_GIT_SAID -ErrorAction SilentlyContinue
   Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
   return $said
+}
+
+# The upload's network step (#377, #382), asked after a failed push until it applied once: when Git couldn't connect or a proxy refused, retry-env git
+# says whether the upload can go a different way (the proxy this computer is set to use, the addresses it leaves out, with the trust
+# option) and prints what to set for the rest of this run and the lines to show (Set-RunVariables). $true when it did, so the loop
+# uploads once more; $false when nothing applies (any other cause, or nothing left to change).
+function Use-UploadProxy {
+  $answer = Read-GitSaid @('retry-env', 'git')
+  if (-not $answer) { return $false }
+  Set-RunVariables $answer
+  return $true
 }
 
 function Get-NodeMajor {
@@ -518,13 +657,15 @@ function Remove-NodeLeftovers {
   Remove-Item -LiteralPath (Join-Path $Tools 'node-unpack') -Recurse -Force -ErrorAction SilentlyContinue
 }
 
-# The Node.js download's seven stops, through the stop dialog: each removes what this run left (the download and the unpack folder)
+# The Node.js download's stops, through the stop dialog: each removes what this run left (the download and the unpack folder)
 # and leaves the setup folder first. Nothing curl, tar or Get-FileHash printed goes into the dialog.
-function Stop-NodeDownload([ValidateSet('download', 'certificate', 'mismatch', 'unchecked', 'unpack', 'no-tools', 'wont-run')][string]$Kind) {
+function Stop-NodeDownload([ValidateSet('download', 'certificate', 'proxy', 'script', 'mismatch', 'unchecked', 'unpack', 'no-tools', 'wont-run')][string]$Kind) {
   Remove-NodeLeftovers
   if ($script:InTools) { Pop-Location; $script:InTools = $false }
   $text = switch ($Kind) {
     'download' { "Couldn't download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'proxy' { "Couldn't download Node.js from nodejs.org. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block nodejs.org. Show them the curl line in the window behind this message. They can also install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'script' { "Couldn't download Node.js from nodejs.org. This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them the curl line in the window behind this message. They can also install Node.js $NodeFloor or newer (an LTS version) on this computer." }
     'certificate' { "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate this network showed for the download. On a company network, this is for your IT admin: show them the curl line above. On any other network, don't download Node.js over it. They can also install Node.js $NodeFloor or newer (an LTS version) on this computer." }
     'mismatch' { "The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. Double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
     'unchecked' { "Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }
@@ -578,10 +719,23 @@ function Install-OwnNode([int]$OldMajor, [string]$Hex, [switch]$NoWinget) {
     $fetched = ($LASTEXITCODE -eq 0)
     $code = $LASTEXITCODE
     foreach ($name in $kept.Keys) { [Environment]::SetEnvironmentVariable($name, $kept[$name], 'Process') }
-    # One more try, once, only after curl's certificate exit codes, 35 or 60 (the one rule; tests/lint/installer-network.mjs holds it).
-    if ($code -in 35, 60) { $fetched = Invoke-NodeDownloadRetry $pin $code }
+    # One more try, once, only after curl's certificate exit codes, 35 or 60, or after its connection codes (5, 6, 7, 28, 56:
+    # CURL_NETWORK_CODES in setup-check.mjs) on a computer set to use a proxy the first try didn't use (the one rule;
+    # tests/lint/installer-network.mjs holds it). Either reads that proxy first (Read-ComputerProxy), so the retry turns on all it can.
+    $reading = if ($code -in 35, 60, 5, 6, 7, 28, 56) { Read-ComputerProxy } else { @{ Kind = 'none'; Address = '' } }
+    $differs = ($reading.Kind -eq 'proxy') -and (Test-ProxyDiffers $reading.Address)
+    $through = if ($differs) { $reading.Address } else { '' }
+    if ($code -in 35, 60 -or ($differs -and $code -in 5, 6, 7, 28, 56)) { $code = Invoke-NodeDownloadRetry $pin $code $through; $fetched = ($code -eq 0) }
   }
-  if (-not $fetched -or -not (Test-Path -LiteralPath 'node-download.zip' -PathType Leaf)) { Stop-NodeDownload 'download' }
+  if (-not $fetched -or -not (Test-Path -LiteralPath 'node-download.zip' -PathType Leaf)) {
+    # The stops in the setup Module's order (stopChoice): a download that couldn't connect is the proxy stop when the run had a proxy of
+    # its own, and the script stop when the computer finds its proxy through a script. Every other code keeps #320's words.
+    if (-not $env:MORDECAI_DOWNLOAD_DIR -and $code -in 5, 6, 7, 28, 56) {
+      if ($env:HTTPS_PROXY -or $env:ALL_PROXY) { Stop-NodeDownload 'proxy' }
+      if ($reading.Kind -eq 'script') { Stop-NodeDownload 'script' }
+    }
+    Stop-NodeDownload 'download'
+  }
   Write-Step "Checking the download against the checksum nodejs.org published"
   # The hash, lowercased, must itself be 64 hex characters before the two are compared: a hash that couldn't be worked out and a
   # missing pin are never two empty values that match.
@@ -609,32 +763,86 @@ function Install-OwnNode([int]$OldMajor, [string]$Hex, [switch]$NoWinget) {
   Write-Host "Node.js $($pin.Version) is ready in the setup folder. Setup uses it for Mordecai only."
 }
 
-# The Node.js download's one more try (#343), as Get-Mordecai.cmd's: after the first call ended with curl's certificate exit code
-# $FirstCode (35 or 60), the same call with --ssl-revoke-best-effort, which accepts a certificate whose list of withdrawn certificates
-# can't be reached, as the browser does, and still refuses a withdrawn one. Silent but for curl's error, which the window shows.
-# Returns $true when the download worked; stops with the certificate stop when the retry ended with 60, or with 35 and curl's line
-# names a certificate, or with 2 (curl older than 7.70 refused the option) after a first try that ended with 60; $false otherwise.
-# Runs in the setup folder, with curl's certificate and settings variables unset for the call alone. --ssl-revoke-best-effort is
+# The Node.js download's one more try (#343, #384), as Get-Mordecai.cmd's: after the first call ended with curl's certificate exit
+# code $FirstCode (35 or 60), or with a connection code on a computer set to use a proxy the first try didn't use ($ProxyAddress, the
+# reader's <host>:<port>; '' for none), the same call with --ssl-revoke-best-effort, which accepts a certificate whose list of withdrawn
+# certificates can't be reached, as the browser does, and still refuses a withdrawn one, and with -x through that proxy. When curl is
+# older than 7.70 and refuses the option (2) through the proxy, the same call runs without it. Silent but for curl's error, which the
+# window shows. Returns the retry's exit code (0: the download worked); stops with the certificate stop when the retry ended with 60, or
+# with 35 and curl's line names a certificate, or with 2 (curl older than 7.70 refused the option) after a first try that ended with 60;
+# then with the proxy stop when the retry went through the proxy and still couldn't get through (the proxy refused or asked for a
+# sign-in: curl 8 with --fail ends that with 22, older curl with 56; or couldn't be reached). The installer lint holds these codes and
+# names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs), and the proxy stop's codes to
+# CURL_PROXY_STOP_CODES (setup-check.mjs). After a retry through the proxy worked,
+# the hand-on: the rest of this run (npm, Microsoft's setup tool and Git) uses that proxy from its first try, as after Get-Mordecai.cmd's:
+# HTTPS_PROXY, HTTP_PROXY, NO_PROXY (the run's own, with loopback added) and NODE_USE_ENV_PROXY, in this process only; nothing is saved.
+# The same narrower NO_PROXY rule as the route without PowerShell, on purpose: no computer's leave-out list, which a later npm, setup
+# tool or Git failure gets from the setup Module's leave-out retry (LEAVE_OUT_LINE).
+# Runs in the setup folder, with curl's certificate and settings variables unset for the call alone. --ssl-revoke-best-effort and -x are
 # written nowhere else in this file (tests/lint/installer-network.mjs).
-function Invoke-NodeDownloadRetry($Pin, [int]$FirstCode) {
-  Write-Host "Windows didn't accept the certificate for this download. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused."
+function Invoke-NodeDownloadRetry($Pin, [int]$FirstCode, [string]$ProxyAddress) {
+  if ($FirstCode -in 35, 60) {
+    Write-Host "Windows didn't accept the certificate for this download. Trying once more the way your browser does: a certificate whose list of withdrawn certificates can't be reached is accepted, and a withdrawn one is still refused."
+    if ($ProxyAddress) { Write-Host "It also goes through the proxy this computer is set to use, as your browser does." }
+  } else {
+    Write-Host "Windows couldn't connect to nodejs.org directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run."
+  }
   $kept = @{}
   foreach ($name in 'CURL_CA_BUNDLE', 'SSL_CERT_FILE', 'SSL_CERT_DIR', 'CURL_HOME') { $kept[$name] = [Environment]::GetEnvironmentVariable($name, 'Process') }
   $env:CURL_CA_BUNDLE = $null
   $env:SSL_CERT_FILE = $null
   $env:SSL_CERT_DIR = $null
   $env:CURL_HOME = $null
-  & "$env:SystemRoot\System32\curl.exe" -q --proto =https --fail --silent --show-error --ssl-revoke-best-effort --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime --stderr node-download-error.txt -o node-download.zip "https://nodejs.org/dist/v$($Pin.Version)/$($Pin.File)"
-  $code = $LASTEXITCODE
+  if ($ProxyAddress) {
+    & "$env:SystemRoot\System32\curl.exe" -q --proto =https --fail --silent --show-error -x "http://$ProxyAddress" --ssl-revoke-best-effort --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime --stderr node-download-error.txt -o node-download.zip "https://nodejs.org/dist/v$($Pin.Version)/$($Pin.File)"
+    $code = $LASTEXITCODE
+    if ($code -eq 2) {
+      & "$env:SystemRoot\System32\curl.exe" -q --proto =https --fail --silent --show-error -x "http://$ProxyAddress" --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime --stderr node-download-error.txt -o node-download.zip "https://nodejs.org/dist/v$($Pin.Version)/$($Pin.File)"
+      $code = $LASTEXITCODE
+    }
+  } else {
+    & "$env:SystemRoot\System32\curl.exe" -q --proto =https --fail --silent --show-error --ssl-revoke-best-effort --connect-timeout $DownloadConnectWait --speed-limit $DownloadLowSpeed --speed-time $DownloadLowSpeedTime --stderr node-download-error.txt -o node-download.zip "https://nodejs.org/dist/v$($Pin.Version)/$($Pin.File)"
+    $code = $LASTEXITCODE
+  }
   foreach ($name in $kept.Keys) { [Environment]::SetEnvironmentVariable($name, $kept[$name], 'Process') }
   # curl's own error lines, as it wrote them (--stderr: PowerShell would wrap each line it reads from the error stream).
   $said = @(Get-Content -LiteralPath 'node-download-error.txt' -ErrorAction SilentlyContinue)
   Remove-Item -LiteralPath 'node-download-error.txt' -Force -ErrorAction SilentlyContinue
   foreach ($line in $said) { Write-Host $line }
-  if ($code -eq 0) { return $true }
+  if ($code -eq 0) {
+    if ($ProxyAddress) {
+      $env:HTTPS_PROXY = "http://$ProxyAddress"
+      $env:HTTP_PROXY = "http://$ProxyAddress"
+      $env:NO_PROXY = if ($env:NO_PROXY) { "$($env:NO_PROXY),localhost,127.0.0.1,::1" } else { 'localhost,127.0.0.1,::1' }
+      $env:NODE_USE_ENV_PROXY = '1'
+    }
+    return 0
+  }
   $named = ($said -join "`n") -match 'CRYPT_E_|SEC_E_UNTRUSTED_ROOT|SEC_E_CERT|CERT_E_|certificate'
   if ($code -eq 60 -or ($code -eq 35 -and $named) -or ($code -eq 2 -and $FirstCode -eq 60)) { Stop-NodeDownload 'certificate' }
-  return $false
+  if ($ProxyAddress -and $code -in 5, 6, 7, 22, 28, 35, 52, 56) { Stop-NodeDownload 'proxy' }
+  return $code
+}
+
+# The proxy this computer is set to use, read only after the Node.js download failed: proxy-reader.cmd beside this file (Get-Mordecai.cmd's
+# reader byte for byte, which runs before Node.js exists), through cmd from its own folder. @{ Kind = proxy, script or none; Address =
+# <host>:<port> with proxy }. Its answer is checked again here: anything else is none.
+function Read-ComputerProxy {
+  $said = ''
+  Push-Location -LiteralPath $PSScriptRoot
+  try { $said = "$(& cmd.exe /d /c '.\proxy-reader.cmd /print' 2>$null)".Trim() } catch { $said = '' } finally { Pop-Location }
+  if ($said -match '^proxy ([A-Za-z0-9.-]+:[0-9]{1,5})$') { return @{ Kind = 'proxy'; Address = $Matches[1] } }
+  if ($said -ceq 'script') { return @{ Kind = 'script'; Address = '' } }
+  return @{ Kind = 'none'; Address = '' }
+}
+
+# Whether the computer's proxy ($Address, <host>:<port>) differs from the one the failed try used: curl uses HTTPS_PROXY, or else
+# ALL_PROXY (as Get-Mordecai.cmd's :proxy_differs: the same address, with http:// and a closing / or without, in any case). One with
+# a user name never matches, so the retry goes through the computer's proxy with no password.
+function Test-ProxyDiffers([string]$Address) {
+  $run = if ($env:HTTPS_PROXY) { $env:HTTPS_PROXY } else { $env:ALL_PROXY }
+  if (-not $run) { return $true }
+  return -not ($run -in $Address, "http://$Address", "http://$Address/")
 }
 
 # ---- 1. Welcome ----
@@ -684,6 +892,19 @@ if ($nodeMajor -lt $NodeFloor) {
   }
 }
 
+# The app folder's path (setup-check.mjs folder-stop, spec #304): where the build can't work (an &, a ^ or a ; in the path, or a network
+# share) or the setup tool can't start (those characters in the setup folder's path), setup stops here, before it installs anything for
+# the app and before every npm call, saying whose move it is and where to move the Mordecai folder. Nothing is shown when the path is
+# fine. Only exit code 3 with words in the file stops: any other result (the check couldn't run) goes on as today. The words come
+# through a file, so an accent and an & survive; node gets the paths as arguments, with no cmd between.
+$FolderStop = ''
+try {
+  $FolderWords = [IO.Path]::GetTempFileName()
+  & node $SetupCheck folder-stop $FolderWords $AppDir $Tools $env:USERPROFILE $env:SystemDrive *> $null
+  if ($LASTEXITCODE -eq 3) { $FolderStop = ([IO.File]::ReadAllText($FolderWords, (New-Object Text.UTF8Encoding $false))).Trim() }
+} catch { $FolderStop = '' } finally { if ($FolderWords) { Remove-Item -LiteralPath $FolderWords -Force -ErrorAction SilentlyContinue } }
+if ($FolderStop) { Stop-Setup -FreshStart $FolderStop }
+
 # Git Credential Manager, checked the setup tool's way (setup-check.mjs gcm-state; spec #369): the tool won't register the app without
 # it, so a computer whose Git doesn't use it, or where Windows won't start it, stops here, before the setup tool and the sign-in. Windows
 # never downloads it and never sets a helper. Nothing is shown when it is ready, and a check that couldn't run goes on as today (the
@@ -711,10 +932,10 @@ if ($toolCheck -eq 2) { Stop-Setup "Couldn't replace Microsoft's setup tool in $
 if ($toolCheck -eq 1) {
   New-Item -ItemType Directory -Force -Path $Tools | Out-Null
   Invoke-Npm tool install --prefix $Tools $CliPackage --no-fund --no-audit
-  if ($NpmStop) { Stop-Setup $NpmStop }
+  if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }
 } elseif ($toolCheck -eq 3) {
   Invoke-Npm tool ci --prefix $Tools --no-fund --no-audit --ignore-scripts
-  if ($NpmStop) { Stop-Setup $NpmStop }
+  if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }
 } elseif ($toolCheck -ne 0) {
   Stop-Setup -FreshStart ("This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts\install\cli is missing or was changed. The black window says what is wrong.`r`n`r`n" +
     'Download the newest Get-Mordecai.cmd and double-click it.')
@@ -722,7 +943,8 @@ if ($toolCheck -eq 1) {
 Invoke-Ms --version
 if ($LASTEXITCODE -ne 0) {
   # Windows' own refusal is for the IT admin and isn't "Microsoft said:": the Module's stop, with this dialog's line breaks.
-  if ($MsBlocked) { Stop-Setup ($MsBlocked -replace "`r?`n", "`r`n") }
+  $blocked = Get-BlockedStop
+  if ($blocked) { Stop-Setup ($blocked -replace "`r?`n", "`r`n") }
   Stop-Setup (Get-MsStop "Microsoft's setup tool didn't start." '') -Said $MsSaid
 }
 # An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
@@ -789,7 +1011,11 @@ if (-not (Test-Path 'ms.config.json')) {
     if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app." 'Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment.') -Said $MsSaid }
   } else {
     Invoke-Ms app init --display-name "$name" --repo native
-    if ($LASTEXITCODE -ne 0) { Stop-Setup (Get-RegisterStop "Microsoft didn't register the app." 'Ask your IT admin whether Copilot Managed Runtime is turned on for you.') -Said $MsSaid }
+    if ($LASTEXITCODE -ne 0) {
+      $registerStop = Get-NoIdRegisterStop "Microsoft didn't register the app."
+      if ($registerStop) { Stop-Setup $registerStop }
+      Stop-Setup "Microsoft didn't register the app." -Said $MsSaid
+    }
   }
 }
 
@@ -800,9 +1026,9 @@ $config = if (Test-Path 'ms.config.json') { Get-Content 'ms.config.json' -Raw } 
 # of them once more when an action Mordecai calls is still left out of it (below).
 $held = @(foreach ($c in ($Connectors + $GestaltConnector)) { if ($config -match ('"(shared_)?' + $c + '"')) { $c } })
 $toConnect = [Collections.Generic.List[string]]::new()
-foreach ($c in $Connectors) { if ($config -notmatch ('"(shared_)?' + $c + '"')) { $toConnect.Add($c) } }
+foreach ($c in $Connectors) { if ($held -notcontains $c) { $toConnect.Add($c) } }
 # Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
-if ($WantGestalt -and $config -notmatch ('"(shared_)?' + $GestaltConnector + '"')) { $toConnect.Add($GestaltConnector) }
+if ($WantGestalt -and $held -notcontains $GestaltConnector) { $toConnect.Add($GestaltConnector) }
 $GestaltOff = $false
 $GestaltSaid = ''
 if ($toConnect.Count -gt 0) {
@@ -829,21 +1055,36 @@ Write-Setting 'gestalt' $(if ($WantGestalt) { 'yes' } else { 'no' })
 # An update connects a held connector once more when the connector code still lacks an action Mordecai calls (a data policy left it out),
 # in case IT has allowed it since (setup-check.mjs actions-connectors names the connectors, actions-again and actions-again-failed say
 # the words). Once per connector per run, with the call the loop above uses; a first install, and one run again after it stopped, never
-# get here ($Update is false: the policy has not changed). A failed call puts the registration and the connector code back as the run
-# began (the "Mordecai as downloaded" commit) and goes on.
+# get here ($Update is false: the policy has not changed). Before each call the registration and the connector code are copied into the
+# setup folder, so a failed call puts them back as they were before that call (not as downloaded: a connector this run just added
+# stays) and goes on.
 if ($Update -and $held.Count -gt 0) {
   $holes = @(& node $SetupCheck actions-connectors $AppDir @held)
   if ($LASTEXITCODE -eq 1) {
     foreach ($again in $holes) {
       $again = "$again".Trim()
-      if (-not $again -or $held -notcontains $again) { continue }
+      if (-not $again) { continue }
       Write-Step "Connecting $again again"
       Write-Host (& node $SetupCheck actions-again $again)
+      $copy = Join-Path $Tools 'before-again'
+      $copied = $false
+      try {
+        Remove-Item -Recurse -Force $copy -ErrorAction SilentlyContinue
+        New-Item -ItemType Directory -Force -Path $copy | Out-Null
+        Copy-Item -LiteralPath 'ms.config.json' -Destination $copy -ErrorAction Stop
+        Copy-Item -LiteralPath 'generated' -Destination $copy -Recurse -ErrorAction Stop
+        $copied = $true
+      } catch { }
       Invoke-Ms app add data-source --connector "shared_$again" --as action
       if ($LASTEXITCODE -ne 0) {
-        & git checkout -q HEAD -- ms.config.json generated
+        if ($copied) {
+          Remove-Item -Recurse -Force 'generated'
+          Copy-Item -LiteralPath (Join-Path $copy 'generated') -Destination 'generated' -Recurse
+          Copy-Item -LiteralPath (Join-Path $copy 'ms.config.json') -Destination 'ms.config.json' -Force
+        }
         Write-Host (& node $SetupCheck actions-again-failed $again)
       }
+      Remove-Item -Recurse -Force $copy -ErrorAction SilentlyContinue
     }
   }
 }
@@ -875,7 +1116,7 @@ if ($sdkCheck -ne 0) {
     "Delete this folder:`r`n$AppDir`r`nand the setup folder:`r`n$Tools`r`n`r`nThen download Get-Mordecai.cmd again and double-click it.")
 }
 Invoke-Npm app install --no-fund --no-audit
-if ($NpmStop) { Stop-Setup $NpmStop }
+if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }
 & npm run build
 if ($LASTEXITCODE -ne 0) { Stop-Setup "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the black window." }
 
@@ -889,12 +1130,18 @@ if (-not $remote) { Stop-Setup "Microsoft didn't link a place to keep this app's
 $uploadWords = @(& node $SetupCheck upload-words $(if ($Update) { 'update' } else { 'first' }) 'the black window' "$Account")
 Write-Host ($uploadWords -join ' ')
 if (-not $Update) { Show-Info ($uploadWords -join "`r`n`r`n") }
-# One more upload when what Git said calls for it (setup-check.mjs git-retry, given the kinds already made: each once a run, never
-# after the sign-in window was closed). It prints the kind, the seconds to wait first and the line to show.
+# One more upload when what Git said calls for it: first the network step (Use-UploadProxy: Git couldn't connect or a proxy refused,
+# and the computer's proxy is a way the push didn't go; once it applied, never again), else setup-check.mjs git-retry, given the kinds
+# already made (each once a run, never after the sign-in window was closed), which prints the kind, the seconds to wait first and the line to show.
 $retried = @()
+$throughProxy = $false
 while ($true) {
   Invoke-Upload $remote
   if ($LASTEXITCODE -eq 0) { break }
+  if (-not $throughProxy -and (Use-UploadProxy)) {
+    $throughProxy = $true
+    continue
+  }
   $retry = Read-GitSaid (@('git-retry') + $retried)
   if ($retry) {
     $kind, $wait, $says = $retry -split ' ', 3
@@ -1101,7 +1348,7 @@ function Set-Updates {
   # The weekly task, in its own try: denied only by the access-denied number, else failed with the message line.
   try {
     $checker = Join-Path $Tools 'check-update.ps1'
-    Copy-Item -Path (Join-Path $PSScriptRoot 'check-update-windows.ps1') -Destination $checker -Force -ErrorAction Stop
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'check-update-windows.ps1') -Destination $checker -Force -ErrorAction Stop
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $checker + '"')
     $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At '10:00'
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -1129,27 +1376,57 @@ if ($warning) { Show-Info ($warning -replace '\r?\n', "`r`n") }
 
 # ---- 8. Sharing ----
 
-$who = if ($Update) { $null } else { Read-Choice ("Mordecai is published. Who else should be able to open it?`r`n`r`n" +
+# A first install always asks. An update asks only when sharing is still open: the 'share-later' setting reads yes.
+$AskedShare = (-not $Update) -or (Get-ShareLaterAsked)
+$who = if (-not $AskedShare) { $null } else { Read-Choice ("Mordecai is published. Who else should be able to open it?`r`n`r`n" +
   'Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive.') @(
   'Just me for now',
   "Specific people (I'll type their work emails)",
   'Anyone in my organization who has the link') }
 
-if ($who -like 'Specific*') {
+$SharedWith = ''
+$LinkMade = $false
+$ShareFailed = $false
+# Asks for the addresses and shares with them. A refused share writes the setting first, so a window closed on the stop loses nothing: the
+# next update asks about sharing again. Sets $SharedWith when it worked and $ShareFailed when it was refused; an empty list does neither.
+function Invoke-ShareWithPeople {
   $emails = Read-Answer 'Type their work emails, separated by commas.' ''
   if ($emails) {
     $emails = $emails -replace '\s', ''
     Write-Step "Sharing with $emails"
     Invoke-Ms app share "$emails"
-    if ($LASTEXITCODE -ne 0) { Show-Info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email" }
+    if ($LASTEXITCODE -ne 0) {
+      $script:ShareFailed = $true
+      Set-ShareLater
+      Show-Info (Get-ShareStop 'people' $emails $MsSaid)
+    }
+    else { $script:ShareFailed = $false; $script:SharedWith = $emails }
   }
+}
+if ($who -like 'Specific*') {
+  Invoke-ShareWithPeople
 } elseif ($who -like 'Anyone*') {
   Write-Step 'Creating a link for your organization'
   $out = Invoke-Ms -Read app share link create
+  # The exit code and Microsoft's line are read right after the call, before anything else runs.
+  $linkCode = $LASTEXITCODE
+  $linkSaid = $MsSaid
   Write-Host $out
-  $link = Get-FirstUrl $out
-  if ($link) { $url = $link }
+  # A link counts as made only when the call exited 0 and printed an address that is not the app's own (the Module's shareLink).
+  $link = Get-ShareLink $out $linkCode "$url"
+  if ($link) { $url = $link; $LinkMade = $true }
+  else {
+    # Nobody is added yet: the setting first, then the stop and the offer in one dialog (Cancel declines).
+    $ShareFailed = $true
+    Set-ShareLater
+    $offer = Get-ShareOffer
+    if (Confirm-Step ((Get-ShareStop 'link' '' $linkSaid) + "`r`n`r`n" + $offer[0]) $offer[1]) { Invoke-ShareWithPeople }
+  }
 }
+# The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
+if ($AskedShare -and -not $ShareFailed) { Remove-Item -LiteralPath $ShareLaterFile -Force -ErrorAction SilentlyContinue }
+# Who can open the link, in the Module's words: the state is what this run did.
+$ShareState = Get-ShareState $LinkMade $SharedWith $ShareFailed $Update
 
 # ---- 9. Done ----
 
@@ -1170,7 +1447,14 @@ if ($GestaltOff) {
   $done += "`r`n`r`nMicrosoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $AppDir, then update Mordecai."
 }
 if ($ActionsSaid) { $done += "`r`n`r`n$ActionsSaid" }
-if ($url) { $done += "`r`n`r`nIts link is copied, so you can paste it into an email or chat:`r`n$url" }
+# The sentence before the link and the paragraph after it come from the Module; without it, only words that are true without it.
+$shareBefore = Get-ShareClosing $ShareState $SharedWith ([bool]$url) 'before'
+$shareAfter = Get-ShareClosing $ShareState $SharedWith ([bool]$url) 'after'
+if ($null -eq $shareBefore) { $shareBefore = if ($url) { 'Its link:' } else { '' } }
+$shareBefore = $shareBefore -replace '\r?\n', "`r`n"
+$shareAfter = $shareAfter -replace '\r?\n', "`r`n"
+if ($url) { $done += "`r`n`r`n$shareBefore`r`n$url" }
+if ($shareAfter) { $done += "`r`n`r`n$shareAfter" }
 # Where Update Mordecai is comes from what was made. Without the Module, only words that are true without it.
 $closing = Read-UpdatesWords 'closing'
 if ($closing) { $closing = $closing -replace '\r?\n', "`r`n" } else { $closing = 'To update later, update the way you installed.' }

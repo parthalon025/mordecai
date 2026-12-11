@@ -3,7 +3,7 @@ import { lookupFile } from "@/lib/drive";
 import { themeFrom, ALL_THEMES } from "@/lib/boss-engine";
 import { FORM_QUESTIONS, OLD_FORM_QUESTIONS } from "@/lib/boss-content";
 import { optionalAnswers } from "@/lib/boss-forms";
-import { connectorErrorMessage, isMissingAction } from "@/lib/connector-error";
+import { connectorErrorMessage, isBlockedActionError } from "@/lib/connector-error";
 import type { ApproachId, RawResponse, TotalsRow } from "@/lib/boss-types";
 import { DOMAINS, type Domain } from "@/lib/roster";
 import { midWord, productName } from "@/lib/skin";
@@ -28,7 +28,7 @@ async function guarded<T>(connection: SourceError["connection"], call: () => Pro
   try {
     return await call();
   } catch (e) {
-    if (isMissingAction(e)) throw new SourceError(connectorErrorMessage(e, connection), connection);
+    if (isBlockedActionError(e)) throw new SourceError(connectorErrorMessage(e, connection), connection);
     throw e;
   }
 }
@@ -65,6 +65,7 @@ export const EXCEL_COLUMNS = { id: "ID", completed: "Completion time", email: "E
 export async function findWorkbook(path: string, driveOverride = ""): Promise<{ file: string; drive: string; table: string }> {
   const clean = path.trim().startsWith("/") ? path.trim() : `/${path.trim()}`;
   const meta = await lookupFile(clean);
+  if (!meta.success && isBlockedActionError(meta.error)) throw new SourceError(connectorErrorMessage(meta.error, "OneDrive for Business"), "OneDrive for Business");
   if (!meta.success || !meta.data?.Id) throw new SourceError("OneDrive couldn't find that workbook. Check the path, like /Boss Rooms votes.xlsx.", "OneDrive for Business");
   const file = meta.data.Id;
   const drive = driveOverride.trim() || (/b![A-Za-z0-9_-]{20,}/.exec(`${meta.data.FileLocator ?? ""} ${file}`)?.[0] ?? "");

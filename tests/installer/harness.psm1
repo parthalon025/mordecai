@@ -79,6 +79,8 @@ function New-Sandbox([string]$Scenario, [string]$HomeName = 'home') {
     GitHostLog = Join-Path $dir 'harness\fake-git-host.jsonl'
     GcmLog = Join-Path $dir 'harness\fake-gcm.jsonl'
     GitTrace = Join-Path $dir 'harness\git-trace.txt'
+    # Git's event trace (GIT_TRACE2_EVENT): which proxy variables each push ran with (#382, Get-PushRoutes).
+    GitTrace2 = Join-Path $dir 'harness\git-trace2.jsonl'
     GitHost = ''
     # The icon folders a phase denied file creation in (Set-IconFolderDenied); Remove-Sandbox resets each before it deletes.
     Denied = [Collections.Generic.List[string]]::new()
@@ -300,7 +302,8 @@ function Get-ToolTreeDrift([string]$Setup, [string]$LockFile) {
 # settings, so a run starts as Node.js does on a computer nobody has set up for a company network, and the proxy variables and
 # CURL_HOME, so no curl call of a run goes through the computer's proxy or reads its curl settings (a certificate or proxy scenario
 # sets what it needs in its phase's Env or Proxy; tests/installer/selftest.ps1 proves none of them reaches a run). Matched in any case.
-$script:RunEnvSkip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|GCM_.*|XDG_.*|HOME.*|NODE_OPTIONS|NODE_USE_SYSTEM_CA|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|CURL_HOME)$'
+# NODE_USE_ENV_PROXY too (#377); MORDECAI_.* covers MORDECAI_PROXY_SETTINGS, which every phase sets to its own settings fixture (run.ps1).
+$script:RunEnvSkip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|GCM_.*|XDG_.*|HOME.*|NODE_OPTIONS|NODE_USE_SYSTEM_CA|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE|NODE_USE_ENV_PROXY|HTTP_PROXY|HTTPS_PROXY|ALL_PROXY|NO_PROXY|CURL_HOME)$'
 
 # The registry's variables (one scope's, as [Environment]::GetEnvironmentVariables gives them) a run keeps, expanded.
 function Select-RunVariables($Vars) {
@@ -363,6 +366,9 @@ function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst,
   $e['GIT_CONFIG_NOSYSTEM'] = '1'
   $e['GCM_INTERACTIVE'] = 'never'
   $e['GIT_TRACE'] = $Sandbox.GitTrace
+  # Git's event trace with the proxy variables each Git run had (#377, #382): the harness reads every push's from it (Get-PushRoutes).
+  if ($Sandbox.GitTrace2) { $e['GIT_TRACE2_EVENT'] = $Sandbox.GitTrace2 }
+  $e['GIT_TRACE2_ENV_VARS'] = $script:GitTrace2EnvVars
   $e['FAKE_GIT'] = $script:FakeGit
   if ($Sandbox.GitHost) { $e['FAKE_GIT_HOST'] = $Sandbox.GitHost }
   foreach ($k in $Extra.Keys) { if ($null -eq $Extra[$k]) { [void]$e.Remove($k) } else { $e[$k] = [string]$Extra[$k] } }
@@ -421,14 +427,157 @@ function Get-ProxyGuardRisk($Environment, [string]$ProxyAddress) {
 }
 
 # Why a getter phase ($Entry: get-mordecai, update-icon or app-getter) must not run, or $null: without MORDECAI_ARCHIVE the getter
-# downloads with curl, which only the stand-in host's proxy may answer (Get-ProxyGuardRisk). Every other entry, and a getter with an
-# archive, is never refused here. A pure check the self-test proves; run.ps1 calls it before a run.
-function Get-GetterArchiveRisk([string]$Entry, $Environment, [string]$ProxyAddress) {
+# downloads with curl, which only the stand-in host's proxy may answer (Get-ProxyGuardRisk), or (#380) only the closed port the phase
+# holds ($HeldAddress, Get-HeldPortGuardRisk). Every other entry, and a getter with an archive, is never refused here. A pure check
+# the self-test proves; run.ps1 calls it before a run.
+function Get-GetterArchiveRisk([string]$Entry, $Environment, [string]$ProxyAddress, [string]$HeldAddress = '', [string]$CurlSettings = '') {
   if ($Entry -notin 'get-mordecai', 'update-icon', 'app-getter') { return $null }
   if ($Environment -and $Environment.ContainsKey('MORDECAI_ARCHIVE') -and "$($Environment['MORDECAI_ARCHIVE'])") { return $null }
   $risk = Get-ProxyGuardRisk $Environment $ProxyAddress
+  if ($risk -and $HeldAddress) {
+    $held = Get-HeldPortGuardRisk $Environment $HeldAddress $CurlSettings
+    if (-not $held) { return $null }
+    $risk = "$risk; nor is its first try held at the closed port: $held"
+  }
   if ($risk) { return "the getter runs with no MORDECAI_ARCHIVE, so it downloads for real: $risk" }
   return $null
+}
+
+# Why a getter's first try could reach past the closed port the phase holds ($HeldAddress, http://127.0.0.1:<port>), or $null (#380).
+# NO_PROXY, ALL_PROXY, CURL_HOME and XDG_CONFIG_HOME (any case) are absent, so nothing sends curl elsewhere or to other curl settings.
+# Then either the run's HTTPS_PROXY is the held port (a user name and password allowed: the canary scenario's) and the sandbox's curl
+# settings file is absent ($CurlSettings ''), or the run has no HTTPS_PROXY and that file says only proxy = "<held port>" (curl reads
+# it from the sandbox's home; run.ps1 also proves curl reads it before the run, Test-CurlSettingsRead). A pure check the self-test proves.
+function Get-HeldPortGuardRisk($Environment, [string]$HeldAddress, [string]$CurlSettings = '') {
+  if ($HeldAddress -notmatch '^http://127\.0\.0\.1:(\d+)$') { return "the held port's address '$HeldAddress' isn't http://127.0.0.1:<port>" }
+  $port = $Matches[1]
+  $has = { param($k) $Environment -and $Environment.ContainsKey($k) -and "$($Environment[$k])" -ne '' }
+  foreach ($k in 'NO_PROXY', 'no_proxy', 'ALL_PROXY', 'all_proxy', 'CURL_HOME', 'XDG_CONFIG_HOME') { if (& $has $k) { return "$k is set ($($Environment[$k]))" } }
+  $own = @('HTTPS_PROXY', 'https_proxy' | Where-Object { & $has $_ } | ForEach-Object { "$($Environment[$_])" })
+  if ($own.Count) {
+    foreach ($v in $own) { if ($v -notmatch "^http://([^@/]*@)?127\.0\.0\.1:$port/?$") { return "HTTPS_PROXY is '$v', not the held port $HeldAddress" } }
+    if ($CurlSettings) { return 'the sandbox has curl settings as well as HTTPS_PROXY' }
+    return $null
+  }
+  if ("$CurlSettings".Trim() -ne "proxy = `"$HeldAddress`"") { return "the run has no HTTPS_PROXY and the sandbox's curl settings aren't proxy = `"$HeldAddress`"" }
+  return $null
+}
+
+# Whether a run may answer the Node.js download's question yes with no MORDECAI_DOWNLOAD_DIR (#343, #384): its curl can reach only the
+# stand-in host's proxy ($ProxyAddress, Get-ProxyGuardRisk), or its first try goes to the closed port the phase holds ($HeldAddress)
+# through the run's own HTTPS_PROXY, under the getter's held-port guard (Get-HeldPortGuardRisk with no curl settings: the download's
+# curl takes -q and never reads them, so the sandbox's .curlrc holds nothing there), and the phase's settings fixture names only
+# 127.0.0.1 (Get-LoopbackProxyRisk, before every run), so its one retry reaches only the stand-in. Every other run is refused the yes.
+# A pure check the self-test proves; run.ps1 and Invoke-Installer pass it to Get-DownloadRisk and Get-ClickRisk as -ProxyGuarded.
+function Test-DownloadProxyGuard($Environment, [string]$ProxyAddress, [string]$HeldAddress = '') {
+  if (-not (Get-ProxyGuardRisk $Environment $ProxyAddress)) { return $true }
+  return [bool]($HeldAddress -and -not (Get-HeldPortGuardRisk $Environment $HeldAddress ''))
+}
+
+# Proves the curl the getter runs reads the sandbox's curl settings before a getter's first try relies on them (#380): curl, with the
+# run's environment, asks for $Url (the stand-in host, on 127.0.0.1) and must end with exit code 7, its proxy the closed held port.
+# Any other answer (curl reached the stand-in itself, so it never read the file) refuses the run. Only loopback is ever asked.
+function Test-CurlSettingsRead($Environment, [string]$Url) {
+  if ($Url -notmatch '^http://127\.0\.0\.1:\d+/?$') { return "the probe address '$Url' isn't on 127.0.0.1" }
+  $psi = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\curl.exe'), "-s -o nul -m 10 $($Url.TrimEnd('/'))/curl-settings-probe")
+  $psi.UseShellExecute = $false
+  $psi.Environment.Clear()
+  foreach ($k in $Environment.Keys) { $psi.Environment[$k] = "$($Environment[$k])" }
+  $p = [Diagnostics.Process]::Start($psi)
+  if (-not $p.WaitForExit(20000)) { try { $p.Kill() } catch {}; return "the curl settings probe didn't finish" }
+  if ($p.ExitCode -ne 7) { return "curl didn't read the sandbox's curl settings (the probe ended with exit code $($p.ExitCode), not 7)" }
+  return $null
+}
+
+# ---- A network that needs a proxy (#377, #378): the settings fixture and the held closed port ----
+
+# A closed port on 127.0.0.1 the harness holds for a whole phase: a socket bound to it that never listens, so a connection to it is
+# refused at once and no other program can take the port meanwhile. Dispose it (.Socket.Dispose()) when the phase ends.
+function New-HeldPort {
+  $socket = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+  $socket.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 0))
+  return [pscustomobject]@{ Socket = $socket; Port = ([Net.IPEndPoint]$socket.LocalEndPoint).Port }
+}
+
+# Why a phase's proxy settings could reach past this computer, or $null: the run must name a settings fixture (MORDECAI_PROXY_SETTINGS,
+# so no installer reads this computer's own proxy), the fixture's text ($SettingsText) may name no host but 127.0.0.1, and HTTPS_PROXY
+# and HTTP_PROXY (any case) may only be 127.0.0.1 addresses. A pure check the self-test proves; run.ps1 calls it before a run.
+function Get-LoopbackProxyRisk($Environment, [string]$SettingsText) {
+  $has = { param($k) $Environment -and $Environment.ContainsKey($k) -and "$($Environment[$k])" -ne '' }
+  if (-not (& $has 'MORDECAI_PROXY_SETTINGS')) { return 'the run names no proxy settings fixture (MORDECAI_PROXY_SETTINGS), so an installer would read this computer''s own proxy' }
+  foreach ($m in [regex]::Matches("$SettingsText", '(?im)(?:^\s+(?:ProxyServer|ProxyOverride|AutoConfigURL)\s+REG_SZ\s+)(.*)$')) {
+    foreach ($part in ($m.Groups[1].Value -split '[;=\s]+' | Where-Object { $_ -match '[:/]' })) {
+      $hostName = ($part -replace '^[a-z]+://', '') -replace '[:/].*$', ''
+      if ($hostName -ne '127.0.0.1') { return "the proxy settings fixture names $hostName, not 127.0.0.1" }
+    }
+  }
+  foreach ($k in 'HTTPS_PROXY', 'HTTP_PROXY', 'https_proxy', 'http_proxy') {
+    if (-not (& $has $k)) { continue }
+    $v = "$($Environment[$k])"
+    # A user name and password are allowed before the host (#380's canary), never another host.
+    if ($v -notmatch '^http://([^@/]*@)?127\.0\.0\.1:\d+/?$') { return "$k is '$v', not a 127.0.0.1 address" }
+  }
+  return $null
+}
+
+# The proxy a phase's npm and ms calls ran with, from the stand-ins' logs, against the phase's keys ($Proxy: the settings fixture's
+# proxy, http://127.0.0.1:<port>). Returns the problems.
+#   NpmProxied  'direct'/'proxy' for each npm install and npm ci of the run, in order ('proxy': HTTPS_PROXY and HTTP_PROXY are the
+#               fixture's proxy, NO_PROXY holds localhost, 127.0.0.1 and ::1, and NODE_USE_ENV_PROXY is 1; 'direct': no HTTPS_PROXY)
+#   ProxyStays  every npm and ms call from the first 'proxy' one on runs the same way (the rest of the run)
+#   NoProxyHas  a host every npm install after the first holds in NO_PROXY (the computer's list to leave out)
+#   MsProxied   @{ <regex> = 'direct'/'proxy' for each ms call of that kind, in order } (#381): '^auth login$' = @('direct', 'proxy') signs
+#               in once directly and once more through the proxy (Node.js 24 uses it only with NODE_USE_ENV_PROXY=1, which 'proxy' holds)
+function Test-CallProxied($Call, [string]$Proxy) {
+  $p = $Call.proxy
+  if (-not $p) { return $false }
+  $no = @("$($p.noProxy)" -split ',' | ForEach-Object { $_.Trim().ToLowerInvariant() })
+  return ("$($p.https)".TrimEnd('/') -eq $Proxy) -and ("$($p.http)".TrimEnd('/') -eq $Proxy) -and ($no -contains 'localhost') -and ($no -contains '127.0.0.1') -and ($no -contains '::1') -and ("$($p.useEnvProxy)" -eq '1')
+}
+function Test-NpmProxy([object[]]$NpmCalls, [object[]]$MsCalls, $Phase, [string]$Proxy) {
+  $f = [Collections.Generic.List[string]]::new()
+  $installs = @($NpmCalls | Where-Object { $_.argv -and $_.argv[0] -in 'install', 'i', 'ci' })
+  $way = { param($c) if (Test-CallProxied $c $Proxy) { 'proxy' } elseif ("$($c.proxy.https)") { "other ($($c.proxy.https))" } else { 'direct' } }
+  if ($null -ne $Phase.NpmProxied) {
+    $got = @($installs | ForEach-Object { & $way $_ }) -join ','
+    $want = @($Phase.NpmProxied) -join ','
+    if ($got -ne $want) { $f.Add("npm installs ran as [$got], not [$want] ('proxy': through $Proxy with loopback left out and NODE_USE_ENV_PROXY=1)") }
+  }
+  if ($Phase.ProxyStays) {
+    $all = @(@($NpmCalls | ForEach-Object { [pscustomobject]@{ At = [datetimeoffset]$_.at; What = "npm $($_.argv -join ' ')"; Call = $_ } }) +
+      @($MsCalls | ForEach-Object { [pscustomobject]@{ At = [datetimeoffset]$_.at; What = "ms $($_.argv -join ' ')"; Call = $_ } }) | Sort-Object At)
+    $first = [array]::FindIndex([object[]]$all, [Predicate[object]] { param($c) Test-CallProxied $c.Call $Proxy })
+    if ($first -lt 0) { $f.Add("no npm or ms call ever ran through the proxy $Proxy") }
+    else {
+      $lost = @($all[$first..($all.Count - 1)] | Where-Object { -not (Test-CallProxied $_.Call $Proxy) })
+      if ($lost.Count) { $f.Add("after the proxy went in, these calls ran without it: $(@($lost | ForEach-Object { $_.What }) -join ' | ')") }
+    }
+  }
+  if ($Phase.MsProxied) {
+    foreach ($re in @($Phase.MsProxied.Keys | Sort-Object)) {
+      $got = @($MsCalls | Where-Object { ($_.argv -join ' ') -match $re } | ForEach-Object { if (Test-CallProxied $_ $Proxy) { 'proxy' } else { 'direct' } }) -join ','
+      $want = @($Phase.MsProxied[$re]) -join ','
+      if ($got -ne $want) { $f.Add("ms calls matching $re ran as [$got], not [$want] ('proxy': through $Proxy with loopback left out and NODE_USE_ENV_PROXY=1)") }
+    }
+  }
+  if ($Phase.NoProxyHas) {
+    $missing = @($installs | Select-Object -Skip 1 | Where-Object { @("$($_.proxy.noProxy)" -split ',' | ForEach-Object { $_.Trim() }) -notcontains $Phase.NoProxyHas })
+    if ($missing.Count) { $f.Add("npm installs after the first ran without $($Phase.NoProxyHas) in NO_PROXY: $(@($missing | ForEach-Object { "npm $($_.argv -join ' ') (NO_PROXY=$($_.proxy.noProxy))" }) -join ' | ')") }
+  }
+  return $f.ToArray()
+}
+
+# NotLogged (#381): each text no harness log of the run holds, in any letter case: every file in the sandbox's harness folder (the
+# stand-ins' logs, Git's trace) and the run's own log so far. A hit names the text and the file, never the line around it.
+function Test-NotLogged($Sandbox, [string[]]$Texts) {
+  $files = @(Get-ChildItem -LiteralPath $Sandbox.Harness -File -Recurse -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName }) + @($Sandbox.Log)
+  $problems = foreach ($file in $files) {
+    if (-not (Test-Path -LiteralPath $file)) { continue }
+    $stream = [IO.File]::Open($file, 'Open', 'Read', 'ReadWrite')
+    try { $text = [IO.StreamReader]::new($stream).ReadToEnd() } finally { $stream.Dispose() }
+    foreach ($t in $Texts) { if ($text.IndexOf($t, [StringComparison]::OrdinalIgnoreCase) -ge 0) { "the harness log $file holds '$t'" } }
+  }
+  return @($problems)
 }
 
 # The credential helpers Git ran that aren't the stand-in (fake-git.mjs other-helpers reads Git's trace): a run that reached one would
@@ -438,6 +587,23 @@ function Test-CredentialHelpers($Sandbox) {
   if (-not (Test-Path -LiteralPath $Sandbox.GitTrace)) { return @() }
   $found = @(& node $script:FakeGit other-helpers $Sandbox.GitTrace $Sandbox.Dir)
   return @($found | Where-Object { $_ } | ForEach-Object { "Git ran a credential helper other than the stand-in: $_" })
+}
+
+# The proxy variables Git's event trace records for every Git run (fake-git.mjs GIT_TRACE2_ENV_VARS; the self-test holds the two equal).
+$script:GitTrace2EnvVars = 'HTTPS_PROXY,HTTP_PROXY,NO_PROXY,NODE_USE_ENV_PROXY,https_proxy,http_proxy,no_proxy'
+
+# Git's event trace with the user name and password of each proxy variable it recorded written <credentials> (fake-git.mjs
+# hideTraceCredentials): the run's own variables as the harness set them (RunProxy credential), which no harness log may hold (NotLogged).
+function Hide-TraceCredentials($Sandbox) {
+  if ($Sandbox.GitTrace2 -and (Test-Path -LiteralPath $Sandbox.GitTrace2)) { & node $script:FakeGit hide-credentials $Sandbox.GitTrace2 }
+}
+
+# How each git push of the run went, from Git's event trace (fake-git.mjs pushes): 'direct' (no HTTPS_PROXY), 'held' (the closed port the
+# phase holds, $Held), 'stand-in' (the stand-in Git host's proxy, $StandIn), 'stand-in+loopback' (that, with loopback in NO_PROXY), or
+# 'other <address>'. -Skip: the pushes of earlier phases.
+function Get-PushRoutes([string]$TraceFile, [string]$Held, [string]$StandIn, [int]$Skip = 0) {
+  if (-not (Test-Path -LiteralPath $TraceFile)) { return @() }
+  return @(@(& node $script:FakeGit pushes $TraceFile $Held $StandIn) | Where-Object { $_ } | Select-Object -Skip $Skip)
 }
 
 # ---- The certificate retry (#339) ----
@@ -452,7 +618,7 @@ function Test-CallTrusts($Call) { return " $($Call.nodeOptions) " -match '\s--us
 #   NoTrust          no call trusts (a failure that isn't a certificate one never retries).
 #   MsTrust          @{ <regex> = 'plain'/'trust' for each ms call of that kind, in order }: '^auth login$' = @('plain', 'trust') is a
 #                    sign-in that failed on a certificate and was tried once more with the trust option.
-function Test-NpmTrust([object[]]$NpmCalls, [object[]]$MsCalls, $Phase) {
+function Test-TrustRetry([object[]]$NpmCalls, [object[]]$MsCalls, $Phase) {
   $f = [Collections.Generic.List[string]]::new()
   $installs = @($NpmCalls | Where-Object { $_.argv -and $_.argv[0] -in 'install', 'i', 'ci' })
   if ($null -ne $Phase.NpmInstalls) {
@@ -490,10 +656,21 @@ function Test-NpmTrust([object[]]$NpmCalls, [object[]]$MsCalls, $Phase) {
 }
 
 # What a run must never change outside itself (GlobalUnchanged): the user's and the computer's NODE_OPTIONS (read only), and
-# npm's and Git's own settings files in the sandbox's home.
+# npm's and Git's own settings files in the sandbox's home. And (#377) a SHA-256 of each current-user internet settings value and of
+# each User and Machine proxy variable, read only: a difference names the value, never its content.
+function Get-HashOf($Value) {
+  if ($null -eq $Value) { return $null }
+  return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("$Value")))
+}
 function Get-GlobalSettings($Sandbox) {
   $read = { param($p) if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null } }
-  return [ordered]@{
+  $proxy = [ordered]@{}
+  $internet = Get-ItemProperty -LiteralPath 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings' -ErrorAction SilentlyContinue
+  foreach ($name in 'ProxyEnable', 'ProxyServer', 'ProxyOverride', 'AutoConfigURL') { $proxy[$name] = Get-HashOf $(if ($internet) { $internet.$name } else { $null }) }
+  foreach ($scope in 'User', 'Machine') {
+    foreach ($name in 'HTTPS_PROXY', 'HTTP_PROXY', 'ALL_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY') { $proxy["$scope $name"] = Get-HashOf ([Environment]::GetEnvironmentVariable($name, $scope)) }
+  }
+  $all = [ordered]@{
     "the user's NODE_OPTIONS" = [Environment]::GetEnvironmentVariable('NODE_OPTIONS', 'User')
     "the computer's NODE_OPTIONS" = [Environment]::GetEnvironmentVariable('NODE_OPTIONS', 'Machine')
     # The saved PATH, read only: setup's own Node.js goes first on PATH for the run only (#326).
@@ -502,6 +679,8 @@ function Get-GlobalSettings($Sandbox) {
     "the home's .npmrc" = & $read (Join-Path $Sandbox.Home '.npmrc')
     "the home's .gitconfig" = & $read (Join-Path $Sandbox.Home '.gitconfig')
   }
+  foreach ($k in $proxy.Keys) { $all[$k] = $proxy[$k] }
+  return $all
 }
 function Compare-GlobalSettings($Before, $After) {
   return @($Before.Keys | Where-Object { $Before[$_] -cne $After[$_] } | ForEach-Object { "the run changed $_ (a setting outside the run)" })
@@ -864,6 +1043,15 @@ function Test-SetupFolder($Sandbox, [string[]]$Has = @(), [string[]]$Lacks = @()
   foreach ($n in @($Has | Where-Object { $_ })) { if (-not (Test-Path -LiteralPath (Join-Path $Sandbox.Setup $n))) { $f += "the setup folder has no '$n'" } }
   foreach ($n in @($Lacks | Where-Object { $_ })) { if (Test-Path -LiteralPath (Join-Path $Sandbox.Setup $n)) { $f += "the setup folder still has '$n'" } }
   return $f
+}
+
+# ShareLater: the setup folder's 'share-later' setting after a phase, read as setup reads it: first line, trimmed, any letter case.
+# 'yes' (setup asks the sharing question at the next update) or 'absent' (no file). Returns the failures.
+function Test-ShareLater($Sandbox, [ValidateSet('yes', 'absent')][string]$Want) {
+  $p = Join-Path $Sandbox.Setup 'share-later'
+  $got = if (-not (Test-Path -LiteralPath $p)) { 'absent' } else { $first = @(([IO.File]::ReadAllText($p)) -split '\r?\n')[0]; if ($first.Trim().ToLower() -eq 'yes') { 'yes' } else { "'$($first.Trim())'" } }
+  if ($got -ne $Want) { return @("the setup folder's 'share-later' reads $got, not $Want") }
+  return @()
 }
 
 # NoLocalPath: what the person was shown (the black window and the dialogs) holds no part of the sandbox's local app-data path.
@@ -1255,14 +1443,16 @@ function Invoke-Installer {
     [string]$WingetStandIn = '',
     [string]$DownloadDir = '',
     [string]$ProxyAddress = '',
+    [string]$HeldAddress = '',
     [switch]$Wow64
   )
   $start = Get-Date
   $wingetLog = if ($WingetStandIn) { Join-Path $WingetStandIn 'winget-calls.jsonl' } else { '' }
   $wingetBefore = if ($wingetLog) { @(Read-JsonLines $wingetLog).Count } else { 0 }
   # What Get-ClickRisk weighs for a click now: the stand-in's calls are this run's, read from its log at the click.
-  # $ProxyAddress: the stand-in host's, when the run's curl may reach only it (a download with no MORDECAI_DOWNLOAD_DIR, #343).
-  $proxyGuarded = -not (Get-ProxyGuardRisk $Environment $ProxyAddress)
+  # $ProxyAddress: the stand-in host's, when the run's curl may reach only it (a download with no MORDECAI_DOWNLOAD_DIR, #343); or
+  # $HeldAddress, the closed port the phase holds for the download's first try (#384).
+  $proxyGuarded = Test-DownloadProxyGuard $Environment $ProxyAddress $HeldAddress
   $guard = { @{ Path = $Environment['Path']; StandInDir = $WingetStandIn; DownloadDir = "$($Environment['MORDECAI_DOWNLOAD_DIR'])"; SandboxDownloadDir = $DownloadDir; ProxyGuarded = $proxyGuarded
       WingetCalls = $(if ($wingetLog) { @(Read-JsonLines $wingetLog).Count - $wingetBefore } else { 0 }) } }
   # -Wow64: a 32-bit window on 64-bit Windows (SysWOW64's cmd). Windows itself gives that window and every 32-bit program it starts
@@ -1582,7 +1772,9 @@ function Test-Install {
     if ($inits.Count) { $f.Add("an update ran 'ms app init' $($inits.Count) time(s); it must keep the app it registered") }
     if ($adds.Count -and -not $AddsAllowed) { $f.Add("an update added data sources again: $($adds -join ', ')") }
   } else {
-    if ($inits.Count -ne 1) { $f.Add("'ms app init' ran $($inits.Count) times, not once") }
+    # Registered once: a registration that failed and was tried once more (#381's retry through a proxy) counts once.
+    $registered = @($inits | Where-Object { $_.exit -eq 0 })
+    if ($registered.Count -ne 1) { $f.Add("'ms app init' registered $($registered.Count) times, not once ($($inits.Count) call(s))") }
     elseif ($inits[0].argv -notcontains $ExpectName) { $f.Add("'ms app init' got the name '$(($inits[0].argv)[([array]::IndexOf($inits[0].argv, '--display-name')) + 1])', not '$ExpectName'") }
     $missing = @($script:Connectors | Where-Object { $_ -notin $adds })
     if ($missing.Count) { $f.Add("data sources not added: $($missing -join ', ')") }
