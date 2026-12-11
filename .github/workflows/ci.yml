@@ -189,11 +189,11 @@ jobs:
         run: |
           docker run --rm -v "$PWD:/w" -w /w bash:3.2 bash -c 'for f in "$@"; do bash -n "$f" || exit 1; done' _ scripts/install/*.sh Install-Mordecai.command
 
-      # The Mac installer calls Microsoft's setup tool only through ms_call (install-mac.sh). Taken out by name and run on
-      # its own under bash 3.2 against a stand-in tool, it must leave the tool's standard output (its prompts) where it
-      # was, return the tool's exit code, and keep the error stream in the file a stop reads "Microsoft said" from. With
-      # CI=true set, as a deployment pipeline sets it, the tool must not receive CI (it would sign in as a service principal
-      # and refuse every call but --version), and the shell that called ms_call must still have it.
+      # The Mac installer runs Microsoft's setup tool only in ms_call (install-mac.sh; ms_with_retry and ms_read call it).
+      # Taken out by name and run on its own under bash 3.2 against a stand-in tool, it must leave the tool's standard
+      # output (its prompts) where it was, return the tool's exit code, and keep the error stream in the file a stop reads
+      # "Microsoft said" from. With CI=true set, as a deployment pipeline sets it, the tool must not receive CI (it would sign
+      # in as a service principal and refuse every call but --version), and the shell that called ms_call must still have it.
       - name: ms_call runs under bash 3.2
         run: |
           t="$RUNNER_TEMP/ms-call"
@@ -424,10 +424,11 @@ jobs:
       # A network that checks secure connections (spec #339): the stand-in npm fails installs with npm's certificate failure until
       # Node.js trusts the computer's certificates (FAKE_NPM_FAIL=cert, cert-always). Each is the Mac twin of a Windows one and must come
       # out green: one retry with the trust option for the rest of the run, the certificate stop when that fails too, nothing changed
-      # outside the run, and a dropped connection keeps today's words.
+      # outside the run, and a dropped connection keeps today's words. Microsoft's setup tool recovers the same way at sign-in, and its
+      # registering stops name certificates or the network (#342).
       - name: The certificate scenarios (#339)
         if: ${{ !cancelled() }}
-        timeout-minutes: 20
+        timeout-minutes: 30
         env:
           MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
         run: |
@@ -447,7 +448,34 @@ jobs:
           run_one cert-always 0
           run_one cert-keeps-node-options 0
           run_one cert-already-trusted 0
+          run_one cert-signin 0
+          run_one cert-register-always 0
+          run_one cert-register-presented 0
+          run_one offline-register 0
           run_one npm-network-unchanged 0
+          exit $status
+
+      # Microsoft's setup tool refuses sign-in or registering (#342): today's words, held so the certificate and network stops (in the step
+      # above) change no other stop. Each is the Mac twin of a Windows fault scenario and must come out green.
+      - name: The sign-in and register fault scenarios (#342)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one fault-signin 0
+          run_one fault-register 0
           exit $status
 
       # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". The first is

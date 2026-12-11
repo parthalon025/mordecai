@@ -116,9 +116,10 @@ cancelled() { printf '\nSetup cancelled. Nothing more was changed.\n'; exit 0; }
 
 first_url() { grep -Eo 'https://[^[:space:]"'"'"'<>]+' | head -1; }
 
-# Every call to Microsoft's setup tool goes through ms_call, each argument written out at the call site. Standard input and
-# output stay on the Terminal window, where the tool asks its questions and signs in. Its error stream goes through tee to
-# ms-error.txt in the setup folder and on to the window as it comes, so a stop can add what Microsoft said (ms_said).
+# Every call to Microsoft's setup tool goes through ms_call (by way of ms_with_retry or ms_read, below), each argument written out at
+# the call site. Standard input and output stay on the Terminal window, where the tool asks its questions and signs in. Its error
+# stream goes through tee to ms-error.txt in the setup folder and on to the window as it comes, so a stop can add what Microsoft
+# said (ms_said).
 # FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found. The exit code is the tool's.
 # CI is left out because the tool reads CI=true (which GitHub Actions and deployment pipelines set) as "sign in as a
 # service principal", and then refuses every call but --version with a service-principal error. The unset is in the tool's
@@ -128,6 +129,32 @@ ms_call() {
   local status
   { ( unset CI; FORCE_COLOR=1 exec "$MS" "$@" ) 2>&1 1>&3 3>&- | tee "$MS_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
   return "$status"
+}
+
+# ms_with_retry: how every setup tool call that isn't read goes (ms_read reads): ms_call, and when the call failed on a certificate
+# Node.js doesn't trust (setup-check.mjs tool-cause reads the line error-line gives), one more try, as npm_call's: retry-env tool says
+# what to export for the rest of this run (NODE_OPTIONS with the trust option) and the lines to show, the sign-in line too before a
+# repeated auth login. Registering is tried again only while this copy has no ms.config.json. No retry applies to any other line, or
+# when the run already trusts the computer's certificates. It runs in this shell (never in a subshell), so what it exports lasts.
+# The exit code is the tool's, from the last try.
+ms_with_retry() {
+  local status said retry line sign_in=""
+  ms_call "$@"
+  status=$?
+  [ "$status" -ne 0 ] || return 0
+  [ "${1:-} ${2:-}" != "app init" ] || [ ! -f ms.config.json ] || return "$status"
+  said="$(node "$SETUP_CHECK" error-line 2>/dev/null < "$MS_ERRORS")" || return "$status"
+  [ "$(printf '%s\n' "$said" | node "$SETUP_CHECK" tool-cause 2>/dev/null)" = certificate ] || return "$status"
+  [ "${1:-} ${2:-}" != "auth login" ] || sign_in=sign-in
+  retry="$(node "$SETUP_CHECK" retry-env tool ${sign_in:+"$sign_in"} 2>/dev/null)" || return "$status"
+  # retry-env prints NAME=value lines, then the lines to show.
+  while IFS= read -r line; do
+    case "${line%%=*}" in
+      "$line" | '' | [0-9]* | *[!A-Za-z0-9_]*) [ -z "$line" ] || printf '%s\n' "$line" ;;
+      *) export "$line" ;;
+    esac
+  done <<< "$retry"
+  ms_call "$@"
 }
 
 # ms_read: ms_call whose standard output is what it returns, without colour codes (whether anyone is signed in, the app's
@@ -166,13 +193,25 @@ ms_said() {
   printf '\n\nMicrosoft said: %s' "$said"
 }
 
-# register_stop "today's words": the stop after a failed app init. When the tool refused with one of its Git Credential Manager
-# sentences, the Git Credential Manager stop (setup-check.mjs gcm-said reads ms-error.txt) replaces today's words; anything else, a
-# failed or crashed check too, keeps them. "Microsoft said:" follows either way.
+# ms_stop "first sentence" "advice": the stop after a failed setup tool call. Its first sentence (what didn't happen), then the lead for
+# the tool's line (setup-check.mjs tool-lead: a certificate the network showed, or a service it couldn't reach) in place of the advice;
+# any other line, a failed or crashed check too, keeps the advice as it always was ("" for a stop that has none). "Microsoft said:"
+# follows either way.
+ms_stop() {
+  local said lead words="$1"
+  said="$(node "$SETUP_CHECK" error-line 2>/dev/null < "$MS_ERRORS")" || said=""
+  if [ -n "$said" ] && lead="$(printf '%s\n' "$said" | node "$SETUP_CHECK" tool-lead 2>/dev/null)" && [ -n "$lead" ]; then words="$1 $lead"
+  elif [ -n "$2" ]; then words="$1 $2"; fi
+  stop "$words$(ms_said)"
+}
+
+# register_stop "first sentence" "advice": the stop after a failed app init. When the tool refused with one of its Git Credential Manager
+# sentences, the Git Credential Manager stop (setup-check.mjs gcm-said reads ms-error.txt) replaces the words; anything else, a failed or
+# crashed check too, is ms_stop's. "Microsoft said:" follows either way.
 register_stop() {
   local words
-  words="$(node "$SETUP_CHECK" gcm-said mac 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ] || words="$1"
-  stop "$words$(ms_said)"
+  if words="$(node "$SETUP_CHECK" gcm-said mac 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words$(ms_said)"; fi
+  ms_stop "$1" "$2"
 }
 
 # Every npm install and npm ci goes through npm_call (tests/lint/installer-network.mjs holds the installer to it): npm_call <tool|app>
@@ -298,7 +337,7 @@ case "$TOOL_CHECK" in
 
 Run the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai." fresh ;;
 esac
-ms_call --version || stop "Microsoft's setup tool didn't start.$(ms_said)"
+ms_with_retry --version || ms_stop "Microsoft's setup tool didn't start." ""
 # An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
 # a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
 if [ -n "$(printf '%s' "${MORDECAI_GESTALT:-}" | tr -d '[:space:]')" ]; then
@@ -318,7 +357,7 @@ if [ "$SIGNED_OUT" = no ]; then
 fi
 if [ "$SIGNED_OUT" = yes ]; then
   info "Next, a browser opens. Sign in with your Microsoft 365 work or school account, then come back here."
-  ms_call auth login || stop "Sign-in didn't finish. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you.$(ms_said)"
+  ms_with_retry auth login || ms_stop "Sign-in didn't finish." "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."
   AUTH_TEXT="$(ms_read auth status --json)"
 fi
 # The account the words before the upload name, so Git's own sign-in uses the same one: the account the tool reports as active
@@ -357,9 +396,9 @@ If not, leave this empty: Mordecai goes in your own developer environment." "")"
 
   step "Registering $NAME in your Microsoft 365"
   if [ -n "$ENV_ID" ]; then
-    ms_call app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || register_stop "Microsoft didn't register the app. Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."
+    ms_with_retry app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || register_stop "Microsoft didn't register the app." "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."
   else
-    ms_call app init --display-name "$NAME" --repo native || register_stop "Microsoft didn't register the app. Ask your IT admin whether Copilot Managed Runtime is turned on for you."
+    ms_with_retry app init --display-name "$NAME" --repo native || register_stop "Microsoft didn't register the app." "Ask your IT admin whether Copilot Managed Runtime is turned on for you."
   fi
 fi
 
@@ -384,14 +423,14 @@ if [ "${#MISSING[@]}" -gt 0 ]; then
 For each one, the Terminal window asks which connection to use. Use the arrow keys and Return to choose a new connection (or your existing one, if it lists one). If a browser opens, sign in there."
   for c in "${MISSING[@]}"; do
     step "Connecting $c"
-    if ! ms_call app add data-source --connector "shared_$c" --as action; then
+    if ! ms_with_retry app add data-source --connector "shared_$c" --as action; then
       if [ "$c" = "$GESTALT_CONNECTOR" ]; then
         # Optional: Microsoft's default allowed list leaves Copilot Studio out. Everything else works without it.
         GESTALT_OFF=yes
         GESTALT_SAID="$(ms_said)"
         printf "Ask Gestalt is off: Microsoft didn't connect Microsoft Copilot Studio (your organization may not allow it). Mordecai works fully without it, so setup goes on.\n"
       else
-        stop "Couldn't connect $c. If the message says it's blocked by policy, ask your IT admin to allow that connector.$(ms_said)"
+        ms_stop "Couldn't connect $c." "If the message says it's blocked by policy, ask your IT admin to allow that connector."
       fi
     fi
   done
@@ -453,7 +492,7 @@ until git_call push -u "$REMOTE" HEAD; do
 done
 
 step "Publishing"
-ms_call app deploy || stop "Publishing didn't finish.$(ms_said)"
+ms_with_retry app deploy || ms_stop "Publishing didn't finish." ""
 
 URL="$(ms_read app play --no-browser | first_url)"
 
@@ -632,7 +671,7 @@ case "$WHO" in
     EMAILS="$(printf '%s' "$EMAILS" | tr -d '[:space:]')"
     if [ -n "$EMAILS" ]; then
       step "Sharing with $EMAILS"
-      ms_call app share "$EMAILS" || info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email"
+      ms_with_retry app share "$EMAILS" || info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email"
     fi
     ;;
   Anyone*)
@@ -690,6 +729,6 @@ The first time you open it, Mordecai asks where your company file is. Ask your C
 $CLOSING
 
 Tip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon." "Open Mordecai"; then
-  if [ -n "$URL" ]; then open "$URL"; else ms_call app play; fi
+  if [ -n "$URL" ]; then open "$URL"; else ms_with_retry app play; fi
 fi
 exit 0

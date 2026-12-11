@@ -54,6 +54,8 @@
 //   trustStays  true: every npm and ms call from the first one with the trust option on carries it too (the rest of the run)
 //   nodeOptionsKept  text every call with the trust option still has in NODE_OPTIONS (the Manager's own options)
 //   noTrust     true: no npm or ms call carries the trust option
+//   msTrust     { <regex>: "plain"/"trust" for each ms call of that kind, in order }, matched as msCallCounts (trust: NODE_OPTIONS held the
+//               trust option): { "^auth login$": ["plain", "trust"] } signs in once without the option and once with it
 //   globalUnchanged  true: the run changed none of the sandbox home's .npmrc, .gitconfig and shell profiles (mac-harness.mjs
 //               GLOBAL_SETTING_FILES)
 //   git         a stand-in git first on PATH (fake-git.mjs path-git, mac-harness.mjs writeStandins): old = Git 2.20.1, which refuses
@@ -114,7 +116,7 @@ export const CHECKS = ["fresh", "update", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
-  "keeps", "noMsCalls", "msCallCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload",
+  "keeps", "noMsCalls", "msCallCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -559,6 +561,29 @@ const NPM_NETWORK_WORDS = "Check your internet connection, or ask your IT admin 
 const CERT_RETRIED = `${CERT_RETRY_LINE}[\\s\\S]*added \\d+ packages?`;
 const EVERY_MS_VERB = ["--version", "auth status", "auth login", "app init", "app add data-source", "app deploy", "app play", "app share", "app share link create"];
 
+// Microsoft's setup tool on such a network (#342), with the pinned tool's own sentences: the leads its stops give, and what it said.
+const TOOL_CERT_LEAD =
+  "Microsoft's setup tool doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it.";
+const TOOL_OFFLINE_LEAD =
+  "This computer couldn't reach Microsoft's setup service. Check your internet connection. If it stops here again, this is for your IT admin: a firewall or proxy on your company network may be in the way. Show them the line below.";
+const SIGN_IN_AGAIN = wordsPattern("A browser opens again: sign in the same way.");
+const SAID_TLS_TRUST = "Microsoft said: TLS certificate trust failed\\. Configure your operating system";
+const SAID_TLS_PRESENTED = "Microsoft said: The service presented a TLS certificate that could not be validated\\. Try again later\\.";
+const SAID_OFFLINE = "Microsoft said: Network request failed for POST https://api\\.fake-ms\\.invalid/apps\\. DNS lookup failed - unable to resolve hostname\\.";
+const MADE_UP_ENV_ID = "11111111-2222-4333-8444-555555555555";
+const ENV_ID_PHASE = {
+  dialogs: [{ match: "^Did your IT admin give you an environment ID", fill: MADE_UP_ENV_ID, click: "OK" }],
+  msCallCounts: { [`^app init --display-name Mordecai --repo native --environment-id ${MADE_UP_ENV_ID}$`]: 2, "^app add data-source": 0 },
+};
+// A phase that stops at registration with the setup tool's certificate stop: one retry with the trust option, the whole stop dialog,
+// two app init calls and nothing after them.
+const toolCertStop = (fail, said, more = {}) => ({
+  entry: "package", env: { FAKE_MS_FAIL: fail }, expectStop: `Microsoft didn't register the app\\. ${wordsPattern(TOOL_CERT_LEAD)}`,
+  stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. ${escapeWords(TOOL_CERT_LEAD)}\\n\\n${said}`],
+  lastNotSaw: ["Copilot Managed Runtime", "Session ID: "], sawInWindow: [CERT_RETRY_LINE], msCallCounts: { "^app init": 2, "^app add data-source": 0 },
+  msTrust: { "^app init": ["plain", "trust"] }, noMsCalls: NOTHING_AFTER_REGISTER, globalUnchanged: true, ...more,
+});
+
 export const CERT_SCENARIOS = {
   "cert-tool": {
     description: "A network that checks secure connections (FAKE_NPM_FAIL=cert): the setup tool's npm ci fails on the certificate, setup says it tries once more with the certificates this computer trusts, and from then on every npm and ms call carries the trust option; it publishes, and no setting outside the run changed.",
@@ -609,6 +634,37 @@ export const CERT_SCENARIOS = {
       },
     ],
   },
+  "cert-signin": {
+    description: "Microsoft's setup tool can't trust the network's certificate at sign-in (FAKE_MS_FAIL=cert-login, the tool's \"TLS certificate trust failed.\"): setup says it tries once more with the certificates this Mac trusts and that a browser opens again, signs in once more with the trust option, keeps it for every later call, and publishes.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_MS_FAIL: "cert-login" }, sawInWindow: [`${CERT_RETRY_LINE}[\\s\\S]*${SIGN_IN_AGAIN}[\\s\\S]*\\(fake ms: window check`], notSaw: ["Sign-in didn't finish"],
+        msTrust: { "^auth login$": ["plain", "trust"] }, msCallCounts: { "^auth login$": 2 }, trustStays: true, globalUnchanged: true, check: "fresh",
+      },
+    ],
+  },
+  "cert-register-always": {
+    description: "Registering fails on the certificate even with the computer's certificates (FAKE_MS_FAIL=cert-init-always): one retry, then the stop names certificates and IT, not Copilot Managed Runtime, and keeps what Microsoft said; nothing is connected. The same with an environment ID typed in.",
+    expect: "green",
+    phases: [toolCertStop("cert-init-always", SAID_TLS_TRUST), toolCertStop("cert-init-always", SAID_TLS_TRUST, ENV_ID_PHASE)],
+  },
+  "cert-register-presented": {
+    description: "Registering fails with the tool's \"The service presented a TLS certificate that could not be validated.\" on both tries (FAKE_MS_FAIL=cert-init-presented): one retry, then the same certificate stop with what Microsoft said.",
+    expect: "green",
+    phases: [toolCertStop("cert-init-presented", SAID_TLS_PRESENTED)],
+  },
+  "offline-register": {
+    description: "Microsoft's setup tool can't reach the service when registering (FAKE_MS_FAIL=offline-init, \"Network request failed for ... DNS lookup failed\"): no retry, and the stop says to check the connection, then IT, never Copilot Managed Runtime, and keeps what Microsoft said.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_MS_FAIL: "offline-init" }, expectStop: `Microsoft didn't register the app\\. ${wordsPattern(TOOL_OFFLINE_LEAD)}`,
+        stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. ${escapeWords(TOOL_OFFLINE_LEAD)}\\n\\n${SAID_OFFLINE}`],
+        lastNotSaw: ["Copilot Managed Runtime", "Session ID: "], notSaw: [CERT_RETRY_LINE], msCallCounts: { "^app init": 1, "^app add data-source": 0 }, noTrust: true, noMsCalls: NOTHING_AFTER_REGISTER,
+      },
+    ],
+  },
   "npm-network-unchanged": {
     description: "A dropped connection while npm installs the app's parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry line, no certificate words, and no call with the trust option.",
     expect: "green",
@@ -616,6 +672,35 @@ export const CERT_SCENARIOS = {
   },
 };
 Object.assign(SCENARIOS, CERT_SCENARIOS);
+
+// ---- Microsoft's setup tool refuses sign-in or registering (#342): today's words, held so the certificate stops change no other ----
+// The Windows harness's fault-signin and fault-register, on the Mac: the stop's words with Copilot Managed Runtime, "Microsoft said:" with
+// the tool's line (never its session ID, which the Terminal shows), and nothing after the stop.
+export const FAULT_SCENARIOS = {
+  "fault-signin": {
+    description: "Microsoft refuses the sign-in (FAKE_MS_FAIL=login): setup stops asking about Copilot Managed Runtime, adds what Microsoft said, and registers nothing.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_MS_FAIL: "login" },
+        stopDialog: ["^Setup stopped\\.\\n\\nSign-in didn't finish\\. If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you\\.\\n\\nMicrosoft said: AADSTS50020: User account from identity provider does not exist in tenant \\(fake, FAKE_MS_FAIL=login\\)\\.\\n\\nThe Terminal window shows the details\\."],
+        expectStop: "Sign-in didn't finish\\. If your account was refused", lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], noMsCalls: ["app init", "app add data-source", "app deploy"],
+      },
+    ],
+  },
+  "fault-register": {
+    description: "Microsoft refuses to register the app (FAKE_MS_FAIL=init): setup stops in plain words, adds what Microsoft said, and connects nothing.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package", env: { FAKE_MS_FAIL: "init" },
+        stopDialog: ["^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\\.\\n\\nMicrosoft said: The environment is not enabled for Copilot Managed Runtime \\(fake, FAKE_MS_FAIL=init\\)\\.\\n\\nThe Terminal window shows the details\\."],
+        expectStop: "Microsoft didn't register the app\\. Ask your IT admin", lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
+      },
+    ],
+  },
+};
+Object.assign(SCENARIOS, FAULT_SCENARIOS);
 
 // ---- The one Mac listing: which macOS CI step runs which scenarios, and with which exit code ----
 // Every Mac CI step is `run_one <name> <code>` lines, exactly its group's, in this order (.github/workflows/ci.yml, job mac-installer); a
@@ -632,6 +717,6 @@ export const CI_GROUPS = [
   { step: "The Git and Apple tool scenarios (#362)", scenarios: ciCodes(Object.keys(TOOLS_SCENARIOS)), windows: null },
   { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none"] } },
   { step: "The connector action scenarios (#318)", scenarios: ciCodes(Object.keys(CONNECTOR_ACTION_SCENARIOS)), windows: { helper: "Add-ConnectorActionScenario", list: "$ConnectorAction", macOnly: [] } },
-
   { step: "The certificate scenarios (#339)", scenarios: ciCodes(Object.keys(CERT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Cert", macOnly: [] } },
+  { step: "The sign-in and register fault scenarios (#342)", scenarios: ciCodes(Object.keys(FAULT_SCENARIOS)), windows: null },
 ];

@@ -51,12 +51,12 @@
 // setup tool prints on its error stream (one of them the refusal the contract snapshot recorded from the real tool), and so
 // are the command's exit codes.
 // Ninth rule: the installers' contract with Microsoft's setup tool. Each installer calls the tool only through its helper
-// (Invoke-Ms, ms(...) and ms.read(...), ms_call and ms_read), every argument written out at the call: a literal word, or a
-// value in one piece (a variable in double quotes in PowerShell and bash, a string variable or a template in JavaScript),
-// never a splat, spread, array or unquoted expansion. The literal words before the first flag or value are the call's command
-// path. scripts/install/cli/contract.json, made from the pinned tool by scripts/ms-contract.mjs (which takes the paths from
-// msCallsIn below) and remade by CI's contract job on every change, must record exactly those paths, none missing from the
-// tool, at the installers' pinned version; and the harness's fake ms, the only code that decides whether a call fits it,
+// (Invoke-Ms, ms(...) and ms.read(...), and on the Mac ms_with_retry and ms_read, around ms_call, which no other line calls),
+// every argument written out at the call: a literal word, or a value in one piece (a variable in double quotes in PowerShell and
+// bash, a string variable or a template in JavaScript), never a splat, spread, array or unquoted expansion. The literal words
+// before the first flag or value are the call's command path. scripts/install/cli/contract.json, made from the pinned tool by
+// scripts/ms-contract.mjs (which takes the paths from msCallsIn below) and remade by CI's contract job on every change, must
+// record exactly those paths, none missing from the tool, at the installers' pinned version; and the harness's fake ms, the only code that decides whether a call fits it,
 // must accept every installer call (its variables as sample values) and refuse a stray flag, a missing value, an unknown
 // command and an unknown type. A dropped command or a renamed flag in Microsoft's tool then turns CI red, not a real install.
 // Tenth rule: the frozen file names (FROZEN_FILES). An installed copy, a getter or an uninstaller calls each by name, so each
@@ -219,7 +219,7 @@ export const MS_INSTALLERS = [
     rel: "scripts/install/install-windows.mjs",
     lang: "js",
     call: /(?<![\w$.])ms(?:\.read)?\(/g,
-    bodies: [/^function msCall\(/],
+    bodies: [/^function msCall\(/, /^function msRun\(/],
     tool: /\bmsPath\b|\bmsCall\(/,
     toolDefined: /^const msPath = |^const ms = \(\.\.\.args\) => msCall\(false, args\);$|^ms\.read = \(\.\.\.args\) => msCall\(true, args\);$/,
     direct: /\b(spawnSync|spawn|execSync|exec|execFileSync|execFile|run)\(\s*["'`]ms(\.cmd)?\b/,
@@ -227,9 +227,10 @@ export const MS_INSTALLERS = [
   {
     rel: "scripts/install/install-mac.sh",
     lang: "sh",
-    call: /(?<![\w-])ms_(?:call|read)(?=\s|$)/g,
-    bodies: [/^ms_call\(\) \{$/, /^ms_read\(\) \{$/],
-    tool: /\$\{?MS\}?(?!\w)/,
+    // Every call goes through ms_with_retry (which tries a certificate failure once more) or ms_read; ms_call outside them bypasses it.
+    call: /(?<![\w-])ms_(?:with_retry|read)(?=\s|$)/g,
+    bodies: [/^ms_call\(\) \{$/, /^ms_with_retry\(\) \{$/, /^ms_read\(\) \{$/],
+    tool: /\$\{?MS\}?(?!\w)|(?<![\w-])ms_call(?=\s|$)/,
     toolDefined: /^MS="/,
     direct: /(^|[;&|({]|\$\(|\b(then|do|else|if)\s|!\s)\s*ms(\s|$)/,
   },
@@ -2726,7 +2727,7 @@ function lint() {
   const [PS, JS, SH] = MS_INSTALLERS;
   const PS_HELPER = "$Ms = Join-Path $Tools 'node_modules\\.bin\\ms.cmd'\nfunction Invoke-Ms {\n  & cmd.exe /d /c $Ms\n}\n";
   const JS_HELPER = 'const msPath = path.join(tools, "ms.cmd");\nfunction msCall(read, args) {\n  return spawnSync(quote(msPath), args);\n}\nconst ms = (...args) => msCall(false, args);\nms.read = (...args) => msCall(true, args);\nconst name = ask("Name");\n';
-  const SH_HELPER = 'MS="$TOOLS/node_modules/.bin/ms"\nms_call() {\n  "$MS" "$@"\n}\nms_read() {\n  ms_call "$@" | sed x\n}\n';
+  const SH_HELPER = 'MS="$TOOLS/node_modules/.bin/ms"\nms_call() {\n  "$MS" "$@"\n}\nms_with_retry() {\n  ms_call "$@" || ms_call "$@"\n}\nms_read() {\n  ms_call "$@" | sed x\n}\n';
   const EXTRACT_TESTS = [
     [PS, `${PS_HELPER}Invoke-Ms --version\n$a = Invoke-Ms -Read auth status --json\nInvoke-Ms app init --display-name "$name" --repo native\n# Invoke-Ms app deploy (a comment)\nif ($u) { Start-Process $u } else { Invoke-Ms app add data-source --connector "shared_$c" --as action }\nShow-Info "later: ms app share their@email"`, ["", "app add data-source", "app init", "auth status"], 0],
     [PS, `${PS_HELPER}Invoke-Ms --version\n& $Ms app deploy`, [""], 1], // the tool run without the helper
@@ -2740,12 +2741,13 @@ function lint() {
     [JS, `${JS_HELPER}ms("--version");\nms("app", "share", list.join(","));`, [""], 1], // an expression
     [JS, `${JS_HELPER}ms("--version");\nmsCall(false, ["app", "deploy"]);`, [""], 1], // the helper's inside, with a list
     [JS, `${JS_HELPER}ms("--version");\nspawnSync("ms", ["app", "deploy"]);`, [""], 1],
-    [SH, `${SH_HELPER}ms_call --version || stop "x"\nA="$(ms_read auth status --json)" || B=yes\nms_call app init --display-name "$NAME" --repo native || stop "y"\nif ! ms_call app add data-source --connector "shared_$c" --as action; then\n  info "later: ms app share their@email"\nfi`, ["", "app add data-source", "app init", "auth status"], 0],
-    [SH, `${SH_HELPER}ms_call --version\nms_call "$@"`, [""], 1], // every argument of the caller, unseen
-    [SH, `${SH_HELPER}ms_call --version\nms_call app share $EMAILS`, [""], 1], // unquoted
-    [SH, `${SH_HELPER}ms_call --version\nms_call app share "\${PEOPLE[@]}"`, [""], 1], // an array
-    [SH, `${SH_HELPER}ms_call --version\n"$MS" app deploy || stop "z"`, [""], 1],
-    [SH, `${SH_HELPER}ms_call --version\nms app deploy || stop "z"`, [""], 1],
+    [SH, `${SH_HELPER}ms_with_retry --version || stop "x"\nA="$(ms_read auth status --json)" || B=yes\nms_with_retry app init --display-name "$NAME" --repo native || stop "y"\nif ! ms_with_retry app add data-source --connector "shared_$c" --as action; then\n  info "later: ms app share their@email"\nfi`, ["", "app add data-source", "app init", "auth status"], 0],
+    [SH, `${SH_HELPER}ms_with_retry --version\nms_with_retry "$@"`, [""], 1], // every argument of the caller, unseen
+    [SH, `${SH_HELPER}ms_with_retry --version\nms_with_retry app share $EMAILS`, [""], 1], // unquoted
+    [SH, `${SH_HELPER}ms_with_retry --version\nms_with_retry app share "\${PEOPLE[@]}"`, [""], 1], // an array
+    [SH, `${SH_HELPER}ms_with_retry --version\n"$MS" app deploy || stop "z"`, [""], 1],
+    [SH, `${SH_HELPER}ms_with_retry --version\nms app deploy || stop "z"`, [""], 1],
+    [SH, `${SH_HELPER}ms_with_retry --version\nms_call app deploy || stop "z"`, [""], 1], // around the retrying helper: no retry after a certificate failure
   ];
   for (const [installer, text, wantPaths, wantProblems] of EXTRACT_TESTS) {
     const { calls, problems } = msCallsIn(installer, text);

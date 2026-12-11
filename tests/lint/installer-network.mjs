@@ -40,6 +40,12 @@ import {
   npmStop,
   RETRY_LINE,
   retryEnv,
+  SIGN_IN_AGAIN_LINE,
+  TOOL_CERTIFICATE_LEAD,
+  TOOL_UNREACHABLE_LEAD,
+  toolCause,
+  toolLead,
+  toolStop,
   TRUST_OPTION,
   trustsComputerCertificates,
   withTrustOption,
@@ -159,11 +165,11 @@ export function trustOptionProblems(rel, text) {
     .map(({ n }) => `${rel}:${n}: writes ${TRUST_OPTION} outside the setup Module's TRUST_OPTION. The trust option comes only from retry-env, after a certificate failure (the twenty-fifth rule).`);
 }
 
-/** Each installer's retrying helpers, the only places that set NODE_OPTIONS (the Mac's setup tool helper, ms_with_retry, joins with its ticket). */
+/** Each installer's retrying helpers, the only places that set NODE_OPTIONS: its npm helper and its setup tool helper. */
 export const RETRY_HELPERS = {
   "scripts/install/install-windows.ps1": ["Invoke-Npm", "Invoke-Ms"],
-  "scripts/install/install-windows.mjs": ["npmCall", "ms"],
-  "scripts/install/install-mac.sh": ["npm_call"],
+  "scripts/install/install-windows.mjs": ["npmCall", "msCall"],
+  "scripts/install/install-mac.sh": ["npm_call", "ms_with_retry"],
 };
 /** Each installer's npm helper, which every npm install and npm ci runs through. */
 export const NPM_HELPERS = { "scripts/install/install-windows.ps1": "Invoke-Npm", "scripts/install/install-windows.mjs": "npmCall", "scripts/install/install-mac.sh": "npm_call" };
@@ -743,6 +749,64 @@ export function networkFailures(app, files, harness) {
     same("setup-check.mjs npm-stop mac tool", [mac.status, mac.stdout], [0, `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)\n`]);
   } finally {
     fs.rmSync(folder, { recursive: true, force: true });
+  }
+
+  // Microsoft's setup tool on such a network (#342): its line (errorLine's) read for the cause, by the pinned tool's own sentences;
+  // the leads a stop gives in place of its advice; retry-env's sign-in line; the commands.
+  const TOOL_SENTENCES = {
+    certificate: [
+      "TLS certificate trust failed. Configure your operating system and Node.js to trust your organization's certificate authority, then try again. Contact your network administrator if you do not manage the trust configuration.",
+      "The service presented a TLS certificate that could not be validated. Try again later. If the problem continues, contact Microsoft support and include the CLI session ID.",
+      "A TLS certificate could not be validated. Check that your operating system and Node.js trust your organization's certificate authority. If the trust configuration is correct, try again later or contact Microsoft support with the CLI session ID.",
+    ],
+    unreachable: [
+      " DNS lookup failed - unable to resolve hostname.",
+      " Connection refused - server is not accepting connections.",
+      " Connection timed out - server did not respond in time.",
+      " Connection reset - server closed the connection unexpectedly.",
+    ].map((ending) => `Network request failed for POST https://api.example.invalid/apps.${ending}`),
+  };
+  // The sentences are the pinned tool's: each one, and each "Network request failed" ending, is in its code when it is installed.
+  const toolDist = path.join(app, "node_modules", "@microsoft", "cmr-cli", "dist");
+  if (fs.existsSync(toolDist)) {
+    const code = fs.readdirSync(toolDist).filter((f) => f.endsWith(".js")).map((f) => fs.readFileSync(path.join(toolDist, f), "utf8")).join("\n");
+    const pinned = [...TOOL_SENTENCES.certificate, "Network request failed for ", ...TOOL_SENTENCES.unreachable.map((line) => line.slice(line.indexOf(". ") + 1))];
+    for (const sentence of pinned) if (!code.includes(sentence)) failures.push(`self-test: the pinned setup tool doesn't print ${JSON.stringify(sentence)}`);
+  }
+  for (const [cause, lines] of Object.entries(TOOL_SENTENCES)) for (const line of lines) same(`toolCause(${line.slice(0, 40)}...)`, toolCause(line), cause);
+  for (const line of ["The environment is not enabled for Copilot Managed Runtime (fake, FAKE_MS_FAIL=init).", "Copilot Managed Runtime is not enabled for this tenant (fake).", "", "Network request failed"]) {
+    same(`toolCause(${JSON.stringify(line)})`, toolCause(line), "");
+    same(`toolLead(${JSON.stringify(line)})`, toolLead(line), "");
+  }
+  same("the setup tool's certificate lead", TOOL_CERTIFICATE_LEAD, "Microsoft's setup tool doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it.");
+  same("the setup tool's unreachable lead", TOOL_UNREACHABLE_LEAD, "This computer couldn't reach Microsoft's setup service. Check your internet connection. If it stops here again, this is for your IT admin: a firewall or proxy on your company network may be in the way. Show them the line below.");
+  same("the sign-in line", SIGN_IN_AGAIN_LINE, "A browser opens again: sign in the same way.");
+  for (const [what, words] of [["the certificate lead", TOOL_CERTIFICATE_LEAD], ["the unreachable lead", TOOL_UNREACHABLE_LEAD], ["the sign-in line", SIGN_IN_AGAIN_LINE]]) {
+    if (!/^[\x20-\x7e]*$/.test(words)) failures.push(`self-test: ${what} must be plain ASCII (the Windows scripts show them)`);
+  }
+  same("toolLead of a certificate line", toolLead(TOOL_SENTENCES.certificate[1]), TOOL_CERTIFICATE_LEAD);
+  same("toolLead of an unreachable line", toolLead(TOOL_SENTENCES.unreachable[0]), TOOL_UNREACHABLE_LEAD);
+  // A stop: its first sentence, then the lead in place of its advice; any other line keeps the first sentence and the advice.
+  const signIn = ["Sign-in didn't finish.", "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."];
+  same("toolStop, certificate", toolStop(...signIn, TOOL_SENTENCES.certificate[0]), `Sign-in didn't finish. ${TOOL_CERTIFICATE_LEAD}`);
+  same("toolStop, unreachable, no advice", toolStop("Publishing didn't finish.", "", TOOL_SENTENCES.unreachable[2]), `Publishing didn't finish. ${TOOL_UNREACHABLE_LEAD}`);
+  same("toolStop, another line", toolStop(...signIn, "AADSTS50020: User account from identity provider does not exist in tenant."), signIn.join(" "));
+  same("toolStop, no line, no advice", toolStop("Microsoft's setup tool didn't start.", "", ""), "Microsoft's setup tool didn't start.");
+  // retry-env tool before a repeated sign-in: the retry line, then the sign-in line; nothing when the run already trusts.
+  same("retry-env tool before a sign-in", retryEnv("tool", {}, { signIn: true }), { vars: { NODE_OPTIONS: TRUST_OPTION }, says: [RETRY_LINE, SIGN_IN_AGAIN_LINE] });
+  same("retry-env tool before a sign-in, already trusting", retryEnv("tool", { NODE_OPTIONS: TRUST_OPTION }, { signIn: true }), null);
+  const signInRun = command(["retry-env", "tool", "sign-in"], { NODE_OPTIONS: "" });
+  same("setup-check.mjs retry-env tool sign-in", [signInRun.status, signInRun.stdout], [0, `NODE_OPTIONS=${TRUST_OPTION}\n${RETRY_LINE}\n${SIGN_IN_AGAIN_LINE}\n`]);
+  const piped = (args, input) => spawnSync(process.execPath, [path.join(app, "scripts/install/setup-check.mjs"), ...args], { encoding: "utf8", input });
+  for (const [line, cause, lead] of [
+    [TOOL_SENTENCES.certificate[2], "certificate", TOOL_CERTIFICATE_LEAD],
+    [TOOL_SENTENCES.unreachable[1], "unreachable", TOOL_UNREACHABLE_LEAD],
+    ["The environment is not enabled for Copilot Managed Runtime (fake, FAKE_MS_FAIL=init).", "", ""],
+  ]) {
+    const causeRun = piped(["tool-cause"], `${line}\r\n`);
+    same(`setup-check.mjs tool-cause for ${cause || "another line"}`, [causeRun.status, causeRun.stdout], cause ? [0, `${cause}\n`] : [1, ""]);
+    const leadRun = piped(["tool-lead"], `${line}\r\n`);
+    same(`setup-check.mjs tool-lead for ${cause || "another line"}`, [leadRun.status, leadRun.stdout], lead ? [0, `${lead}\n`] : [1, ""]);
   }
 
   // Twenty-third rule: each form red in a made-up installer file.
