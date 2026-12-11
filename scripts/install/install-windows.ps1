@@ -718,8 +718,7 @@ try {
   $FolderWords = [IO.Path]::GetTempFileName()
   & node $SetupCheck folder-stop $FolderWords $AppDir $Tools $env:USERPROFILE $env:SystemDrive *> $null
   if ($LASTEXITCODE -eq 3) { $FolderStop = ([IO.File]::ReadAllText($FolderWords, (New-Object Text.UTF8Encoding $false))).Trim() }
-  Remove-Item -LiteralPath $FolderWords -Force -ErrorAction SilentlyContinue
-} catch { $FolderStop = '' }
+} catch { $FolderStop = '' } finally { if ($FolderWords) { Remove-Item -LiteralPath $FolderWords -Force -ErrorAction SilentlyContinue } }
 if ($FolderStop) { Stop-Setup -FreshStart $FolderStop }
 
 # Git Credential Manager, checked the setup tool's way (setup-check.mjs gcm-state; spec #369): the tool won't register the app without
@@ -1147,7 +1146,7 @@ function Set-Updates {
   # The weekly task, in its own try: denied only by the access-denied number, else failed with the message line.
   try {
     $checker = Join-Path $Tools 'check-update.ps1'
-    Copy-Item -Path (Join-Path $PSScriptRoot 'check-update-windows.ps1') -Destination $checker -Force -ErrorAction Stop
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'check-update-windows.ps1') -Destination $checker -Force -ErrorAction Stop
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $checker + '"')
     $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At '10:00'
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries

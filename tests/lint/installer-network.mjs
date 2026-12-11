@@ -31,7 +31,7 @@
 //     list read, a fetch_pinned call for git-credential-manager naming the four setup-folder names (GCM_SETUP_NAMES), the mark
 //     written before the download (curl, or the MORDECAI_DOWNLOAD_DIR copy), no Git Credential Manager version literal, and the three
 //     download constants named once with the Windows values.
-//   Twenty-eighth rule, the proxy (#377, #378): reg.exe and scutil start only by full path in every installer file (FULL_PATH_ONLY);
+//   Thirty-first rule, the proxy (#377, #378): reg.exe and scutil start only by full path in every installer file (FULL_PATH_ONLY);
 //     the proxy variables, NODE_USE_ENV_PROXY and NODE_OPTIONS are set only inside a route's retrying helpers (RETRY_HELPERS,
 //     retryVariableProblems; a later ticket adds the getter's hand-on and the Node.js download's retry there); each Windows helper
 //     applies only the fixed names (RETRY_NAMES in the setup Module: APPLIED_NAMES); no proxy credential flag. The Mac (#379) reads
@@ -249,10 +249,10 @@ export function retryVariableProblems(rel, text, helpers = []) {
   const inside = insideFunctions(text, helpers);
   return codeLinesOf(rel, text)
     .filter(({ line, n }) => SETS_RETRY_VARIABLE.test(line) && !inside.has(n))
-    .map(({ n }) => `${rel}:${n}: sets NODE_OPTIONS, a proxy variable or NODE_USE_ENV_PROXY outside the retrying helpers (${helpers.join(", ") || "none"}). Only a retry after a failure sets them, for the rest of the run (the twenty-fifth and twenty-eighth rules).`);
+    .map(({ n }) => `${rel}:${n}: sets NODE_OPTIONS, a proxy variable or NODE_USE_ENV_PROXY outside the retrying helpers (${helpers.join(", ") || "none"}). Only a retry after a failure sets them, for the rest of the run (the twenty-fifth and thirty-first rules).`);
 }
 
-// ---- Twenty-eighth rule: the proxy (#377, #378) ----
+// ---- Thirty-first rule: the proxy (#377, #378) ----
 
 /** Programs started only by full path (by bare name, a program in the current folder or earlier on PATH would answer instead). */
 export const FULL_PATH_ONLY = [
@@ -264,7 +264,7 @@ export function fullPathProblems(rel, text) {
   const problems = [];
   for (const { line, n } of codeLinesOf(rel, text)) {
     const hit = FULL_PATH_ONLY.find(([, re]) => re.test(line));
-    if (hit) problems.push(`${rel}:${n}: starts ${hit[0]}. reg.exe runs as %SystemRoot%\\System32\\reg.exe and scutil as /usr/sbin/scutil (the twenty-eighth rule).`);
+    if (hit) problems.push(`${rel}:${n}: starts ${hit[0]}. reg.exe runs as %SystemRoot%\\System32\\reg.exe and scutil as /usr/sbin/scutil (the thirty-first rule).`);
   }
   return problems;
 }
@@ -284,10 +284,10 @@ export function appliedNamesProblems(rel, text, names, shape = APPLIED_NAMES[rel
   if (shape.list) {
     const m = shape.list.exec(text);
     const listed = m ? [...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1]) : null;
-    if (JSON.stringify(listed) !== JSON.stringify([...names])) problems.push(`${rel}: its list of the names a retry may set is ${JSON.stringify(listed)}, not the setup Module's RETRY_NAMES ${JSON.stringify([...names])} (the twenty-eighth rule).`);
+    if (JSON.stringify(listed) !== JSON.stringify([...names])) problems.push(`${rel}: its list of the names a retry may set is ${JSON.stringify(listed)}, not the setup Module's RETRY_NAMES ${JSON.stringify([...names])} (the thirty-first rule).`);
   }
   for (const { line, n } of codeLinesOf(rel, text)) {
-    if (shape.applies.test(line) && !shape.checks.test(line)) problems.push(`${rel}:${n}: applies a name the setup Module printed without checking it against the fixed list on the same line (the twenty-eighth rule).`);
+    if (shape.applies.test(line) && !shape.checks.test(line)) problems.push(`${rel}:${n}: applies a name the setup Module printed without checking it against the fixed list on the same line (the thirty-first rule).`);
   }
   return problems;
 }

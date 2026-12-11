@@ -154,7 +154,7 @@
 //   node scripts/install/setup-check.mjs folder-stop <words file> <app folder> <setup folder> <user folder> <system drive>   (Windows)
 //     Run on both Windows routes after the Node.js check and before the Git Credential Manager check and "Getting Microsoft's setup tool"
 //     (so before every npm call of the run): can the app be built from the app folder's path (folderKind below)? The PowerShell route
-//     runs it with node and reads the words file with .NET; the route without PowerShell imports folderKind and folderStop. The words
+//     runs it with node and reads the words file with .NET; the route without PowerShell imports folderStopWords. The words
 //     go to the file as UTF-8 (so an accent and an & survive), and the file is empty when the path is fine.
 //     0  the path is fine: the words file is empty
 //     3  setup stops: the words file holds the stop (folderStop below). A route stops only on exit 3 with a words file that isn't empty;
@@ -1986,6 +1986,12 @@ export function folderStop(kind, appFolder, setupFolder, userFolder, systemDrive
   return "";
 }
 
+/** The one call a route makes: "" when the app folder's path is fine, else the stop's words. `app`, `setup`, `user` and `drive` are the paths folderKind and folderStop read. */
+export function folderStopWords({ app, setup, user, drive }) {
+  const kind = folderKind(app, setup);
+  return kind === "fine" ? "" : folderStop(kind, app, setup, user, drive);
+}
+
 // ---- Sharing: when a link counts as made, and what a Manager reads about who can open it (spec #295) ----
 
 /** The setup-folder setting that says sharing is still open: setup asks the sharing question at the next update when it reads `yes`. */
@@ -2083,8 +2089,7 @@ export function shareCommand(command, args, input = "") {
 
 /** folder-stop's work: the words go to the file as UTF-8, and the exit code is 3 when setup stops, else 0 with an empty file. */
 export function folderStopCommand(wordsFile, appFolder, setupFolder, userFolder, systemDrive) {
-  const kind = folderKind(appFolder, setupFolder);
-  const words = kind === "fine" ? "" : folderStop(kind, appFolder, setupFolder, userFolder, systemDrive);
+  const words = folderStopWords({ app: appFolder, setup: setupFolder, user: userFolder, drive: systemDrive });
   fs.writeFileSync(wordsFile, words, "utf8");
   return words ? 3 : 0;
 }
