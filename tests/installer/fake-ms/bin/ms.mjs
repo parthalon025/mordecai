@@ -34,7 +34,8 @@
 //                       exit-code: exits 1 when signed out, as an earlier tool did; the installers still sign in then.
 //   FAKE_MS_INTERACTIVE 1 (default) or 0: whether the real CLI would count this as interactive (stdin a console).
 //   FAKE_MS_FAIL        comma list of calls that fail: version, auth-status, login, init, data-source,
-//                       data-source:<connector>, data-source-late:<connector>, deploy, play, share, link. A failure is printed the way the real tool prints
+//                       data-source:<connector>, data-source-late:<connector>, deploy, play, share, link. version-blocked is Windows' own refusal to
+//                       start the tool (#278): "This program is blocked by group policy. ..." as plain text, no session line, exit 1. A failure is printed the way the real tool prints
 //                       one (fail() below): the message in red on the error stream, for deploy a "Details:" line after it, then
 //                       a "Session ID" line. A word names the call first, then the kind of failure: init-gcm-missing and
 //                       init-gcm-start fail "app init --repo native" with the tool's Git Credential Manager sentence for not
@@ -48,17 +49,17 @@
 //                       does when it can't reach the service ("Network request failed for POST <made-up address>. DNS lookup failed
 //                       - unable to resolve hostname."), with or without the option.
 //                       data-source-late:<connector> fails the add for that connector as data-source does, but only after it changed
-//                       files: a half-written service file (its first half) and a second connection reference in the registration, so a
+//                       files: a half-written client file (its first half) and a second connection reference in the registration, so a
 //                       rollback is shown against real damage. The log entry records the file (halfWritten).
 //   Git Credential Manager: "app init --repo native" runs the pinned tool's own check before it writes anything
 //                       (gcm-check.mjs, a copy of the tool's rules that never imports the installers' code), and refuses as the
 //                       tool does: its sentence in red, a "Session ID" line, exit 1. The log records the refusal (gcm).
 //   FAKE_MS_SKIP        a comma list of <connector id>:<method> (office365:SendEmailV2): what a data policy does. An "app add data-source" for
-//                       a listed connector leaves each listed method (its comment and its body) out of that connector's service file in
+//                       a listed connector leaves each listed method (its comment and its body) out of that connector's client file in
 //                       generated/services, prints "Skipped <n> of <m> actions due to your organization's connector policy." (m is the
 //                       method count before) and exits 0, as the real tool does. It records each file it trimmed in its state folder
 //                       (fake-ms-trimmed.json). It refuses (a message on the error stream, exit 2, nothing changed) an entry that names a
-//                       connector with no service file or a method the file does not hold, so a typo cannot give a false green.
+//                       connector with no client file or a method the file does not hold, so a typo cannot give a false green.
 //                       Unset, an add behaves as it always did.
 //   FAKE_MS_PRISTINE    a folder holding the unmodified generated folder (its services folder). A later add for a connector whose file this
 //                       tool itself trimmed restores that file from there first, so IT allowing the action shows as the method coming back. A
@@ -322,14 +323,14 @@ function regenerate() {
   return changed;
 }
 
-// ---- The data policy (FAKE_MS_SKIP, FAKE_MS_PRISTINE): what an add leaves out of a connector's service file ----
+// ---- The data policy (FAKE_MS_SKIP, FAKE_MS_PRISTINE): what an add leaves out of a connector's client file ----
 
 const TRIMMED_FILE = path.join(stateDir, "fake-ms-trimmed.json");
 const readTrimmed = () => (fs.existsSync(TRIMMED_FILE) ? JSON.parse(fs.readFileSync(TRIMMED_FILE, "utf8")) : []);
-// A method of a generated service class: a public static one, after its comment block (/** ... */) and up to the class's two-space closing brace.
+// A method of a generated client class: a public static one, after its comment block (/** ... */) and up to the class's two-space closing brace.
 const METHOD = /^ {2}public static (?:async )?(\w+)\b/;
 const methodsOf = (lines) => lines.flatMap((line, i) => (METHOD.test(line) ? [{ name: METHOD.exec(line)[1], at: i }] : []));
-// The service file whose class holds this data source name, under generated/services (null: none).
+// The client file whose class holds this data source name, under generated/services (null: none).
 function serviceFileOf(connector) {
   const dir = path.join("generated", "services");
   if (!fs.existsSync(dir)) return null;
@@ -341,16 +342,16 @@ function serviceFileOf(connector) {
 /** The entries of FAKE_MS_SKIP as { entry, connector, method }. */
 const skipEntries = () =>
   (env.FAKE_MS_SKIP || "").split(",").map((e) => e.trim()).filter(Boolean).map((e) => ({ entry: e, connector: e.split(":")[0], method: e.split(":").slice(1).join(":") }));
-/** A sentence for an entry that names a connector with no service file or a method the connector being added does not hold; null when all fit. */
+/** A sentence for an entry that names a connector with no client file or a method the connector being added does not hold; null when all fit. */
 function refuseSkip(entries, connector) {
   for (const e of entries) {
     const file = e.connector && serviceFileOf(e.connector);
-    if (!e.method || !file) return `FAKE_MS_SKIP entry '${e.entry}' names ${e.method ? `a connector with no service file (${e.connector})` : "no method"}.`;
+    if (!e.method || !file) return `FAKE_MS_SKIP entry '${e.entry}' names ${e.method ? `a connector with no client file (${e.connector})` : "no method"}.`;
     if (e.connector === connector && !methodsOf(fs.readFileSync(file, "utf8").split("\n")).some((m) => m.name === e.method)) return `FAKE_MS_SKIP entry '${e.entry}' names a method that ${file} does not hold.`;
   }
   return null;
 }
-/** The text of a service file without these methods: each one's comment block, body and the blank line after it. */
+/** The text of a client file without these methods: each one's comment block, body and the blank line after it. */
 function withoutMethods(text, names) {
   const lines = text.split("\n");
   const drop = new Set();
@@ -391,6 +392,9 @@ function applyPolicy(connector, entries) {
 const verb = words.join(" ");
 
 if (flags.version === true || verb === "version") {
+  // Windows' refusal when AppLocker blocks the tool's start (#278): cmd.exe's own words as plain text on the error stream, no colour and no
+  // session line, as the real refusal has none; the tool never ran, so exit 1.
+  if (fails.has("version-blocked")) finish(1, "This program is blocked by group policy. For more information, contact your system administrator.");
   if (fails.has("version")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=version).");
   finish(0, `${self.version} (mordecai-fake-ms)`);
 }

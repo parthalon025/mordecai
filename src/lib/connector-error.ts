@@ -8,6 +8,9 @@
 // error carrying one of the route's codes reads as one of eight kinds, each with its own sentence, and a Graph error no
 // handler maps, or an argument the route turned down, reads by its status class. Under CMR (Microsoft 365) no failure
 // carries those codes, so every failure there reads as before.
+//
+// A TypeError that names a method of src/lib/connector-actions.json (a method the setup tool left out of the connector code for a
+// data policy) reads as a block of that action, with its connector and feature (spec #317).
 import { CONNECTOR_POLICY_STATUS } from "./connector-policy-monitor";
 import { productName } from "@/lib/skin";
 import ACTIONS from "./connector-actions.json";
@@ -44,7 +47,7 @@ function namedActions(error: unknown, depth = 0): ListedAction[] {
 }
 
 /** Whether a failure is a TypeError naming a method of the list: a data policy left it out, so a retry cannot help. */
-export function isMissingAction(error: unknown): boolean {
+export function isBlockedActionError(error: unknown): boolean {
   return namedActions(error).length > 0;
 }
 
@@ -53,7 +56,7 @@ export function isMissingAction(error: unknown): boolean {
  * `connector`: an entry matches when every word of the caller's name is a word of the entry's connector name (ignoring case:
  * "OneDrive" is OneDrive for Business, "Outlook" is Office 365 Outlook); with none or several matching, null.
  */
-export function missingAction(error: unknown, connector = ""): ListedAction | null {
+export function blockedActionOf(error: unknown, connector = ""): ListedAction | null {
   const named = namedActions(error);
   if (named.length <= 1) return named[0] ?? null;
   const asked = wordsOf(connector);
@@ -63,7 +66,7 @@ export function missingAction(error: unknown, connector = ""): ListedAction | nu
 
 export function isConnectorPolicyBlock(error: unknown, depth = 0): boolean {
   if (!error || typeof error !== "object" || depth > 3) return false;
-  if (depth === 0 && isMissingAction(error)) return true;
+  if (depth === 0 && isBlockedActionError(error)) return true;
   if (field(error, "status") === CONNECTOR_POLICY_STATUS) return true;
   const message = field(error, "message");
   if (
@@ -165,8 +168,8 @@ function graphStatusMessage(status: number): string | null {
 export function connectorErrorMessage(error: unknown, connector: string): string {
   const kind = routeFailure(error);
   if (kind) return routeFailureMessage(kind);
-  if (isMissingAction(error)) {
-    const listed = missingAction(error, connector);
+  if (isBlockedActionError(error)) {
+    const listed = blockedActionOf(error, connector);
     // wording-ok: the name of the icon the installer creates, the same in every Skin
     if (listed) return `Your organization's data policy blocks ${listed.action} on ${listed.connector}, so ${listed.feature} won't work. Ask your IT admin to allow it, then use the Update Mordecai icon.`;
     // wording-ok: the name of the icon the installer creates, the same in every Skin

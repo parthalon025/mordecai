@@ -21,9 +21,9 @@ has its own; see [Optional extras](#optional-extras).)
    and Office 365 Users. All six are on Microsoft's default allowed list. If one is blocked, Mordecai
    shows a one-line "blocked by your organization's policy" banner that names it. A data policy
    can also block single actions of a connector it allows, such as sending email from Office 365
-   Outlook; setup then finishes and names each one in the black window and in its last message.
+   Outlook; setup then finishes and names each one in the black window (the Terminal window on a Mac) and in its last message.
    Setup's own "Skipped N of M actions due to your organization's connector policy" line in the
-   black window is normal when the skipped actions are ones Mordecai doesn't use.
+   black or Terminal window is normal when the skipped actions are ones Mordecai doesn't use.
 3. **Which environment to use.** Leave this out to use your own developer environment; you need the
    environment's ID only if IT wants the app somewhere else.
 4. **Optional: Mordecai may check GitHub for a new version.** Ask IT to add `https://api.github.com`
@@ -55,6 +55,12 @@ computer already trusts, as the browser does. It keeps that option for the rest 
 and only after such a failure. Nothing on the computer changes: no setting, no
 certificate store, no `npm config`. Setup never turns certificate checking off. If the second try
 fails too, give Node.js your company's root certificate with the `NODE_EXTRA_CA_CERTS` setting.
+On Windows, the one-file installer (Get-Mordecai.cmd, which the **Update Mordecai** icon also runs)
+and setup's own Node.js download use Windows' own curl, which refuses a certificate whose list of
+withdrawn certificates it can't reach. When a download fails on the certificate (curl's exit code 35
+or 60), setup says so in one line and tries that download once more with curl's
+`--ssl-revoke-best-effort` option, which accepts such a certificate, as the browser does, and still
+refuses a withdrawn one. Only that one second try uses it, and never `--ssl-no-revoke` or `-k`.
 
 **You need:**
 
@@ -148,16 +154,17 @@ to run a small script that sits beside the setup script, the same way it would r
 and takes the Node.js route when PowerShell refuses it. Setup never removes the downloaded mark from a
 file and never hands a script's text to PowerShell as a command, so it doesn't work around your policy.
 
-On that route, when Windows can't install Node.js (the computer has no winget, or the Manager has no
-administrator to approve it), setup offers to download Node.js itself. It downloads the official ZIP
-from `https://nodejs.org/dist/` with Windows' own curl, at the version and SHA-256 checksum the
-release pins in `downloads.txt`, checks it with Windows' certutil before it unpacks anything, and
-unpacks it into its setup folder, `%OSDRIVE%\Users\*\AppData\Local\MordecaiSetup\*`. That copy is
-first on PATH for that one run: nothing is installed for the computer, no saved setting changes, and
-the Uninstall icon removes it. To allow it, let `https://nodejs.org/dist/` through your proxy and let
-programs run from the setup folder (an AppLocker or App Control rule for that path), or install
-Node.js 24 or newer yourself. Git must already be installed ([Step 1](#step-1-install-the-tools)):
-setup downloads only Node.js.
+**For your IT admin: the Node.js download.** On either Windows route, when Windows can't install
+Node.js (the computer has no winget, or the Manager has no administrator to approve it), setup
+offers to download Node.js itself. It downloads the official ZIP from `https://nodejs.org/dist/`
+with Windows' own curl, at the version and SHA-256 checksum the release pins in `downloads.txt`,
+checks it against that SHA-256 checksum (with Windows' certutil, or PowerShell's Get-FileHash)
+before it unpacks anything, and unpacks it into its setup folder,
+`%OSDRIVE%\Users\*\AppData\Local\MordecaiSetup\*`. That copy is first on PATH for that one run:
+nothing is installed for the computer, no saved setting changes, and the Uninstall icon removes it.
+To allow it, let `https://nodejs.org/dist/` through your proxy and let programs run from the setup
+folder (an AppLocker or App Control rule for that path), or install Node.js 24 or newer yourself.
+Git must already be installed ([Step 1](#step-1-install-the-tools)): setup downloads only Node.js.
 
 On a Mac without Git Credential Manager, setup asks, then downloads Git Credential Manager's `.tar.gz`
 from its GitHub release (`https://github.com/git-ecosystem/git-credential-manager/releases/`, which
@@ -523,7 +530,7 @@ What stays:
 | `ms` isn't found | Open a new terminal. If it still isn't found, run the `npm install -g` line again. |
 | The environment doesn't support these apps, or sign-in is refused | Copilot Managed Runtime isn't on for you yet. Ask IT (see "Before you start"). |
 | "Blocked by your organization's policy" banner in the app | A connector is blocked. Click **See more** for its name and ask IT to allow it. |
-| "Your organization's data policy blocks ..." (in the black window and the last message of setup, or in the app) | Your IT admin's. The line names the action, the connector and what won't work until it is allowed. Setup finished anyway, so everything else works. Show IT the line, and once they have allowed the action, update Mordecai: the update connects that connector again and checks. |
+| "Your organization's data policy blocks ..." (in the black or Terminal window and the last message of setup, or in the app) | Your IT admin's. The line names the action, the connector and what won't work until it is allowed. Setup finished anyway, so everything else works. Show IT the line, and once they have allowed the action, update Mordecai: the update connects that connector again and checks. |
 | `ms app init` says the folder is already an app | You skipped deleting `ms.config.json` in Step 4. |
 | "Your organization's package source (...) didn't have a part this version needs" | Work computers often get packages from the organization's own package source, which holds new versions back for about a week. Download the newest [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) and double-click it (on a Mac, install the newest Mordecai the same way as before); if it stops at the same place, try again in a few days, or show your IT admin the lines starting with `npm error`. |
 | "Couldn't download ... Check your internet connection, or ask your IT admin whether a proxy is in the way" | The download itself failed. The lines starting with `npm error` say why; if they mention a proxy or a certificate, your IT admin can tell you the settings npm and Node.js need. |
@@ -552,11 +559,16 @@ What stays:
 | "Couldn't change the connector code in ..." | A program has a file in your Mordecai folder open (often a code editor, a terminal or File Explorer), so the installer couldn't rewrite it. Close that program and double-click Install-Mordecai (or Get-Mordecai) again: it finishes from where it stopped. |
 | "Mordecai isn't unzipped yet" on Windows | You double-clicked `Install-Mordecai.cmd` inside Mordecai.zip, so Windows ran it alone, without the rest of Mordecai. Right-click Mordecai.zip, choose **Extract All**, then double-click `Install-Mordecai.cmd` in the new folder. |
 | Setup stopped while building or saving, and a Manager's Mordecai folder is inside OneDrive | OneDrive syncs a build's tens of thousands of files, and an `&`, `^` or `;` in the OneDrive folder's name stops the build. Move the whole Mordecai folder to your user folder (`C:\Users\<you>` on Windows, the folder with your name under Users on a Mac), then double-click `Install-Mordecai` there: it finishes from where it stopped. |
+| "Mordecai can't be set up in this folder: its path has an &, a ^ or a ; in it (...)" on Windows | Yours. The path of the Mordecai folder holds one of those characters (often an organization's name in a OneDrive folder, such as `OneDrive - Smith & Jones`), and the app can't be built from a path like that. Setup stopped before it installed anything for the app. Move the whole Mordecai folder to the place the stop names (your user folder, `C:\Users\<you>`, or on a computer whose user folder name holds one of the characters, `C:\Mordecai`), renaming it first if its own name has one of them, then double-click `Install-Mordecai` in the moved folder. |
+| "Mordecai can't be set up in this folder: it is on a network share (...)" on Windows | Yours. Windows can't run setup's programs from a network share (a path that starts with two backslashes). Setup stopped before it installed anything for the app. Move the whole Mordecai folder to your own computer, to the place the stop names, then double-click `Install-Mordecai` in the moved folder. |
+| "Mordecai can't be set up on this computer yet: the setup folder (...) has an &, a ^ or a ; in its path ..." on Windows | Your IT admin's. The Windows user folder's name holds one of those characters, so the folder where setup keeps Microsoft's setup tool does too, and the tool can't start from it. Ask your IT admin to set up Mordecai from a Windows account whose user folder name has none of them. |
 | "Mordecai can't be set up on this computer: it runs 32-bit Windows ..." on Windows | Yours. Node.js, which Mordecai needs, comes only for 64-bit Windows, so setup stopped before it installed anything. Set Mordecai up on a 64-bit Windows computer or a Mac. (To see which Windows you have: **Settings** > **System** > **About**, **System type**.) |
 | "Windows couldn't install Git (winget ended with code 0x...)" on Windows | Windows' installer (winget) said Git didn't go in, for example because your organization turned winget off (code 0x8A15003A). Yours or your IT admin's: install Git for Windows yourself from [git-scm.com](https://git-scm.com/download/win) (it needs no administrator), or ask your IT admin to install it, then double-click Install-Mordecai again. Give IT the code. |
 | On a Mac: "Git won't run because Xcode's licence on this computer hasn't been accepted ..." and a line after "Git said:" | Yours if you are an administrator of this Mac, otherwise your IT admin's. Xcode is installed but its licence was never accepted, so Git refuses to run, and Apple's window for the command line tools can't fix that. Accepting the licence needs an administrator: open Xcode once and click Agree, or ask your IT admin to accept it. Then double-click Install-Mordecai again. Give IT the line after "Git said:". |
 | On a Mac: "Git doesn't run on this computer, and Apple's tool for installing its command line tools said it couldn't ..." and a line after "Apple said:" | Your IT admin's. Git comes with Apple's command line tools. Git won't run here, and Apple's tool for installing them refused (for example because it reports them as already installed, or because a policy blocks it), so no window opened. Ask them to install or repair Apple's command line tools, then double-click Install-Mordecai again. Give IT the line after "Apple said:". |
 | On a Mac: "Your Mac needs Apple's command line tools ... A window to install them should be open now", and Apple's window says it can't install them | Your IT admin's. Setup asked Apple to install the command line tools (they include Git) and can't see what Apple's window then does. When the window says it can't install them (a network or a policy blocks Apple's update service), close it and ask your IT admin to install them, then double-click Install-Mordecai again. When the window does install them, click Install there and double-click Install-Mordecai again once it finishes. |
+| "Setup stopped: couldn't download Mordecai." then "Windows didn't accept the certificate this network showed for the download" on Windows | Get-Mordecai.cmd (or the **Update Mordecai** icon) already tried once more the way your browser does, and Windows still refused the certificate the network showed. On a company network that checks secure connections, this is your IT admin's: show them the line starting with `curl:` above the stop. Until IT has fixed it, get Mordecai with your browser instead: download [Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip). For a first install, unblock and extract it and double-click `Install-Mordecai.cmd` in the new folder, as [the easy way](#the-easy-way-double-click-the-installer) says. For an update, follow **Without the icon** in [Updating to a newer version](#updating-to-a-newer-version). If your browser warns that the connection isn't private, stop there: never go past a browser warning to get Mordecai. On any other network (at home, a hotel, a coffee shop), don't download Mordecai over that network. |
+| "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate this network showed for the download" on Windows | Setup already tried the Node.js download once more the way your browser does, and Windows still refused the certificate the network showed. On a company network that checks secure connections, this is your IT admin's: show them the line starting with `curl:` in the black window. They can make this computer trust the network's certificate, or install Node.js 24 or newer for you. On any other network, don't download Node.js over that network. |
 | "Couldn't download Node.js from nodejs.org" on Windows | Yours first: check your internet connection and double-click Install-Mordecai again. If it stops here again, it's your IT admin's: nodejs.org may be blocked (see [For your IT admin](#the-easy-way-double-click-the-installer)), or they can install Node.js 24 or newer for you. |
 | "The Node.js download didn't match the checksum nodejs.org published" on Windows | Setup deleted the download without running it. Yours first: double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: that's your IT admin's, so ask them to install Node.js 24 or newer for you. |
 | "Setup couldn't check the Node.js download against the checksum nodejs.org published" on Windows | Setup kept nothing and ran nothing, because the release's list of downloads (`downloads.txt`) or Windows' checksum tool gave no usable checksum. Your IT admin's: ask them to install Node.js 24 or newer, then double-click Install-Mordecai again. If you can, [open an issue](../../issues/new/choose) too. |

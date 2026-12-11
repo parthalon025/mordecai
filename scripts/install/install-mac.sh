@@ -569,9 +569,10 @@ if [ ! -d .git ]; then
   step "Preparing this folder"
   if ! git init -q -b main; then
     # A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (setup-check.mjs git-floor).
-    # Anything else, a failure of that check included, keeps the plain words.
+    # Anything else, a failure of that check included, keeps the plain words. That stop already ends "then run setup again", so it
+    # takes no second re-run line (stop's second argument).
     TOO_OLD="$(git --version 2>/dev/null | node "$SETUP_CHECK" git-floor 2>/dev/null)" || TOO_OLD=""
-    [ -z "$TOO_OLD" ] || stop "$TOO_OLD"
+    [ -z "$TOO_OLD" ] || stop "$TOO_OLD" fresh
     stop "Couldn't prepare this folder with Git."
   fi
 fi
@@ -602,15 +603,14 @@ fi
 # The connectors this copy already holds when the run begins, by the loop's own test and read before it adds any: an update connects one
 # of them once more when an action Mordecai calls is still left out of it (below).
 HELD=()
-for c in "${CONNECTORS[@]}" "$GESTALT_CONNECTOR"; do
-  ! grep -Eq "\"(shared_)?$c\"" ms.config.json 2>/dev/null || HELD+=("$c")
-done
 MISSING=()
 for c in "${CONNECTORS[@]}"; do
-  grep -Eq "\"(shared_)?$c\"" ms.config.json 2>/dev/null || MISSING+=("$c")
+  if grep -Eq "\"(shared_)?$c\"" ms.config.json 2>/dev/null; then HELD+=("$c"); else MISSING+=("$c"); fi
 done
 # Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
-if [ "$WANT_GESTALT" = yes ] && ! grep -Eq "\"(shared_)?$GESTALT_CONNECTOR\"" ms.config.json 2>/dev/null; then
+if grep -Eq "\"(shared_)?$GESTALT_CONNECTOR\"" ms.config.json 2>/dev/null; then
+  HELD+=("$GESTALT_CONNECTOR")
+elif [ "$WANT_GESTALT" = yes ]; then
   MISSING+=("$GESTALT_CONNECTOR")
 fi
 GESTALT_OFF=no
@@ -641,20 +641,31 @@ mkdir -p "$TOOLS" && printf '%s\n' "$WANT_GESTALT" > "$TOOLS/gestalt"
 # An update connects a held connector once more when the connector code still lacks an action Mordecai calls (a data policy left it out),
 # in case IT has allowed it since (setup-check.mjs actions-connectors names the connectors, actions-again and actions-again-failed say the
 # words). Once per connector per run, with the call the loop above uses; a first install, and one run again after it stopped, never get
-# here (UPDATE is no: the policy has not changed). A failed call puts the registration and the connector code back as the run began (the
-# "Mordecai as downloaded" commit) and goes on. Exit 1 with nothing printed is nothing to say; exit 2 starts nothing.
+# here (UPDATE is no: the policy has not changed). Before each call the registration and the connector code are copied into the setup
+# folder, so a failed call puts them back as they were before that call (not as downloaded: a connector this run just added stays) and
+# goes on. The ids are read on file descriptor 4, so the setup tool keeps the Terminal window for its questions. Exit 1 with nothing
+# printed is nothing to say; exit 2 starts nothing.
 if [ "$UPDATE" = yes ] && [ "${#HELD[@]}" -gt 0 ]; then
   HOLES="$(node "$SETUP_CHECK" actions-connectors "$APP_DIR" "${HELD[@]}")"
   if [ "$?" -eq 1 ]; then
-    while IFS= read -r again; do
+    while IFS= read -r again <&4; do
       [ -n "$again" ] || continue
       step "Connecting $again again"
       node "$SETUP_CHECK" actions-again "$again"
+      SNAP="$TOOLS/before-again"
+      SNAPPED=no
+      rm -rf "$SNAP"
+      mkdir -p "$SNAP" && cp -R ms.config.json generated "$SNAP/" && SNAPPED=yes
       if ! ms_with_retry app add data-source --connector "shared_$again" --as action; then
-        git checkout -q HEAD -- ms.config.json generated
+        if [ "$SNAPPED" = yes ]; then
+          rm -rf generated
+          cp -R "$SNAP/generated" generated
+          cp "$SNAP/ms.config.json" ms.config.json
+        fi
         node "$SETUP_CHECK" actions-again-failed "$again"
       fi
-    done <<< "$HOLES"
+      rm -rf "$SNAP"
+    done 4<<< "$HOLES"
   fi
 fi
 
