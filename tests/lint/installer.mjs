@@ -209,7 +209,7 @@ import {
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
-import { FALLBACK_SHELLS, harnessFiles, MAC_INSTALLER, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
+import { FALLBACK_SHELLS, GCM_SETUP_NAMES, harnessFiles, MAC_INSTALLER, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
@@ -743,7 +743,8 @@ export function macAnnouncementProblems(rel, text) {
 
 // The Mac uninstaller's lists (#375, docs/adr/0016's amendment): what it removes from the setup folder (SETUP_FILES) and what makes it
 // count the folder as Mordecai's (SETUP_MARKS) include setup's own Git Credential Manager: the four names, and the mark and the program.
-export const MAC_UNINSTALL_NAMES = { SETUP_FILES: ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz"], SETUP_MARKS: ["gcm-version", "gcm/git-credential-manager"] };
+// SETUP_FILES is the twenty-seventh rule's GCM_SETUP_NAMES, the names the fetch call uses, so the two lists can't drift apart.
+export const MAC_UNINSTALL_NAMES = { SETUP_FILES: GCM_SETUP_NAMES, SETUP_MARKS: ["gcm-version", "gcm/git-credential-manager"] };
 /** The names a Mac uninstaller's SETUP_FILES and SETUP_MARKS lists lack, as one problem each. */
 export function macUninstallNameProblems(rel, text, want = MAC_UNINSTALL_NAMES) {
   const problems = [];
