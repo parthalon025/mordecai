@@ -16,6 +16,8 @@ import {
   actionsConnectors,
   activeAccount,
   blockedToolStop,
+  EARLIER_PUBLISH_GO_ON,
+  earlierPublish,
   errorLine,
   folderStopWords,
   gcmReading,
@@ -32,6 +34,7 @@ import {
   NPM_RERUN_LINE,
   npmStop,
   npmStopText,
+  numberedQuestion,
   prepareSdk,
   prepareTool,
   regExe,
@@ -406,6 +409,23 @@ function npmCall(kind, args) {
       words = "";
     }
     stopSetup(words || "Setup couldn't finish getting ready to sign in. Please open an issue on Mordecai's GitHub page with the text in this window.");
+  }
+}
+
+// This computer already published Mordecai (setup-check.mjs earlierPublish; spec #344, #347): a run about to register, where the setup
+// folder records an earlier publish, asks first, before the setup tool is fetched, so stopping changes nothing here or in Microsoft 365.
+// The answers are numbered and Enter takes 1 (Stop here); only the answer that goes on (EARLIER_PUBLISH_GO_ON) goes on, and anything
+// else stops as a cancel does. A check that throws goes on as today.
+{
+  let question = null;
+  try {
+    question = earlierPublish({ setupFolder: tools, appFolder: appDir, originalAppId, route: "node" });
+  } catch {
+    question = null;
+  }
+  if (question && Number(ask(numberedQuestion(question), "1")) - 1 !== EARLIER_PUBLISH_GO_ON) {
+    console.log("\nSetup cancelled. Nothing more was changed.");
+    process.exit(0);
   }
 }
 

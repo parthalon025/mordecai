@@ -916,6 +916,18 @@ if ($gcmKind -and $gcmKind -ne 'ready') {
   Stop-Setup $gcmStop
 }
 
+# This computer already published Mordecai (setup-check.mjs earlier-publish; spec #344, #347): a run about to register, where the setup
+# folder records an earlier publish, asks first, before the setup tool is fetched, so stopping changes nothing here or in Microsoft 365.
+# The Module gives the answers (a line each), a blank line, then the text; this dialog acts on the chosen answer's position: only the
+# one that goes on (the second) goes on, and Cancel or a closed dialog stops. No question, or a check that couldn't run, goes on as today.
+$earlier = Read-SetupCheck earlier-publish $Tools $AppDir $OriginalAppId ps
+if ($LASTEXITCODE -eq 0 -and $earlier) {
+  $earlierParts = $earlier -split '\r?\n\r?\n', 2
+  $earlierAnswers = @($earlierParts[0] -split '\r?\n')
+  $chosen = Read-Choice ($earlierParts[1] -replace '\r?\n', "`r`n") $earlierAnswers
+  if ($null -eq $chosen -or [array]::IndexOf($earlierAnswers, $chosen) -ne 1) { Stop-Cancelled }
+}
+
 Write-Step "Getting Microsoft's setup tool"
 # The tool already in the setup folder must be the one this version needs, with every part it uses at the versions in
 # scripts\install\cli\package-lock.json (all old enough for a company package feed): a different one (an earlier Mordecai

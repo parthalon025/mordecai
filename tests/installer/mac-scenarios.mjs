@@ -1938,6 +1938,35 @@ export const MOVED_FOLDER_SCENARIOS = {
 };
 Object.assign(SCENARIOS, MOVED_FOLDER_SCENARIOS);
 
+// ---- This computer already published Mordecai (#347, spec #344): the Mac twin of zip-second-copy ----
+// Install from the zip, then Install-Mordecai.command in a second unzipped copy (folder, unzipped there because it is missing): setup asks
+// before it registers a second app, in the choice list, naming the folder it published from; Stop here (the default) ends with "Setup
+// cancelled" before the setup tool is fetched: no ms call. Today's red: a second app init.
+const SECOND_COPY_FOLDER = "home/Second copy/Mordecai";
+export const SECOND_COPY_SCENARIOS = {
+  "second-copy": {
+    description: "Install from the zip, then Install-Mordecai.command in a second unzipped copy: setup asks before it registers a second app, naming the folder it published from and the Update icon on the desktop; Stop here ends with \"Setup cancelled\" before the setup tool is fetched, with no ms call.",
+    expect: "green",
+    phases: [
+      { entry: "package", check: "fresh" },
+      {
+        entry: "package",
+        folder: SECOND_COPY_FOLDER,
+        dialogs: [{ match: "^This computer already published Mordecai", choose: "Stop here", click: "OK" }],
+        expectStop: "Setup cancelled\\. Nothing more was changed\\.",
+        saw: [
+          "This computer already published Mordecai, from the folder [^\\n]*/Documents/Mordecai-\\d+\\.\\d+\\.\\d+\\. Going on makes a second app, with a new link",
+          "choose Stop here, then double-click the Update Mordecai icon on your desktop\\.",
+        ],
+        notSaw: ["==== Getting Microsoft's setup tool", "Setup stopped"],
+        noMsCalls: EVERY_MS_VERB,
+        msCallCounts: { "^app init": 0 },
+      },
+    ],
+  },
+};
+Object.assign(SCENARIOS, SECOND_COPY_SCENARIOS);
+
 // ---- The one Mac listing: which macOS CI step runs which scenarios, and with which exit code ----
 // Every Mac CI step is `run_one <name> <code>` lines, exactly its group's, in this order (.github/workflows/ci.yml, job mac-installer); a
 // group of its own is a step of its own, so a red one never hides another. The exit code follows the scenario's verdict (0 green, 1 red),
@@ -1960,4 +1989,5 @@ export const CI_GROUPS = [
   { step: "The Mac line scenarios (#315, #316)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
   { step: "The proxy upload scenarios (#382)", scenarios: ciCodes(Object.keys(PROXY_UPLOAD_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$ProxyUpload", macOnly: [] } },
   { step: "The moved app folder scenario (#345)", scenarios: ciCodes(Object.keys(MOVED_FOLDER_SCENARIOS)), windows: null },
+  { step: "The second copy scenario (#347)", scenarios: ciCodes(Object.keys(SECOND_COPY_SCENARIOS)), windows: null },
 ];

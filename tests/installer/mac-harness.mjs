@@ -1156,7 +1156,8 @@ export function stopSymptom(result, records) {
   candidates.sort((a, b) => a.at.localeCompare(b.at));
   if (result.symptom) return result.symptom;
   if (candidates.length) return candidates[0].text;
-  const at = result.transcript.lastIndexOf("Setup stopped:");
+  // The installer's own last word: a stop, or a cancel (#347: Stop here on the earlier-publish question ends as a cancel does).
+  const at = Math.max(result.transcript.lastIndexOf("Setup stopped:"), result.transcript.lastIndexOf("Setup cancelled."));
   if (at >= 0) return result.transcript.slice(at).split("\n")[0].trim();
   const last = result.transcript.split("\n").map((l) => l.trim()).filter(Boolean).pop() ?? "";
   return `the installer ended without finishing; its last line: ${last}`;

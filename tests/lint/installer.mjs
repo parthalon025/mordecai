@@ -187,6 +187,11 @@ import {
   GETTER_PROXY_WORDS,
   UPDATE_ICON_WORDS,
   iconWhere,
+  iconStates,
+  earlierPublish,
+  EARLIER_PUBLISH_ANSWERS,
+  EARLIER_PUBLISH_GO_ON,
+  numberedQuestion,
   IT_ADMIN_HEAD,
   joinSentences,
   MAC_LINE_KINDS,
@@ -712,10 +717,10 @@ export function registerLiteralProblems(rel, text) {
 }
 
 // The Git Credential Manager check's place (spec #369 decision 10, #374): on every route it comes after the Node.js check, at its place
-// in one order (the folder check, Windows only, #308; this check; the earlier-publish question, #347), and before the setup-tool step
-// and the sign-in. Each route's markers, as regexes on code lines: where the Node.js check is (the route without PowerShell has it in
-// install-windows.cmd, which starts install-windows.mjs only after it, so its file starts there), the check's calls, the neighbours
-// (a ticket that builds one adds its marker here; null until then), the setup-tool step and the sign-in step.
+// in one order (the folder check, Windows only, #308; this check; the earlier-publish question, #347, whose own rule,
+// EARLIER_PUBLISH_ORDER, holds it after this check), and before the setup-tool step and the sign-in. Each route's markers, as regexes on
+// code lines: where the Node.js check is (the route without PowerShell has it in install-windows.cmd, which starts install-windows.mjs
+// only after it, so its file starts there), the check's calls, the neighbours, the setup-tool step and the sign-in step.
 export const GCM_ORDER = {
   "scripts/install/install-windows.ps1": {
     node: /^\s*Write-Step 'Checking for Node\.js'/,
@@ -768,6 +773,55 @@ export function gcmOrderProblems(texts, order = GCM_ORDER) {
       const at = first(re);
       if (at && at < late) problems.push(`${rel}:${at}: ${what} comes before the Git Credential Manager check (line ${late}); it comes after it.`);
     }
+  }
+  return problems;
+}
+
+// The earlier-publish question's place (spec #344, ticket #347; the one rule that holds the order after the Node.js check): on every route
+// it comes after the Node.js check, the folder check (#308, Windows only) and the Git Credential Manager check (#374), and before Microsoft's
+// setup tool is fetched, so a Manager who stops there has nothing installed, signed in or registered. Each route's markers, as regexes on
+// code lines: the Node.js check (the route without PowerShell has it in install-windows.cmd, which starts install-windows.mjs only after
+// it), the checks that come first, the question's call and the setup-tool step.
+export const EARLIER_PUBLISH_ORDER = {
+  "scripts/install/install-windows.ps1": {
+    node: /^\s*Write-Step 'Checking for Node\.js'/,
+    before: [["the folder check (#308)", /\bfolder-stop\b/], ["the Git Credential Manager check (#374)", /^\s*\$\w+\s*=\s*Read-GcmState\b/]],
+    question: /\bRead-SetupCheck earlier-publish\b/,
+    tool: /^\s*Write-Step "Getting Microsoft's setup tool"/,
+  },
+  "scripts/install/install-windows.mjs": {
+    node: null,
+    before: [["the folder check (#308)", /\bfolderStopWords\(/], ["the Git Credential Manager check (#374)", /\bgcmStateAnswer\(/]],
+    question: /\bearlierPublish\(/,
+    tool: /^\s*step\("Getting Microsoft's setup tool"\)/,
+  },
+  "scripts/install/install-mac.sh": {
+    node: /^\s*step "Checking for Node\.js"/,
+    before: [["the Git Credential Manager check (#374)", /^\s*gcm_state\s*$/]],
+    question: /\bearlier-publish\b/,
+    tool: /^\s*step "Getting Microsoft's setup tool"/,
+  },
+};
+/** Where each route asks the earlier-publish question (`texts`: an installer's path to its text), as one problem each. */
+export function earlierPublishOrderProblems(texts, order = EARLIER_PUBLISH_ORDER) {
+  const problems = [];
+  for (const [rel, m] of Object.entries(order)) {
+    const code = codeLines(rel, texts[rel] ?? "");
+    const first = (re) => code.find(({ line }) => re.test(line))?.n ?? 0;
+    const asks = code.filter(({ line }) => m.question.test(line)).map(({ n }) => n);
+    if (!asks.length) {
+      problems.push(`${rel}: asks no earlier-publish question (setup-check.mjs earlier-publish) before Microsoft's setup tool is fetched.`);
+      continue;
+    }
+    const [early, late] = [Math.min(...asks), Math.max(...asks)];
+    const node = m.node ? first(m.node) : 0;
+    if (m.node && (!node || node > early)) problems.push(`${rel}:${early}: the earlier-publish question comes before the Node.js check${node ? ` (line ${node})` : ""}; it comes after it.`);
+    for (const [what, re] of m.before) {
+      const at = code.filter(({ line }) => re.test(line)).map(({ n }) => n).pop() ?? 0;
+      if (!at || at > early) problems.push(`${rel}:${early}: the earlier-publish question comes before ${what}${at ? ` (line ${at})` : " (not found)"}; it comes after it.`);
+    }
+    const tool = first(m.tool);
+    if (!tool || tool < late) problems.push(`${rel}:${late}: the earlier-publish question comes after the setup-tool step${tool ? ` (line ${tool})` : " (not found)"}; it comes before it.`);
   }
   return problems;
 }
@@ -3159,6 +3213,139 @@ function lint() {
     const unknown = check(["upload-words", "later", "the black window"]);
     if (unknown.status !== 2) failures.push(`self-test: setup-check.mjs upload-words later gave exit ${unknown.status}, not 2 (usage)`);
   }
+  // The earlier-publish question (setup-check.mjs earlierPublish, earlier-publish; spec #344, ticket #347): on a run about to register,
+  // when the setup folder records an earlier publish. Made-up folders under a scratch folder; the icon place from the icon files that
+  // exist (the harness's MORDECAI_SHORTCUT_DIR on Windows, HOME's Desktop on the Mac); folders compared by real path, without case.
+  {
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-earlier-publish-"));
+    const ORIGINAL = "00000000-0000-4000-8000-0000000000aa";
+    try {
+      const made = (...parts) => {
+        const dir = path.join(scratch, ...parts);
+        fs.mkdirSync(dir, { recursive: true });
+        return dir;
+      };
+      const write = (file, text) => {
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, text);
+      };
+      let n = 0;
+      // A case of its own: a setup folder, the folder published from (recorded in app-dir unless `record` says otherwise), this app folder
+      // (with the release's ms.config.json, carrying the original app id, unless `config` says otherwise) and the icon stand-ins.
+      const setUp = ({ record = "published", installed = true, config = "original", winIcons = [], macIcons = false } = {}) => {
+        n += 1;
+        const base = made(`case ${n}`);
+        const setup = made(`case ${n}`, "Setup");
+        const published = made(`case ${n}`, "Zo\u00eb (published)", "Mordecai");
+        const app = made(`case ${n}`, "Downloads", "Mordecai second copy");
+        if (installed) write(path.join(setup, "installed-version"), "1.15.4");
+        const recorded = record === "published" ? published : record === "gone" ? path.join(base, "moved away", "Mordecai") : record === "this" ? app : typeof record === "string" ? record : "";
+        if (recorded) write(path.join(setup, "app-dir"), recorded);
+        if (config === "original") write(path.join(app, "ms.config.json"), `{ "appId": "${ORIGINAL}" }\n`);
+        if (config === "own") write(path.join(app, "ms.config.json"), '{ "appId": "11111111-2222-4333-8444-555555555555" }\n');
+        const shortcuts = made(`case ${n}`, "shortcuts");
+        for (const place of winIcons) write(path.join(shortcuts, place === "desktop" ? "Desktop" : "Programs", "Update Mordecai.lnk"), "");
+        const home = made(`case ${n}`, "home");
+        if (macIcons) write(path.join(home, "Desktop", "Update Mordecai.command"), "");
+        return { setup, published, app, recorded, env: { MORDECAI_SHORTCUT_DIR: shortcuts, HOME: home } };
+      };
+      const ask = (c, route) => earlierPublish({ setupFolder: c.setup, appFolder: c.app, originalAppId: ORIGINAL, route, env: c.env });
+      const eqText = (what, got, want) => {
+        if (got !== want) failures.push(`self-test: earlierPublish, ${what}: got ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      };
+      const SECOND = "Going on makes a second app, with a new link, and the people who use the first one won't get this version.";
+      const stillThere = (c, update) =>
+        `This computer already published Mordecai, from the folder ${c.recorded}. ${SECOND}\n\n` +
+        `To update the Mordecai you already published, choose Stop here, then double-click ${update}` +
+        `${update.includes("\n") ? "\n" : ". "}Or copy everything in this folder into ${c.recorded} except ms.config.json, the generated folder and gestalt.config.json, then double-click Install-Mordecai there.`;
+      const folderGone = (c) =>
+        `This computer already published Mordecai, from the folder ${c.recorded}, which isn't there any more. ${SECOND}\n\n` +
+        "If you moved that folder, choose Stop here, then double-click Install-Mordecai in the folder you moved it to: it updates the app you already published.\n\n" +
+        "If you deleted it, choose Stop here, double-click Uninstall Mordecai, then install Mordecai the way you did the first time. If setup then lists an app you published before, choose it to keep its link.";
+      const noFolder =
+        `This computer already published Mordecai. ${SECOND}\n\n` +
+        "To update the Mordecai you already published, choose Stop here, then copy everything in this folder into the folder you published from, except ms.config.json, the generated folder and gestalt.config.json, and double-click Install-Mordecai there.";
+      const thisFolder =
+        `This computer already published Mordecai from this folder, but its ms.config.json, the file that says which app it is, was replaced or removed. ${SECOND}\n\n` +
+        "If you have a copy of that file, choose Stop here, put it back in this folder, then double-click Install-Mordecai again.";
+
+      // No record, or a run that isn't about to register: no question.
+      for (const route of ["ps", "node", "mac"]) {
+        if (ask(setUp({ record: "", installed: false }), route) !== null) failures.push(`self-test: earlierPublish (${route}) asked though the setup folder records no earlier publish`);
+        if (ask(setUp({ config: "own" }), route) !== null) failures.push(`self-test: earlierPublish (${route}) asked though this folder has its own ms.config.json (an update, or a run that already registered)`);
+      }
+      // Variant 1, the folder still there: where Update Mordecai is, from the icon files that exist (four Windows states, two Mac states).
+      const WIN_PLACES = [
+        [[], null],
+        [["desktop"], "the Update Mordecai icon on your desktop"],
+        [["programs"], "the Update Mordecai icon in the Start menu"],
+        [["desktop", "programs"], "the Update Mordecai icon on your desktop or in the Start menu"],
+      ];
+      for (const [winIcons, update] of WIN_PLACES) {
+        for (const route of ["ps", "node"]) {
+          const c = setUp({ winIcons });
+          const want = stillThere(c, update ?? `Update Mordecai in this folder:\n${c.setup}`);
+          const got = ask(c, route);
+          eqText(`the folder still there, ${route}, Windows icons [${winIcons.join(", ")}]`, got?.text, want);
+          if (JSON.stringify(got?.answers) !== JSON.stringify(["Stop here", "Make a second app, with a new link"])) failures.push(`self-test: earlierPublish's answers are ${JSON.stringify(got?.answers)}`);
+        }
+      }
+      for (const macIcons of [true, false]) {
+        const c = setUp({ macIcons, winIcons: ["desktop", "programs"] });
+        eqText(`the folder still there, mac, desktop icon ${macIcons}`, ask(c, "mac")?.text, stillThere(c, macIcons ? "the Update Mordecai icon on your desktop" : `Update Mordecai in this folder:\n${c.setup}`));
+      }
+      // Variants 2 to 4, with Windows and Mac words (the same sentences: no icon place in them, Install-Mordecai on both).
+      for (const route of ["ps", "node", "mac"]) {
+        const gone = setUp({ record: "gone" });
+        eqText(`the folder gone, ${route}`, ask(gone, route)?.text, folderGone(gone));
+        eqText(`no folder recorded, ${route}`, ask(setUp({ record: "" }), route)?.text, noFolder);
+        eqText(`the recorded folder is this one, its ms.config.json absent, ${route}`, ask(setUp({ record: "this", config: "none" }), route)?.text, thisFolder);
+        eqText(`the recorded folder is this one, its ms.config.json the original author's, ${route}`, ask(setUp({ record: "this" }), route)?.text, thisFolder);
+      }
+      // app-dir alone records a publish too, and installed-version alone gives the no-folder variant.
+      const appDirOnly = setUp({ installed: false, record: "gone" });
+      eqText("app-dir with no installed-version", ask(appDirOnly, "ps")?.text, folderGone(appDirOnly));
+      // Folders that differ only in case, or through a link, count as this folder (where the file system ignores case, as NTFS and APFS do by default).
+      const caseCase = setUp({ record: "this" });
+      const flipped = caseCase.app.replace(/[A-Za-z]/g, (ch) => (ch === ch.toUpperCase() ? ch.toLowerCase() : ch.toUpperCase()));
+      if (fs.existsSync(flipped)) {
+        fs.writeFileSync(path.join(caseCase.setup, "app-dir"), flipped);
+        for (const route of ["ps", "mac"]) eqText(`the recorded folder this one in other letter case, ${route}`, ask(caseCase, route)?.text, thisFolder);
+      }
+      const linked = setUp({ record: "" });
+      const link = path.join(scratch, `case ${n}`, "link to this folder");
+      fs.symlinkSync(linked.app, link, process.platform === "win32" ? "junction" : "dir");
+      fs.writeFileSync(path.join(linked.setup, "app-dir"), link);
+      for (const route of ["ps", "mac"]) eqText(`the recorded folder this one through a link, ${route}`, ask(linked, route)?.text, thisFolder);
+      // A route the Module doesn't know is an error, never a question in another route's words.
+      let refused = false;
+      try {
+        ask(setUp(), "windows");
+      } catch {
+        refused = true;
+      }
+      if (!refused) failures.push("self-test: earlierPublish took a route that is none of ps, node and mac");
+      // The answers and the one that goes on, and the black window's numbered form.
+      if (EARLIER_PUBLISH_ANSWERS[EARLIER_PUBLISH_GO_ON] !== "Make a second app, with a new link" || EARLIER_PUBLISH_ANSWERS[0] !== "Stop here") failures.push("self-test: the first answer stops and the second goes on");
+      eqText("numberedQuestion, two answers", numberedQuestion({ text: "Q?", answers: ["A", "B"] }), "Q?\n\n  1  A\n  2  B\nType 1 or 2");
+      eqText("numberedQuestion, three answers", numberedQuestion({ text: "Q?", answers: ["A", "B", "C"] }), "Q?\n\n  1  A\n  2  B\n  3  C\nType 1, 2 or 3");
+      // iconStates reads the files the installers write: a shortcut or a copy on Windows, the .command on the Mac.
+      const icons = setUp();
+      write(path.join(icons.env.MORDECAI_SHORTCUT_DIR, "Programs", "Update Mordecai.cmd"), "");
+      if (JSON.stringify(iconStates("windows", icons.env)) !== JSON.stringify({ desktop: "missing", programs: "made" })) failures.push(`self-test: iconStates on Windows read ${JSON.stringify(iconStates("windows", icons.env))}`);
+      // The command the PowerShell route and the Mac call: answers, a blank line, the text; exit 1 with nothing when there is no question; usage 2.
+      const cli = (...args) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "earlier-publish", ...args], { encoding: "utf8", env: { ...process.env, ...icons.env } });
+      const asked = cli(icons.setup, icons.app, ORIGINAL, "ps");
+      const wantCli = `Stop here\nMake a second app, with a new link\n\n${stillThere(icons, "the Update Mordecai icon in the Start menu")}\n`;
+      if (asked.status !== 0 || asked.stdout.replace(/\r\n/g, "\n") !== wantCli) failures.push(`self-test: setup-check.mjs earlier-publish gave exit ${asked.status} and ${JSON.stringify(asked.stdout)}`);
+      const none = setUp({ config: "own" });
+      const quiet = cli(none.setup, none.app, ORIGINAL, "mac");
+      if (quiet.status !== 1 || quiet.stdout !== "") failures.push(`self-test: setup-check.mjs earlier-publish with no question gave exit ${quiet.status} and ${JSON.stringify(quiet.stdout)}`);
+      if (cli(icons.setup, icons.app, ORIGINAL, "windows").status !== 2 || cli(icons.setup).status !== 2) failures.push("self-test: setup-check.mjs earlier-publish with a wrong route or too few arguments isn't usage (exit 2)");
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+  }
   // The last step's words (setup-check.mjs updatesWords, iconWhere): what a Manager reads after the icons, the weekly question and the
   // weekly task, built from what each part made (#280). Every state combination on both platforms is run; the literals are today's text.
   {
@@ -3910,6 +4097,38 @@ function lint() {
     orderCase("the route without PowerShell's check after the setup-tool step", { ...real, [MJS]: 'step("Getting Microsoft\'s setup tool");\nconst x = gcmStateAnswer();\nstep("Signing in to Microsoft 365");\n' }, 1);
     orderCase("the Mac's second check after the setup-tool step", { ...real, [MAC]: 'step "Checking for Node.js"\ngcm_state\nstep "Getting Microsoft\'s setup tool"\ngcm_state\nstep "Signing in to Microsoft 365"\n' }, 1);
     orderCase("the Mac's check before the Node.js check", { ...real, [MAC]: 'gcm_state\nstep "Checking for Node.js"\nstep "Getting Microsoft\'s setup tool"\nstep "Signing in to Microsoft 365"\n' }, 1);
+    // The earlier-publish question's place (#347): green on the real installers, red on each route in another order.
+    {
+      const realAll = Object.fromEntries(Object.keys(EARLIER_PUBLISH_ORDER).map((rel) => [rel, fs.readFileSync(path.join(APP, rel), "utf8")]));
+      const askCase = (what, texts, count) => {
+        const got = earlierPublishOrderProblems(texts);
+        if (got.length !== count) failures.push(`self-test: the earlier-publish question's place, ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
+      };
+      const ASK_PS = "$earlier = Read-SetupCheck earlier-publish $Tools $AppDir $OriginalAppId ps";
+      const ps = (...steps) => ({ ...realAll, [PS]: steps.join("\r\n") });
+      askCase("the real installers", realAll, 0);
+      askCase("the PowerShell route in order", ps(NODE_PS, FOLDER_PS, CHECK_PS, ASK_PS, TOOL_PS), 0);
+      askCase("the PowerShell route with no question", ps(NODE_PS, FOLDER_PS, CHECK_PS, TOOL_PS), 1);
+      askCase("the PowerShell route's question before the Node.js check", ps(ASK_PS, NODE_PS, FOLDER_PS, CHECK_PS, TOOL_PS), 3);
+      askCase("the PowerShell route's question before the folder check", ps(NODE_PS, ASK_PS, FOLDER_PS, CHECK_PS, TOOL_PS), 2);
+      askCase("the PowerShell route's question before the Git Credential Manager check", ps(NODE_PS, FOLDER_PS, ASK_PS, CHECK_PS, TOOL_PS), 1);
+      askCase("the PowerShell route's question after the setup-tool step", ps(NODE_PS, FOLDER_PS, CHECK_PS, TOOL_PS, ASK_PS), 1);
+      askCase("a comment that names the question doesn't count", ps(NODE_PS, FOLDER_PS, CHECK_PS, `# ${ASK_PS}`, TOOL_PS), 1);
+      const mjs = (...steps) => ({ ...realAll, [MJS]: steps.join("\n") });
+      const FOLDER_MJS = "words = folderStopWords({ app: appDir, setup: tools });";
+      const GCM_MJS = "const { status, text } = gcmStateAnswer();";
+      const ASK_MJS = 'question = earlierPublish({ setupFolder: tools, appFolder: appDir, originalAppId, route: "node" });';
+      const TOOL_MJS = 'step("Getting Microsoft\'s setup tool");';
+      askCase("the route without PowerShell in order", mjs(FOLDER_MJS, GCM_MJS, ASK_MJS, TOOL_MJS), 0);
+      askCase("the route without PowerShell's question before the Git Credential Manager check", mjs(FOLDER_MJS, ASK_MJS, GCM_MJS, TOOL_MJS), 1);
+      askCase("the route without PowerShell's question after the setup-tool step", mjs(FOLDER_MJS, GCM_MJS, TOOL_MJS, ASK_MJS), 1);
+      const mac = (...steps) => ({ ...realAll, [MAC]: steps.join("\n") });
+      const ASK_MAC = 'if EARLIER="$(node "$SETUP_CHECK" earlier-publish "$TOOLS" "$APP_DIR" "$ORIGINAL_APP_ID" mac)"; then';
+      askCase("the Mac in order", mac('step "Checking for Node.js"', "gcm_state", ASK_MAC, 'step "Getting Microsoft\'s setup tool"'), 0);
+      askCase("the Mac's question before the Git Credential Manager check", mac('step "Checking for Node.js"', ASK_MAC, "gcm_state", 'step "Getting Microsoft\'s setup tool"'), 1);
+      askCase("the Mac's question before the Node.js check", mac(ASK_MAC, 'step "Checking for Node.js"', "gcm_state", 'step "Getting Microsoft\'s setup tool"'), 2);
+      askCase("the Mac's question after the setup-tool step", mac('step "Checking for Node.js"', "gcm_state", 'step "Getting Microsoft\'s setup tool"', ASK_MAC), 1);
+    }
     // The PowerShell route's reader of gcm-state (Read-GcmState), run in Windows PowerShell with Read-SetupCheck standing in for the
     // command: only exit 0 with a known word is acted on. (The route without PowerShell reads with gcmReading itself; the Mac's reader
     // is proven by tests/installer/mac-selftest.mjs.)

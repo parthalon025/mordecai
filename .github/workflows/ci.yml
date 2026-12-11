@@ -732,6 +732,28 @@ jobs:
           run_one update-moved-folder 0
           exit $status
 
+      # This computer already published Mordecai (#347): Install-Mordecai.command in a second unzipped copy asks before it registers a
+      # second app, and Stop here ends with "Setup cancelled" and no ms call. The Mac twin of zip-second-copy; it must be green.
+      - name: The second copy scenario (#347)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one second-copy 0
+          exit $status
+
       # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". All seven are
       # green (exit 0): setup names the blocked action (#336), and an update connects the connector once more (#334).
       - name: The connector action scenarios (#318)

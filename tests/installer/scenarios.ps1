@@ -47,6 +47,7 @@
 #               Set-Location fails), so the run is refused when elevated (exit code 2) and fails if a stand-in file appears there,
 #               as for Network (harness.psm1: Get-ElevatedRunProblem, Get-FallbackFolders).
 #   NoNpmCalls  $true: this run must never have called npm (a stop before the app is installed; harness.psm1: Test-NoNpmCalls)
+#   AppLacks    names the app folder must not hold afterwards, on a run that stops too ('.git': a stop before setup prepared the folder, #347)
 #   Winget      a bare computer's stand-in winget answers per package id: @{ 'Git.Git' = @{ Code = '0x8A15003A'; Says = '<line>' } }
 #               (the code it exits with and the line it prints; an id without one exits 0), or @{ UserGit = $true }: Git installed
 #               for one user, a stub git.exe in the sandbox's per-user Git folder (harness.psm1: Get-UserGitDir) and exit 0. On the
@@ -149,7 +150,7 @@
 # from this computer's own Git settings; a run in which Git reached any other credential helper is red (Test-CredentialHelpers).
 # Every phase is also held to Test-MsConsole: signing in, registering and adding a connector ran with standard output on the
 # black window, where the real tool draws its prompts.
-#   SetupFilesKept  files in the setup folder this phase must leave as they were
+#   SetupFilesKept  files in the setup folder this phase must leave as they were, on a run that stops too (#347: app-dir after Stop here)
 #   NpmCache    empty: a cache of the run's own, so every package comes from the registry
 # A scenario with RealBuild = $true always runs the real npm install and vite build (as with -RealBuild).
 # A scenario with Pristine = $true sets FAKE_MS_PRISTINE, for every phase, to the working tree's generated folder: the stand-in setup tool then
@@ -2110,6 +2111,45 @@ $Scenarios['update-default-folder'] = @{
   Phases = @(@{ Entry = 'package'; Check = 'fresh' },
     @{ Entry = 'get-mordecai'; NoMordecaiDir = $true; Before = { param($Sandbox, $AppDir) [IO.Directory]::Move((Read-Setting $Sandbox 'app-dir'), $AppDir) }
       Saw = @('Updating your Mordecai in') + $UpdateWordsPs; NotSaw = @($FolderGoneStop) + $NoFirstInstallWords; MsCallCounts = $NoInitAfterInstall; Check = 'update' })
+}
+
+# ---- This computer already published Mordecai (#347, spec #344): a second unzipped copy asks before it registers a second app ----
+# The Manager installs from the zip, then unzips the release again into a second folder (Folder, unzipped there because it is missing)
+# and double-clicks Install-Mordecai there. Setup asks before it registers, names the folder it published from and says how to update
+# that app; Stop here (the default) ends the run with "Setup cancelled" before Microsoft's setup tool is fetched: no ms call, no npm
+# call, no Git history made in the second folder and the setup folder's app-dir as it was. Today's red: a second app init.
+$SecondCopyFolder = 'Second copy\Mordecai'
+$SecondCopyQuestion = "This computer already published Mordecai, from the folder [^\r\n]*\\Documents\\Mordecai-\d+\.\d+\.\d+\. Going on makes a second app, with a new link"
+$SecondCopyCancelled = 'Setup cancelled\. Nothing more was changed\.'
+$SecondCopyStopped = @{ Entry = 'package'; Folder = $SecondCopyFolder; ExpectStop = $SecondCopyCancelled; NoMsCalls = $EveryMsVerb; NoNpmCalls = $true
+  MsCallCounts = @{ '^app init' = 0 }; AppLacks = @('.git'); SetupFilesKept = @('app-dir', 'installed-version'); NotSaw = @("==== Getting Microsoft's setup tool", 'Setup stopped') }
+$SecondCopyOnPurpose = @{ Match = '^This computer already published Mordecai'; Choose = 'Make a second app, with a new link'; Click = 'OK' }
+$Scenarios['zip-second-copy'] = @{
+  Description = 'Install from the zip, then Install-Mordecai in a second unzipped copy: setup asks before it registers a second app, naming the folder it published from (the Update icon''s place and the ZIP route''s copy line); Stop here ends with "Setup cancelled" before the setup tool is fetched. No ms call, no .git in the second folder, the setup folder''s app-dir unchanged.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+    (Join-Phase $SecondCopyStopped @{ Dialogs = @(@{ Match = '^This computer already published Mordecai'; Choose = 'Stop here'; Click = 'OK' })
+      Saw = @("dialog: $SecondCopyQuestion", 'To update the Mordecai you already published, choose Stop here, then double-click the Update Mordecai icon on your desktop or in the Start menu\. Or copy everything in this folder into [^\r\n]*\\Documents\\Mordecai-\d+\.\d+\.\d+ except ms\.config\.json, the generated folder and gestalt\.config\.json, then double-click Install-Mordecai there\.') }))
+}
+$Scenarios['zip-second-copy-node'] = @{
+  Description = 'zip-second-copy where PowerShell is blocked: the question in the black window, numbered, and 1 (Stop here) ends with "Setup cancelled" from the Node.js installer itself; nothing installed, registered or made in the second folder.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+    (Join-Phase $SecondCopyStopped @{ PowerShell = 'blocked'; Console = @(@{ Prompt = 'Type 1 or 2 \[1\]: '; Send = "1`r`n" })
+      SawInWindow = @("$SecondCopyQuestion[\s\S]*  1  Stop here\r?\n  2  Make a second app, with a new link\r?\nType 1 or 2 \[1\]: [\s\S]*$SecondCopyCancelled") }))
+}
+$Scenarios['zip-second-copy-on-purpose'] = @{
+  Description = 'zip-second-copy where the Manager answers Make a second app, with a new link: setup goes on exactly as today, registers exactly one more app and finishes as a first install in the second folder.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+    @{ Entry = 'package'; Folder = $SecondCopyFolder; Dialogs = @($SecondCopyOnPurpose); Saw = @("dialog: $SecondCopyQuestion") + $FirstInstallWordsPs; MsCallCounts = @{ '^app init' = 1 }; Check = 'fresh' })
+}
+$Scenarios['zip-second-copy-on-purpose-resume'] = @{
+  Description = 'zip-second-copy-on-purpose where the publish fails (FAKE_MS_FAIL=deploy), then Install-Mordecai in the second folder again: the folder has its own ms.config.json, so the rerun is not about to register: no question and no second app init.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+    @{ Entry = 'package'; Folder = $SecondCopyFolder; Dialogs = @($SecondCopyOnPurpose); Env = @{ FAKE_MS_FAIL = 'deploy' }; Saw = @("dialog: $SecondCopyQuestion"); MsCallCounts = @{ '^app init' = 1 }; ExpectStop = 'Setup stopped' },
+    @{ Entry = 'package'; Folder = $SecondCopyFolder; NotSaw = @('This computer already published Mordecai'); MsCallCounts = @{ '^app init' = 0; '^app deploy$' = 1 }; Check = 'resume' })
 }
 
 # The Node.js download on a network that needs a proxy (#377, #384), with no download folder: its first try goes to a closed port the

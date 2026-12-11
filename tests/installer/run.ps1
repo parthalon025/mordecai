@@ -492,6 +492,15 @@ try {
     }
     # SetupHas / SetupLacks: what the setup folder holds afterwards; NoLocalPath: nothing shown names the local app-data path.
     $seen = @($seen) + @(Test-SetupFolder $sandbox $ph.SetupHas $ph.SetupLacks)
+    # SetupFilesKept: files in the setup folder this phase must leave as they were (read before the run), on a run that stops too.
+    foreach ($k in $kept.Keys) {
+      $p = Join-Path $sandbox.Setup $k
+      $now = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
+      if ($null -eq $now) { $seen = @($seen) + @("the setup folder lost '$k'") }
+      elseif ($now -ne $kept[$k]) { $seen = @($seen) + @("the setup folder's '$k' changed") }
+    }
+    # AppLacks: names the app folder must not hold afterwards ('.git': a run that stopped before preparing the folder, #347).
+    $seen = @($seen) + @($ph.AppLacks | Where-Object { $_ } | Where-Object { Test-Path -LiteralPath (Join-Path $appDir $_) } | ForEach-Object { "the app folder has '$_'" })
     if ($ph.NoLocalPath) { $seen = @($seen) + @(Test-NoLocalPath $shown $sandbox) }
     # ShareLater: the 'share-later' setting after the phase, yes or absent.
     if ($ph.ShareLater) { $seen = @($seen) + @(Test-ShareLater $sandbox $ph.ShareLater) }
@@ -543,12 +552,6 @@ try {
         default { throw "Unknown check '$($ph.Check)'." }
       }
       $failures = @($wrongRoute) + @($seen) + @($failures)
-      foreach ($k in $kept.Keys) {
-        $p = Join-Path $sandbox.Setup $k
-        $now = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }
-        if ($null -eq $now) { $failures += "the setup folder lost '$k'" }
-        elseif ($now -ne $kept[$k]) { $failures += "the setup folder's '$k' changed" }
-      }
       foreach ($k in $keptApp.Keys) {
         $p = Join-Path $appDir $k
         $now = if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null }

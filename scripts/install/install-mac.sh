@@ -644,6 +644,25 @@ case "$GCM_KIND" in
     ;;
 esac
 
+# This computer already published Mordecai (setup-check.mjs earlier-publish; spec #344, #347): a run about to register, where the setup
+# folder records an earlier publish, asks first, before the setup tool is fetched, so stopping changes nothing here or in Microsoft 365.
+# The Module gives the answers (a line each), a blank line, then the text; the choice list acts on the chosen answer's position: only
+# the second answer goes on, and Cancel stops. No question, or a check that couldn't run, goes on as today.
+if EARLIER="$(node "$SETUP_CHECK" earlier-publish "$TOOLS" "$APP_DIR" "$ORIGINAL_APP_ID" mac 2>/dev/null)" && [ -n "$EARLIER" ]; then
+  EARLIER_ANSWERS=()
+  while IFS= read -r EARLIER_LINE; do
+    [ -n "$EARLIER_LINE" ] || break
+    EARLIER_ANSWERS+=("$EARLIER_LINE")
+  done <<EOF_EARLIER
+$EARLIER
+EOF_EARLIER
+  if [ "${#EARLIER_ANSWERS[@]}" -gt 1 ]; then
+    EARLIER_TEXT="$(printf '%s\n' "$EARLIER" | awk 'after { print; next } /^$/ { after = 1 }')"
+    EARLIER_CHOSEN="$(choose "$EARLIER_TEXT" "${EARLIER_ANSWERS[@]}")" || cancelled
+    [ "$EARLIER_CHOSEN" = "${EARLIER_ANSWERS[1]}" ] || cancelled
+  fi
+fi
+
 step "Getting Microsoft's setup tool"
 # The tool already in the setup folder must be the one this version needs, with every part it uses at the versions in
 # scripts/install/cli/package-lock.json (all old enough for a company package feed): a different one (an earlier Mordecai

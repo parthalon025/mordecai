@@ -2300,6 +2300,113 @@ export const newestWords = (platform, entry) => rerunRow(platform, entry).newest
 /** The window each route's stops point to: the PowerShell route's black window, the route without PowerShell's own, the Mac's Terminal. */
 export const ROUTE_WORDS = Object.freeze({ ps: "the black window", node: "this window", mac: "the Terminal window" });
 
+// ---- This computer already published Mordecai (spec #344, ticket #347) ----
+
+/**
+ * The earlier-publish question's answers, in order: the first, the default, stops (as Cancel, a closed dialog or Enter do); the
+ * second goes on exactly as today. A shell acts on the chosen answer's position, never on its text.
+ */
+export const EARLIER_PUBLISH_ANSWERS = Object.freeze(["Stop here", "Make a second app, with a new link"]);
+/** The position (from 0) of the answer that goes on and registers a second app; every other answer stops. */
+export const EARLIER_PUBLISH_GO_ON = 1;
+const EARLIER_PUBLISH_PLATFORM = Object.freeze({ ps: "windows", node: "windows", mac: "mac" });
+const SECOND_APP = "Going on makes a second app, with a new link, and the people who use the first one won't get this version.";
+const COPY_LEAVING_OUT = "except ms.config.json, the generated folder and gestalt.config.json";
+// The Update Mordecai icon's files, where each platform's installers write them (the Windows routes write a shortcut or a copy).
+const UPDATE_ICON_FILES = Object.freeze({ windows: ["Update Mordecai.lnk", "Update Mordecai.cmd"], mac: ["Update Mordecai.command"] });
+
+/** A folder's real path, read without case (NTFS and APFS ignore case by default): "" when it isn't there. */
+function realFolder(folder) {
+  if (!folder) return "";
+  try {
+    return fs.realpathSync.native(folder).replace(/[\\/]+$/, "").toLowerCase();
+  } catch {
+    return "";
+  }
+}
+
+/** Is this run about to register: the app folder has no ms.config.json of its own (none, or one that still carries the original author's app id)? */
+export function aboutToRegister(appFolder, originalAppId) {
+  const file = path.join(appFolder, "ms.config.json");
+  if (!fs.existsSync(file)) return true;
+  return Boolean(originalAppId) && fs.readFileSync(file, "utf8").includes(originalAppId);
+}
+
+/** The Windows Desktop folder: the harness's stand-in (MORDECAI_SHORTCUT_DIR), else where Windows keeps it (often inside OneDrive). */
+function windowsDesktop(env) {
+  if (env.MORDECAI_SHORTCUT_DIR) return path.join(env.MORDECAI_SHORTCUT_DIR, "Desktop");
+  const key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
+  const value = /Desktop\s+REG_(?:EXPAND_)?SZ\s+(.+)/.exec(execText(regExe(env), ["query", key, "/v", "Desktop"]))?.[1]?.trim();
+  if (!value) return path.join(env.USERPROFILE || "", "Desktop");
+  return value.replace(/%([^%]+)%/g, (whole, name) => env[name] ?? whole);
+}
+
+/**
+ * Where the Update Mordecai icon is now, as the states iconWhere and updateWhere read (made where one of its files exists): the Desktop
+ * and the Start menu on Windows (the stand-in folders MORDECAI_SHORTCUT_DIR names, when set), the Desktop alone on the Mac.
+ */
+export function iconStates(platform, env = process.env) {
+  const has = (folder) => Boolean(folder) && UPDATE_ICON_FILES[platform].some((name) => fs.existsSync(path.join(folder, name)));
+  const state = (folder) => (has(folder) ? "made" : "missing");
+  if (platform === "mac") return { desktop: state(env.HOME ? path.join(env.HOME, "Desktop") : "") };
+  const programs = env.MORDECAI_SHORTCUT_DIR ? path.join(env.MORDECAI_SHORTCUT_DIR, "Programs") : path.join(env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs");
+  return { desktop: state(windowsDesktop(env)), programs: state(programs) };
+}
+
+/**
+ * The earlier-publish question, asked on every route after the Node.js, folder and Git Credential Manager checks and before Microsoft's
+ * setup tool is fetched: null when this run isn't about to register (aboutToRegister) or the setup folder records no earlier publish
+ * (neither installed-version nor app-dir), else { text, answers }. The text is one of four variants: the recorded folder is still there
+ * (with where Update Mordecai is now, from the icon files that exist: iconStates through updateWhere), it is gone, no folder is
+ * recorded, or the recorded folder is this one (its ms.config.json was replaced or removed). Folders are compared by real path, without
+ * case. `route` is ps, node or mac; `icons` stands in for the icon states (iconStates reads them from `env` otherwise).
+ */
+export function earlierPublish({ setupFolder, appFolder, originalAppId, route, env = process.env, icons } = {}) {
+  if (!Object.hasOwn(EARLIER_PUBLISH_PLATFORM, route)) throw new Error(`No route ${route}`);
+  const platform = EARLIER_PUBLISH_PLATFORM[route];
+  appFolder = folderPathAsRead(appFolder);
+  if (!aboutToRegister(appFolder, originalAppId)) return null;
+  const appDirFile = path.join(setupFolder, "app-dir");
+  const recorded = fs.existsSync(appDirFile) ? fs.readFileSync(appDirFile, "utf8").trim() : "";
+  if (!recorded && !fs.existsSync(path.join(setupFolder, "installed-version"))) return null;
+  const paragraphs = (...list) => ({ text: list.join("\n\n"), answers: [...EARLIER_PUBLISH_ANSWERS] });
+  if (!recorded) {
+    return paragraphs(
+      `This computer already published Mordecai. ${SECOND_APP}`,
+      `To update the Mordecai you already published, choose Stop here, then copy everything in this folder into the folder you published from, ${COPY_LEAVING_OUT}, and double-click Install-Mordecai there.`,
+    );
+  }
+  const there = realFolder(recorded);
+  if (!there) {
+    return paragraphs(
+      `This computer already published Mordecai, from the folder ${recorded}, which isn't there any more. ${SECOND_APP}`,
+      "If you moved that folder, choose Stop here, then double-click Install-Mordecai in the folder you moved it to: it updates the app you already published.",
+      "If you deleted it, choose Stop here, double-click Uninstall Mordecai, then install Mordecai the way you did the first time. If setup then lists an app you published before, choose it to keep its link.",
+    );
+  }
+  if (there === realFolder(appFolder)) {
+    return paragraphs(
+      `This computer already published Mordecai from this folder, but its ms.config.json, the file that says which app it is, was replaced or removed. ${SECOND_APP}`,
+      `If you have a copy of that file, choose Stop here, put it back in this folder, then ${rerunWords(platform, "", "")}.`,
+    );
+  }
+  const update = updateWhere(icons ?? iconStates(platform, env), setupFolder);
+  return paragraphs(
+    `This computer already published Mordecai, from the folder ${recorded}. ${SECOND_APP}`,
+    joinSentences([
+      `To update the Mordecai you already published, choose Stop here, then double-click ${update}${update.includes("\n") ? "" : "."}`,
+      `Or copy everything in this folder into ${recorded} ${COPY_LEAVING_OUT}, then double-click Install-Mordecai there.`,
+    ]),
+  );
+}
+
+/** A question as the black window asks it: the text, each answer numbered from 1, then "Type 1 or 2" (or "Type 1, 2 or 3"); Enter takes 1. */
+export function numberedQuestion({ text, answers }) {
+  const numbers = answers.map((_, i) => String(i + 1));
+  const type = numbers.length > 1 ? `${numbers.slice(0, -1).join(", ")} or ${numbers.at(-1)}` : numbers[0];
+  return `${text}\n\n${answers.map((answer, i) => `  ${i + 1}  ${answer}`).join("\n")}\nType ${type}`;
+}
+
 /** The proxy sentence: the run used a proxy and the connection through it failed, or a proxy refused. IT's move. */
 export const proxySentence = (site, detail) =>
   `This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block ${site}. Show them ${detail}.`;
@@ -2927,6 +3034,23 @@ function main([command, ...args]) {
     process.stdout.write(`${paragraphs.join("\n\n")}\n`);
     return 0;
   }
+  if (command === "earlier-publish") {
+    // The earlier-publish question (earlierPublish): exit 0 with its answers, a line each, a blank line, then its text; exit 1 with
+    // nothing when there is no question, or when anything goes wrong (the run then goes on as today); usage is exit 2.
+    const [setupFolder, appFolder, originalAppId, route] = args;
+    if (args.length !== 4 || !setupFolder || !appFolder || !Object.hasOwn(EARLIER_PUBLISH_PLATFORM, route)) {
+      console.log("Usage: node setup-check.mjs earlier-publish <setup folder> <app folder> <original app id> <ps|node|mac>");
+      return 2;
+    }
+    try {
+      const question = earlierPublish({ setupFolder, appFolder, originalAppId, route });
+      if (!question) return 1;
+      console.log(`${question.answers.join("\n")}\n\n${question.text}`);
+      return 0;
+    } catch {
+      return 1;
+    }
+  }
   if (command === "rerun-words" && ["windows", "mac"].includes(args[0]) && args.length === 3) {
     console.log(rerunWords(args[0], args[1], args[2]));
     return 0;
@@ -2966,7 +3090,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | npm-rerun-line | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | earlier-publish <setup folder> <app folder> <original app id> <ps|node|mac> | npm-rerun-line | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }

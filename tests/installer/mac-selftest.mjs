@@ -93,6 +93,7 @@ expect("a dialog no rule answers is a problem that holds its words", /^unexpecte
 const noRuleInfo = answerDialog([], dialog("dialog", "Just so you know.", ["OK"]));
 expect("an info dialog no rule answers is a problem too, closed with OK", /unexpected dialog: Just so you know/.test(noRuleInfo.problem ?? "") && noRuleInfo.exit === 0);
 expect("a dialog no rule answers is shown red with its words as the reason", stopSymptom({ symptom: null, transcript: "" }, { dialogs: [{ ...noRule.record, at: "2026-01-01T00:00:00.000Z" }], problems: [] }).startsWith("unexpected dialog: Mordecai is asking something new"));
+expect("a run that ends with setup's cancel reads as that cancel, not as the closing Return line (#347)", stopSymptom({ symptom: null, transcript: "==== Checking for Node.js\n\nSetup cancelled. Nothing more was changed.\n\nPress Return to close this window. \n" }, { dialogs: [], problems: [] }) === "Setup cancelled. Nothing more was changed.");
 for (const never of NEVER_CLICK) {
   const refused = answerDialog([{ match: ".", click: never }], dialog("dialog", "x", ["Cancel", never]));
   expect(`the plan may not click '${never}'`, /may not click/.test(refused.problem ?? "") && refused.exit === 1);
