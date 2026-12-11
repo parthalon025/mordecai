@@ -1118,6 +1118,34 @@ Add-ShareScenario $Share 'share-people-fail' 'Sharing with two people is refused
   @{ Entry = 'package'; Before = $WriteShareLater; Env = @{ FAKE_MS_FAIL = 'share' }; Dialogs = $SharePeopleDialogs + @($PeopleStopDialog); Console = $SharePeopleConsole; MsCalls = @($SharePeopleCall)
     Saw = @($StopPeople, $SaidShare); NotSaw = $NoShareAdvice; LastSaw = $ClosingUpdateFailed; LastNotSaw = @('Only you'); ShareLater = 'yes'; Check = 'update' })
 
+# The link for the whole organization counts as made only when the call exited 0 and printed an address that is not the app's own (spec #295,
+# shareLink). When it was not made, setup shows the link stop (Microsoft's line only when the call failed) and the offer in the same window:
+# one dialog on the PowerShell route (buttons Cancel and "Share with people"), the stop printed and a yes/no question on the Node.js route.
+# The dialog rules click OK or the named button, so a failure shows as the asserted words and not as "unexpected dialog".
+$StopLink = "Microsoft didn't make a link for your whole organization\."
+$OfferWords = 'Share it with specific people instead\?'
+$SaidLink = 'Microsoft said: The fake ms CLI was told to fail \(FAKE_MS_FAIL=link\)\.'
+$SaidLinkUrlFail = 'Microsoft said: The fake ms CLI was told to fail \(FAKE_MS_FAIL=link-url-fail\)\.'
+$ShareAddress = 'apps\.fake-ms\.invalid/share/'
+$LinkStopDialog = @{ Match = "^Microsoft didn't make a link for your whole organization"; Click = 'Share with people' }
+$LinkStopDecline = @{ Match = "^Microsoft didn't make a link for your whole organization"; Click = 'Cancel' }
+$OfferConsole = @{ Prompt = 'Share it with specific people instead\? Press Y and Enter for yes, or just Enter for no: ' }
+$OfferYes = $OfferConsole + @{ Send = "y`r`n" }
+$OfferNo = $OfferConsole + @{ Send = "`r`n" }
+$ClosingLinkFailedWords = @('Its link is copied\. Only you can open it for now, because sharing didn''t work:', 'Setup asks about sharing again the next time you update Mordecai\.')
+Add-ShareScenario $Share 'share-link-fail' 'The link for the whole organization is refused (FAKE_MS_FAIL=link) and the offer is declined: the dialog says Microsoft made no link, repeats Microsoft''s line and ends with the offer; the last message says only the Manager can open the link because sharing didn''t work, with no paste sentence; no share call is made; the setting is left on.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link' }; Dialogs = $ShareLinkDialogs + @($LinkStopDecline); Console = $ShareLinkConsole + @($OfferNo); MsCalls = @('^app share link create$'); NoMsCalls = @('app share')
+    Saw = @($StopLink, $SaidLink, $OfferWords); LastSaw = $ClosingLinkFailedWords; LastNotSaw = $NoPasteWords; ShareLater = 'yes'; Check = 'fresh' })
+Add-ShareScenario $Share 'share-link-url-fail' 'The link call prints a share address and exits 1 (FAKE_MS_FAIL=link-url-fail), the offer is declined: the exit code is read, so the address is not taken as a share link. The same words as share-link-fail, and the last message does not hold the address.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link-url-fail' }; Dialogs = $ShareLinkDialogs + @($LinkStopDecline); Console = $ShareLinkConsole + @($OfferNo); MsCalls = @('^app share link create$'); NoMsCalls = @('app share')
+    Saw = @($StopLink, $SaidLinkUrlFail, $OfferWords); LastSaw = $ClosingLinkFailedWords; LastNotSaw = $NoPasteWords + @($ShareAddress); ShareLater = 'yes'; Check = 'fresh' })
+Add-ShareScenario $Share 'share-link-no-url' 'The link call exits 0 and prints no address (FAKE_MS_FAIL=link-no-url), and the offer is accepted with two addresses: the dialog has the same first sentence and no "Microsoft said:" (the call did not fail), the one share call carries the cleaned addresses, the last message is the people words, and the setting is gone.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link-no-url' }; Dialogs = $ShareLinkDialogs + @($LinkStopDialog) + @($SharePeopleDialogs[1]); Console = $ShareLinkConsole + @($OfferYes) + @($SharePeopleConsole[1]); MsCalls = @('^app share link create$', $SharePeopleCall); MsCallCounts = @{ $SharePeopleCall = 1 }
+    Saw = @($StopLink, $OfferWords, "Share link created for"); NotSaw = @('Microsoft said:'); LastSaw = @($ClosingPeople); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'fresh' })
+Add-ShareScenario $Share 'share-link-and-people-fail' 'Both shares are refused (FAKE_MS_FAIL=link,share) and the offer is accepted: the link stop and then the people stop, in that order; the last message is the failed words and the setting is left on.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link,share' }; Dialogs = $ShareLinkDialogs + @($LinkStopDialog) + @($SharePeopleDialogs[1], $PeopleStopDialog); Console = $ShareLinkConsole + @($OfferYes) + @($SharePeopleConsole[1]); MsCalls = @('^app share link create$', $SharePeopleCall)
+    Saw = @("$StopLink[\s\S]*$StopPeople", $SaidLink, $SaidShare); LastSaw = $ClosingFailed; LastNotSaw = $NoPasteWords; ShareLater = 'yes'; Check = 'fresh' })
+
 foreach ($k in $Share.Keys) { $Scenarios[$k] = $Share[$k] }
 
 # ---- The app folder (#307, spec #304): names the build or the hand-over can't read, a network share, a user folder with an & ----

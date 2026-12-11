@@ -397,6 +397,28 @@ function Get-ShareClosing([string]$State, [string]$Emails, [bool]$HasLink, [stri
   }
 }
 
+# The link the setup tool's link call made, or '' when none was: setup-check.mjs share-link <exit code>, with the app's own link and what the
+# call printed on its standard input (in a file, as for Get-ShareClosing). The Module decides (exit 0, and an address that is not the app's
+# own); when it can't answer, no link counts as made, so a link is never claimed that was not made.
+function Get-ShareLink([string]$Output, [int]$ExitCode, [string]$OwnLink) {
+  $inFile = [IO.Path]::GetTempFileName()
+  try {
+    [IO.File]::WriteAllText($inFile, $OwnLink + "`n" + $Output, (New-Object Text.UTF8Encoding $false))
+    $link = Read-SetupCheck -InFile $inFile share-link "$ExitCode"
+    if ($LASTEXITCODE -eq 0 -and $link) { return $link.Trim() }
+  } catch { }
+  finally { Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue }
+  return ''
+}
+
+# The offer made after the link for the whole organization was refused: setup-check.mjs share-offer prints the question and then the button's
+# label. Returns @(question, button); without the Module, the same two words.
+function Get-ShareOffer {
+  $lines = @((Read-SetupCheck share-offer) -split '\r?\n')
+  if ($LASTEXITCODE -eq 0 -and $lines.Count -ge 2 -and $lines[0] -and $lines[1]) { return @($lines[0], $lines[1]) }
+  return @('Share it with specific people instead?', 'Share with people')
+}
+
 # The stop for a refused share: setup-check.mjs share-stop <kind> ps, with the typed addresses and Microsoft's line on its standard
 # input (in a file, as for Get-ShareClosing). $Said is passed only when the call failed ($MsSaid is empty otherwise). Returns the words
 # in the dialog's line breaks; when the Module can't answer, words that need none, so a refusal is never silent.
@@ -408,7 +430,7 @@ function Get-ShareStop([string]$Kind, [string]$Emails, [string]$Said) {
     if ($LASTEXITCODE -eq 0 -and $words) { return ($words -replace '\r?\n', "`r`n") }
   } catch { }
   finally { Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue }
-  $text = "Sharing with $Emails didn't work, so these people were not added."
+  $text = if ($Kind -eq 'link') { "Microsoft didn't make a link for your whole organization. Mordecai is published and works for you." } else { "Sharing with $Emails didn't work, so these people were not added." }
   if ($Said) { $text += "`r`n`r`nMicrosoft said: $Said" }
   return "$text`r`n`r`nThe black window shows the details."
 }
@@ -1293,26 +1315,41 @@ $who = if (-not $AskedShare) { $null } else { Read-Choice ("Mordecai is publishe
 $SharedWith = ''
 $LinkMade = $false
 $ShareFailed = $false
-if ($who -like 'Specific*') {
+# Asks for the addresses and shares with them. A refused share writes the setting first, so a window closed on the stop loses nothing: the
+# next update asks about sharing again. Sets $SharedWith when it worked and $ShareFailed when it was refused; an empty list does neither.
+function Invoke-ShareWithPeople {
   $emails = Read-Answer 'Type their work emails, separated by commas.' ''
   if ($emails) {
     $emails = $emails -replace '\s', ''
     Write-Step "Sharing with $emails"
     Invoke-Ms app share "$emails"
     if ($LASTEXITCODE -ne 0) {
-      $ShareFailed = $true
-      # The setting first, so a window closed on the stop loses nothing: the next update asks about sharing again.
+      $script:ShareFailed = $true
       Write-Setting 'share-later' "yes`r`n"
       Show-Info (Get-ShareStop 'people' $emails $MsSaid)
     }
-    else { $SharedWith = $emails }
+    else { $script:ShareFailed = $false; $script:SharedWith = $emails }
   }
+}
+if ($who -like 'Specific*') {
+  Invoke-ShareWithPeople
 } elseif ($who -like 'Anyone*') {
   Write-Step 'Creating a link for your organization'
   $out = Invoke-Ms -Read app share link create
+  # The exit code and Microsoft's line are read right after the call, before anything else runs.
+  $linkCode = $LASTEXITCODE
+  $linkSaid = $MsSaid
   Write-Host $out
-  $link = Get-FirstUrl $out
+  # A link counts as made only when the call exited 0 and printed an address that is not the app's own (the Module's shareLink).
+  $link = Get-ShareLink $out $linkCode "$url"
   if ($link) { $url = $link; $LinkMade = $true }
+  else {
+    # Nobody is added yet: the setting first, then the stop and the offer in one dialog (Cancel declines).
+    $ShareFailed = $true
+    Write-Setting 'share-later' "yes`r`n"
+    $offer = Get-ShareOffer
+    if (Confirm-Step ((Get-ShareStop 'link' '' $linkSaid) + "`r`n`r`n" + $offer[0]) $offer[1]) { Invoke-ShareWithPeople }
+  }
 }
 # The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
 if ($AskedShare -and -not $ShareFailed) { Remove-Item -LiteralPath $ShareLaterFile -Force -ErrorAction SilentlyContinue }
