@@ -39,12 +39,16 @@
 //   <ms auth status --json> | node scripts/install/setup-check.mjs account
 //     0  the account the tool says is signed in is printed (activeAccount below), for the words before the upload
 //     1  it names none: the words say "the same work or school account you used at the start"
-//   <what git push printed on its error stream> | node scripts/install/setup-check.mjs git-retry
-//     0  setup uploads once more: "sign-in" (the host refused a sign-in and no sign-in window was closed) or "check-timeout"
-//        (a check on Microsoft's side timed out: wait a few seconds first) is printed (gitSaid below)
+//   <what git push printed on its error stream> | node scripts/install/setup-check.mjs git-retry [<kinds already tried>]
+//     0  setup uploads once more (uploadRetry below): "<kind> <seconds to wait> <line to show>" is printed, the kind "sign-in"
+//        (the host refused a sign-in and no sign-in window was closed) or "check-timeout" (a check on Microsoft's side timed
+//        out). The kinds already tried come as words or as one list; each kind runs once a run
 //     1  it doesn't: stop
 //   <what git push printed on its error stream> | node scripts/install/setup-check.mjs upload-stop [<account>]
 //     0  the stop's words are printed: why the upload stopped, whose move it is, and "Git said:" with the line (uploadStop)
+//   node scripts/install/setup-check.mjs upload-words <first|update> <window> [<account>]
+//     0  the words before the upload are printed, one paragraph a line (uploadWords): <window> as the advice names it ("the
+//        black window", "the Terminal window"), <account> the one setup signed in with
 //   node scripts/install/setup-check.mjs tee-errors <errors file> <program> [<argument> ...]   (Windows)
 //     Runs the program through cmd.exe with this window's input and output, and shows what it prints on its error stream on
 //     this window as it comes, without colour codes, while keeping it (with them) in the errors file. The exit code is the
