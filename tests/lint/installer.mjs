@@ -106,6 +106,11 @@
 // A move within one folder gives the name a new file, and the running bash keeps reading the file it opened. No Mac script may write
 // an Update Mordecai.command with an output redirect into it, a copy onto it or tee; install-mac.sh moves a file over the setup
 // folder's icon and over the Desktop's. Proven on fixtures every run: the in-place write fails, the move passes.
+// Twentieth rule: winget's result (#321). Both Windows routes read winget's code: install-windows.ps1's Install-Program reads
+// $LASTEXITCODE on the line right after winget and rebuilds PATH from the saved PATH (Update-Path) only in the branch for a code
+// that went in; the two shells list the same went-in codes; and each winget-step sentence (WINGET_STEP_SENTENCES) is the same on
+// both routes, compared as printed words (cmd's echo lines joined with one space, carets removed; PowerShell's `r`n as one space)
+// with the re-run phrase and the shown values each one placeholder. Proven on fixtures every run, today's Install-Program among them.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -118,7 +123,9 @@ import {
   clearTool,
   errorLine,
   foreignSdkImports,
+  GIT_FLOOR,
   gestaltNamed,
+  gitFloorStop,
   gitSaid,
   iconWhere,
   joinSentences,
@@ -546,6 +553,108 @@ export function routeChecksDiffer(texts) {
   for (const [rel, line] of rest) {
     if (line !== first[1]) problems.push(`${rel}: the route-check line differs from ${first[0]}'s, byte for byte. Every Windows shell makes the same check, so a fix lands in each: ${JSON.stringify(line)} against ${JSON.stringify(first[1])}.`);
   }
+  return problems;
+}
+
+// ---- The twentieth rule: winget's result (#321) ----
+
+// The two Windows shells that ask winget for Git and Node.js before Node.js exists (docs/adr/0016).
+export const WINGET_SHELLS = { cmd: "scripts/install/install-windows.cmd", ps: "scripts/install/install-windows.ps1" };
+// The start of each message the winget step can show, the same sentences on both routes. Later steps add theirs here.
+export const WINGET_STEP_SENTENCES = ["Windows couldn't install Git", "Windows couldn't install Node.js"];
+// The re-run phrase a sentence ends with ("double-click Install-Mordecai again", "double-click Get-Mordecai (or ...) again"; the
+// ban pattern #311's table is held to), and a shell's phrase variable or function: one placeholder before sentences are compared.
+const RERUN_PHRASE = /double-click(ing)?\b[^.\n]{0,80}\bagain/gi;
+const RERUN_VARIABLE = /%[A-Za-z_]*(AGAIN|RERUN|PHRASE)[A-Za-z_]*%|\$\((Get-[A-Za-z]*(Again|Rerun|Phrase)[A-Za-z]*)[^)]*\)|\$(script:)?[A-Za-z_]*(Again|Rerun|Phrase)[A-Za-z_]*/gi;
+// A value a sentence shows (winget's code): a cmd variable or a PowerShell variable or subexpression.
+const SHELL_VALUE = /%~?[A-Za-z_]\w*%|%~?\d|\$\([^()]*\)|\$(script:|env:)?[A-Za-z_]\w*/g;
+const sentenceShape = (text) =>
+  text.replace(RERUN_VARIABLE, "{again}").replace(RERUN_PHRASE, "{again}").replace(SHELL_VALUE, "{value}").replace(/\s+/g, " ").trim();
+
+/** Each message install-windows.cmd prints, as printed words: a run of consecutive echo lines joined with one space, cmd's
+ * escape carets removed and the "Setup stopped: " it prints before every stop left out. */
+export function cmdMessages(text) {
+  const messages = [];
+  let current = null;
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*echo (.*)$/i.exec(line);
+    if (m) current = current === null ? m[1] : `${current} ${m[1]}`;
+    else if (current !== null) {
+      messages.push(current);
+      current = null;
+    }
+  }
+  if (current !== null) messages.push(current);
+  return messages.map((m) => m.replace(/\^(.)/g, "$1").replace(/^Setup stopped: /, "").replace(/\s+/g, " ").trim());
+}
+
+/** Each double-quoted string install-windows.ps1 holds, line by line, as printed words: its `r`n line breaks as one space. */
+export function psMessages(text) {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*#/.test(line))
+    .flatMap((line) => [...line.matchAll(/"((?:[^"`]|`.|"")*)"/g)].map((m) => m[1].replace(/(`r|`n)+/g, " ").replace(/""/g, '"').replace(/\s+/g, " ").trim()));
+}
+
+/** The winget step's sentences differ between the two shells (`texts`: { cmd, ps }), compared as printed words with the re-run
+ * phrase and the shown values each one placeholder; or a sentence is missing from a shell, or there twice. */
+export function wingetSentenceProblems(texts, anchors = WINGET_STEP_SENTENCES) {
+  const problems = [];
+  const found = { cmd: cmdMessages(texts.cmd), ps: psMessages(texts.ps) };
+  for (const anchor of anchors) {
+    const each = {};
+    for (const shell of ["cmd", "ps"]) {
+      const hits = found[shell].filter((m) => m.includes(anchor));
+      if (hits.length !== 1) problems.push(`${WINGET_SHELLS[shell]}: has ${hits.length} messages with "${anchor}"; it needs exactly one, the same sentence as ${WINGET_SHELLS[shell === "cmd" ? "ps" : "cmd"]}.`);
+      else each[shell] = hits[0];
+    }
+    if (each.cmd !== undefined && each.ps !== undefined && sentenceShape(each.cmd) !== sentenceShape(each.ps)) {
+      problems.push(`The message with "${anchor}" differs between the Windows routes, as printed words: ${JSON.stringify(sentenceShape(each.cmd))} (install-windows.cmd) against ${JSON.stringify(sentenceShape(each.ps))} (install-windows.ps1). A Manager on either route reads the same sentence.`);
+    }
+  }
+  return problems;
+}
+
+/** winget's went-in codes as each shell lists them (cmd: set "WINGET_WENT_IN=..."; PowerShell: $WingetWentIn = @(...)): one
+ * definition each, the same codes in the same order. */
+export function wentInListProblems(texts) {
+  const read = {
+    cmd: [...texts.cmd.matchAll(/^set "WINGET_WENT_IN=([^"]*)"\s*$/gm)].map((m) => m[1].trim().split(/\s+/)),
+    ps: [...texts.ps.matchAll(/^\$WingetWentIn = @\(([^)]*)\)\s*$/gm)].map((m) => m[1].split(",").map((c) => c.trim())),
+  };
+  const problems = [];
+  for (const shell of ["cmd", "ps"]) {
+    if (read[shell].length !== 1) problems.push(`${WINGET_SHELLS[shell]}: defines winget's went-in codes ${read[shell].length} times; it needs exactly one list.`);
+  }
+  if (problems.length) return problems;
+  const norm = (codes) => codes.map((c) => (/^0x[0-9a-f]{8}$/i.test(c) ? `0x${c.slice(2).toUpperCase()}` : `bad:${c}`)).join(" ");
+  const [cmd, ps] = [norm(read.cmd[0]), norm(read.ps[0])];
+  if (cmd.includes("bad:") || ps.includes("bad:")) problems.push(`winget's went-in codes must each be 0x and 8 hex digits: ${cmd} (install-windows.cmd), ${ps} (install-windows.ps1).`);
+  else if (cmd !== ps) problems.push(`winget's went-in codes differ between the Windows routes: ${cmd} (install-windows.cmd) against ${ps} (install-windows.ps1).`);
+  return problems;
+}
+
+/** install-windows.ps1's Install-Program rebuilds PATH from the computer's saved PATH (Update-Path) only after it read winget's
+ * code ($LASTEXITCODE on the line right after winget) and only in the branch for a code that went in ($WingetWentIn); no other
+ * code calls Update-Path. */
+export function wingetCodeProblems(text) {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((l) => /^function Install-Program\b/.test(l));
+  if (start < 0) return [`${WINGET_SHELLS.ps}: has no Install-Program, which asks winget for Git and Node.js.`];
+  let end = lines.findIndex((l, i) => i > start && /^\}/.test(l));
+  if (end < 0) end = lines.length;
+  const problems = [];
+  const at = (i) => `${WINGET_SHELLS.ps}:${i + 1}`;
+  const winget = lines.findIndex((l, i) => i > start && i < end && /^\s*&\s*winget\b/.test(l));
+  const read = winget >= 0 && winget + 1 < end && /\$LASTEXITCODE\b/.test(lines[winget + 1]) ? winget + 1 : -1;
+  if (winget < 0) problems.push(`${WINGET_SHELLS.ps}: Install-Program runs no winget.`);
+  else if (read < 0) problems.push(`${at(winget + 1)}: the line after winget doesn't read $LASTEXITCODE. Read winget's code there, before anything else runs.`);
+  lines.forEach((line, i) => {
+    if (!/\bUpdate-Path\b/.test(line) || /^function Update-Path\b/.test(line) || /^\s*#/.test(line)) return;
+    if (i <= start || i >= end) problems.push(`${at(i)}: calls Update-Path outside Install-Program. PATH is rebuilt from the saved PATH only after winget's code went in.`);
+    else if (read < 0 || i <= read) problems.push(`${at(i)}: calls Update-Path before winget's code is read. A code that didn't go in must not load the saved PATH.`);
+    else if (!/^\s*if \([^{]*\$WingetWentIn\b[^{]*\)\s*\{[^}]*\bUpdate-Path\b/.test(line)) problems.push(`${at(i)}: calls Update-Path outside the branch for a code that went in (an if on $WingetWentIn, on the same line).`);
+  });
   return problems;
 }
 
@@ -1734,6 +1843,37 @@ function lint() {
     const none = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "account"], { input: ACCOUNT_TESTS[2][0], encoding: "utf8" });
     if (none.status !== 1 || none.stdout !== "") failures.push(`self-test: setup-check.mjs account (signed out) gave exit ${none.status} and ${JSON.stringify(none.stdout)}`);
   }
+  // The Git floor (setup-check.mjs gitFloorStop, git-floor): after `git init -b main` failed, what `git --version` said gives the stop
+  // that names the version found and the one needed, or nothing (the stop keeps its own words) when Git meets the floor or the text
+  // names no version. The "2.28" in the sentence is the constant's.
+  {
+    const tooOld = (found) =>
+      `Couldn't prepare this folder with Git. Mordecai needs Git ${GIT_FLOOR} or newer, and this computer has Git ${found}. Update Git (git-scm.com has the newest), or ask your IT admin to update it, then run setup again.`;
+    if (GIT_FLOOR !== "2.28") failures.push(`self-test: GIT_FLOOR is ${JSON.stringify(GIT_FLOOR)}, not "2.28" (git init -b, which every installer runs, came in Git 2.28)`);
+    const FLOOR_TESTS = [
+      ["git version 2.20.1.windows.1\n", tooOld("2.20.1")],
+      ["git version 2.20.1\n", tooOld("2.20.1")],
+      ["2.27.9", tooOld("2.27.9")],
+      ["git version 1.9.5.msysgit.0\r\n", tooOld("1.9.5")],
+      ["git version 2.28.0", ""],
+      ["git version 2.28.0.windows.1\r\n", ""],
+      ["git version 2.39.5 (Apple Git-154)\n", ""],
+      ["git version 3.0.0", ""],
+      ["", ""],
+      ["'git' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n", ""],
+      ["xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools), missing xcrun at: /Library/Developer/CommandLineTools/usr/bin/xcrun\n", ""],
+    ];
+    for (const [text, want] of FLOOR_TESTS) {
+      const got = gitFloorStop(text);
+      if (got !== want) failures.push(`self-test: gitFloorStop(${JSON.stringify(text)}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    }
+    const floor = (input) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "git-floor"], { input, encoding: "utf8" });
+    for (const [text, want] of [FLOOR_TESTS[0], FLOOR_TESTS[4], FLOOR_TESTS[9]]) {
+      const run = floor(text);
+      const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
+      if (!ok) failures.push(`self-test: setup-check.mjs git-floor (${JSON.stringify(text)}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    }
+  }
   // The relay the Windows installers run every setup tool call through: the program's error stream on this window as it comes
   // and whole in the file, its exit code ours; a program that can't start gives exit 1 and the file its error.
   if (process.platform === "win32") {
@@ -2416,6 +2556,61 @@ function lint() {
     for (const rel of ROUTE_SHELLS) {
       failures.push(...routeCheckProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8"), harnessText));
     }
+  }
+
+  // ---- Twentieth rule: winget's result, read the same way on both Windows routes ----
+  {
+    const gitCmd = [
+      ":git_failed",
+      "echo.",
+      "echo Setup stopped: Windows couldn't install Git (winget ended with code 0x%WINGET_HEX%). Install Git for",
+      "echo Windows yourself from git-scm.com, or ask your IT admin to install it, then double-click Install-Mordecai again.",
+      "goto finished",
+    ];
+    const nodeCmd = [
+      ":node_failed",
+      "echo Setup stopped: Windows couldn't install Node.js (winget ended with code 0x%WINGET_HEX%). Ask your IT admin to install Node.js 24 or newer (an LTS version) on this computer, then double-click Install-Mordecai again.",
+      "goto finished",
+    ];
+    const cmdList = 'set "WINGET_WENT_IN=0x8A15002B 0x8A150061 0x8A150109 0x8A15010D"';
+    const cmd = [cmdList, ...gitCmd, ...nodeCmd, ""].join("\r\n");
+    const todayInstall = [
+      "function Install-Program([string]$name, [string]$wingetId, [string]$page) {",
+      "  if (Test-Command 'winget') {",
+      "    & winget install --id $wingetId -e --silent --accept-package-agreements --accept-source-agreements",
+      "    Update-Path",
+      "  }",
+      "}",
+    ];
+    const fixedInstall = [
+      ...todayInstall.slice(0, 3),
+      "    $code = $LASTEXITCODE",
+      "    if ($code -eq 0 -or $WingetWentIn -contains $code) { Update-Path } else { $script:WingetHex = '{0:X8}' -f $code }",
+      ...todayInstall.slice(4),
+    ];
+    const psList = "$WingetWentIn = @(0x8A15002B, 0x8A150061, 0x8A150109, 0x8A15010D)";
+    const gitPs = `  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Git (winget ended with code 0x$WingetHex). Install Git for Windows yourself from git-scm.com, or ask your IT admin to install it, then double-click Install-Mordecai again." }`;
+    const nodePs = `  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Node.js (winget ended with code 0x$WingetHex). Ask your IT admin to install Node.js 24 or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }`;
+    const ps = (install, more = []) => ["function Update-Path {", "}", psList, ...install, gitPs, nodePs, ...more, ""].join("\r\n");
+    expectProblems("Install-Program that reads winget's code, then rebuilds PATH only for a code that went in", wingetCodeProblems(ps(fixedInstall)), 0);
+    // Today's shape: winget's code never read (one problem), and Update-Path before it is (another).
+    expectProblems("today's Install-Program: Update-Path with winget's code never read", wingetCodeProblems(ps(todayInstall)), 2);
+    expectProblems("Update-Path before the code is read", wingetCodeProblems(ps([...fixedInstall.slice(0, 2), "    Update-Path", ...fixedInstall.slice(2)])), 1);
+    expectProblems("Update-Path after the code, outside the went-in branch", wingetCodeProblems(ps([...fixedInstall.slice(0, 4), "    Update-Path", ...fixedInstall.slice(4)])), 1);
+    expectProblems("Update-Path outside Install-Program", wingetCodeProblems(ps(fixedInstall, ["Update-Path"])), 1);
+    expectProblems("an installer with no Install-Program", wingetCodeProblems("Write-Host hi"), 1);
+    const texts = { cmd, ps: ps(fixedInstall) };
+    expectProblems("the same went-in lists", wentInListProblems(texts), 0);
+    expectProblems("went-in lists that differ", wentInListProblems({ ...texts, ps: texts.ps.replace("0x8A150109, ", "") }), 1);
+    expectProblems("went-in lists in another order", wentInListProblems({ ...texts, cmd: cmd.replace("0x8A15002B 0x8A150061", "0x8A150061 0x8A15002B") }), 1);
+    expectProblems("a shell with no went-in list", wentInListProblems({ ...texts, cmd: cmd.replace(cmdList, "") }), 1);
+    expectProblems("the same winget-step sentences, the cmd one wrapped over two echo lines", wingetSentenceProblems(texts), 0);
+    expectProblems("a Git stop sentence differing by one character between the shells", wingetSentenceProblems({ ...texts, cmd: cmd.replace("ask your IT admin to install it", "ask your IT admin to install it.") }), 1);
+    expectProblems("a cmd sentence with an escape caret reads as printed", wingetSentenceProblems({ ...texts, cmd: cmd.replace("(an LTS version)", "^(an LTS version^)") }), 0);
+    expectProblems("a re-run phrase from a phrase variable reads as the phrase", wingetSentenceProblems({ ...texts, ps: texts.ps.replace("then double-click Install-Mordecai again.\" }\r\n  if", "then $(Get-RerunPhrase).\" }\r\n  if") }), 0);
+    expectProblems("a sentence missing from a shell", wingetSentenceProblems({ ...texts, ps: texts.ps.replace(nodePs, "") }), 1);
+    const real = { cmd: readApp(WINGET_SHELLS.cmd), ps: readApp(WINGET_SHELLS.ps) };
+    failures.push(...wingetCodeProblems(real.ps), ...wentInListProblems(real), ...wingetSentenceProblems(real));
   }
 
   // ---- Fifteenth rule: the released getters that ran where they were double-clicked land in Get-Mordecai.cmd's colons ----

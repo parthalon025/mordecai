@@ -16,7 +16,8 @@ $script:OriginalAppId = 'ae965b09-e8d9-4df7-838a-94b9628c18d7'
 $script:Connectors = @('onedriveforbusiness', 'excelonlinebusiness', 'microsoftforms', 'office365', 'sharepointonline', 'office365users')
 $script:GestaltConnector = 'microsoftcopilotstudio'
 # Buttons the harness never presses: they open a browser, run winget, or register a scheduled task.
-$script:NeverClick = @('Open Mordecai', 'Open download page', 'Install', 'Check weekly')
+# Install is not among them: Get-ClickRisk allows it only where the stand-in winget answers, and only once a run.
+$script:NeverClick = @('Open Mordecai', 'Open download page', 'Check weekly')
 $script:TaskName = 'Mordecai update check'
 # What the installer writes to the clipboard: the app's link, on the fake host.
 $script:FakeLink = '^https://apps\.fake-ms\.invalid/'
@@ -239,7 +240,7 @@ function Get-ToolTreeDrift([string]$Setup, [string]$LockFile) {
 
 # What a double-click gets from Explorer, rebuilt from the registry, with every per-user folder moved into the sandbox.
 # Nothing of this shell's own environment (Git Bash, pwsh 7's PSModulePath, MORDECAI_*) leaks in.
-function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst, [string]$NpmCache, [switch]$Bare) {
+function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst, [string]$NpmCache, [switch]$Bare, [string[]]$BareKeep = @()) {
   $e = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
   $skip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|GCM_.*|XDG_.*|HOME.*)$'
   foreach ($scope in 'Machine', 'User') {
@@ -258,7 +259,8 @@ function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst,
   $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
   # A bare computer's machine and user PATH lose every folder that holds Git, Node.js, npm or winget (Get-BarePath); what the run
   # adds in front stays: the stand-in winget and the PowerShell shims (New-Shims -Bare adds no npm shim: npm needs Node.js).
-  if ($Bare) { $machinePath = Get-BarePath $machinePath; $userPath = Get-BarePath $userPath }
+  # -BareKeep: the programs a bare computer keeps (git.exe for a phase with KeepGit, so only Node.js is missing).
+  if ($Bare) { $machinePath = Get-BarePath $machinePath $BareKeep; $userPath = Get-BarePath $userPath $BareKeep }
   $e['Path'] = (@($PathFirst) + @($machinePath, $userPath) | Where-Object { $_ }) -join ';'
   $e['PSModulePath'] = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
   $drive = Split-Path -Qualifier $Sandbox.Home
@@ -367,8 +369,9 @@ function Get-PowerShellStartsDir($Sandbox) { Join-Path (Get-RecordingPowerShellD
 # a powershell.exe that records the command line of every start, answers nothing and so makes the run red for any start but
 # the route check (recording-powershell.cs, Test-PowerShellStarts); -Blocked 'file', one Windows can't run, which is what
 # fresh-node proves the route check against; or -PolicyPowerShell, one that runs scripts under an execution policy as Group
-# Policy would (HARNESS_PS_POLICY in the installer's environment; policy-powershell.cs).
-function New-Shims($Sandbox, [switch]$FakeBuild, [ValidateSet('', 'recording', 'file')][string]$Blocked = '', [switch]$PolicyPowerShell, [switch]$Bare) {
+# Policy would (HARNESS_PS_POLICY in the installer's environment; policy-powershell.cs). -Git <mode>: a git first on PATH that
+# answers as that mode's Git and runs this computer's Git for everything else (fake-git.mjs path-git; old: Git 2.20.1).
+function New-Shims($Sandbox, [switch]$FakeBuild, [ValidateSet('', 'recording', 'file')][string]$Blocked = '', [switch]$PolicyPowerShell, [switch]$Bare, [string]$Git = '') {
   if ($PolicyPowerShell) {
     $dir = Join-Path $Sandbox.Harness 'shim-policy-powershell'
     New-Item -ItemType Directory -Force -Path $dir | Out-Null
@@ -397,6 +400,15 @@ function New-Shims($Sandbox, [switch]$FakeBuild, [ValidateSet('', 'recording', '
       # Not a program: Windows refuses to start it, as it does a PowerShell that policy blocks.
       [IO.File]::WriteAllText($exe, "PowerShell is blocked on this computer (tests/installer).`r`n")
     }
+    $first += $dir
+  }
+  if ($Git) {
+    if ($Bare) { throw 'A bare computer has no Git, so it has no stand-in Git either (Git with Bare).' }
+    # This computer's Git, found before the stand-in's folder is on any PATH: the one every call the mode doesn't answer runs.
+    $realGit = (Get-Command git.exe -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $dir = Join-Path $Sandbox.Harness "shim-git-$Git"
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    [IO.File]::WriteAllText((Join-Path $dir 'git.cmd'), "@node `"$script:FakeGit`" path-git $Git `"$realGit`" %*`r`n@exit /b %ERRORLEVEL%`r`n", [Text.ASCIIEncoding]::new())
     $first += $dir
   }
   return $first
@@ -458,11 +470,13 @@ function Get-PowerShellStartsSymptom([string[]]$Problems, [string]$Symptom = '')
 $script:BareProbes = @('git.exe', 'node.exe', 'npm.cmd', 'winget.exe')
 
 # $Path without the folders that hold Git, Node.js, npm or winget (WindowsApps, where winget's alias lives, included).
-function Get-BarePath([string]$Path) {
+# -Keep: programs the bare computer keeps (KeepGit: git.exe), whose folders stay unless they hold another of the four.
+function Get-BarePath([string]$Path, [string[]]$Keep = @()) {
+  $probes = @($script:BareProbes | Where-Object { $_ -notin $Keep })
   $keep = foreach ($entry in ($Path -split ';' | Where-Object { $_ })) {
     $expanded = [Environment]::ExpandEnvironmentVariables($entry)
     $has = $false
-    foreach ($name in $script:BareProbes) { if (Test-Path -LiteralPath (Join-Path $expanded $name) -ErrorAction SilentlyContinue) { $has = $true; break } }
+    foreach ($name in $probes) { if (Test-Path -LiteralPath (Join-Path $expanded $name) -ErrorAction SilentlyContinue) { $has = $true; break } }
     if (-not $has) { $entry }
   }
   return ($keep -join ';')
@@ -513,6 +527,82 @@ function Get-UnsafeWingetAnswer([object[]]$Console, [string]$Path, [string]$Stan
     if ($risk) { return $risk }
   }
   return $null
+}
+
+# winget's codes that mean the program is there (no applicable update, already installed, restart to finish, another version
+# installed), as both Windows installers list them (WINGET_WENT_IN, $WingetWentIn; the self-test checks install-windows.cmd's).
+$script:WingetWentIn = @('0x8A15002B', '0x8A150061', '0x8A150109', '0x8A15010D')
+# Every package id the Windows installers can ask winget for.
+$script:InstallerWingetIds = @('Git.Git', 'OpenJS.NodeJS.LTS')
+
+# Why the driver must not click $Button in a setup dialog, or $null. Never: the buttons in NeverClick. Install (the PowerShell
+# route's "Install it now?") runs winget: allowed only while the stand-in in $StandInDir is the first winget on the run's $Path
+# and has had no call yet in this run ($WingetCalls, from its log); a second Install dialog in one run is refused, so the run
+# ends red. Download (the Node.js download question) only when $DownloadDir, the run's MORDECAI_DOWNLOAD_DIR, is the
+# sandbox's folder (the caller passes it only then).
+function Get-ClickRisk([string]$Button, [string]$Path, [string]$StandInDir, [int]$WingetCalls, [string]$DownloadDir) {
+  if ($Button -in $script:NeverClick) { return "the plan may not click '$Button'" }
+  if ($Button -eq 'Install') {
+    $found = Resolve-OnPath 'winget' $Path
+    if (-not ($found -and $StandInDir -and (Split-Path -Parent $found) -eq $StandInDir)) {
+      $where = if ($found) { "the first winget on its PATH is $found" } else { 'no winget is on its PATH' }
+      return "the plan may not click 'Install': $where, not the stand-in winget in ${StandInDir}: the real winget would start"
+    }
+    if ($WingetCalls -gt 0) { return "the plan may not click 'Install' a second time in one run: the stand-in winget already had $WingetCalls call(s)" }
+  }
+  if ($Button -eq 'Download' -and -not $DownloadDir) { return "the plan may not click 'Download': MORDECAI_DOWNLOAD_DIR isn't the sandbox's folder, so setup would download for real" }
+  return $null
+}
+
+# Why a PowerShell-route bare phase must not run, or $null. install-windows.ps1 rebuilds PATH from this computer's saved PATH
+# (Update-Path) after a winget code that went in, which the harness can't sandbox: so every id the installer can ask for must
+# answer a code that didn't go in ($Answers: id -> @{ Code; Says } or @{ UserGit }; an id with no answer exits 0), and the
+# installer under test ($InstallerText) must read winget's code before it rebuilds PATH (Get-WingetCodeProblem).
+function Get-PathRebuildRisk([hashtable]$Answers, [string]$InstallerText) {
+  foreach ($id in $script:InstallerWingetIds) {
+    $a = if ($Answers) { $Answers[$id] } else { $null }
+    $why = if (-not $a) { 'has no answer, so the stand-in exits 0' }
+    elseif ($a.UserGit) { 'answers user-Git (exit 0)' }
+    elseif ([Convert]::ToUInt32(($a.Code -replace '^0x', ''), 16) -eq 0) { 'answers exit 0' }
+    elseif (@($script:WingetWentIn | Where-Object { $_ -eq $a.Code }).Count) { "answers $($a.Code), a code that went in" }
+    else { $null }
+    if ($why) { return "$id $why, and install-windows.ps1 would then rebuild PATH from this computer's saved PATH" }
+  }
+  $problem = Get-WingetCodeProblem $InstallerText
+  if ($problem) { return "install-windows.ps1 $problem, which loads this computer's saved PATH" }
+  return $null
+}
+
+# Why install-windows.ps1's Install-Program could rebuild PATH without reading winget's code first, or $null: the line after
+# the winget call must read $LASTEXITCODE, and no Update-Path may come before it. The installer lint holds the same shape.
+function Get-WingetCodeProblem([string]$Text) {
+  $lines = $Text -split '\r?\n'
+  $start = [Array]::FindIndex($lines, [Predicate[string]] { param($l) $l -match '^function Install-Program\b' })
+  if ($start -lt 0) { return 'has no Install-Program' }
+  $end = [Array]::FindIndex($lines, ($start + 1), [Predicate[string]] { param($l) $l -match '^\}' })
+  if ($end -lt 0) { $end = $lines.Count }
+  $body = @($lines[$start..($end - 1)])
+  $winget = [Array]::FindIndex($body, [Predicate[string]] { param($l) $l -match '^\s*&\s*winget\b' })
+  $update = [Array]::FindIndex($body, [Predicate[string]] { param($l) $l -match '\bUpdate-Path\b' })
+  if ($winget -lt 0) { return "runs no winget in Install-Program" }
+  if ($winget + 1 -ge $body.Count -or $body[$winget + 1] -notmatch '\$LASTEXITCODE') { return "doesn't read winget's code on the line after winget, and calls Update-Path" }
+  if ($update -ge 0 -and $update -le $winget + 1) { return "calls Update-Path before it reads winget's code" }
+  return $null
+}
+
+# Writes the stand-in winget's answers (scenarios.ps1, Winget: id -> @{ Code = '0x<8 hex digits>'; Says = '<line>' }) as the
+# file HARNESS_WINGET_ANSWERS names (winget-standin.cs reads it). Returns its path.
+function Write-WingetAnswers([string]$Dir, [hashtable]$Answers) {
+  New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+  $file = Join-Path $Dir 'winget-answers.txt'
+  $lines = foreach ($id in ($Answers.Keys | Sort-Object)) {
+    $a = $Answers[$id]
+    if ($a.UserGit) { throw "The stand-in winget has no user-Git answer yet ($id)." }
+    if ($a.Code -notmatch '^0x[0-9A-Fa-f]{8}$') { throw "The stand-in winget's answer for $id needs Code = '0x<8 hex digits>' (got '$($a.Code)')." }
+    "$id $($a.Code) $($a.Says)"
+  }
+  [IO.File]::WriteAllText($file, (@($lines) -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($false))
+  return $file
 }
 
 # Builds the stand-in winget (winget-standin.cs) as winget.exe in $Dir. Returns its folder, program and log.
@@ -739,9 +829,12 @@ function Invoke-Control($Element, $Pattern) {
   }
 }
 
-function Invoke-DialogRule($Dialog, $Rule) {
+# $Guard: what Get-ClickRisk weighs for this run (@{ Path; StandInDir; WingetCalls; DownloadDir }); without one, Install and
+# Download are refused like the NeverClick buttons.
+function Invoke-DialogRule($Dialog, $Rule, $Guard = @{}) {
   $click = $Rule.Click
-  if ($click -in $script:NeverClick) { throw "The plan may not click '$click'." }
+  $risk = Get-ClickRisk $click "$($Guard.Path)" "$($Guard.StandInDir)" ([int]$Guard.WingetCalls) "$($Guard.DownloadDir)"
+  if ($risk) { throw "Refused: $risk." }
   if ($Rule.ContainsKey('Fill')) {
     if (-not $Dialog.Edits.Count) { throw "No text box to fill in: $($Dialog.Text)" }
     $Dialog.Edits[0].GetCurrentPattern([Windows.Automation.ValuePattern]::Pattern).SetValue([string]$Rule.Fill)
@@ -768,7 +861,9 @@ function Invoke-DialogRule($Dialog, $Rule) {
 # $WindowChecks: a folder (FAKE_MS_WINDOW) where each "(fake ms: window check <id>)" line the black window shows is answered
 # with a file named <id>, while the fake ms that printed it waits (Test-MsConsole). LastDialog is the text of the last dialog.
 # $WingetStandIn: the stand-in winget's folder. A yes to "Install it now?" is not typed while the first winget on the run's PATH
-# is anything else (the run ends with that as its symptom): the real winget would start.
+# is anything else (the run ends with that as its symptom): the real winget would start. A dialog button is clicked only when
+# Get-ClickRisk allows it on the run's PATH, the stand-in's calls in this run (its log) and $DownloadDir; a refused click
+# ends the run red with the refusal as its symptom (the dialog's Cancel is clicked instead, so setup stops there).
 function Invoke-Installer {
   param(
     [string]$File,
@@ -780,9 +875,15 @@ function Invoke-Installer {
     [int]$TimeoutSeconds = 900,
     [scriptblock]$Say = { param($line) },
     [string]$WindowChecks = '',
-    [string]$WingetStandIn = ''
+    [string]$WingetStandIn = '',
+    [string]$DownloadDir = ''
   )
   $start = Get-Date
+  $wingetLog = if ($WingetStandIn) { Join-Path $WingetStandIn 'winget-calls.jsonl' } else { '' }
+  $wingetBefore = if ($wingetLog) { @(Read-JsonLines $wingetLog).Count } else { 0 }
+  # What Get-ClickRisk weighs for a click now: the stand-in's calls are this run's, read from its log at the click.
+  $guard = { @{ Path = $Environment['Path']; StandInDir = $WingetStandIn; DownloadDir = $DownloadDir
+      WingetCalls = $(if ($wingetLog) { @(Read-JsonLines $wingetLog).Count - $wingetBefore } else { 0 }) } }
   $psi = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\cmd.exe'), "/c `"`"$File`" 2>&1`"")
   $psi.WorkingDirectory = Split-Path -Parent $File
   $psi.UseShellExecute = $false
@@ -866,6 +967,16 @@ function Invoke-Installer {
           if ($cancel) { [void](Invoke-DialogRule $d @{ Click = 'Cancel' }); & $note '  -> Cancel' }
           continue
         }
+        $g = & $guard
+        $refused = Get-ClickRisk "$($rule.Click)" $g.Path $g.StandInDir $g.WingetCalls $g.DownloadDir
+        if ($refused) {
+          & $note "dialog: $flat"
+          & $note "  -> refused ($refused)"
+          if (-not $result.Symptom) { $result.Symptom = "refused to click '$($rule.Click)': $refused" }
+          $cancel = $d.Buttons | Where-Object { $_.Current.Name -eq 'Cancel' } | Select-Object -First 1
+          if ($cancel) { [void](Invoke-DialogRule $d @{ Click = 'Cancel' }); & $note '  -> Cancel' }
+          continue
+        }
         Start-Sleep -Milliseconds 150   # let the dialog finish showing before it is answered
         $what = @()
         if ($rule.ContainsKey('Fill')) { $what += "fill '$($rule.Fill)'" }
@@ -878,7 +989,7 @@ function Invoke-Installer {
           $result.Symptom = if ($paras[0] -eq 'Setup stopped.' -and $paras.Count -gt 1) { "Setup stopped: $($paras[1])" } else { $flat }
         }
         if ($rule.Done) { $result.Done = $true }
-        if (-not (Invoke-DialogRule $d $rule)) { & $note "  (the dialog was still open 10 s after the click)" }
+        if (-not (Invoke-DialogRule $d $rule $g)) { & $note "  (the dialog was still open 10 s after the click)" }
         $lastActivity = Get-Date
       }
 
@@ -1309,4 +1420,4 @@ function Test-NoNpmCalls([object[]]$NpmCalls) {
   return @(@($NpmCalls) | Where-Object { $_ } | ForEach-Object { "npm was called (npm $(@($_.argv) -join ' ')), which this run must never reach" })
 }
 
-Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId, ToolLockPath, RouteCheckArguments
+Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId, ToolLockPath, RouteCheckArguments, WingetWentIn
