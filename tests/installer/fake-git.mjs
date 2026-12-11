@@ -30,7 +30,11 @@
 //              no real name in it. Nothing trusts it, so curl refuses the connection, as it refuses an inspecting device's
 //              certificate that Windows doesn't accept
 //       reset  it closes the connection when the secure handshake starts (a firewall or proxy that resets it)
+//       refuse  it refuses the request (403), as a proxy that blocks the site does (#380)
+//       sign-in it asks for a sign-in (407, Proxy-Authenticate Negotiate and NTLM), as a company proxy does (#380)
 //       (none) it refuses the request (403)
+//     A proxy settings fixture names this host too (#380, scenarios.ps1 ProxyAnswer), so a getter's retry through the computer's
+//     proxy reaches it; the log's path is the host:port each CONNECT asked for.
 //     No installer file and no other scenario names the test certificate (the installer lint holds it).
 //
 //   node fake-git.mjs credential <get|store|erase>        (Git runs it: the copy's credential.helper)
@@ -219,9 +223,10 @@ const utcTime = (d) => der(0x17, `${d.toISOString().slice(2, 19).replace(/[-T:]/
 /**
  * The test certificate the proxy shows in `cert` mode, made fresh each time: { key, cert } in PEM. One self-signed leaf for
  * PROXY_CERTIFICATE_NAME alone (subject and subject alternative name), basic constraints CA:FALSE (marked critical), for servers
- * only, valid from ten minutes ago for two hours, on a P-256 key that exists only in this process.
+ * only, valid from ten minutes ago for two hours, on a P-256 key that exists only in this process. `serial`: the 16 random bytes its
+ * serial number is made from (the self-test names them).
  */
-export function testCertificate(now = new Date()) {
+export function testCertificate(now = new Date(), { serial: given = crypto.randomBytes(16) } = {}) {
   const { privateKey, publicKey } = crypto.generateKeyPairSync("ec", { namedCurve: "P-256" });
   const ecdsaSha256 = seq(oid("1.2.840.10045.4.3.2"));
   const name = seq(der(0x31, seq(oid("2.5.4.3"), der(0x0c, PROXY_CERTIFICATE_NAME))));
@@ -235,8 +240,10 @@ export function testCertificate(now = new Date()) {
       extension("2.5.29.17", false, seq(der(0x82, PROXY_CERTIFICATE_NAME))), // subject alternative name: the .invalid name
     ),
   );
-  const serial = crypto.randomBytes(16);
-  serial[0] &= 0x7f;
+  // DER's INTEGER is minimal and signed: a first byte from 40 to 7f is never a leading zero (which OpenSSL refuses as "illegal
+  // padding") and never negative.
+  const serial = Buffer.from(given);
+  serial[0] = (serial[0] & 0x3f) | 0x40;
   const tbs = seq(
     der(0xa0, der(0x02, Buffer.from([2]))),
     der(0x02, serial),
@@ -254,11 +261,15 @@ export function testCertificate(now = new Date()) {
 }
 
 /**
- * Answers one CONNECT request as an inspecting proxy in `mode` (cert, reset, or none), never connecting anywhere: `socket` is the
+ * Answers one CONNECT request as an inspecting proxy in `mode` (cert, reset, refuse, sign-in, or none), never connecting anywhere: `socket` is the
  * client's connection, `head` what it already sent past the request, `context` the secure context holding the test certificate.
  */
 export function answerConnect(mode, socket, head, context) {
   socket.on("error", () => {});
+  if (mode === "sign-in") {
+    socket.end("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Negotiate\r\nProxy-Authenticate: NTLM\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    return;
+  }
   if (mode !== "cert" && mode !== "reset") {
     socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
     return;
@@ -447,7 +458,7 @@ function hostMain(harness) {
   const context = tls.createSecureContext(testCertificate());
   server.on("connect", (req, socket, head) => {
     const { run, proxy } = phase();
-    appendJson(logFile, { run, method: "CONNECT", path: req.url ?? "", service: "", auth: "none", status: proxy === "cert" || proxy === "reset" ? 200 : 403, outcome: proxy || "refused" });
+    appendJson(logFile, { run, method: "CONNECT", path: req.url ?? "", service: "", auth: "none", status: proxy === "cert" || proxy === "reset" ? 200 : proxy === "sign-in" ? 407 : 403, outcome: proxy || "refused" });
     answerConnect(proxy, socket, head, context);
   });
   server.listen(0, "127.0.0.1", () => {

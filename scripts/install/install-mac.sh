@@ -28,11 +28,17 @@ export "GIT_CONFIG_KEY_$GIT_SETTINGS=commit.gpgsign" "GIT_CONFIG_VALUE_$GIT_SETT
 # stands in for the publisher: the listed file is copied from that folder in place of curl; the hash, unpack and run checks run either way.
 DOWNLOADS="${MORDECAI_DOWNLOADS:-$APP_DIR/scripts/install/downloads.txt}"
 DOWNLOADS_ANNOUNCED=""   # read_pin says once per run that MORDECAI_DOWNLOADS named the list
+DOWNLOADS_LINE=""        # and keeps that line, so the Node.js question can lead with it
 # A download gives up when it can't connect within DOWNLOAD_CONNECT_WAIT seconds, or when the transfer stays below DOWNLOAD_LOW_SPEED
 # bytes a second for DOWNLOAD_LOW_SPEED_TIME seconds. The two Windows shells name the same three; the installer lint holds them equal.
 DOWNLOAD_CONNECT_WAIT=30
 DOWNLOAD_LOW_SPEED=1000
 DOWNLOAD_LOW_SPEED_TIME=60
+# The Node.js floor: the one place this installer names it, the same number as the two Windows shells' (the installer lint holds them
+# equal). Every Node.js sentence builds its number from it.
+NODE_FLOOR=24
+# Node.js's releases on nodejs.org (spec #361). The download follows no redirect: the release folder answers the file itself.
+NODE_RELEASES="https://nodejs.org/dist"
 # Git Credential Manager's releases on GitHub (spec #369). GitHub answers a release download with one redirect to its download host, so
 # the fetch follows redirects over HTTPS only, at most this many, and must end there (docs/adr/0021).
 GCM_RELEASES="https://github.com/git-ecosystem/git-credential-manager/releases/download"
@@ -253,8 +259,8 @@ gcm_state() {
   esac
 }
 
-# gcm_stop <missing|wont-start>: the Git Credential Manager stop for this Mac (setup-check.mjs gcm-stop), or, when the Module prints
-# nothing, a stop that names no program and asks for an issue (the maintainer's move).
+# gcm_stop <kind>: the Git Credential Manager stop for this Mac (setup-check.mjs gcm-stop: missing, wont-start, or a kind fetch_pinned
+# left in FETCH_STOP), or, when the Module prints nothing, a stop that names no program and asks for an issue (the maintainer's move).
 gcm_stop() {
   local words
   words="$(node "$SETUP_CHECK" gcm-stop mac "$1" 2>/dev/null)" || words=""
@@ -294,7 +300,7 @@ mac_chip() {
 read_pin() {
   local chip found want p v c h f extra
   PIN_VERSION="" PIN_HASH="" PIN_FILE=""
-  [ -n "${MORDECAI_DOWNLOADS:-}" ] && [ -z "$DOWNLOADS_ANNOUNCED" ] && printf '\n%s\n' "Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own." && DOWNLOADS_ANNOUNCED=yes
+  [ -n "${MORDECAI_DOWNLOADS:-}" ] && [ -z "$DOWNLOADS_ANNOUNCED" ] && DOWNLOADS_LINE="Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own." && printf '\n%s\n' "$DOWNLOADS_LINE" && DOWNLOADS_ANNOUNCED=yes
   chip="$(mac_chip)"
   [ -n "$chip" ] && [ -f "$DOWNLOADS" ] || return 1
   found="$(awk -v p="$1" -v c="$chip" '$1 !~ /^#/ && $1 == p && $3 == c' "$DOWNLOADS" 2>/dev/null)" || return 1
@@ -303,6 +309,7 @@ read_pin() {
   [ -n "$f" ] && [ -z "$extra" ] || return 1
   case "$1" in
     git-credential-manager) want="gcm-osx-${chip#darwin-}-$v.tar.gz" ;;
+    node) want="node-v$v-$chip.tar.gz" ;;
     *) return 1 ;;
   esac
   [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && [[ "$h" =~ ^[0-9a-f]{64}$ ]] && [ "$f" = "$want" ] || return 1
@@ -313,7 +320,8 @@ read_pin() {
 # the one way setup gets a pinned program into the setup folder (docs/adr/0021), with the pin read_pin read. It writes the mark (the
 # version being fetched) first, so the uninstaller counts the setup folder as Mordecai's even if the run stops; downloads the listed
 # file from the publisher's release (or copies it from MORDECAI_DOWNLOAD_DIR); checks it against the pinned SHA-256; unpacks it into a
-# fresh unpack folder; runs the program there with its version switch, whose first line, up to any "+", must be the pinned version;
+# fresh unpack folder (Node.js's one top folder stripped); runs the program there with its version switch, whose first line, up to any "+",
+# must be the pinned version (Node.js prints it as v<version>);
 # and only then puts it in place of the folder and deletes the download. curl is /usr/bin/curl with -q first (no personal settings
 # file) and the certificate and settings variables unset for the call: HTTPS only, a failed HTTP answer a failure, the connect wait
 # and the low-speed limit, redirects HTTPS only, at most the most, ending at the redirect host. No certificate check is weakened.
@@ -323,9 +331,11 @@ read_pin() {
 FETCH_STOP=""
 fetch_pinned() {
   local program="$1" unpack="$2" switch="$3" what="$4" mark="$5" folder="$6" download="$7" host="$8" most="$9"
-  local url source checksum got said final
+  local url source checksum got said final exe="$program" strip="" shown="$PIN_VERSION"
   case "$program" in
     git-credential-manager) url="$GCM_RELEASES/v$PIN_VERSION/$PIN_FILE" source=GitHub checksum="the checksum GitHub lists for it" ;;
+    # nodejs.org's tarball holds one top folder (the program is bin/node in it), and its version switch prints v<version>.
+    node) url="$NODE_RELEASES/v$PIN_VERSION/$PIN_FILE" source=nodejs.org checksum="the checksum nodejs.org published" exe=bin/node strip=--strip-components=1 shown="v$PIN_VERSION" ;;
     *) FETCH_STOP=unchecked; return 1 ;;
   esac
   FETCH_STOP=""
@@ -351,11 +361,11 @@ fetch_pinned() {
   fi
   [ "$got" = "$PIN_HASH" ] || { rm -f "${TOOLS:?}/${download:?}"; FETCH_STOP=mismatch; return 1; }
   step "Unpacking $what into the setup folder"
-  (cd "$TOOLS" && mkdir "$unpack" && /usr/bin/tar -xzf "$download" -C "$unpack") >/dev/null 2>&1 ||
+  (cd "$TOOLS" && mkdir "$unpack" && /usr/bin/tar -xzf "$download" -C "$unpack" $strip) >/dev/null 2>&1 ||
     { rm -rf "${TOOLS:?}/${download:?}" "${TOOLS:?}/${unpack:?}"; FETCH_STOP=unpack; return 1; }
-  said="$("$TOOLS/$unpack/$program" "$switch" 2>/dev/null | head -1)"
+  said="$("$TOOLS/$unpack/$exe" "$switch" 2>/dev/null | head -1)"
   said="${said%%+*}"
-  if [ "$(printf '%s' "$said" | tr -d '[:space:]')" != "$PIN_VERSION" ]; then
+  if [ "$(printf '%s' "$said" | tr -d '[:space:]')" != "$shown" ]; then
     rm -rf "${TOOLS:?}/${download:?}" "${TOOLS:?}/${unpack:?}"
     FETCH_STOP=wont-run
     return 1
@@ -374,23 +384,25 @@ fetch_pinned() {
 # earlier run put in the setup folder (gcm) is used, with one line and no question, when it runs and reports the pinned version; else
 # setup asks (missing, or replace when that copy won't start or reports another version), downloads it with fetch_pinned, and uses
 # it: gcm goes first on PATH for this run, so Microsoft's setup tool finds it by name, and setup's Git calls get its helper value
-# (gcm_use_helper). It needs no administrator and writes no Git settings file. Cancel, and every failure until each has its own stop
-# (#376), give the missing stop.
+# (gcm_use_helper). It needs no administrator and writes no Git settings file. A pin it can't use gives the couldn't-check stop before
+# any question; a Mac older than the macOS the pinned copy needs (setup-check.mjs gcm-macos, sw_vers's version) is told so before the
+# question and any download; Cancel gives the missing stop; and each failure of the download gives its own stop (#376).
 gcm_own() {
-  local own="$TOOLS/gcm/git-credential-manager" cause=missing said ask helper
-  read_pin git-credential-manager || gcm_stop missing
+  local own="$TOOLS/gcm/git-credential-manager" cause=missing said ask helper old
+  read_pin git-credential-manager || gcm_stop unchecked
   if [ -e "$own" ]; then
     said="$("$own" --version 2>/dev/null | head -1)"
     said="${said%%+*}"
     if [ "$(printf '%s' "$said" | tr -d '[:space:]')" = "$PIN_VERSION" ]; then cause=""; else cause=replace; fi
   fi
   if [ -n "$cause" ]; then
+    if old="$(node "$SETUP_CHECK" gcm-macos "$(sw_vers -productVersion 2>/dev/null)" 2>/dev/null)" && [ -n "$old" ]; then stop "$old"; fi
     ask="$(node "$SETUP_CHECK" gcm-ask mac "$cause" 2>/dev/null)" || ask=""
     [ -n "$ask" ] || gcm_stop ""
     confirm "$ask
 
 Setup can download Git Credential Manager $PIN_VERSION from its makers' release page on GitHub into the setup folder and use it for Mordecai setup only. That needs no administrator password and changes none of your Git settings." "Download" || gcm_stop missing
-    fetch_pinned git-credential-manager gcm-unpack --version "Git Credential Manager" gcm-version gcm gcm-download.tar.gz "$GCM_REDIRECT_HOST" "$GCM_MOST_REDIRECTS" || gcm_stop missing
+    fetch_pinned git-credential-manager gcm-unpack --version "Git Credential Manager" gcm-version gcm gcm-download.tar.gz "$GCM_REDIRECT_HOST" "$GCM_MOST_REDIRECTS" || gcm_stop "$FETCH_STOP"
     printf '\n%s\n' "Git Credential Manager $PIN_VERSION is ready in the setup folder. Setup uses it for Mordecai setup only."
   else
     printf '\n%s\n' "Using Git Credential Manager $PIN_VERSION from the setup folder, where setup put it earlier."
@@ -399,6 +411,77 @@ Setup can download Git Credential Manager $PIN_VERSION from its makers' release 
   export PATH
   helper="$(node "$SETUP_CHECK" gcm-helper "$own" 2>/dev/null)" || helper=""
   [ -z "$helper" ] || gcm_use_helper "$helper"
+}
+
+# node_stop <kind>: the stop for a Node.js download that failed (fetch_pinned's FETCH_STOP: download, unchecked, mismatch, unpack, or wont-run
+# for a Node.js that won't run or reports another version). Each sentence is the Windows setup's where the advice is the same; each
+# passes stop its second word, as the sentence already says what to do. The mark stays, the download and the unpack folder are gone.
+node_stop() {
+  local words
+  case "$1" in
+    download) words="Couldn't download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
+    mismatch) words="The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. Double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
+    unchecked) words="Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer, then double-click Install-Mordecai again." ;;
+    unpack) words="Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
+    *) words="Node.js was downloaded, but this Mac wouldn't run it from your home folder. Installing Node.js for everyone on this computer needs an administrator: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version), then double-click Install-Mordecai again." ;;
+  esac
+  stop "$words" fresh
+}
+
+# node_own: this Mac has no Node.js at or above the floor on PATH (NODE_MAJOR holds the older major, or nothing). In order: setup's own
+# Node.js from an earlier run (the setup folder's node folder, when it runs and reports the floor or newer) is used, with one line and no
+# question; else the chip and this chip's list line decide whether the question can be asked; then the question, whose download choice
+# fetches Node.js into the setup folder with fetch_pinned (no administrator, nothing outside the setup folder). Its bin folder goes first
+# on PATH for this run only. The page choice and Cancel end as they always did, with exit 0. When the chip or the pin can't be read,
+# nothing is offered: the Terminal says why and today's dialog follows, word for word.
+node_own() {
+  local own="$TOOLS/node/bin/node" said version chip_line page choice question words
+  if [ -x "$own" ]; then
+    said="$("$own" --version 2>/dev/null | head -1 | tr -d '[:space:]')"
+    if [[ "$said" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+$ ]] && [ "${BASH_REMATCH[1]}" -ge "$NODE_FLOOR" ]; then
+      printf '\n%s\n' "Using Node.js ${said#v} from the setup folder, where setup put it earlier."
+      PATH="$TOOLS/node/bin:$PATH"
+      export PATH
+      return 0
+    fi
+  fi
+  page="https://nodejs.org/en/download"
+  if ! read_pin node; then
+    if [ -z "$(mac_chip)" ]; then chip_line="Setup couldn't tell which Node.js build fits this computer, so it can't offer to download Node.js."
+    else chip_line="Setup couldn't check which Node.js build to download (its list of downloads is missing or damaged), so it can't offer to download Node.js."; fi
+    printf '\n%s\n%s\n' "$chip_line" "If the download page's installer asks for an administrator's name and password and you don't have them, ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer."
+    if confirm "Mordecai needs Node.js, version $NODE_FLOOR or newer.
+
+Click Open download page, download the LTS version for Mac and install it. Then double-click Install-Mordecai again." "Open download page"; then
+      open "$page"
+    fi
+    exit 0
+  fi
+  version="$PIN_VERSION"
+  words="Mordecai needs Node.js, version $NODE_FLOOR or newer."
+  [ -z "$NODE_MAJOR" ] || words="$words
+
+This computer has Node.js $NODE_MAJOR, and Mordecai needs $NODE_FLOOR or newer."
+  words="$words
+
+Setup can download Node.js $version from nodejs.org into the setup folder and use it for Mordecai only. That needs no administrator and changes nothing else on this computer.
+
+Or choose the download page, download the LTS version for Mac and install it. Its installer needs an administrator's name and password: if you don't have them, choose Download Node.js for Mordecai only instead. Then double-click Install-Mordecai again."
+  question="$words"
+  # The announced line (the reader printed it in the Terminal) leads the dialog when MORDECAI_DOWNLOADS names the list.
+  [ -z "$DOWNLOADS_LINE" ] || question="$DOWNLOADS_LINE
+
+$words"
+  printf '\n%s\n' "$words"
+  choice="$(choose "$question" "Download Node.js for Mordecai only" "Open the download page")" || exit 0
+  if [ "$choice" != "Download Node.js for Mordecai only" ]; then
+    open "$page"
+    exit 0
+  fi
+  fetch_pinned node node-unpack --version "Node.js" node-version node node-download.tar.gz nodejs.org 0 || node_stop "$FETCH_STOP"
+  printf '\n%s\n' "Node.js $version is ready in the setup folder. Setup uses it for Mordecai only."
+  PATH="$TOOLS/node/bin:$PATH"
+  export PATH
 }
 
 # Every npm install and npm ci goes through npm_call (tests/lint/installer-network.mjs holds the installer to it): npm_call <tool|app>
@@ -497,14 +580,7 @@ fi
 
 step "Checking for Node.js"
 NODE_MAJOR="$(node --version 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/')"
-if [ -z "$NODE_MAJOR" ] || [ "$NODE_MAJOR" -lt 24 ]; then
-  if confirm "Mordecai needs Node.js, version 24 or newer.
-
-Click Open download page, download the LTS version for Mac and install it. Then double-click Install-Mordecai again." "Open download page"; then
-    open "https://nodejs.org/en/download"
-  fi
-  exit 0
-fi
+if [ -z "$NODE_MAJOR" ] || [ "$NODE_MAJOR" -lt "$NODE_FLOOR" ]; then node_own; fi
 
 # Git Credential Manager, checked the setup tool's way (gcm_state; spec #369): the tool won't register the app without it. Nothing is
 # shown when it is ready, and a check that couldn't run goes on as today. Found but not set up: setup's own Git calls use the program
