@@ -63,6 +63,22 @@
 //   node scripts/install/setup-check.mjs upload-words <first|update> <window> [<account>]
 //     0  the words before the upload are printed, one paragraph a line (uploadWords): <window> as the advice names it ("the
 //        black window", "the Terminal window"), <account> the one setup signed in with
+//   <the app's own link on line 1, then what the link call printed on standard output> | node scripts/install/setup-check.mjs share-link <exit-code>
+//     0  a share link was made (shareLink: the call exited 0 and printed a web address that is not the app's own link): the first such
+//        address is printed
+//     1  none was: nothing is printed. The exit code is the link call's, read on the line right after it, digits only
+//   <the typed addresses on line 1, Microsoft's line on line 2> | node scripts/install/setup-check.mjs share-stop <link|people> <ps|node|mac>
+//     0  the stop for a refused share is printed (shareStop): paragraphs a blank line apart, "Microsoft said:" only when line 2 is not
+//        empty (the route passes it only when the call failed), the window phrase from ROUTE_WORDS (none for node: its stop is printed
+//        in the window itself). Line 1 is the cleaned list of addresses for people
+//     2  an unknown kind or route (the usage)
+//   node scripts/install/setup-check.mjs share-offer
+//     0  the offer after a refused link is printed: the question on line 1, the button's label on line 2
+//   <the typed addresses on line 1> | node scripts/install/setup-check.mjs share-closing <link|people|just-me|failed|update|update-people|update-failed> <1|0> <before|after>
+//     0  the sentence before the link (before) or the paragraph after it (after) is printed (shareClosing); nothing is printed when that
+//        part is empty. <1|0> says whether there is any link at all: with 0 the sentence before is empty. 2  an unknown state or word
+//   Everything a Manager or Microsoft can type travels on standard input, never on the command line, and never as JSON; the command
+//   lines hold fixed words and digits only.
 //   node scripts/install/setup-check.mjs updates-words <question|warning|closing> <windows|mac> <setup folder> <program>
 //     The last step's words (updatesWords below), from the state of each part on standard input, one line a part: "files=made",
 //     "desktop=denied", "weekly=declined"; a line "<part>.said=<what the platform said>" adds the one line it said. The parts are
@@ -137,7 +153,7 @@
 //   node scripts/install/setup-check.mjs folder-stop <words file> <app folder> <setup folder> <user folder> <system drive>   (Windows)
 //     Run on both Windows routes after the Node.js check and before the Git Credential Manager check and "Getting Microsoft's setup tool"
 //     (so before every npm call of the run): can the app be built from the app folder's path (folderKind below)? The PowerShell route
-//     runs it with node and reads the words file with .NET; the route without PowerShell imports folderKind and folderStop. The words
+//     runs it with node and reads the words file with .NET; the route without PowerShell imports folderStopWords. The words
 //     go to the file as UTF-8 (so an accent and an & survive), and the file is empty when the path is fine.
 //     0  the path is fine: the words file is empty
 //     3  setup stops: the words file holds the stop (folderStop below). A route stops only on exit 3 with a words file that isn't empty;
@@ -1915,10 +1931,110 @@ export function folderStop(kind, appFolder, setupFolder, userFolder, systemDrive
   return "";
 }
 
+/** The one call a route makes: "" when the app folder's path is fine, else the stop's words. `app`, `setup`, `user` and `drive` are the paths folderKind and folderStop read. */
+export function folderStopWords({ app, setup, user, drive }) {
+  const kind = folderKind(app, setup);
+  return kind === "fine" ? "" : folderStop(kind, app, setup, user, drive);
+}
+
+// ---- Sharing: when a link counts as made, and what a Manager reads about who can open it (spec #295) ----
+
+/** The setup-folder setting that says sharing is still open: setup asks the sharing question at the next update when it reads `yes`. */
+export const SHARE_LATER = "share-later";
+/** The offer made after the link for the whole organization was refused, and its button. */
+export const SHARE_OFFER_QUESTION = "Share it with specific people instead?";
+export const SHARE_OFFER_BUTTON = "Share with people";
+
+/**
+ * The share link the setup tool's link call made, or "" when none was. A link counts as made only when the call exited 0 and printed
+ * a web address that is not the app's own link (the first such address wins): neither the exit code alone nor a bare address is
+ * trusted. Web addresses are found as the shells always found them (`https://` up to a space, a quote or an angle bracket); the
+ * app's own link is matched as the exact string, ignoring one trailing slash, and when it was not read (empty) any address counts.
+ */
+export function shareLink(output, exitCode, appLink = "") {
+  if (String(exitCode).trim() !== "0") return "";
+  const own = String(appLink ?? "").trim().replace(/\/$/, "");
+  const found = withoutColour(output).match(/https:\/\/[^\s"'<>]+/g) ?? [];
+  return found.find((address) => !own || address.replace(/\/$/, "") !== own) ?? "";
+}
+
+const SHARE_STOP_ROUTES = ["ps", "node", "mac"];
+const SHARE_STOPS = {
+  link: () =>
+    "Microsoft didn't make a link for your whole organization. Mordecai is published and works for you. Your IT admin may have turned off sharing with the whole organization: that is theirs to change.",
+  people: (emails) =>
+    `Sharing with ${emails} didn't work, so these people were not added. Check that each address is a work email address, typed right, and separated by commas. A guest account or an address outside your organization may be refused: that is for your IT admin to allow.`,
+};
+
+/**
+ * The stop for a share that was refused: kind `link` (the link for the whole organization) or `people` (the named people, `emails` the
+ * cleaned list setup sent). `said` is Microsoft's line (errorLine), passed only when the call failed and unchanged; empty adds no
+ * "Microsoft said:" paragraph. `route` is the route key (ps, node, mac): the window phrase is ROUTE_WORDS's, and the route node, whose
+ * stop is printed in the window itself, says no "shows the details" sentence. Paragraphs are a blank line apart (LF).
+ */
+export function shareStop(kind, said, emails, route) {
+  if (!Object.hasOwn(SHARE_STOPS, kind) || !SHARE_STOP_ROUTES.includes(route)) throw new Error(`No sharing stop for ${kind} on ${route}`);
+  const window = ROUTE_WORDS[route].replace(/^the /, "");
+  return [SHARE_STOPS[kind](emails), said ? `Microsoft said: ${said}` : "", route === "node" ? "" : `The ${window} shows the details.`].filter(Boolean).join("\n\n");
+}
+
+const SHARE_AGAIN = "Setup asks about sharing again the next time you update Mordecai.";
+const SHARE_UPDATE = "Its link is copied. It opens for you and for anyone who already has access:";
+const SHARE_CLOSINGS = {
+  link: () => ["Its link is copied, so you can paste it into an email or chat:", ""],
+  people: (emails) => [`Its link is copied. Only you and the people you shared it with (${emails}) can open it:`, ""],
+  "just-me": () => ["Its link is copied. Only you can open it for now:", 'To let others open it later, see "Share it later" in INSTALL.md.'],
+  failed: () => ["Its link is copied. Only you can open it for now, because sharing didn't work:", SHARE_AGAIN],
+  update: () => [SHARE_UPDATE, ""],
+  "update-people": (emails) => [`Its link is copied. It opens for you, for ${emails} and for anyone who already has access:`, ""],
+  "update-failed": () => [SHARE_UPDATE, `Sharing didn't work this time. ${SHARE_AGAIN}`],
+};
+export const SHARE_STATES = Object.keys(SHARE_CLOSINGS);
+
+/**
+ * What the closing words say about who can open the link, by the state of the run (SHARE_STATES): { before, after }, the sentence that
+ * goes before the link and the paragraph after it (either may be empty). With no link at all (`hasLink` false: the app's own link
+ * was not read and no share link was made) there is no sentence before; the paragraph after still appears. "Only you" is said for
+ * first installs only: on an update setup cannot know who already has access.
+ */
+export function shareClosing(state, emails, hasLink) {
+  if (!Object.hasOwn(SHARE_CLOSINGS, state)) throw new Error(`No sharing state ${state}`);
+  const [before, after] = SHARE_CLOSINGS[state](emails);
+  return { before: hasLink ? before : "", after };
+}
+
+/** The lines on standard input as the sharing commands read them: CR, LF or CRLF ends a line. */
+const inputLines = (text) => String(text ?? "").split(/\r\n|\r|\n/);
+
+/**
+ * The four sharing commands, for the shells (everything a Manager or Microsoft can type travels on standard input, never on the command
+ * line). Returns { status, text }: the words to print ("" prints nothing) and the exit code; 2 is the usage.
+ *   share-link <exit-code>                 standard input: the app's own link, then the call's output. 0 and the address, or 1 and nothing
+ *   share-stop <link|people> <ps|node|mac> standard input: the typed addresses, then Microsoft's line
+ *   share-offer                            the question, then the button's label, a line each
+ *   share-closing <state> <1|0> <before|after>   standard input: the typed addresses. <1|0> says whether there is any link
+ */
+export function shareCommand(command, args, input = "") {
+  const usage = { status: 2, text: "" };
+  const [first, second, third] = args;
+  const [line1 = "", line2 = ""] = inputLines(input);
+  if (command === "share-link" && /^\d+$/.test(first ?? "") && args.length === 1) {
+    const link = shareLink(inputLines(input).slice(1).join("\n"), first, line1);
+    return { status: link ? 0 : 1, text: link };
+  }
+  if (command === "share-stop" && args.length === 2 && Object.hasOwn(SHARE_STOPS, first) && SHARE_STOP_ROUTES.includes(second)) {
+    return { status: 0, text: shareStop(first, line2, line1, second) };
+  }
+  if (command === "share-offer" && !args.length) return { status: 0, text: `${SHARE_OFFER_QUESTION}\n${SHARE_OFFER_BUTTON}` };
+  if (command === "share-closing" && args.length === 3 && Object.hasOwn(SHARE_CLOSINGS, first) && ["1", "0"].includes(second) && ["before", "after"].includes(third)) {
+    return { status: 0, text: shareClosing(first, line1, second === "1")[third] };
+  }
+  return usage;
+}
+
 /** folder-stop's work: the words go to the file as UTF-8, and the exit code is 3 when setup stops, else 0 with an empty file. */
 export function folderStopCommand(wordsFile, appFolder, setupFolder, userFolder, systemDrive) {
-  const kind = folderKind(appFolder, setupFolder);
-  const words = kind === "fine" ? "" : folderStop(kind, appFolder, setupFolder, userFolder, systemDrive);
+  const words = folderStopWords({ app: appFolder, setup: setupFolder, user: userFolder, drive: systemDrive });
   fs.writeFileSync(wordsFile, words, "utf8");
   return words ? 3 : 0;
 }
@@ -2038,6 +2154,12 @@ function main([command, ...args]) {
     const [kind, window, account = ""] = args;
     for (const paragraph of uploadWords(kind, window, account)) console.log(paragraph);
     return 0;
+  }
+  if (["share-link", "share-stop", "share-offer", "share-closing"].includes(command)) {
+    const { status, text } = shareCommand(command, args, command === "share-offer" ? "" : readStdin());
+    if (text) console.log(text);
+    if (status === 2) console.log("Usage: node setup-check.mjs share-link <exit-code> | share-stop <link|people> <ps|node|mac> | share-offer | share-closing <state> <1|0> <before|after> (read their text on standard input)");
+    return status;
   }
   if (command === "updates-words") {
     const [kind, platform, setupFolder, program = ""] = args;
