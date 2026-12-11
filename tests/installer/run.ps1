@@ -119,6 +119,8 @@ try {
   for ($i = 0; $i -lt $phases.Count; $i++) {
     $ph = $phases[$i]
     if ($heldPort) { $heldPort.Socket.Dispose(); $heldPort = $null }
+    # The sandbox's curl settings (FirstTry = held, below) last one phase.
+    Remove-Item -LiteralPath (Join-Path $sandbox.Home '.curlrc') -Force -ErrorAction SilentlyContinue
     # 'blocked': a powershell.exe that records every start and answers nothing; 'blocked-file': one Windows can't start.
     $blocked = $ph.PowerShell -in 'blocked', 'blocked-file'
     $shell = if ($ph.PowerShell -eq 'blocked') { 'recording' } elseif ($blocked) { 'file' } else { '' }
@@ -285,20 +287,40 @@ try {
     # phase, through MORDECAI_PROXY_SETTINGS; no run reads this computer's own proxy. RunProxy = fixture: the run's own HTTPS_PROXY and
     # HTTP_PROXY are that proxy too. HandOn: the run starts with what the getter hands on after its retry through the proxy
     # (HTTPS_PROXY, HTTP_PROXY, NO_PROXY with loopback, NODE_USE_ENV_PROXY=1). The stand-in npm learns the proxy from FAKE_NPM_PROXY.
+    # The getter's (#380): stand-in, stand-in-scheme or stand-in-http-only name the stand-in Git host's port instead, so a retry through
+    # the computer's proxy reaches it (ProxyAnswer: refuse or sign-in, how it answers each CONNECT).
     $proxySettings = if ($ph.ProxySettings) { "$($ph.ProxySettings)" } else { 'none' }
-    if ($proxySettings -notin 'none', 'manual', 'manual-source', 'script') { throw "Unknown proxy settings '$proxySettings' (none, manual, manual-source or script)." }
+    if ($proxySettings -notin 'none', 'manual', 'manual-source', 'script', 'stand-in', 'stand-in-scheme', 'stand-in-http-only') { throw "Unknown proxy settings '$proxySettings' (none, manual, manual-source, script, stand-in, stand-in-scheme or stand-in-http-only)." }
+    if ($ph.ProxyAnswer -and $ph.ProxyAnswer -notin 'refuse', 'sign-in') { throw "Unknown proxy answer '$($ph.ProxyAnswer)' (refuse or sign-in)." }
+    if ($ph.ProxyAnswer -and $ph.Proxy) { throw 'Proxy and ProxyAnswer both name the stand-in proxy''s mode: use one.' }
     $heldPort = New-HeldPort
     $fixtureProxy = "http://127.0.0.1:$($heldPort.Port)"
     $settingsDir = Join-Path $sandbox.Harness "proxy-settings-$($i + 1)"
-    & node (Join-Path $PSScriptRoot 'proxy-samples.mjs') write $settingsDir "$($heldPort.Port)"
+    & node (Join-Path $PSScriptRoot 'proxy-samples.mjs') write $settingsDir "$($heldPort.Port)" "$(([uri]$sandbox.GitHost).Port)"
     if ($LASTEXITCODE -ne 0) { throw "proxy-samples.mjs couldn't write the settings fixtures to $settingsDir." }
     $extra['MORDECAI_PROXY_SETTINGS'] = Join-Path $settingsDir "harness-$proxySettings.txt"
     $extra['FAKE_NPM_PROXY'] = $fixtureProxy
-    if ($ph.RunProxy -and $ph.RunProxy -ne 'fixture') { throw "Unknown run proxy '$($ph.RunProxy)' (fixture)." }
-    if ($ph.RunProxy -or $ph.HandOn) { $extra['HTTPS_PROXY'] = $fixtureProxy; $extra['HTTP_PROXY'] = $fixtureProxy }
+    if ($ph.RunProxy -and $ph.RunProxy -notin 'fixture', 'canary') { throw "Unknown run proxy '$($ph.RunProxy)' (fixture or canary)." }
+    if ($ph.RunProxy -eq 'fixture' -or $ph.HandOn) { $extra['HTTPS_PROXY'] = $fixtureProxy; $extra['HTTP_PROXY'] = $fixtureProxy }
+    # FirstTry = held (#380): a getter runs with no MORDECAI_ARCHIVE, and its first try goes to the closed port the phase holds, so it
+    # fails at once (curl exit 7) without reaching the network: through the sandbox's curl settings (proxy = the held port, in its home,
+    # which curl reads), or, with RunProxy = canary, through the run's own HTTPS_PROXY, the held port behind a user name and a password
+    # that would run as a command if cmd ever expanded it (http://user:secret&echo&CANARY@127.0.0.1:<port>).
+    $curlSettings = ''
+    if ($ph.FirstTry) {
+      if ($ph.FirstTry -ne 'held') { throw "Unknown first try '$($ph.FirstTry)' (held)." }
+      if ($ph.Entry -notin 'get-mordecai', 'update-icon', 'app-getter') { throw "FirstTry is for a getter entry, not '$($ph.Entry)'." }
+      $extra['MORDECAI_ARCHIVE'] = $null
+      if ($ph.RunProxy -eq 'canary') { $extra['HTTPS_PROXY'] = "http://user:secret&echo&CANARY@127.0.0.1:$($heldPort.Port)" }
+      elseif ($ph.RunProxy) { throw 'FirstTry = held takes RunProxy canary or none.' }
+      else {
+        $curlSettings = "proxy = `"$fixtureProxy`""
+        [IO.File]::WriteAllText((Join-Path $sandbox.Home '.curlrc'), "$curlSettings`n", [Text.UTF8Encoding]::new($false))
+      }
+    } elseif ($ph.RunProxy -eq 'canary') { throw 'RunProxy = canary is for FirstTry = held.' }
     if ($ph.HandOn) { $extra['NO_PROXY'] = 'localhost,127.0.0.1,::1'; $extra['NODE_USE_ENV_PROXY'] = '1' }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
-    Set-FakeGitHostRun $sandbox ($i + 1) "$($extra['FAKE_MS_FAIL'])" "$($ph.Proxy)"
+    Set-FakeGitHostRun $sandbox ($i + 1) "$($extra['FAKE_MS_FAIL'])" "$(if ($ph.ProxyAnswer) { $ph.ProxyAnswer } else { $ph.Proxy })"
     $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache -Bare:([bool]$bare) -BareKeep $(if ($ph.KeepGit) { @('git.exe') } else { @() })
     # A yes to "Install it now?" runs winget: refused here, before the installer starts, and again where Invoke-Installer types it,
     # unless the winget this run finds first is the stand-in.
@@ -310,8 +332,13 @@ try {
     $unsafe = Get-UnsafeDownloadAnswer $console "$($childEnv['MORDECAI_DOWNLOAD_DIR'])" (Get-DownloadDir $sandbox) -ProxyGuarded:$proxyGuarded
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
     # A getter with no MORDECAI_ARCHIVE downloads with curl: only under the same guard.
-    $unsafe = Get-GetterArchiveRisk $ph.Entry $childEnv $sandbox.GitHost
+    $unsafe = Get-GetterArchiveRisk $ph.Entry $childEnv $sandbox.GitHost $(if ($ph.FirstTry) { $fixtureProxy } else { '' }) $curlSettings
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
+    # A first try held by the sandbox's curl settings only once curl is seen to read them (a probe to the stand-in on 127.0.0.1).
+    if ($curlSettings) {
+      $unsafe = Test-CurlSettingsRead $childEnv $sandbox.GitHost
+      if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
+    }
     # Every proxy a phase names is on 127.0.0.1: its settings fixture and its HTTPS_PROXY and HTTP_PROXY (#377).
     $unsafe = Get-LoopbackProxyRisk $childEnv ([IO.File]::ReadAllText($childEnv['MORDECAI_PROXY_SETTINGS']))
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
@@ -435,6 +462,8 @@ try {
     # SetupHas / SetupLacks: what the setup folder holds afterwards; NoLocalPath: nothing shown names the local app-data path.
     $seen = @($seen) + @(Test-SetupFolder $sandbox $ph.SetupHas $ph.SetupLacks)
     if ($ph.NoLocalPath) { $seen = @($seen) + @(Test-NoLocalPath $shown $sandbox) }
+    # ShareLater: the 'share-later' setting after the phase, yes or absent.
+    if ($ph.ShareLater) { $seen = @($seen) + @(Test-ShareLater $sandbox $ph.ShareLater) }
     # NoPrivateText: the last message holds no address of the Git host, no id and no user folder.
     if ($ph.NoPrivateText) { $seen = @($seen) + @(Test-NoPrivateText $last $sandbox) }
     # Upstream: the remote the copy's branch tracks afterwards (the branch it is on, as the installers' own upload rule reads it).
@@ -452,6 +481,10 @@ try {
     if ($null -ne $ph.Connects) {
       $connects = @($hostCalls | Where-Object { $_.method -eq 'CONNECT' }).Count
       if ($connects -ne $ph.Connects) { $seen = @($seen) + @("the stand-in proxy answered $connects CONNECT request(s) in this run, not $($ph.Connects)") }
+    }
+    # ConnectTo: the host:port every CONNECT request of this run asked for (#380: github.com:443).
+    if ($ph.ConnectTo) {
+      foreach ($c in @($hostCalls | Where-Object { $_.method -eq 'CONNECT' -and $_.path -ne $ph.ConnectTo })) { $seen = @($seen) + @("a CONNECT request asked for $($c.path), not $($ph.ConnectTo)") }
     }
     # GlobalUnchanged: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, the home's .npmrc or .gitconfig).
     if ($ph.GlobalUnchanged) { $seen = @($seen) + @(Compare-GlobalSettings $globalBefore (Get-GlobalSettings $sandbox)) }
@@ -539,6 +572,7 @@ try {
   Log "`n### Harness error`n$($_ | Out-String)"
 } finally {
   if ($heldPort) { $heldPort.Socket.Dispose() }
+  if ($sandbox) { Remove-Item -LiteralPath (Join-Path $sandbox.Home '.curlrc') -Force -ErrorAction SilentlyContinue }
   Stop-FakeGitHost $gitHost
   $kept = $true
   if ($sandbox -and -not $Keep) { $kept = -not (Remove-Sandbox $sandbox) }

@@ -30,11 +30,18 @@
 //     Its first caller, the Mac's own Git Credential Manager (#375, spec #369), turns on its own presence: the routine, the downloads
 //     list read, a fetch_pinned call for git-credential-manager naming the four setup-folder names (GCM_SETUP_NAMES), the mark
 //     written before the download (curl, or the MORDECAI_DOWNLOAD_DIR copy), no Git Credential Manager version literal, and the three
-//     download constants named once with the Windows values.
+//     download constants named once with the Windows values. The macOS floor (#376, macGcmFloorProblems): the installer asks
+//     setup-check.mjs gcm-macos before the download question (gcm-ask) and before the fetch_pinned call for git-credential-manager.
 //   Thirty-first rule, the proxy (#377, #378): reg.exe and scutil start only by full path in every installer file (FULL_PATH_ONLY);
 //     the proxy variables, NODE_USE_ENV_PROXY and NODE_OPTIONS are set only inside a route's retrying helpers (RETRY_HELPERS,
-//     retryVariableProblems; a later ticket adds the getter's hand-on and the Node.js download's retry there); each Windows helper
-//     applies only the fixed names (RETRY_NAMES in the setup Module: APPLIED_NAMES); no proxy credential flag.
+//     retryVariableProblems; the getter's hand-on is its cmd label, and the Node.js download's retry comes later); each Windows helper
+//     applies only the fixed names (RETRY_NAMES in the setup Module: APPLIED_NAMES); no proxy credential flag. The getter (#380,
+//     getterProxyProblems): no cmd file %-expands HTTPS_PROXY, HTTP_PROXY, ALL_PROXY or NO_PROXY; every curl.exe call with -x is in a
+//     retry label and goes through the reader's address; its lists of curl's connection codes are the Module's CURL_NETWORK_CODES;
+//     the retry is reached from 35 or 60, or from a connection code with a found proxy; the hand-on comes only after a retry through
+//     the proxy worked, sets exactly HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY and keeps the run's own NO_PROXY; its
+//     words are the Module's GETTER_PROXY_WORDS; and "set <name> | findstr" never has a space before the pipe (cmd keeps it, and the
+//     set then lists nothing).
 // It also proves the setup Module's npm pieces on fixtures every run: reading npm's debug log (the samples are the harness's own,
 // tests/installer/npm-samples.mjs), the trust option, retry-env, the words and npm-stop. Each rule is red on its fixture every run.
 import { spawnSync } from "node:child_process";
@@ -43,6 +50,8 @@ import os from "node:os";
 import path from "node:path";
 import {
   CERTIFICATE_CODES,
+  CURL_NETWORK_CODES,
+  GETTER_PROXY_WORDS,
   keepNpmLog,
   NPM_CAUSES,
   NPM_CERTIFICATE_WORDS,
@@ -202,6 +211,8 @@ export const RETRY_HELPERS = {
   "scripts/install/install-windows.ps1": ["Invoke-Npm", "Invoke-Ms", "Set-RunVariables"],
   "scripts/install/install-windows.mjs": ["npmCall", "msCall"],
   "scripts/install/install-mac.sh": ["npm_call", "ms_with_retry", "use_retry_env"],
+  // The getter's hand-on (#380): a cmd label, read as its block (blockOf).
+  "Get-Mordecai.cmd": ["proxy_hand_on"],
 };
 /** Each installer's npm helper, which every npm install and npm ci runs through. */
 export const NPM_HELPERS = { "scripts/install/install-windows.ps1": "Invoke-Npm", "scripts/install/install-windows.mjs": "npmCall", "scripts/install/install-mac.sh": "npm_call" };
@@ -241,9 +252,14 @@ const SETS_RETRY_VARIABLE = new RegExp(
 
 /** The lines of one installer that set NODE_OPTIONS, a proxy variable or NODE_USE_ENV_PROXY outside its retrying helpers (`helpers`: their function names). */
 export function retryVariableProblems(rel, text, helpers = []) {
-  const inside = insideFunctions(text, helpers);
+  const isCmd = /\.cmd$/i.test(rel);
+  const lines = String(text).split(/\r?\n/);
+  // A cmd file's helpers are labels: a line is inside one when its block (the nearest label above) is one of them.
+  const inside = isCmd ? new Set(lines.flatMap((_, i) => (helpers.some((h) => h.toLowerCase() === blockOf(rel, lines, i).name.toLowerCase()) ? [i + 1] : []))) : insideFunctions(text, helpers);
+  // In cmd, a findstr search string (/c:"HTTPS_PROXY=...") and an echo's words set nothing.
+  const sets = (line) => SETS_RETRY_VARIABLE.test(isCmd ? line.replace(/\/c:"[^"]*"/gi, "").replace(/(^|[\s&(])echo(\s.*)?$/i, "$1") : line);
   return codeLinesOf(rel, text)
-    .filter(({ line, n }) => SETS_RETRY_VARIABLE.test(line) && !inside.has(n))
+    .filter(({ line, n }) => sets(line) && !inside.has(n))
     .map(({ n }) => `${rel}:${n}: sets NODE_OPTIONS, a proxy variable or NODE_USE_ENV_PROXY outside the retrying helpers (${helpers.join(", ") || "none"}). Only a retry after a failure sets them, for the rest of the run (the twenty-fifth and thirty-first rules).`);
 }
 
@@ -438,6 +454,12 @@ const CMD_RETRY_GOTO = new RegExp(String.raw`\bfor\s+%%(\w)\s+in\s+\(${CERTIFICA
 const PS_RETRY_TEST = new RegExp(String.raw`\$\w+\s+-in\s+${CERTIFICATE_RETRY_CODES.join(String.raw`\s*,\s*`)}\b(?!\s*,)`, "i");
 // A curl.exe call (not a check that the file is there): curl.exe, then an option.
 const CURL_EXE_CALL = /curl\.exe"?(?=\s+-)/i;
+// curl's options that take a value, whose value is never what the call fetches.
+const OPTION_WITH_VALUE = /^(-[xomwU]|--(proxy|connect-timeout|max-time|output|write-out|speed-limit|speed-time|stderr|proto))$/;
+// The getter's other line into its retry (#377, #380): a connection code with a proxy that differs from the run's (the reader's
+// PROXY_DIFFERS), `if defined PROXY_DIFFERS for %%c in (5 6 7 28 56) do if "%<saved code>%"=="%%c" goto <retry label>`, the codes
+// the Module's CURL_NETWORK_CODES.
+const CMD_NETWORK_GOTO = new RegExp(String.raw`\bif\s+defined\s+PROXY_DIFFERS\s+for\s+%%(\w)\s+in\s+\(${CURL_NETWORK_CODES.join(String.raw`\s+`)}\)\s+do\s+if\s+"%\w+%"=="%%\1"\s+goto\s+:?(\w+)\s*$`, "i");
 
 /**
  * The problems of the one more try in one Windows installer file (`rel` .cmd or .ps1, `text`), the curl rule of #343:
@@ -466,7 +488,8 @@ export function curlRetryProblems(rel, text) {
     const k = args.indexOf("-o");
     const out = k >= 0 ? (args[k + 1] ?? "") : "";
     const lookup = args.some((a) => /^-[A-Za-z]*I[A-Za-z]*$/.test(a) || a === "--head");
-    const url = args.find((a) => /^https?:\/\//i.test(a) || /^%\w+%$/.test(a) || /^\$\w+$/.test(a)) ?? "";
+    // What it fetches: the first address or variable that isn't an option's value (the proxy after -x, a wait, a file).
+    const url = args.find((a, j) => !OPTION_WITH_VALUE.test(args[j - 1] ?? "") && (/^https?:\/\//i.test(a) || /^%\w+%$/.test(a) || /^\$\w+$/.test(a))) ?? "";
     calls.push({ n, out, lookup, url, download: !lookup && out !== "" && !/^nul$/i.test(out), best: BEST_EFFORT.test(line), retry: inRetry(n) });
   }
   const retries = calls.filter((c) => c.retry && c.best);
@@ -486,8 +509,8 @@ export function curlRetryProblems(rel, text) {
       if (inRetry(n)) continue;
       for (const m of line.matchAll(/\b(?:goto\s+:?|call\s+:)(\w+)/gi)) {
         if (!labels.has(m[1].toLowerCase())) continue;
-        const rule = CMD_RETRY_GOTO.exec(line);
-        if (!rule || rule[2].toLowerCase() !== m[1].toLowerCase()) say(n, `goes to the retry label ${m[1]} from a line that doesn't test the saved exit code for ${CERTIFICATE_RETRY_CODES.join(" or ")} (for %%c in (${CERTIFICATE_RETRY_CODES.join(" ")}) do if "%<saved>%"=="%%c" goto ${m[1]})`);
+        const rule = CMD_RETRY_GOTO.exec(line) ?? CMD_NETWORK_GOTO.exec(line);
+        if (!rule || rule[2].toLowerCase() !== m[1].toLowerCase()) say(n, `goes to the retry label ${m[1]} from a line that doesn't test the saved exit code for ${CERTIFICATE_RETRY_CODES.join(" or ")} (for %%c in (${CERTIFICATE_RETRY_CODES.join(" ")}) do if "%<saved>%"=="%%c" goto ${m[1]}), or for ${CURL_NETWORK_CODES.join(", ")} with a found proxy (if defined PROXY_DIFFERS for %%c in (${CURL_NETWORK_CODES.join(" ")}) do ...)`);
       }
     }
   } else {
@@ -498,6 +521,97 @@ export function curlRetryProblems(rel, text) {
         if (new RegExp(String.raw`(?<![\w-])${name}(?![\w-])`, "i").test(line) && !PS_RETRY_TEST.test(line)) say(n, `calls the retry function ${name} from a line that doesn't test the saved exit code for ${CERTIFICATE_RETRY_CODES.join(" or ")} (<saved code> -in ${CERTIFICATE_RETRY_CODES.join(", ")})`);
       }
     }
+  }
+  return problems;
+}
+
+// ---- The thirty-first rule, the getter's proxy (#377, #380) ----
+
+/** The getter: the cmd file whose retry may go through the computer's proxy, with its reader's variables and its hand-on label. */
+export const GETTER_PROXY = { rel: "Get-Mordecai.cmd", found: "PROXY_DIFFERS", address: "PROXY_ADDRESS", handOn: "proxy_hand_on" };
+/** The names the getter's hand-on sets, and only these (#377): the installer it starts uses the proxy from its first try. */
+export const HAND_ON_NAMES = Object.freeze(["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY"]);
+// A %-expansion of the run's proxy variables, in any case, whole or in part (%HTTPS_PROXY:~0,5%).
+const RAW_PROXY_EXPANSION = /%(HTTPS?_PROXY|ALL_PROXY|NO_PROXY)(:[^%]*)?%/i;
+// curl's options that hand a proxy a sign-in: setup never gives one (#377).
+const PROXY_SIGN_IN = /(?:^|\s)(-U|--proxy-user|--proxy-ntlm|--proxy-negotiate|--proxy-anyauth|--proxy-basic|--proxy-digest|-u|--user|--negotiate|--ntlm|--anyauth)(?=\s|$)/;
+// "set <name> | findstr": cmd keeps the space before the pipe, so the set lists the names that start with "<name> " (none).
+const SPACED_SET_PIPE = /\bset\s+\w+(\s+2>\s*nul)?\s+\|/i;
+
+/** The lines of one cmd file that %-expand HTTPS_PROXY, HTTP_PROXY, ALL_PROXY or NO_PROXY, or pipe a set with a space before the |, or hand curl a sign-in. */
+export function cmdProxyProblems(rel, text) {
+  if (!/\.cmd$/i.test(rel)) return [];
+  const problems = [];
+  for (const { line, n } of codeLinesOf(rel, text)) {
+    if (RAW_PROXY_EXPANSION.test(line)) problems.push(`${rel}:${n}: expands ${RAW_PROXY_EXPANSION.exec(line)[0]}. A proxy value with & or " would run as a command: ask "if defined", compare with set <name> and findstr, or read it through for /f (the thirty-first rule, #380).`);
+    if (/curl\.exe/i.test(line) && PROXY_SIGN_IN.test(line)) problems.push(`${rel}:${n}: hands curl a sign-in (${PROXY_SIGN_IN.exec(line)[1]}). Setup never signs in to a proxy: the stop tells the user it's for their IT admin (the thirty-first rule, #380).`);
+    if (SPACED_SET_PIPE.test(line)) problems.push(`${rel}:${n}: pipes "set <name>" with a space before the |: cmd keeps the space and the set lists nothing. Write "set <name> 2>nul| findstr" (the thirty-first rule, #380).`);
+  }
+  return problems;
+}
+
+/**
+ * The getter's proxy problems (`rel`, `text`; `codes`: the setup Module's CURL_NETWORK_CODES; `sayings`: its GETTER_PROXY_WORDS):
+ *   - every curl.exe call with -x or --proxy is in a retry label, and its proxy is "http://%PROXY_ADDRESS%", the reader's;
+ *   - every list of curl codes (a for list with 7 in it) holds the connection codes, and one without 35 is exactly them;
+ *   - the hand-on label sets exactly HAND_ON_NAMES; it keeps the run's NO_PROXY (a for /f over "set NO_PROXY" that sets
+ *     NO_PROXY=%%<v>,localhost,127.0.0.1,::1, and the loopback list alone only under "if not defined"); it is reached only by a line in a
+ *     retry label that tests a 0 exit code and the found proxy (if "%<code>%"=="0" if defined PROXY_DIFFERS goto proxy_hand_on), and
+ *     never by falling into it;
+ *   - each of the getter's proxy words is echoed as the Module says it (<N>: %STOP_CODE%), and is plain ASCII.
+ */
+export function getterProxyProblems(rel, text, codes = CURL_NETWORK_CODES, sayings = GETTER_PROXY_WORDS) {
+  const problems = [];
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the thirty-first rule, #380).`);
+  const lines = String(text).split(/\r?\n/);
+  const code = codeLinesOf(rel, text);
+  const block = (n) => blockOf(rel, lines, n - 1).name;
+  const { found, address, handOn } = GETTER_PROXY;
+  for (const { line, n } of code) {
+    const m = CURL_EXE_CALL.exec(line);
+    if (m) {
+      const args = words(line.slice(m.index + m[0].length)).map(plain);
+      args.forEach((a, j) => {
+        if (a !== "-x" && a !== "--proxy") return;
+        if (!/retry/i.test(block(n))) say(n, "calls curl.exe with -x outside a retry label: only the one retry goes through the computer's proxy");
+        if (args[j + 1] !== `http://%${address}%`) say(n, `calls curl.exe with -x ${args[j + 1] ?? ""}, not the reader's address (-x "http://%${address}%")`);
+      });
+    }
+    for (const list of line.matchAll(/\bfor\s+%%\w\s+in\s+\(([\d\s]+)\)/gi)) {
+      const listed = list[1].trim().split(/\s+/);
+      if (!listed.includes("7")) continue;
+      const missing = codes.filter((c) => !listed.includes(c));
+      if (missing.length) say(n, `lists curl's connection codes without ${missing.join(", ")}: the setup Module's CURL_NETWORK_CODES are ${codes.join(" ")}`);
+      else if (!listed.includes("35") && listed.length !== codes.length) say(n, `lists curl's connection codes as ${listed.join(" ")}, not the setup Module's CURL_NETWORK_CODES (${codes.join(" ")})`);
+    }
+  }
+  // The hand-on.
+  const labelAt = lines.findIndex((l) => new RegExp(String.raw`^:${handOn}\s*$`, "i").test(l));
+  if (labelAt < 0) say(0, `has no hand-on label :${handOn}`);
+  else {
+    const inHandOn = code.filter(({ n }) => block(n).toLowerCase() === handOn.toLowerCase());
+    const setNames = new Set(inHandOn.flatMap(({ line }) => [...line.matchAll(/\bset\s+"(\w+)=/gi)].map((x) => x[1].toUpperCase())));
+    const retryNames = new Set([...setNames].filter((name) => new RegExp(String.raw`^(${RETRY_VARIABLES})$`, "i").test(name)));
+    if (JSON.stringify([...retryNames].sort()) !== JSON.stringify([...HAND_ON_NAMES].sort())) say(labelAt + 1, `the hand-on sets ${[...retryNames].sort().join(", ") || "nothing"}, not exactly ${HAND_ON_NAMES.join(", ")}`);
+    const keeps = inHandOn.some(({ line }) => /\bfor\s+\/f\b[^\n]*\(\s*'set\s+NO_PROXY\b[^\n]*\bset\s+"NO_PROXY=%%\w,localhost,127\.0\.0\.1,::1"/i.test(line));
+    if (!keeps) say(labelAt + 1, "the hand-on doesn't keep the run's own NO_PROXY: read it with for /f over set NO_PROXY and add localhost,127.0.0.1,::1 to it");
+    for (const { line, n } of inHandOn) {
+      if (/\bset\s+"NO_PROXY=/i.test(line) && !/\bfor\s+\/f\b/i.test(line) && !/^\s*if\s+not\s+defined\s+\w+\s/i.test(line)) say(n, "the hand-on overwrites NO_PROXY: the loopback list alone only when the run has none (if not defined)");
+    }
+    const before = lines.slice(0, labelAt).map((l, i) => ({ l, i })).filter(({ l }) => l.trim() && !isComment(rel, l)).pop();
+    if (before && !/^\s*(goto\s+\S+|exit\s+\/b\b.*)\s*$/i.test(before.l)) say(before.i + 1, `falls into :${handOn}: only a retry that worked through the proxy goes there`);
+    for (const { line, n } of code) {
+      if (!new RegExp(String.raw`\b(goto\s+:?|call\s+:)${handOn}\b`, "i").test(line)) continue;
+      const tested = new RegExp(String.raw`^\s*if\s+"%\w+%"=="0"\s+if\s+defined\s+${found}\s+goto\s+:?${handOn}\s*$`, "i").test(line);
+      if (!tested || !/retry/i.test(block(n))) say(n, `goes to :${handOn} from a line that isn't a retry's 0 exit code with the found proxy (if "%<code>%"=="0" if defined ${found} goto ${handOn})`);
+    }
+  }
+  // The words, as the Module says them, plain ASCII.
+  const echoed = new Set(code.map(({ line }) => /^\s*(?:if\b.*?\s)?echo\s(.*)$/i.exec(line)?.[1]?.trimEnd()).filter(Boolean));
+  for (const [key, sentence] of Object.entries(sayings)) {
+    if (!/^[\x20-\x7e]+$/.test(sentence)) say(0, `the getter's ${key} words aren't plain ASCII`);
+    const want = sentence.replaceAll("<N>", "%STOP_CODE%");
+    if (!echoed.has(want)) say(0, `doesn't echo the getter's ${key} words as the setup Module's GETTER_PROXY_WORDS say them: "${want}"`);
   }
   return problems;
 }
@@ -936,6 +1050,31 @@ export function macGcmFetchProblems(rel, text) {
   for (const { line, n } of lines) {
     if (/gcm|credential/i.test(line) &&/(?<![\w.])v?\d+\.\d+\.\d+(?![\w.])/.test(line)) say(n, "holds a Git Credential Manager version literal; the version comes from the downloads list only");
   }
+  return problems;
+}
+
+// A call of setup-check.mjs gcm-macos (the macOS floor) and of gcm-ask (the download question), as words on a code line.
+const FLOOR_CALL = /(?<![\w-])gcm-macos(?![\w-])/;
+const ASK_CALL = /(?<![\w-])gcm-ask(?![\w-])/;
+/**
+ * The Mac's macOS floor (#376, spec #369 decision 10): the Mac installer asks setup-check.mjs gcm-macos, and the first time it does
+ * comes before the download question (gcm-ask) and before any fetch_pinned call for git-credential-manager, so a Mac too old for the
+ * pinned Git Credential Manager is told before it is asked or anything is downloaded.
+ */
+export function macGcmFloorProblems(rel, text) {
+  const problems = [];
+  const lines = bashLines(rel, text).filter(({ line }) => !SAYS_ONLY.test(line));
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the twenty-seventh rule, spec #369).`);
+  const first = (test) => lines.find(({ line }) => test(line))?.n ?? 0;
+  const floor = first((line) => FLOOR_CALL.test(line));
+  if (!floor) {
+    say(0, "never asks setup-check.mjs gcm-macos (the macOS floor) before the Git Credential Manager download question");
+    return problems;
+  }
+  const ask = first((line) => ASK_CALL.test(line));
+  const fetch = first((line) => FETCH_CALL.test(line) && /(?<![\w-])git-credential-manager(?![\w-])/.test(line));
+  if (ask && ask < floor) say(floor, `asks gcm-macos (the macOS floor) after the download question (line ${ask}); it comes before it`);
+  if (fetch && fetch < floor) say(floor, `asks gcm-macos (the macOS floor) after the Git Credential Manager download (line ${fetch}); it comes before it`);
   return problems;
 }
 
@@ -1611,6 +1750,62 @@ export function networkFailures(app, files, harness) {
   retryCase("a curl.exe download has no retry", madeUpGetter({ more: ['"%SystemRoot%\\System32\\curl.exe" -fsSL -o "%WORK%\\other.zip" "%OTHER%"'] }), 1);
   retryCase("a lookup has no retry", madeUpGetter({ retryLookup: "rem no lookup again" }), 1);
   retryCase("a lookup that no download follows", madeUpGetter({ more: [lookupCall()] }), 1);
+  // The getter's proxy (#380): a made-up getter as the thirty-first rule reads it, and each way it goes wrong.
+  const proxyGetter = ({ entry, retryCall, success, handOn, before, more = [] } = {}) =>
+    [
+      ":download_failed",
+      entry ?? 'if defined PROXY_DIFFERS for %%c in (5 6 7 28 56) do if "%DOWNLOAD_CODE%"=="%%c" goto download_retry',
+      "goto download_stop",
+      ":download_retry",
+      retryCall ?? '"%SystemRoot%\\System32\\curl.exe" -fsSL -x "http://%PROXY_ADDRESS%" --ssl-revoke-best-effort -o "%WORK%\\mordecai.zip" "%URL%" 2>"%WORK%\\curl-error.txt"',
+      'set "RETRY_CODE=%errorlevel%"',
+      success ?? 'if "%RETRY_CODE%"=="0" if defined PROXY_DIFFERS goto proxy_hand_on',
+      before ?? "goto download_stop",
+      ":proxy_hand_on",
+      ...(handOn ?? [
+        'set "HTTPS_PROXY=http://%PROXY_ADDRESS%"',
+        'set "HTTP_PROXY=http://%PROXY_ADDRESS%"',
+        'set "HAND_ON_KEPT="',
+        `for /f "tokens=1* delims==" %%a in ('set NO_PROXY 2^>nul') do if /i "%%a"=="NO_PROXY" (set "NO_PROXY=%%b,localhost,127.0.0.1,::1" & set "HAND_ON_KEPT=1")`,
+        'if not defined HAND_ON_KEPT set "NO_PROXY=localhost,127.0.0.1,::1"',
+        'set "NODE_USE_ENV_PROXY=1"',
+      ]),
+      "goto downloaded",
+      ":download_stop",
+      ...Object.values(GETTER_PROXY_WORDS).map((s) => `echo ${s.replaceAll("<N>", "%STOP_CODE%")}`),
+      ...more,
+      ":downloaded",
+      "",
+    ].join("\r\n");
+  const getterCase = (what, text, count) => {
+    const rel = GETTER_PROXY.rel;
+    expect(`the getter's proxy: ${what}`, [...getterProxyProblems(rel, text), ...cmdProxyProblems(rel, text), ...curlRetryProblems(rel, text), ...retryVariableProblems(rel, text, RETRY_HELPERS[rel])], count);
+  };
+  getterCase("the made-up getter as the rule reads it", proxyGetter(), 0);
+  getterCase("a curl -x outside a retry label", proxyGetter({ more: ['"%SystemRoot%\\System32\\curl.exe" -fsSL -x "http://%PROXY_ADDRESS%" -o nul "%URL%"'] }), 1);
+  getterCase("a curl -x with another proxy than the reader's", proxyGetter({ retryCall: '"%SystemRoot%\\System32\\curl.exe" -fsSL -x "%HTTPS_PROXY%" --ssl-revoke-best-effort -o "%WORK%\\mordecai.zip" "%URL%"' }), 2);
+  getterCase("a curl --proxy with a raw value", proxyGetter({ retryCall: '"%SystemRoot%\\System32\\curl.exe" -fsSL --proxy "http://%PROXY_SERVER%" --ssl-revoke-best-effort -o "%WORK%\\mordecai.zip" "%URL%"' }), 1);
+  getterCase("the retry reached from a connection code without a found proxy", proxyGetter({ entry: 'for %%c in (5 6 7 28 56) do if "%DOWNLOAD_CODE%"=="%%c" goto download_retry' }), 1);
+  getterCase("the retry reached from any connection code", proxyGetter({ entry: 'if defined PROXY_DIFFERS for %%c in (5 6 7 28 52 56) do if "%DOWNLOAD_CODE%"=="%%c" goto download_retry' }), 2);
+  getterCase("connection codes that leave one out", proxyGetter({ more: ['for %%c in (5 6 7 56) do if "%STOP_CODE%"=="%%c" set "STOP_NETWORK=1"'] }), 1);
+  getterCase("a hand-on that overwrites NO_PROXY", proxyGetter({ handOn: ['set "HTTPS_PROXY=http://%PROXY_ADDRESS%"', 'set "HTTP_PROXY=http://%PROXY_ADDRESS%"', 'set "NO_PROXY=localhost,127.0.0.1,::1"', 'set "NODE_USE_ENV_PROXY=1"'] }), 2);
+  getterCase("a hand-on that leaves out NODE_USE_ENV_PROXY", proxyGetter({ handOn: ['set "HTTPS_PROXY=http://%PROXY_ADDRESS%"', 'set "HTTP_PROXY=http://%PROXY_ADDRESS%"', `for /f "tokens=1* delims==" %%a in ('set NO_PROXY 2^>nul') do if /i "%%a"=="NO_PROXY" (set "NO_PROXY=%%b,localhost,127.0.0.1,::1" & set "HAND_ON_KEPT=1")`, 'if not defined HAND_ON_KEPT set "NO_PROXY=localhost,127.0.0.1,::1"'] }), 1);
+  getterCase("a hand-on that also sets ALL_PROXY", proxyGetter({ handOn: ['set "HTTPS_PROXY=http://%PROXY_ADDRESS%"', 'set "HTTP_PROXY=http://%PROXY_ADDRESS%"', 'set "ALL_PROXY=http://%PROXY_ADDRESS%"', `for /f "tokens=1* delims==" %%a in ('set NO_PROXY 2^>nul') do if /i "%%a"=="NO_PROXY" (set "NO_PROXY=%%b,localhost,127.0.0.1,::1" & set "HAND_ON_KEPT=1")`, 'if not defined HAND_ON_KEPT set "NO_PROXY=localhost,127.0.0.1,::1"', 'set "NODE_USE_ENV_PROXY=1"'] }), 1);
+  getterCase("a hand-on reached without a tested retry", proxyGetter({ success: "goto proxy_hand_on" }), 1);
+  getterCase("a hand-on reached from outside a retry", proxyGetter({ more: ['if "%DOWNLOAD_CODE%"=="0" if defined PROXY_DIFFERS goto proxy_hand_on'] }), 1);
+  getterCase("a hand-on fallen into", proxyGetter({ before: 'set "RETRY_DONE=1"' }), 1);
+  getterCase("a proxy stop worded otherwise", proxyGetter().replace("echo This computer is set to use a proxy, and", "echo This computer uses a proxy, and"), 1);
+  for (const line of ["echo %HTTPS_PROXY%", 'if "%https_proxy%"=="" goto x', "set P=%All_Proxy:~0,7%", 'echo "%NO_PROXY%"', "set HTTP_PROXY 2>nul | findstr /b /c:x"]) {
+    expect(`the getter's proxy: a raw proxy value or a spaced set pipe: ${line}`, cmdProxyProblems("x.cmd", `${line}\r\n`), 1);
+  }
+  for (const line of ['"%SystemRoot%\\System32\\curl.exe" -fsSL -x "http://%PROXY_ADDRESS%" -U "%USERNAME%:" -o nul "%URL%"', '"%SystemRoot%\\System32\\curl.exe" -fsSL --proxy-ntlm -o nul "%URL%"', '"%SystemRoot%\\System32\\curl.exe" -fsSL --proxy-negotiate -o nul "%URL%"']) {
+    expect(`the getter's proxy: a sign-in: ${line}`, cmdProxyProblems("x.cmd", `${line}\r\n`), 1);
+  }
+  for (const line of ["if defined HTTPS_PROXY goto x", "set HTTPS_PROXY 2>nul| findstr /i /x /c:\"HTTPS_PROXY=%PROXY_ADDRESS%\" >nul", "rem %HTTPS_PROXY% in a comment"]) {
+    expect(`the getter's proxy, allowed: ${line}`, cmdProxyProblems("x.cmd", `${line}\r\n`), 0);
+  }
+  expect("the getter's proxy: reg.exe by a bare name", fullPathProblems(GETTER_PROXY.rel, 'for /f "tokens=1,2,*" %%a in (\'reg query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings" 2^>nul\') do echo %%a\r\n'), 1);
+  expect("the getter's proxy: reg.exe by full path", fullPathProblems(GETTER_PROXY.rel, 'for /f "tokens=1,2,*" %%a in (\'"%SystemRoot%\\System32\\reg.exe" query "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings" 2^>nul\') do echo %%a\r\n'), 0);
   const psRetry = (call) =>
     [
       "function Get-Thing {",
@@ -1861,6 +2056,17 @@ export function networkFailures(app, files, harness) {
     gcmCase("a gcm version in a line", gcmInstaller(gcmRoutine(), `${gcmCall}\n[ "$v" = "3.0.2" ] || rm -rf gcm`), 1);
     gcmCase("Git's own version is not one", gcmInstaller(gcmRoutine(), `${gcmCall}\necho "Git 2.28.0 is the oldest"`), 0);
     gcmCase("a 64-hex literal is the fetch rule's, not this one's", gcmInstaller(gcmRoutine(), `${gcmCall}\nWANT="${"ab12".repeat(16)}"`), 0);
+    // The macOS floor (#376): the Mac installer asks gcm-macos before the download question (gcm-ask) and before any download.
+    const floorLine = '  old="$(node "$SETUP_CHECK" gcm-macos "$(sw_vers -productVersion 2>/dev/null)" 2>/dev/null)" && [ -n "$old" ] && stop "$old"';
+    const askLine = '  ask="$(node "$SETUP_CHECK" gcm-ask mac "$cause" 2>/dev/null)" || ask=""';
+    const floorCase = (what, lines, count) => expect(`Mac macOS floor: ${what}`, macGcmFloorProblems(MAC, ["gcm_own() {", ...lines, "}", ""].join("\n")), count);
+    floorCase("the floor, then the question, then the download", [floorLine, askLine, `  ${gcmCall}`], 0);
+    floorCase("no floor check at all", [askLine, `  ${gcmCall}`], 1);
+    floorCase("the floor after the question", [askLine, floorLine, `  ${gcmCall}`], 1);
+    floorCase("the floor after the download", [askLine.replace("gcm-ask", "gcm-ask-later"), `  ${gcmCall}`, floorLine], 1);
+    floorCase("the floor after both", [askLine, `  ${gcmCall}`, floorLine], 2);
+    floorCase("a floor check only in a comment", [`  # ${floorLine.trim()}`, askLine, `  ${gcmCall}`], 1);
+    floorCase("a floor check only printed", ['  printf \'%s\\n\' "gcm-macos"', askLine, `  ${gcmCall}`], 1);
     // The constants: once each, whole numbers, the Windows values.
     const want = { NODE_FLOOR: 24, DOWNLOAD_CONNECT_WAIT: 30, DOWNLOAD_LOW_SPEED: 1000, DOWNLOAD_LOW_SPEED_TIME: 60 };
     const constCase = (what, text, count, presence = true) => expect(`Mac constants: ${what}`, macConstantProblems(MAC, text, want, presence), count);
@@ -1925,12 +2131,16 @@ export function networkFailures(app, files, harness) {
   const macWant = Object.fromEntries(MAC_CONSTANTS.map((name) => [name, winValue(name)]));
   failures.push(...macFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER), MAC_FETCH_PRESENCE), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, MAC_FETCH_PRESENCE));
   // The Git Credential Manager download (#375) is on: the routine, the list, its call and its constants must be there.
+  failures.push(...macGcmFloorProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   failures.push(...macGcmFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, true, MAC_DOWNLOAD_CONSTANTS));
   // The Node.js download (#367) is on: its call names the setup folder's four names.
   failures.push(...macNodeFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   // Every installer file: a file outside RETRY_HELPERS has no helper, so any retry variable it sets is red.
   for (const rel of files) failures.push(...retryVariableProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []), ...fullPathProblems(rel, read(rel)), ...appliedNamesProblems(rel, read(rel), RETRY_NAMES));
   for (const rel of Object.keys(RETRY_HELPERS)) if (!files.includes(rel)) failures.push(`${rel}: is in RETRY_HELPERS but not in the installer files the lint reads (the twenty-fifth rule).`);
+  for (const rel of files) failures.push(...cmdProxyProblems(rel, read(rel)));
+  if (files.includes(GETTER_PROXY.rel)) failures.push(...getterProxyProblems(GETTER_PROXY.rel, read(GETTER_PROXY.rel)));
+  else failures.push(`${GETTER_PROXY.rel}: the thirty-first rule reads the getter, and it is not among the installer files.`);
   for (const [rel, helper] of Object.entries(NPM_HELPERS)) {
     const text = read(rel);
     failures.push(...npmHelperProblems(rel, text, helper), ...npmStopProblems(rel, text));

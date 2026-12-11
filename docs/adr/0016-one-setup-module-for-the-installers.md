@@ -56,7 +56,7 @@ These names stay as they are. Each is called by name by an installed copy, a get
 
 In the setup folder (`%LOCALAPPDATA%\MordecaiSetup` on Windows, `~/.mordecai-setup` on the Mac):
 
-- the settings files `app-dir`, `installed-version`, `repo`, `branch`, `gestalt` and `check-updates`. Their bytes stay today's: UTF-8 without a byte-order mark, one trimmed line, no newline at the end;
+- the settings files `app-dir`, `installed-version`, `repo`, `branch`, `gestalt`, `check-updates` and `share-later` (platform: both; the word `yes` says sharing is still open, #295, and a Manager writes it with a line break after it, so it is read as `gestalt` is: first line, trimmed). Their bytes stay today's: UTF-8 without a byte-order mark, one trimmed line, no newline at the end;
 - the icons `Update Mordecai.cmd` and `Uninstall Mordecai.cmd` on Windows, `Update Mordecai.command` and `Uninstall Mordecai.command` on the Mac;
 - `manifest` (below).
 
@@ -82,7 +82,7 @@ They form the contract between a getter from main and a release's installer, and
 - **The entry comes first:** setup appends an entry before it writes the file or makes the call that registers the check, so a stopped run's partial footprint is listed too. An entry already listed is not added again.
 - One writer in the Module does everything setup puts outside the app folder and every check registration, so nothing it writes goes unlisted.
 - Both uninstallers remove what the manifest lists plus today's lists. Today's lists stay as the fallback for copies installed before the manifest and never grow again. An uninstaller skips a line whose kind it doesn't know.
-- **Amended (2026-12-10, #326):** until the manifest exists, today's lists grow. Each new name setup puts in the setup folder joins its platform's uninstaller list in the change that first writes it: on Windows, the Node.js fallback's `node-version`, `node`, `node-unpack` and `node-download.zip`, with `npm-error.txt` and `git-error.txt`, which setup already wrote there; on a Mac, setup's own Git Credential Manager's `gcm-version`, `gcm`, `gcm-unpack` and `gcm-download.tar.gz` (#375), and the same Node.js names as Windows with the Mac's file, `node-version`, `node`, `node-unpack` and `node-download.tar.gz` (#367). "Never grow again" applies from the day the manifest lands.
+- **Amended (2026-12-10, #326):** until the manifest exists, today's lists grow. Each new name setup puts in the setup folder joins its platform's uninstaller list in the change that first writes it: on Windows, the Node.js fallback's `node-version`, `node`, `node-unpack` and `node-download.zip`, with `npm-error.txt` and `git-error.txt`, which setup already wrote there; on a Mac, setup's own Git Credential Manager's `gcm-version`, `gcm`, `gcm-unpack` and `gcm-download.tar.gz` (#375), and the same Node.js names as Windows with the Mac's file, `node-version`, `node`, `node-unpack` and `node-download.tar.gz` (#367). `share-later` (spec #295, platform `both`) joins the Windows uninstaller's list with the change that first reads it (#298) and the Mac's with the Mac change. "Never grow again" applies from the day the manifest lands.
 
 ## Considered options
 
