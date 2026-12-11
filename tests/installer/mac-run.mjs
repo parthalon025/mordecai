@@ -18,8 +18,8 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
   GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
-  gitHistory, invokeEntry, keepEvidence, lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msVerb, newSandbox, pinnedCli, platformProblem, prepareBefore,
-  prepareGcm, privateTextProblems, readFootprint,
+  gitHistory, invokeEntry, keepEvidence, lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
+  platformProblem, prepareBefore, prepareGcm, privateTextProblems, readFootprint,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins,
 } from "./mac-harness.mjs";
@@ -211,6 +211,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...(ph.upstream && !tracks.branch ? [`the copy is on no branch, so it tracks no remote (not '${ph.upstream}')`] : []),
           ...(ph.upstream && tracks.branch && tracks.remote !== ph.upstream ? [`the copy's branch ${tracks.branch} tracks '${tracks.remote}', not '${ph.upstream}'`] : []),
           ...(ph.noMsCalls ?? []).filter((verb) => calls.some((c) => msVerb(c) === verb)).map((verb) => `ms was asked to '${verb}', which this run must never reach`),
+          // msCallCounts: exactly this many calls of each kind (one app deploy: an update that ran twice publishes twice).
+          ...msCallCountProblems(ph.msCallCounts, calls),
           // The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock.
           ...npmCalls.filter((c) => c.refused).map((c) => `the installer tried to install the setup tool without its lock (npm ${c.argv.join(" ")})`),
           // A call reached the setup tool with CI=true, which the stand-in refuses as the real one does.

@@ -16,13 +16,17 @@
 //     group tied to its Windows twins
 //   - the stand-in setup tool's Git Credential Manager check, rule for rule; the sandbox's launcher counts as the stand-in helper and any
 //     other Git Credential Manager is flagged; a gcm none phase refuses to run where one is reachable
+//   - a run whose setup-tool calls of a kind are not the exact count a phase names (msCallCounts) is red, naming the count; every phase
+//     that runs the Update icon holds it to one publish
+//   - older-update-icon leaves the setup folder an Update icon one line shorter: its remark is gone, the rest is as setup wrote it
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import {
-  GETTER_FILE, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, gcmNoneRefusal, invokeEntry, lastMessage, msVerb, npmCliPath, pinnedCli, platformProblem,
+  GETTER_FILE, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, gcmNoneRefusal, invokeEntry, lastMessage, msCallCountProblems, msVerb,
+  npmCliPath, pinnedCli, platformProblem,
   prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote,
 } from "./mac-harness.mjs";
 import { NEVER_CLICK, answerDialog, parseOsascript, routeCurl } from "./mac-standin.mjs";
@@ -279,6 +283,18 @@ prepareBefore("no-stored-sign-in", prepSandbox, prep);
 expect("no-stored-sign-in leaves it none", !fs.existsSync(path.join(prepSandbox.harness, "fake-gcm.json")));
 prepareBefore("changed", prepSandbox, prep);
 expect("changed changes a file of the app", /Changed since the last upload/.test(fs.readFileSync(path.join(prep, "README.md"), "utf8")));
+const iconSandbox = { ...prepSandbox, setup: fresh("prepare-setup") };
+const iconText = '#!/bin/bash\n# Downloads the newest Mordecai. Made by the Mordecai installer.\nexport MORDECAI_DIR=/x\necho\nread -r -p "Press Return to close this window. " _\n';
+fs.writeFileSync(path.join(iconSandbox.setup, "Update Mordecai.command"), iconText);
+prepareBefore("older-update-icon", iconSandbox, prep);
+expect("older-update-icon takes the remark (the second line) out of the setup folder's Update icon and leaves the rest", fs.readFileSync(path.join(iconSandbox.setup, "Update Mordecai.command"), "utf8") === iconText.replace(/^#[^!].*\n/m, ""));
+let noRemark = "";
+try {
+  prepareBefore("older-update-icon", iconSandbox, prep);
+} catch (error) {
+  noRemark = error.message;
+}
+expect("older-update-icon refuses an icon whose second line isn't a remark", /isn't a remark/.test(noRemark));
 let unknownStep = "";
 try {
   prepareBefore("nope", prepSandbox, prep);
@@ -286,6 +302,19 @@ try {
   unknownStep = error.message;
 }
 expect("an unknown set-up step is refused, naming it", /Unknown set-up step 'nope'/.test(unknownStep));
+
+// ---- msCallCounts: the exact number of setup-tool calls of a kind ----
+
+const deploy = { argv: ["app", "deploy"] };
+const play = { argv: ["app", "play", "--no-browser"] };
+expect("one app deploy, as the phase names, passes", msCallCountProblems({ "^app deploy$": 1 }, [deploy, play]).length === 0);
+expect("two app deploys (an update that ran twice) are red, naming the count", /asked 2 time\(s\) for \/\^app deploy\$\/, not 1/.test(msCallCountProblems({ "^app deploy$": 1 }, [deploy, play, deploy]).join()));
+expect("no app deploy is red too", msCallCountProblems({ "^app deploy$": 1 }, [play]).length === 1);
+expect("a phase with no msCallCounts is held to none", msCallCountProblems(undefined, [deploy, deploy]).length === 0);
+expect(
+  "every phase that runs the Update icon to the end is held to one app deploy",
+  Object.values(SCENARIOS).every((s) => s.phases.every((p) => p.entry !== "update-icon" || p.expectStop || p.msCallCounts?.["^app deploy$"] === 1)),
+);
 
 // ---- The upstream check reads the branch the copy is on, not a branch by name ----
 

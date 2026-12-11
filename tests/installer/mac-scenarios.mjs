@@ -13,6 +13,8 @@
 //               and the script it runs. expired-sign-in | no-stored-sign-in: the stand-in Git Credential Manager holds a stored sign-in
 //               that expired (which it renews silently), or none. changed: a file of the app changed since the last upload.
 //               expired-and-changed: both. second-remote: both, and a remote whose name sorts before origin, on the same host
+//               older-update-icon: the setup folder's Update Mordecai.command without its second line (the remark), as an older
+//               release's shorter icon text, which setup rewrites while it runs
 //   check       fresh | update | resume | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled);
 //               resume is a first install run again after it stopped, so it registers and connects nothing again. A phase with
 //               expectStop names none
@@ -31,6 +33,8 @@
 //               space, and no helper setting; wont-run a launcher on PATH without execute permission; none no launcher and no setting
 //               (the runner first looks, the setup tool's way, for any Git Credential Manager the phase could reach, and ends the run
 //               as harness-failed, exit 2, naming it)
+//   msCallCounts  a map from a call pattern (a regex on the call's arguments joined by spaces) to the exact number of setup-tool
+//               calls this run must have made that match it, as { "^app deploy$": 1 }; a different count fails, naming it
 // A scenario with realBuild = true always runs the real npm install and vite build (--real-build runs any scenario that way).
 // expect is what the scenario says today: green, or red with the symptom (expectSymptom, a regex) a Manager sees.
 // Every phase is also held to testMsConsole: signing in, registering and adding a connector ran with standard output on the Terminal;
@@ -69,7 +73,7 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon"];
 export const CHECKS = ["fresh", "update", "resume", "uninstalled"];
 
 // What an update must show (install-mac.sh's dialog), and what it must never show: the first install's welcome and its sharing question
@@ -78,6 +82,10 @@ export const CHECKS = ["fresh", "update", "resume", "uninstalled"];
 const UPDATE_WORDS = ["dialog: Publish Mordecai", "Everyone who uses it gets this version"];
 const NO_FIRST_INSTALL_WORDS = ["Who else should be able to open it", "This sets up your own copy"];
 export const NO_WEEKLY_QUESTION = ["Check for new versions of Mordecai each week"];
+// What bash says when it reads on in a running script that was rewritten under it, at its old byte count: half a line run as a command.
+const MISREAD_WORDS = ["syntax error", "unexpected EOF", "command not found"];
+// The Update icon's closing line: the icon read its own text to the end.
+const ICON_CLOSES = "Press Return to close this window\\.";
 const NO_COPILOT_STUDIO_WORDS = ["Copilot Studio", "Gestalt"];
 
 export const SCENARIOS = {
@@ -98,6 +106,23 @@ export const SCENARIOS = {
         notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION],
         keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"],
         noMsCalls: ["app init", "app add data-source"],
+        msCallCounts: { "^app deploy$": 1 },
+        check: "update",
+      },
+    ],
+  },
+  "update-icon-older": {
+    description: "fresh with the fake build, then the Update Mordecai icon as an older release wrote it (older-update-icon: a shorter text), which the update writes again while it runs: one publish, and the icon finishes its own text with no error line.",
+    expect: "green",
+    phases: [
+      { entry: "get-mordecai", check: "fresh" },
+      {
+        entry: "update-icon",
+        before: "older-update-icon",
+        saw: UPDATE_WORDS,
+        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, ...MISREAD_WORDS],
+        sawInWindow: [ICON_CLOSES],
+        msCallCounts: { "^app deploy$": 1 },
         check: "update",
       },
     ],
@@ -320,7 +345,7 @@ Object.assign(SCENARIOS, GCM_SCENARIOS);
 // a later ticket adds a group entry here, its step in ci.yml, and writes no check.
 const ciCodes = (names) => Object.fromEntries(names.map((n) => [n, SCENARIOS[n].expect === "red" ? 1 : 0]));
 export const CI_GROUPS = [
-  { step: "The five scenarios", scenarios: ciCodes(["fresh", "update", "gestalt-added", "uninstall", "fault-build"]), windows: null },
+  { step: "The six scenarios", scenarios: ciCodes(["fresh", "update", "update-icon-older", "gestalt-added", "uninstall", "fault-build"]), windows: null },
   { step: "The upload scenarios (#214)", scenarios: ciCodes(Object.keys(UPLOAD_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$Upload", macOnly: [] } },
   { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none"] } },
 ];

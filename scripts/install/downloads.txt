@@ -1,0 +1,11 @@
+# The programs setup may download into the setup folder when the computer's own installer can't (docs/adr/0021).
+# One entry per line, five fields separated by single spaces: program version platform-chip sha256 file-name.
+# The file name is the publisher's. The SHA-256 is 64 lowercase hex characters, recomputed from the file itself. For Node.js it is
+# copied from the publisher's checksum list after that list's signature was checked; for Git Credential Manager, which ships no
+# checksum list, it is the digest GitHub's release record lists for the asset, and the unpacked program carries the publisher's
+# signature. docs/adr/0021 has each program's bump procedure.
+# The gate's installer lint (tests/lint/installer.mjs) checks this file's format.
+node 24.24.0 win-x64 97cde0e6f2bfc44422cdb37ea507ca06f257b8bd70852ee532d44684e46561fc node-v24.24.0-win-x64.zip
+node 24.24.0 win-arm64 e182bd1026a6811c5ef22d8380dcc0bbb78006f752ee911f830f9b418e0da22f node-v24.24.0-win-arm64.zip
+git-credential-manager 3.0.2 darwin-arm64 2031e8f81683ff0bd835a762e6cfd0831e9d28cdd5a55b10135c73e9498750cc gcm-osx-arm64-3.0.2.tar.gz
+git-credential-manager 3.0.2 darwin-x64 a59672ed02fd5e785a4ff89a70890955a958015867995c1079023d3fbc6643b1 gcm-osx-x64-3.0.2.tar.gz
