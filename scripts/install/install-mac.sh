@@ -102,6 +102,16 @@ The Terminal window shows the details.$AGAIN" "$TITLE" >/dev/null 2>&1
   exit 1
 }
 
+# tool_said "Git said" "text": " Git said: <the text's first non-empty line>" (nothing when the text has none), with the home folder
+# shown as a literal ~ (Apple's lines can carry the path when Xcode lives under the Manager's Applications folder). The tilde sits in a
+# variable so bash doesn't expand it back to the home folder (bash 3.2 and 5 differ on a quoted one in a replacement).
+tool_said() {
+  local line tilde='~'
+  line="$(printf '%s\n' "$2" | tr -d '\r' | awk 'NF { print; exit }')"
+  [ -z "$HOME" ] || line="${line//"$HOME"/$tilde}"
+  [ -z "$line" ] || printf ' %s: %s' "$1" "$line"
+}
+
 cancelled() { printf '\nSetup cancelled. Nothing more was changed.\n'; exit 0; }
 
 first_url() { grep -Eo 'https://[^[:space:]"'"'"'<>]+' | head -1; }
@@ -273,9 +283,18 @@ fi
 # ---- 2. Tools: Git and Node.js ----
 
 step "Checking for Git"
-if ! git --version >/dev/null 2>&1; then
-  xcode-select --install >/dev/null 2>&1
-  info "Your Mac needs Apple's command line tools, which include Git. A window to install them should be open now; click Install there.
+# Git on a Mac comes from Apple's command line tools. What Git prints when it won't run, and what Apple's install request prints when it
+# fails, are kept (never sent to /dev/null: tests/lint/installer.mjs holds it), so a stop can say why, in the tool's own first line.
+if ! GIT_SAID="$(git --version 2>&1)"; then
+  # Xcode's licence was never accepted: Git refuses to run, and an install request would open a window whose install can't clear it,
+  # so the licence is checked first and Apple is not asked. Apple prints "license" and "licence" in different releases.
+  if printf '%s\n' "$GIT_SAID" | grep -qi 'xcode' && printf '%s\n' "$GIT_SAID" | grep -Eqi 'licen[cs]e'; then
+    stop "Git won't run because Xcode's licence on this computer hasn't been accepted. Accepting it needs an administrator: if you are one, open Xcode once and click Agree; if not, ask your IT admin to accept it. Then double-click Install-Mordecai again.$(tool_said "Git said" "$GIT_SAID")" fresh
+  fi
+  if ! APPLE_SAID="$(xcode-select --install 2>&1)"; then
+    stop "Git doesn't run on this computer, and Apple's tool for installing its command line tools said it couldn't. Ask your IT admin to install or repair Apple's command line tools (they include Git), then double-click Install-Mordecai again.$(tool_said "Apple said" "$APPLE_SAID")" fresh
+  fi
+  info "Your Mac needs Apple's command line tools, which include Git. A window to install them should be open now; click Install there. If Apple's window says it can't install them, close it and ask your IT admin to install them.
 
 When it finishes, double-click Install-Mordecai again."
   exit 0
@@ -504,6 +523,15 @@ updates_words() {
   case $? in 0) return 0 ;; 1) UPDATES_TEXT=""; return 1 ;; *) UPDATES_TEXT=""; return 2 ;; esac
 }
 
+# Apple's download mark (the quarantine attribute) on a copy of Uninstall Mordecai: a browser and Archive Utility leave it on every file
+# of an unzipped Mordecai.zip, a copy keeps it (and so does a copy over an older marked file), and Gatekeeper refuses to open a marked
+# .command ("Apple could not verify ... is free of malware"). A copy with a mark loses it; a copy with none is left alone and nothing is
+# printed. A failure is ignored: the icon is then as it was, and the next update tries again.
+clear_download_mark() {
+  xattr -p com.apple.quarantine "$1" >/dev/null 2>&1 && xattr -d com.apple.quarantine "$1" >/dev/null 2>&1
+  return 0
+}
+
 # The setup folder's own files: what was downloaded and from where, and the two icons that live there. The Update icon fetches the newest
 # downloader each time and hands off to it. An update runs from this icon, so setup writes it while it runs, and bash reads on in a
 # running script at its old byte count: each Update icon is written to a hidden file beside it, made runnable and moved over it, so a
@@ -529,7 +557,9 @@ write_setup_files() {
     printf 'echo\nread -r -p "Press Return to close this window. " _\n'
   } > "$next" && chmod +x "$next" && mv -f "$next" "$updater" || { rm -f "$next"; return 1; }
   local uninstaller="$TOOLS/Uninstall Mordecai.command"
-  cp scripts/install/uninstall-mac.sh "$uninstaller" && chmod +x "$uninstaller"
+  cp scripts/install/uninstall-mac.sh "$uninstaller" && chmod +x "$uninstaller" || return 1
+  clear_download_mark "$uninstaller"
+  return 0
 }
 
 # The Desktop copies, checked one by one. The Desktop missing is "missing". The Desktop there and either copy failing (the tool's exit
@@ -545,6 +575,7 @@ write_desktop_icons() {
   if cp "$updater" "$desktop_next" 2>/dev/null && chmod +x "$desktop_next" 2>/dev/null && mv -f "$desktop_next" "$HOME/Desktop/Update Mordecai.command" 2>/dev/null; then :; else rm -f "$desktop_next" 2>/dev/null; made=no; fi
   [ -x "$HOME/Desktop/Update Mordecai.command" ] || made=no
   cp "$uninstaller" "$HOME/Desktop/Uninstall Mordecai.command" 2>/dev/null || made=no
+  clear_download_mark "$HOME/Desktop/Uninstall Mordecai.command"
   [ -x "$HOME/Desktop/Uninstall Mordecai.command" ] || made=no
   [ "$made" = yes ] || DESKTOP_STATE=denied
   return 0

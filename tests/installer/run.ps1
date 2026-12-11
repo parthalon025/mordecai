@@ -237,6 +237,9 @@ try {
       $extra['npm_config_logs_dir'] = Join-Path $sandbox.Dir 'npm-logs'
       New-Item -ItemType Directory -Force -Path $extra['npm_config_logs_dir'] | Out-Null
     }
+    # Pristine (the scenario's field): the working tree's generated folder, which the stand-in setup tool puts back into a connector file it
+    # trimmed for a data policy (FAKE_MS_SKIP) when a later add comes without the policy.
+    if ($def.Pristine) { $extra['FAKE_MS_PRISTINE'] = Join-Path $RepoRoot 'generated' }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
     Set-FakeGitHostRun $sandbox ($i + 1) "$($extra['FAKE_MS_FAIL'])"
     $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache -Bare:([bool]$bare) -BareKeep $(if ($ph.KeepGit) { @('git.exe') } else { @() })

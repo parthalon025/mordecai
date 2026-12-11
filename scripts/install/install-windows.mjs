@@ -26,6 +26,7 @@ import {
   toolStop,
   uploadRetry,
   uploadStop,
+  updatesWords,
   uploadWords,
   withoutColour,
 } from "./setup-check.mjs";
@@ -547,6 +548,18 @@ function desktopFolder() {
 }
 
 step("Setting up updates");
+// Each part runs on its own, so a refusal in one never skips another: the setup folder's own files, then the Desktop copies, then the
+// Start menu copies. `updates` holds what each made (made, denied, missing or failed) and the one line Windows said; every word about it
+// comes from setup-check.mjs updatesWords, from what was made. This route sets up no weekly check (it needs PowerShell scripts).
+const updates = { files: "made", programs: "made", desktop: "made", weekly: "not-offered", said: {} };
+// The part's state for a write that threw: a refusal (EPERM, EACCES) is denied, a folder that is gone missing, anything else failed.
+const stateOf = (error) => (["EPERM", "EACCES"].includes(error?.code) ? "denied" : error?.code === "ENOENT" ? "missing" : "failed");
+const firstLine = (error) => String(error instanceof Error ? error.message : error).split(/\r?\n/).find((line) => line.trim())?.trim() ?? "";
+function failPart(part, error) {
+  updates[part] = stateOf(error);
+  if (updates[part] === "failed" || part === "files") updates.said[part] = firstLine(error);
+}
+let icons = {};
 try {
   fs.mkdirSync(tools, { recursive: true });
   // installed-version is this folder's versions.ts: exactly what was downloaded (a release's tag names
@@ -556,26 +569,34 @@ try {
   // The Uninstall Mordecai icon is a copy of the app's own Uninstall-Mordecai.cmd. It works without
   // PowerShell, and runs from a temporary copy of itself, so it can remove the folder it's in.
   const uninstaller = fs.readFileSync(path.join(appDir, "Uninstall-Mordecai.cmd"), "utf8");
-  const icons = { "Update Mordecai.cmd": updater, "Uninstall Mordecai.cmd": uninstaller };
+  icons = { "Update Mordecai.cmd": updater, "Uninstall Mordecai.cmd": uninstaller };
+  for (const [name, text] of Object.entries(icons)) writeIfChanged(path.join(tools, name), text);
+} catch (error) {
+  failPart("files", error);
+}
+if (updates.files === "made") {
   // The desktop and the Start menu. MORDECAI_SHORTCUT_DIR stands in for both (the installer harness, tests/installer).
   const shortcuts = env.MORDECAI_SHORTCUT_DIR;
-  const desktop = shortcuts ? path.join(shortcuts, "Desktop") : desktopFolder();
-  const programs = shortcuts
-    ? path.join(shortcuts, "Programs")
-    : path.join(env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs");
-  for (const folder of [tools, desktop, programs]) {
-    if (!folder || !fs.existsSync(folder)) continue;
-    for (const [name, text] of Object.entries(icons)) writeIfChanged(path.join(folder, name), text);
+  const folders = {
+    desktop: shortcuts ? path.join(shortcuts, "Desktop") : desktopFolder(),
+    programs: shortcuts ? path.join(shortcuts, "Programs") : path.join(env.APPDATA || "", "Microsoft", "Windows", "Start Menu", "Programs"),
+  };
+  for (const [part, folder] of Object.entries(folders)) {
+    if (!folder || !fs.existsSync(folder)) {
+      updates[part] = "missing";
+      continue;
+    }
+    try {
+      for (const [name, text] of Object.entries(icons)) writeIfChanged(path.join(folder, name), text);
+    } catch (error) {
+      failPart(part, error);
+    }
   }
-  console.log("To update later, double-click Update Mordecai on your desktop or in the Start menu.");
-  console.log("Uninstall Mordecai, next to it, removes Mordecai from this computer.");
-  console.log("The weekly check for new versions needs PowerShell scripts, so it isn't set up on this computer.");
-} catch (error) {
-  console.log(error instanceof Error ? error.message : String(error));
-  console.log(
-    "Mordecai is published, but the Update or Uninstall Mordecai icon couldn't be set up. You can update any time the way you installed.",
-  );
 }
+const warning = updatesWords("warning", "windows", tools, "node.exe", updates);
+if (warning) console.log(warning);
+for (const line of updatesWords("closing", "windows", tools, "node.exe", updates)) console.log(line);
+if (updates.files === "made") console.log("The weekly check for new versions needs PowerShell scripts, so it isn't set up on this computer.");
 
 // ---- 8. Sharing ----
 
