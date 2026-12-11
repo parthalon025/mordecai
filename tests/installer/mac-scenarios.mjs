@@ -17,12 +17,17 @@
 //               release's shorter icon text, which setup rewrites while it runs
 //               desktop-unwritable: the sandbox Desktop is read-only (its mode recorded; the sandbox's removal gives the write
 //               permission back before it deletes), as when a Manager answers Don't Allow to macOS's Desktop prompt
+//               quarantined: Apple's download mark (flags, a hex time, an agent name, a made-up UUID: the quarantine attribute) on the
+//               sandbox copy of the Mac uninstaller inside the unzipped release (entry package), read back first (a mark the file will
+//               not give back stops the run), and on any Uninstall Mordecai icon already on the Desktop. macOS only: the Docker bash 3.2
+//               job has no extended attributes
 //   check       fresh | update | resume | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled);
 //               resume is a first install run again after it stopped, so it registers and connects nothing again. A phase with
 //               expectStop names none
 //   expectStop  a regex: this run must stop, and the "Setup stopped." dialog must say this; the next phase then runs
 //   desktopRefused  true: the Desktop could not be written, so the install check accepts no Desktop icons and exactly one open,
 //               of the setup folder (without it, any open fails the check). Names the same fault as the desktop-unwritable set-up step
+//   noDownloadMark  the copies of Uninstall Mordecai.command that must carry no download mark after the run: "Desktop", "setup folder"
 //   gestalt     none (default) | added | failed | kept | remembered: what the run must have done about Copilot Studio
 //   saw/notSaw  regexes the dialogs and the Terminal of this run must (not) show (a dialog is shown as "dialog: <its text>")
 //   sawInWindow regexes the Terminal itself must show (not a dialog)
@@ -79,12 +84,12 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "desktop-unwritable", "quarantined"];
 export const CHECKS = ["fresh", "update", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
-  "keeps", "noMsCalls", "msCallCounts", "desktopRefused", "git", "gcm",
+  "keeps", "noMsCalls", "msCallCounts", "desktopRefused", "noDownloadMark", "git", "gcm",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -154,19 +159,32 @@ export const SCENARIOS = {
     ],
   },
   "desktop-unwritable": {
-    description: "A first install on a Mac whose Desktop cannot be written (desktop-unwritable: macOS's Desktop prompt answered Don't Allow, or a profile that denies it): setup must warn that the icons are not on the desktop and open the setup folder, and neither the weekly question nor the closing dialog may say \"on your desktop\". Red until the Mac installer checks each Desktop copy (#287): today no warning shows, both dialogs promise an icon that is not there, and setup opens nothing.",
-    expect: "red",
-    expectSymptom: "^check failed: the Manager was never shown: dialog: Mordecai is published, but setup couldn't put .* \\(and 3 more",
+    description: "A first install on a Mac whose Desktop cannot be written (desktop-unwritable: macOS's Desktop prompt answered Don't Allow, or a profile that denies it): setup checks each Desktop copy, opens the setup folder, warns that the icons are not on the desktop (the Module's Mac words for a denied Desktop), and neither the weekly question nor the closing dialog says \"on your desktop\": both name the setup folder. Green since #287 (the phase's dialog rule answers the warning with OK, as no symptom).",
+    expect: "green",
     phases: [
       {
         entry: "get-mordecai",
         before: "desktop-unwritable",
         desktopRefused: true,
-        saw: ["dialog: Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons on your desktop\\."],
+        dialogs: [{ match: "^Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons on your desktop\\.", click: "OK" }],
+        saw: [
+          "dialog: Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons on your desktop\\. macOS refused to let Terminal change your desktop folder\\..*Files & Folders.*IT admin.*Setup opened that folder for you\\.",
+          "dialog: Check for new versions of Mordecai each week\\?[^\\n]*You can also update any time with Update Mordecai in this folder:",
+        ],
         notSaw: ["dialog: Check for new versions of Mordecai each week\\?[^\\n]*on your desktop"],
+        lastSaw: ["double-click Update Mordecai in this folder:"],
         lastNotSaw: ["on your desktop"],
         check: "fresh",
       },
+    ],
+  },
+  "uninstall-icon-quarantine": {
+    description: "A first install from the unzipped release whose Mac uninstaller carries Apple's download mark (quarantined: as Safari and Archive Utility leave it), then an update over an Uninstall Mordecai icon on the Desktop that carries the mark: neither the Desktop copy nor the setup folder's may carry it afterwards, or Gatekeeper refuses the icon (\"Apple could not verify ... is free of malware\"). Macs only (extended attributes). Red until the Mac installer removes the mark (#289); if the first run is green the scenario stays as a guard, and #289 waits for #188's Gatekeeper check on a real Mac.",
+    expect: "red",
+    expectSymptom: "^check failed: the Uninstall Mordecai icon carries Apple's download mark",
+    phases: [
+      { entry: "package", before: "quarantined", noDownloadMark: ["Desktop", "setup folder"], check: "fresh" },
+      { entry: "package", before: "quarantined", noDownloadMark: ["Desktop", "setup folder"], check: "update" },
     ],
   },
   "git-too-old": {
@@ -365,17 +383,33 @@ Object.assign(SCENARIOS, UPLOAD_SCENARIOS);
 
 // ---- Git Credential Manager (spec #369): the stand-in setup tool refuses registration without it, as the real one does ----
 // The Windows twins are scenarios.ps1's Add-GcmScenario block (<name>-ps and <name>-node); gcm-none is the Mac's own (Apple's Git has no
-// Git Credential Manager; Git for Windows has one). Each is recorded red on today's code with today's symptom: the registration stop that
-// sends the Manager to IT about Copilot Managed Runtime, after the sign-in and both questions. Its fix ticket moves it to green.
-const REGISTER_STOP_TODAY = "^Setup stopped: Microsoft didn't register the app\\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\\.";
-const gcmRed = (description, phase) => ({ description, expect: "red", expectSymptom: REGISTER_STOP_TODAY, phases: [{ entry: "package", check: "fresh", ...phase }] });
+// Git Credential Manager; Git for Windows has one). Each was recorded red on #370's code with the symptom then: the registration stop that
+// sent the Manager to IT about Copilot Managed Runtime, after the sign-in and both questions. Since #372 the registration stop names Git
+// Credential Manager and whose move it is (setup-check.mjs gcm-said), "Microsoft said:" quotes the tool's sentence, and nothing after
+// registration runs. The check before the sign-in (#374) and the Mac's own copy (#375) move gcm-none, gcm-not-set-up and gcm-wont-run on.
+// The sentences are written out as the spec has them: the harness never imports the installers' Module.
+const words = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");
+const GCM_NEEDS = "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and";
+const GCM_STOP_MISSING = words(
+  `${GCM_NEEDS} this Mac doesn't have it. To go on, install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.`,
+);
+const GCM_STOP_NOT_SET_UP = words(`${GCM_NEEDS} Git on this Mac isn't set to use it. To go on, open Terminal, type git-credential-manager configure and press Return, or ask your IT admin to set it up.`);
+const GCM_STOP_WONT_START = words(`${GCM_NEEDS} this Mac wouldn't start the one it has. Ask your IT admin whether security software blocks it or whether it was built for another kind of Mac.`);
+const SAID_GCM_MISSING = words("Microsoft said: Git Credential Manager is required for the native app flow but was not found.");
+const SAID_GCM_START = words("Microsoft said: Git Credential Manager was found but could not be started.");
+const NOTHING_AFTER_REGISTER = ["app add data-source", "app deploy", "app play", "app share", "app share link create"];
+const gcmStop = (description, stop, phase, said = []) => ({
+  description,
+  expect: "green",
+  phases: [{ entry: "package", expectStop: stop, lastSaw: said, lastNotSaw: ["Copilot Managed Runtime"], noMsCalls: NOTHING_AFTER_REGISTER, ...phase }],
+});
 
 export const GCM_SCENARIOS = {
-  "gcm-none": gcmRed("A Mac with Apple's Git only, no Git Credential Manager (gcm none): today the setup tool refuses registration with its not-found sentence, under the Copilot Managed Runtime stop.", { gcm: "none" }),
-  "gcm-not-set-up": gcmRed("Git Credential Manager on PATH, in a folder whose name has a space, but Git isn't set to use it (gcm not-set-up): today the tool refuses registration as not configured, under the Copilot Managed Runtime stop.", { gcm: "not-set-up" }),
-  "gcm-wont-run": gcmRed("A Git Credential Manager on PATH without execute permission (gcm wont-run): today the tool refuses registration as not permitted to run, under the Copilot Managed Runtime stop.", { gcm: "wont-run" }),
-  "gcm-said-missing": gcmRed("The default Mac, where the tool still refuses registration with its not-found sentence (FAKE_MS_FAIL=init-gcm-missing): today the stop names Copilot Managed Runtime, not Git Credential Manager.", { env: { FAKE_MS_FAIL: "init-gcm-missing" } }),
-  "gcm-said-start": gcmRed("The default Mac, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): today the stop names Copilot Managed Runtime, not Git Credential Manager.", { env: { FAKE_MS_FAIL: "init-gcm-start" } }),
+  "gcm-none": gcmStop("A Mac with Apple's Git only, no Git Credential Manager (gcm none): the tool refuses registration with its not-found sentence, and the stop names Git Credential Manager and where to get it.", GCM_STOP_MISSING, { gcm: "none" }, [SAID_GCM_MISSING]),
+  "gcm-not-set-up": gcmStop("Git Credential Manager on PATH, in a folder whose name has a space, but Git isn't set to use it (gcm not-set-up): the tool refuses registration as not configured, and the stop says to set it up.", GCM_STOP_NOT_SET_UP, { gcm: "not-set-up" }),
+  "gcm-wont-run": gcmStop("A Git Credential Manager on PATH without execute permission (gcm wont-run): the tool refuses registration as not permitted to run, and the stop sends the Manager to IT.", GCM_STOP_WONT_START, { gcm: "wont-run" }),
+  "gcm-said-missing": gcmStop("The default Mac, where the tool still refuses registration with its not-found sentence (FAKE_MS_FAIL=init-gcm-missing): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.", GCM_STOP_MISSING, { env: { FAKE_MS_FAIL: "init-gcm-missing" } }, [SAID_GCM_MISSING]),
+  "gcm-said-start": gcmStop("The default Mac, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.", GCM_STOP_WONT_START, { env: { FAKE_MS_FAIL: "init-gcm-start" } }, [SAID_GCM_START]),
 };
 Object.assign(SCENARIOS, GCM_SCENARIOS);
 
@@ -388,6 +422,7 @@ Object.assign(SCENARIOS, GCM_SCENARIOS);
 const ciCodes = (names) => Object.fromEntries(names.map((n) => [n, SCENARIOS[n].expect === "red" ? 1 : 0]));
 export const CI_GROUPS = [
   { step: "The seven scenarios", scenarios: ciCodes(["fresh", "update", "update-icon-older", "gestalt-added", "uninstall", "fault-build", "desktop-unwritable"]), windows: null },
+  { step: "The download mark scenario (#288)", scenarios: ciCodes(["uninstall-icon-quarantine"]), windows: null },
   { step: "The upload scenarios (#214)", scenarios: ciCodes(Object.keys(UPLOAD_SCENARIOS)), windows: { helper: "Add-UploadScenario", list: "$Upload", macOnly: [] } },
   { step: "The Git scenarios (#320)", scenarios: ciCodes(Object.keys(SCENARIOS).filter((n) => SCENARIOS[n].phases.some((p) => p.git !== undefined))), windows: null },
   { step: "The Git Credential Manager scenarios (#369)", scenarios: ciCodes(Object.keys(GCM_SCENARIOS)), windows: { helper: "Add-GcmScenario", list: "$Gcm", macOnly: ["gcm-none"] } },
