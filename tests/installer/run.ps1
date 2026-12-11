@@ -11,7 +11,7 @@
   expects ("EXPECTED: ..." or "UNEXPECTED: ...", scenarios.ps1's Expect) and the log's path.
   Exit code: 0 green, 1 red, 2 the harness itself failed (a missing or unknown scenario too), 3 the verdict is not
   what the scenario expects (green where it expects red, or red where it expects green). At most two runs execute at
-  once on this computer, and their installer phases take turns at the clipboard.
+  once on this computer (MORDECAI_HARNESS_SLOTS sets 1 to 8), and their installer phases take turns at the clipboard.
 
 .EXAMPLE
   pwsh -File tests/installer/run.ps1 -Scenario fresh-ps
@@ -40,10 +40,21 @@ $def = $Scenarios[$Scenario]
 # A scenario about the real npm install (company-feed) always builds for real.
 if ($def.RealBuild) { $RealBuild = [switch]$true }
 
-# At most two runs at once on this computer: each one builds, runs git and node, and shows dialogs.
+# At most two runs at once on this computer (each one builds, runs git and node, and shows dialogs), or the whole number from 1 to 8
+# in MORDECAI_HARNESS_SLOTS. The runs share one named semaphore whose count the first run sets, so a sweep that wants more starts
+# when no other run is going (tests/README.md). Read once, before any slot is taken: a typo stops the run, it never means no limit.
+$slots = 2
+$slotsAsked = $env:MORDECAI_HARNESS_SLOTS
+if ($slotsAsked) {
+  if ($slotsAsked -notmatch '^\d{1,3}$' -or [int]$slotsAsked -lt 1 -or [int]$slotsAsked -gt 8) {
+    Write-Host "VERDICT: error: MORDECAI_HARNESS_SLOTS must be a whole number from 1 to 8 (it is '$slotsAsked'); unset it for two runs at a time"
+    exit 2
+  }
+  $slots = [int]$slotsAsked
+}
 $slot = $null
 foreach ($name in 'Global\mordecai-installer-harness', 'Local\mordecai-installer-harness') {
-  try { $slot = [Threading.Semaphore]::new(2, 2, $name); break } catch { }
+  try { $slot = [Threading.Semaphore]::new($slots, $slots, $name); break } catch { }
 }
 $haveSlot = $false
 $sandbox = $null
@@ -59,7 +70,7 @@ function Log([string]$text) { if ($logWriter) { $logWriter.WriteLine($text) } }
 try {
   # A run on a fixture computer (MORDECAI_HARNESS_FIXTURE, the self-test's) ends before any installer starts: it takes no slot.
   if ($env:MORDECAI_HARNESS_FIXTURE) { } elseif (-not $slot.WaitOne(0)) {
-    Write-Host 'Waiting for a free slot (two installer runs at a time)...'
+    Write-Host "Waiting for a free slot ($slots installer runs at a time)..."
     if (-not $slot.WaitOne([TimeSpan]::FromMinutes(60))) { throw 'No free slot after 60 minutes.' }
   }
   $haveSlot = -not $env:MORDECAI_HARNESS_FIXTURE
