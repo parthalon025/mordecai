@@ -139,7 +139,7 @@
 //     npm-error.txt in the setup folder (the error text npm-stop reads when the call ran once), and prints the cause (NPM_CAUSES):
 //     certificate (a certificate trust code), network (couldn't connect), proxy-refused (E407) or unknown (any other code, or no
 //     log). Exit 0.
-//   node scripts/install/setup-check.mjs npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>]
+//   node scripts/install/setup-check.mjs npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>]
 //     Prints the whole stop of a failed npm install (npmStop), never empty, from the error text kept in npm-error.txt in the
 //     setup folder (the relay's from the call's last run, or npm-log's): the paragraphs a blank line apart (a shell makes its own
 //     line breaks of that), the last "npm said: <line>" (npm's own code and one cleaned line, left out when there is none). The stop
@@ -149,7 +149,12 @@
 //     today's words when no text was kept or npm named no code. The package source's host comes from `npm config get registry` (one
 //     it can't read is npm's own). tool names Microsoft's setup tool with <spec>; app the parts the app is built from. <folder> is the
 //     folder the call works in, where the words need one (the app folder for app; the setup folder when left out). The route decides
-//     the words' window and its own words. Exit 0; 2 for other arguments.
+//     the words' window and its own words. <entry> (how the Manager came in, MORDECAI_ENTRY; an empty <spec> or <folder> stands for none) picks the `newest` words of the held-back stop from the re-run table (RERUN_TABLE); without it the words are the
+//     platform's default, as before. Exit 0; 2 for other arguments.
+//   node scripts/install/setup-check.mjs rerun-words <windows|mac> <entry> <folder>
+//     Prints the phrase that tells a Manager how to run setup again (rerunWords): the entry's, from the one table (RERUN_TABLE), with the
+//     Mordecai folder's path in double quotes where the phrase names it. An empty, unknown or other-platform entry prints the default
+//     phrase, with no folder. Exit 0; 2 for another platform.
 //   node scripts/install/setup-check.mjs npm-rerun-line
 //     Prints the line the window shows before the one more run that reads what npm says (NPM_RERUN_LINE). Exit 0.
 //   node scripts/install/setup-check.mjs retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon]
@@ -2226,6 +2231,70 @@ export function keepNpmLog(ask, since, command, errorsFile) {
   return npmLogSaid(log).cause;
 }
 
+// ---- The words that say how to run setup again, and how to get the newest Mordecai (#311, spec #305) ----
+
+// rerun-table-begin: the one place this file names a way in (the installer lint reads everything outside these two markers).
+/**
+ * For each platform, the words of its default entry and of each entry a getter or an icon can name (MORDECAI_ENTRY): `rerun` is the
+ * phrase for "run setup again" (`{folder}` is the Mordecai folder's path, shown in double quotes), `newest` the words that tell a
+ * Manager to get the newest Mordecai (they fill npmStop's {newest}). A start the table doesn't know, or the other platform's, gets the
+ * platform's default: today's words, with no folder.
+ */
+export const RERUN_TABLE = Object.freeze({
+  windows: Object.freeze({
+    default: Object.freeze({
+      rerun: "double-click Install-Mordecai again",
+      newest: "Download the newest Get-Mordecai.cmd and run it again",
+    }),
+    entries: Object.freeze({
+      "get-mordecai": Object.freeze({
+        rerun: 'double-click Get-Mordecai again, or Install-Mordecai in your Mordecai folder ("{folder}")',
+        newest: "Download the newest Get-Mordecai.cmd and run it again",
+      }),
+      "get-mordecai-update": Object.freeze({
+        rerun: 'double-click Get-Mordecai (or Update Mordecai) again, or Install-Mordecai in your Mordecai folder ("{folder}")',
+        newest: "Download the newest Get-Mordecai.cmd and run it again",
+      }),
+    }),
+  }),
+  mac: Object.freeze({
+    default: Object.freeze({
+      rerun: "double-click Install-Mordecai again",
+      newest: "Run the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai",
+    }),
+    entries: Object.freeze({
+      "terminal-line": Object.freeze({
+        rerun: 'paste the Terminal line again, or double-click Install-Mordecai in your Mordecai folder ("{folder}")',
+        newest: "Run the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai",
+      }),
+      // No "again" in the newest words: this Manager did not come in by the line.
+      "update-icon": Object.freeze({
+        rerun: 'double-click Update Mordecai again, or Install-Mordecai in your Mordecai folder ("{folder}")',
+        newest: "Run the Terminal line in INSTALL.md (The quickest way) to get the newest Mordecai",
+      }),
+    }),
+  }),
+});
+// rerun-table-end
+
+/** The row for a platform and an entry: the entry's own, else the platform's default. The entry is trimmed and read without regard to case, as MORDECAI_GESTALT is. */
+function rerunRow(platform, entry) {
+  if (!Object.hasOwn(RERUN_TABLE, platform)) throw new Error(`No platform ${platform}`);
+  const { default: fallback, entries } = RERUN_TABLE[platform];
+  const key = String(entry ?? "").trim().toLowerCase();
+  return Object.hasOwn(entries, key) ? entries[key] : fallback;
+}
+
+/**
+ * The words that tell a Manager how to run setup again: the phrase of this platform ("windows" or "mac") and entry, with `folder`
+ * (the Mordecai folder's path) in double quotes where the phrase names it. An empty, unknown or other-platform entry gives the default
+ * phrase, which names no folder.
+ */
+export const rerunWords = (platform, entry, folder) => rerunRow(platform, entry).rerun.replace("{folder}", () => String(folder ?? ""));
+
+/** The words that tell a Manager to get the newest Mordecai, for a platform and an entry (the default for an empty, unknown or other-platform one). */
+export const newestWords = (platform, entry) => rerunRow(platform, entry).newest;
+
 // ---- The stop choice on a network that needs a proxy (#377) ----
 
 /** The window each route's stops point to: the PowerShell route's black window, the route without PowerShell's own, the Mac's Terminal. */
@@ -2260,12 +2329,6 @@ export function stopChoice(cause, { used = runProxy(""), reading = NO_PROXY_SETT
 // What each kind of npm install downloads, as its stop names it.
 const NPM_WHAT = { tool: (spec) => `Microsoft's setup tool (${spec})`, app: () => "the parts the app is built from" };
 
-/** What a route says it runs again with, and where the Manager looks (ROUTE_WORDS holds its window). Until #311 moves {newest} into its entry table, one phrase a route. */
-export const ROUTE_NEWEST = Object.freeze({
-  ps: "Download the newest Get-Mordecai.cmd and run it again",
-  node: "Download the newest Get-Mordecai.cmd and run it again",
-  mac: "Run the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai",
-});
 /** Where a full disk's room is made, by route ({trash}). */
 export const ROUTE_TRASH = Object.freeze({ ps: "Recycle Bin", node: "Recycle Bin", mac: "Trash" });
 export const NPM_STOP_ROUTES = Object.keys(ROUTE_WORDS);
@@ -2301,7 +2364,8 @@ const publicWords = (lead, window) => `${lead} Check your internet connection, o
 /**
  * The whole stop of a failed npm install as an array of paragraphs, never empty (#331). `route`: ps, node or mac; `kind`: tool (with
  * `spec`, the tool's package spec) or app; `folder`: the folder the call works in (the setup folder for tool, the app folder for app);
- * `errors`: the error text kept from the call's last run ("" when none was kept); `env`: the run's variables after any retry;
+ * `errors`: the error text kept from the call's last run ("" when none was kept); `entry`: how the Manager came in (MORDECAI_ENTRY: the
+ * table's `newest` words fill {newest}; none gives today's); `env`: the run's variables after any retry;
  * `reading`: the computer's proxy (readProxy's answer, or a function that reads it; by default the computer's, read with `env`'s
  * lever); `ask("registry")`: the registry npm uses, a
  * company's package source when its host isn't npm's own (a registry that can't be read counts as npm's own). The stop choice
@@ -2310,7 +2374,7 @@ const publicWords = (lead, window) => `${lead} Check your internet connection, o
  * (npmLogSaid reads it), and with no code today's words. The last paragraph is "npm said: <line>", left out when there is none.
  * The words are the Module's only: the routes join the paragraphs (npmStopText) and add their closing line.
  */
-export function npmStop(route, kind, { spec = "", folder = "", errors = "", ask = () => "", env = {}, reading = () => readProxy({ env }) } = {}) {
+export function npmStop(route, kind, { spec = "", folder = "", errors = "", entry = "", ask = () => "", env = {}, reading = () => readProxy({ env }) } = {}) {
   const what = NPM_WHAT[kind](spec);
   const lead = `Couldn't download ${what}.`;
   const said = npmLogSaid(errors, { windows: route !== "mac" });
@@ -2330,7 +2394,7 @@ export function npmStop(route, kind, { spec = "", folder = "", errors = "", ask 
   const unknown = [`${lead} ${NPM_PHRASES.unknown} on its own.`, `Show your IT admin ${detail}.`];
   const feedHeldBack = [
     `${lead} ${feed("didn't have a part this version needs. Such sources often hold new versions back for about a week.")}`,
-    `${ROUTE_NEWEST[route]}, or show your IT admin ${detail}.`,
+    `${newestWords(route === "mac" ? "mac" : "windows", entry)}, or show your IT admin ${detail}.`,
   ];
   const words = (() => {
     if (choice === "certificate") return [`${lead} ${NPM_CERTIFICATE_WORDS}`];
@@ -2855,12 +2919,16 @@ function main([command, ...args]) {
     return 0;
   }
   if (command === "npm-stop" && NPM_STOP_ROUTES.includes(args[0]) && ["tool", "app"].includes(args[1]) && args[2]) {
-    const [route, kind, setupFolder, spec = "", folder = ""] = args;
+    const [route, kind, setupFolder, spec = "", folder = "", entry = ""] = args;
     const kept = path.join(setupFolder, NPM_ERRORS);
     const errors = fs.existsSync(kept) ? fs.readFileSync(kept, "utf8") : "";
     // The paragraphs a blank line apart, whatever the route: the PowerShell and Mac shells use this (the Node.js route calls npmStop in process).
-    const paragraphs = npmStop(route, kind, { spec, folder: folder || setupFolder, errors, ask: askNpm, env: process.env });
+    const paragraphs = npmStop(route, kind, { spec, folder: folder || setupFolder, errors, entry, ask: askNpm, env: process.env });
     process.stdout.write(`${paragraphs.join("\n\n")}\n`);
+    return 0;
+  }
+  if (command === "rerun-words" && ["windows", "mac"].includes(args[0]) && args.length === 3) {
+    console.log(rerunWords(args[0], args[1], args[2]));
     return 0;
   }
   if (command === "npm-rerun-line") {
@@ -2898,7 +2966,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] | npm-rerun-line | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | npm-rerun-line | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }
