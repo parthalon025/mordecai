@@ -25,6 +25,20 @@
 //     0  every Microsoft package the generated folder imports is one package.json depends on
 //     1  it isn't: each such import is printed (only a fresh start gets past that)
 //     2  a file couldn't be written (in use, or read-only): the conversion is safe to run again
+//   node scripts/install/setup-check.mjs actions <app folder>
+//     Does the generated folder still hold every action Mordecai calls? A Power Platform data policy can make Microsoft's setup tool
+//     leave single actions out of the connector code it writes, and it still exits 0. The list is src/lib/connector-actions.json (the
+//     actions, per generated client; tests/lint/check.mjs holds it to the source and to the committed connector code). A method counts as
+//     present when its service file declares it as a static method; a client whose service file is absent is skipped.
+//     0  every listed action is there: nothing is printed
+//     1  some are missing: the words are printed, one line a missing action (BLOCKED_ACTIONS_SHOWN, then a count) and whose move it is
+//     2  it can't tell (the list or a service file can't be read, a service file declares no static method at all, anything else):
+//        one line is printed and setup goes on. Never node's own 1 for an error.
+//   node scripts/install/setup-check.mjs actions-connectors <app folder> [<connector id> ...]
+//     0  no connector (of the ids given, when any) has a missing action; 1  those that do are printed, one id a line;
+//     2  it can't tell (nothing is printed). An update connects those connectors once more (actions-again, actions-again-failed).
+//   node scripts/install/setup-check.mjs actions-again <connector id> | actions-again-failed <connector id>
+//     0  the sentence before connecting that connector once more, or the one when that failed, is printed
 //   <ms auth status --json> | node scripts/install/setup-check.mjs auth
 //     0  signed in, or the text doesn't say (the tool's own exit code decides then)
 //     1  the tool says nobody is signed in. Microsoft's cmr-cli 1.1.0 exits 0 either way and says it in this JSON;
@@ -444,6 +458,91 @@ export function gestaltNamed(appDir) {
     return false;
   }
 }
+
+/** How many blocked actions the words list line by line; the rest are counted. */
+export const BLOCKED_ACTIONS_SHOWN = 5;
+// The list of actions Mordecai calls, in the app folder (tests/lint/check.mjs holds it to the source and to the committed connector code).
+const ACTIONS_LIST = ["src", "lib", "connector-actions.json"];
+const CANT_CHECK_ACTIONS = "Setup couldn't check which actions your organization's data policy allows, so it goes on.";
+
+// A static method of a generated service class, with the comment block the setup tool writes above it (its first line is Microsoft's name for the action).
+const SERVICE_METHOD = /(?:\/\*\*[ \t]*\r?\n[ \t]*\*[ \t]*([^\r\n]*)(?:\r?\n[ \t]*\*(?!\/)[^\r\n]*)*\r?\n[ \t]*\*\/[ \t]*\r?\n)?[ \t]*(?:public[ \t]+)?static[ \t]+(?:async[ \t]+)?(\w+)[ \t]*[(<]/g;
+
+/** The static methods a generated service file declares, each as { method, action }: action is the first line of its comment ("" when it has none). */
+export function serviceMethods(text) {
+  return [...String(text).matchAll(SERVICE_METHOD)].map((m) => ({ method: m[2], action: (m[1] ?? "").trim() }));
+}
+
+/** The list of actions Mordecai calls, one entry per generated client: { client, connector, name, actions: [{ method, action, feature }] }. Throws when it can't be read or doesn't have that shape. */
+export function actionList(appDir, read = fs.readFileSync) {
+  const list = JSON.parse(read(path.join(appDir, ...ACTIONS_LIST), "utf8"));
+  const text = (v) => typeof v === "string" && v.length > 0;
+  const fits =
+    Array.isArray(list) &&
+    list.length > 0 &&
+    list.every(
+      (c) =>
+        c && /^\w+$/.test(c.client) && text(c.connector) && text(c.name) && Array.isArray(c.actions) && c.actions.length > 0 && c.actions.every((a) => a && /^\w+$/.test(a.method) && text(a.action) && text(a.feature)),
+    );
+  if (!fits) throw new Error("the list of actions is not a list of clients with actions");
+  return list;
+}
+
+/**
+ * The actions of the list the app's connector code doesn't declare, in list order, each as { client, connector, name, method, action, feature }.
+ * A client whose service file is absent is skipped. Throws when a service file can't be read or declares no static method at all (a changed
+ * shape of the tool's output must read as "can't check", never as every action blocked).
+ */
+export function missingActions(appDir, read = fs.readFileSync) {
+  const missing = [];
+  for (const c of actionList(appDir, read)) {
+    const file = path.join(appDir, "generated", "services", `${c.client}.ts`);
+    if (!fs.existsSync(file)) continue;
+    const declared = new Set(serviceMethods(read(file, "utf8")).map((m) => m.method));
+    if (declared.size === 0) throw new Error(`${c.client} declares no static method`);
+    for (const a of c.actions) if (!declared.has(a.method)) missing.push({ client: c.client, connector: c.connector, name: c.name, ...a });
+  }
+  return missing;
+}
+
+/** What setup says about the missing actions: a line each (the first BLOCKED_ACTIONS_SHOWN), a count of the rest, and whose move it is. */
+export function actionsWords(missing) {
+  const lines = missing.slice(0, BLOCKED_ACTIONS_SHOWN).map((m) => `Your organization's data policy blocks ${m.action} on ${m.name}, so ${m.feature} won't work.`);
+  const more = missing.length - BLOCKED_ACTIONS_SHOWN;
+  if (more > 0) lines.push(`And ${more} more action${more === 1 ? " is" : "s are"} blocked.`);
+  lines.push(`Ask your IT admin to allow ${missing.length === 1 ? "it" : "them"}, then update Mordecai.`);
+  return lines;
+}
+
+/**
+ * Does the app's connector code hold every action Mordecai calls? 0: yes, nothing said. 1: no, the words are said. 2: it couldn't be
+ * checked (the list or a service file can't be read, a service file declares no static method, or anything else went wrong): one line, and
+ * setup goes on. An unexpected error is 2 here, never node's own 1.
+ */
+export function actionsCheck(appDir, say = console.log, read = fs.readFileSync) {
+  try {
+    const missing = missingActions(appDir, read);
+    for (const line of missing.length ? actionsWords(missing) : []) say(line);
+    return missing.length ? 1 : 0;
+  } catch {
+    say(CANT_CHECK_ACTIONS);
+    return 2;
+  }
+}
+
+/** The connector ids that have a missing action (only those in `only` when it names any), as { ids, status }: status 0 none, 1 some, 2 couldn't read (ids empty). */
+export function actionsConnectors(appDir, only = [], read = fs.readFileSync) {
+  try {
+    const ids = [...new Set(missingActions(appDir, read).map((m) => m.connector))].filter((id) => !only.length || only.includes(id));
+    return { ids, status: ids.length ? 1 : 0 };
+  } catch {
+    return { ids: [], status: 2 };
+  }
+}
+
+/** The sentence before setup connects a connector once more (an update, when an action is still missing), and the one when that fails. */
+export const actionsAgain = (id) => `Setup connects ${id} again, in case your IT admin has allowed the blocked action since. If it asks which connection to use, choose the one you chose before.`;
+export const actionsAgainFailed = (id) => `Setup couldn't connect ${id} again, so that part stays as it was.`;
 
 // The setup tool's own lines after a failure that are never what it said: the IDs to quote to Microsoft's support.
 const SESSION_LINE = /^(Session ID|Operation ID):/i;
@@ -928,6 +1027,15 @@ function main([command, ...args]) {
     }
   }
   if (command === "sdk" && folder) return { fits: 0, foreign: 1, stuck: 2 }[prepareSdk(folder)];
+  if (command === "actions" && folder) return actionsCheck(folder);
+  if (command === "actions-connectors" && folder) {
+    // An error nothing above expected is 2, never node's own 1.
+    const { ids, status } = actionsConnectors(folder, args.slice(1));
+    for (const id of ids) console.log(id);
+    return status;
+  }
+  if (command === "actions-again" && folder) return console.log(actionsAgain(folder)) ?? 0;
+  if (command === "actions-again-failed" && folder) return console.log(actionsAgainFailed(folder)) ?? 0;
   if (command === "auth") return signedOut(readStdin()) ? 1 : 0;
   if (command === "gestalt" && folder) return gestaltNamed(folder) ? 0 : 1;
   if (command === "error-line") {
@@ -975,7 +1083,7 @@ function main([command, ...args]) {
     return text ? 0 : 1;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id>",
   );
   return 2;
 }

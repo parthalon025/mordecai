@@ -32,8 +32,9 @@
 #               the Program Files folder must be as it was. The harness refuses a console answer of yes to "Install it now?" in a
 #               run where the first winget on PATH isn't the stand-in (Get-UnsafeWingetAnswer).
 #   Winget      a bare computer's stand-in winget answers per package id: @{ 'Git.Git' = @{ Code = '0x8A15003A'; Says = '<line>' } }
-#               (the code it exits with and the line it prints; an id without one exits 0). On the PowerShell route every id the
-#               installers can ask for must answer a code that didn't go in (harness.psm1: Get-PathRebuildRisk).
+#               (the code it exits with and the line it prints; an id without one exits 0), or @{ UserGit = $true }: Git installed
+#               for one user, a stub git.exe in the sandbox's per-user Git folder (harness.psm1: Get-UserGitDir) and exit 0. On the
+#               PowerShell route every id the installers can ask for must answer a code that didn't go in (Get-PathRebuildRisk).
 #   KeepGit     $true: the bare computer keeps Git on PATH, so only Node.js is missing.
 #   Git         a stand-in git first on PATH (fake-git.mjs path-git, harness.psm1 New-Shims -Git): old = Git 2.20.1, which refuses
 #               `git init -b`. Every call its mode doesn't answer runs this computer's Git. Not with Bare (no Git there at all).
@@ -67,6 +68,10 @@
 #               folder is still required, and an unknown name is refused (harness.psm1: Assert-IconFolders)
 #   A Before that calls Set-IconFolderDenied $Sandbox @('Desktop') denies the current user the right to create files in that sandbox
 #               icon folder (harness.psm1; it refuses any other folder, and Remove-Sandbox resets the rule before it deletes)
+#   Gcm         this computer's Git Credential Manager in the phase (harness.psm1 Set-GcmPhase): set-up (default) the stand-in's
+#               launcher (gcm-standin.cs) on PATH and the sandbox's own Git settings set to use it; not-set-up the launcher on PATH
+#               and no helper setting; wont-run a git-credential-manager.exe and a -core.exe on PATH, ahead of Git's own folder,
+#               that aren't programs, so the real Git for Windows' copy is never reached
 # Every run uploads to the stand-in platform Git host (fake-git.mjs host) through the stand-in Git Credential Manager, with Git cut off
 # from this computer's own Git settings; a run in which Git reached any other credential helper is red (Test-CredentialHelpers).
 # Every phase is also held to Test-MsConsole: signing in, registering and adding a connector ran with standard output on the
@@ -74,7 +79,8 @@
 #   SetupFilesKept  files in the setup folder this phase must leave as they were
 #   NpmCache    empty: a cache of the run's own, so every package comes from the registry
 # A scenario with RealBuild = $true always runs the real npm install and vite build (as with -RealBuild).
-# Expect is what the scenario says today: green, or red with the symptom a person sees.
+# Expect is what the scenario says today: green, or red with the symptom a person sees; ExpectSymptom, a regex, holds a red one to
+# that symptom (red with another is UNEXPECTED, exit 3).
 
 # Dialog answers (install-windows.ps1, window title "Mordecai setup"): the first rule whose Match fits the dialog's text.
 # Never "Open Mordecai", "Open download page", "Install" or "Check weekly": harness.psm1 refuses them.
@@ -881,9 +887,9 @@ $SecondRemoteSortsFirst = {
 # Run again with the fault gone: it publishes, registering and connecting nothing again (one registration across both runs).
 $ResumeAfterUploadStop = @{ Entry = 'package'; Check = 'resume' }
 
-# One upload scenario on both Windows routes: <name>-ps and <name>-node, the phases the same but for the route and its words
-# (a key ending in -ps or -node adds to that key on that route only).
-function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) {
+# One scenario on both Windows routes: <name>-ps and <name>-node, the phases the same but for the route and its words (a key
+# ending in -ps or -node adds to that key on that route only). $Expect and $ExpectSymptom as a scenario's.
+function Add-RouteScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '') {
   foreach ($route in 'ps', 'node') {
     # Not $phases: PowerShell names are case-blind, so that would overwrite $Phases for the next route.
     $expanded = foreach ($ph in $Phases) {
@@ -898,11 +904,15 @@ function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description,
     }
     $To["$Name-$route"] = @{
       Description = "$Description$(if ($route -eq 'node') { ' PowerShell blocked (install-windows.mjs).' } else { ' PowerShell dialogs.' })"
-      Expect = 'green'
+      Expect = $Expect
       Phases = @($expanded)
     }
+    if ($ExpectSymptom) { $To["$Name-$route"].ExpectSymptom = $ExpectSymptom }
   }
 }
+
+# One upload scenario on both routes (mac-scenarios.mjs has each one's Mac twin, under the same name).
+function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) { Add-RouteScenario $To $Name $Description $Phases }
 
 $Upload = @{}
 Add-UploadScenario $Upload 'upload-told-first' 'A first install: before the upload, setup says Git may ask for a sign-in in a window named Git Credential Manager (which button, which account, not to close it), in the black window before the window opens.' @(
@@ -1001,6 +1011,53 @@ foreach ($code in $WingetWentInAnswers.Keys) {
         NoMsCalls = $EveryMsVerb
       })
   }
+}
+# ---- Git Credential Manager (spec #369): the stand-in setup tool refuses registration without it, as the real one does ----
+# "app init --repo native" runs the tool's own check (fake-ms/bin/gcm-check.mjs); FAKE_MS_FAIL init-gcm-missing and init-gcm-start make it
+# refuse with the not-found and the could-not-be-started sentence whatever the computer holds. Each scenario is recorded red on today's
+# code with today's symptom: the registration stop that sends the person to IT about Copilot Managed Runtime, after the sign-in and both
+# questions. Its fix ticket moves it to green. mac-scenarios.mjs has the Mac twins, under the same names, and gcm-none, the Mac's own.
+$RegisterStopToday = "^Setup stopped: Microsoft didn't register the app\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\."
+function Add-GcmScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) { Add-RouteScenario $To $Name $Description $Phases 'red' $RegisterStopToday }
+
+$Gcm = @{}
+Add-GcmScenario $Gcm 'gcm-not-set-up' 'Git Credential Manager on PATH but Git isn''t set to use it (Gcm not-set-up): today the tool refuses registration as not configured, under the Copilot Managed Runtime stop.' @(
+  @{ Entry = 'package'; Gcm = 'not-set-up'; Check = 'fresh' })
+Add-GcmScenario $Gcm 'gcm-wont-run' 'A Git Credential Manager on PATH that Windows won''t start, ahead of Git''s own (Gcm wont-run): today the tool refuses registration as could not be started, under the Copilot Managed Runtime stop.' @(
+  @{ Entry = 'package'; Gcm = 'wont-run'; Check = 'fresh' })
+Add-GcmScenario $Gcm 'gcm-said-missing' 'The default computer, where the tool still refuses registration with its not-found sentence (FAKE_MS_FAIL=init-gcm-missing): today the stop names Copilot Managed Runtime, not Git Credential Manager.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-gcm-missing' }; Check = 'fresh' })
+Add-GcmScenario $Gcm 'gcm-said-start' 'The default computer, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): today the stop names Copilot Managed Runtime, not Git Credential Manager.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-gcm-start' }; Check = 'fresh' })
+foreach ($k in $Gcm.Keys) { $Scenarios[$k] = $Gcm[$k] }
+
+# Git installed for one user (#322), route without PowerShell only: Git for Windows installs into the per-user Git folder for a
+# standard user, where install-windows.cmd doesn't look today, so it stops once with the restart words right after the Git step.
+# Each scenario holds the run to the fixed path (#323): on to the Node.js check, whose answer is the default (exit 0, nothing
+# installed), and Node.js's restart words. No PowerShell twin: that route rebuilds PATH from this computer's saved PATH, which
+# the PATH rebuild guard refuses, and the real per-user installer writes that saved PATH.
+$RestartStop = "Setup stopped: the new program was installed, but this window can't find it yet\."
+$UserGitPhase = @{
+  Entry = 'package'; PowerShell = 'blocked'; Bare = @('Git.Git', 'OpenJS.NodeJS.LTS')
+  Console = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+  ExpectStop = "==== Checking for Node\.js[\s\S]*$RestartStop"
+  Saw = @("==== Installing Git[\s\S]*==== Checking for Node\.js[\s\S]*==== Installing Node\.js[\s\S]*this window can't find it yet")
+  NotSaw = @("Windows couldn't install Git")
+  LastSaw = @('Close this window and double-click Install-Mordecai again')
+  NoMsCalls = $EveryMsVerb
+}
+$Scenarios['git-per-user-node'] = @{
+  Description = 'bare-computer where winget installs Git for one user (the user-Git answer: a stub git.exe in the per-user Git folder, exit 0), PowerShell blocked: setup finds that Git and goes on to the Node.js check, whose install leaves nothing, so it stops with the restart words after Node.js.'
+  Expect = "red: Setup stopped: the new program was installed, but this window can't find it yet. (right after ==== Installing Git: setup looks for Git in Program Files only)"
+  Phases = @($UserGitPhase + @{ Winget = @{ 'Git.Git' = @{ UserGit = $true } } })
+}
+$Scenarios['git-per-user-already-node'] = @{
+  Description = 'git-per-user-node where Git is already in the per-user Git folder (not on this window''s PATH), so winget answers 0x8A15002B (no applicable update): setup finds that Git and goes on to the Node.js check, whose install leaves nothing, so it stops with the restart words after Node.js.'
+  Expect = "red: Setup stopped: the new program was installed, but this window can't find it yet. (right after ==== Installing Git: setup looks for Git in Program Files only)"
+  Phases = @($UserGitPhase + @{
+      Before = { param($Sandbox, $AppDir) Add-UserGitStub $Sandbox }
+      Winget = @{ 'Git.Git' = @{ Code = '0x8A15002B'; Says = $WingetWentInAnswers['0x8A15002B'] } }
+    })
 }
 
 $Scenarios

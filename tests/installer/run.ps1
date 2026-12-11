@@ -109,6 +109,9 @@ try {
     $bare = if ($ph.Bare) { New-BareComputer $sandbox } else { $null }
     if (($ph.Winget -or $ph.KeepGit) -and -not $bare) { throw 'Winget and KeepGit are for a bare computer (Bare = <package ids>).' }
     $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare) -Git "$($ph.Git)"
+    # Gcm: this phase's Git Credential Manager (harness.psm1 Set-GcmPhase), its folder ahead of the computer's own Git.
+    $gcm = if ($ph.Gcm) { "$($ph.Gcm)" } else { 'set-up' }
+    $pathFirst = @($pathFirst) + @(Set-GcmPhase $sandbox $gcm)
     if ($bare) { $pathFirst = @($bare.Winget.Dir) + @($pathFirst) }
     $recorded = Read-Setting $sandbox 'app-dir'
     $phaseZip = $zip
@@ -204,6 +207,8 @@ try {
       # The Program Files folder install-windows.cmd looks in for Git and Node.js after an install is the run's own.
       foreach ($k in 'ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)') { $extra[$k] = $bare.ProgramFiles }
       $extra['HARNESS_WINGET_LOG'] = $bare.Winget.Log
+      # Where a user-Git answer writes its stub git.exe: the sandbox's per-user Git folder, never the real one.
+      $extra['HARNESS_WINGET_USER_GIT'] = Get-UserGitDir $sandbox
       # Winget: the stand-in's answer per package id (an id without one exits 0 and installs nothing).
       if ($ph.Winget) { $extra['HARNESS_WINGET_ANSWERS'] = Write-WingetAnswers (Join-Path $sandbox.Harness "winget-answers-$($i + 1)") $ph.Winget }
       # On the PowerShell route a code that went in rebuilds PATH from this computer's saved PATH: refused before the run.
@@ -221,7 +226,7 @@ try {
     $unsafe = Get-UnsafeWingetAnswer $console $childEnv['Path'] $(if ($bare) { $bare.Winget.Dir } else { '' })
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
 
-    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($shell -eq 'recording') { ', PowerShell blocked' } elseif ($shell -eq 'file') { ', PowerShell blocked (a file Windows refuses to start)' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })$(if ($ph.Entry -ne 'uninstall') { ", $(@{ ps = 'PowerShell route'; node = 'Node.js route'; none = 'no route' }[$route])" })"
+    $label = "run $($i + 1) of $($phases.Count): $($ph.Entry)$(if ($shell -eq 'recording') { ', PowerShell blocked' } elseif ($shell -eq 'file') { ', PowerShell blocked (a file Windows refuses to start)' })$(if ($policy) { ", execution policy $policy by Group Policy" })$(if ($ph.Motw) { ', files marked as downloaded' })$(if ($gcm -ne 'set-up') { ", Git Credential Manager $gcm" })$(if ($ph.Entry -ne 'uninstall') { ", $(@{ ps = 'PowerShell route'; node = 'Node.js route'; none = 'no route' }[$route])" })"
     Write-Host ''
     Write-Host "== $label"
     Write-Host "   $file"
@@ -314,6 +319,12 @@ try {
       Log "`n### winget calls (the stand-in; nothing was installed)"
       $wingetCalls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
       $seen = @($seen) + @(Test-BareComputer -WingetCalls $wingetCalls -WingetIds @($ph.Bare) -ProgramFilesBefore $bare.Before -ProgramFilesAfter (Get-FolderListing $bare.ProgramFiles))
+      # A user-Git answer that was asked for left its stub in the sandbox's per-user Git folder.
+      $userGitIds = @(if ($ph.Winget) { $ph.Winget.Keys | Where-Object { $ph.Winget[$_].UserGit } })
+      $askedUserGit = @($userGitIds | Where-Object { $id = $_; @($wingetCalls | Where-Object { $_.argv -contains $id }).Count })
+      if ($askedUserGit.Count -and -not (Test-Path -LiteralPath (Join-Path (Get-UserGitDir $sandbox) 'git.exe'))) {
+        $seen = @($seen) + @("the stand-in winget's user-Git answer left no git.exe in the sandbox's per-user Git folder $(Get-UserGitDir $sandbox)")
+      }
     }
     # Registering, adding a connector and signing in ran with standard output on the black window, where the prompts are.
     $notOnWindow = Test-MsConsole $calls
@@ -377,6 +388,9 @@ try {
     elseif ($r.Symptom -or -not $r.Done) {
       $wrongRoute | ForEach-Object { Log "FAIL $_"; Write-Host "     FAIL $_" }
       $symptom = if ($routeSymptom) { $routeSymptom } else { Get-StopSymptom $r -Node:($route -eq 'node') }
+      # A stopped run too: Git reaching a credential helper but the stand-in would have signed in for real, so it is the verdict.
+      $helpers = @(Test-CredentialHelpers $sandbox)
+      if ($helpers.Count) { $helpers | ForEach-Object { Log "FAIL $_"; Write-Host "     FAIL $_" }; $symptom = "check failed: $($helpers[0])" }
     }
     elseif ($failures.Count) { $symptom = "check failed: $($failures[0])$(if ($failures.Count -gt 1) { " (and $($failures.Count - 1) more, see the log)" })" }
     # PowerShell started for anything but the route check is the verdict, whatever else the run did: it is the cause.
@@ -405,9 +419,11 @@ try {
   $line = if ($verdict -eq 'green') { 'VERDICT: green' } else { "VERDICT: ${verdict}: $symptom" }
   # What the scenario says today (its Expect starts with green or red) against what happened.
   $expected = if ("$($def.Expect)" -match '^(green|red)') { $Matches[1] } else { $null }
+  # ExpectSymptom: a scenario recorded red says with what symptom (a regex); red with another one is not what it expects.
   $expectLine = if ($verdict -eq 'error' -or -not $expected) { $null }
-    elseif ($verdict -eq $expected) { "EXPECTED: $expected, as the scenario says" }
-    else { "UNEXPECTED: $verdict, but the scenario expects $expected" }
+    elseif ($verdict -ne $expected) { "UNEXPECTED: $verdict, but the scenario expects $expected" }
+    elseif ($verdict -eq 'red' -and $def.ExpectSymptom -and "$symptom" -notmatch $def.ExpectSymptom) { "UNEXPECTED: red, but not with the symptom the scenario expects ($($def.ExpectSymptom)): $symptom" }
+    else { "EXPECTED: $expected, as the scenario says" }
   Log "`n$line$(if ($expectLine) { "`n$expectLine" })$(if ($where) { "`nWHERE: $where" })`nTIME: $seconds s"
   if ($logWriter) { $logWriter.Dispose() }
   if ($haveSlot) { [void]$slot.Release() }

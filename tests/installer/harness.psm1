@@ -385,11 +385,60 @@ function Set-FakeGitHostRun($Sandbox, [int]$Run, [string]$Fail) {
 }
 
 # The credential helpers Git ran that aren't the stand-in (fake-git.mjs other-helpers reads Git's trace): a run that reached one would
-# have opened a real sign-in window or used the computer's own credential store.
+# have opened a real sign-in window or used the computer's own credential store. A launcher the harness wrote in the sandbox
+# (Set-GcmPhase) is the stand-in.
 function Test-CredentialHelpers($Sandbox) {
   if (-not (Test-Path -LiteralPath $Sandbox.GitTrace)) { return @() }
-  $found = @(& node $script:FakeGit other-helpers $Sandbox.GitTrace)
+  $found = @(& node $script:FakeGit other-helpers $Sandbox.GitTrace $Sandbox.Dir)
   return @($found | Where-Object { $_ } | ForEach-Object { "Git ran a credential helper other than the stand-in: $_" })
+}
+
+# ---- Git Credential Manager on the sandbox's computer (the phase key Gcm) ----
+
+# What the stand-in launcher answers to --version: the real program's form, three numbers, "+", a build id.
+$script:GcmStandInVersion = '2.6.1+3fe4d8c5b2e1a0f9c8d7e6b5a4f3e2d1c0b9a8f7'
+
+# The stand-in Git Credential Manager's launcher, git-credential-manager.exe (gcm-standin.cs), built in $Dir, and the file beside it
+# that names the node and fake-git.mjs it hands get, store and erase to, and the version it answers. Returns its path.
+function New-GcmLauncher([string]$Dir) {
+  New-Item -ItemType Directory -Force -Path $Dir | Out-Null
+  $exe = Join-Path $Dir 'git-credential-manager.exe'
+  if (-not (Test-Path -LiteralPath $exe)) { Build-HarnessExe (Join-Path $PSScriptRoot 'gcm-standin.cs') $exe }
+  $node = (Get-Command node -CommandType Application | Select-Object -First 1).Source
+  [IO.File]::WriteAllText((Join-Path $Dir 'git-credential-manager.launcher.txt'), "$node`n$script:FakeGit`n$script:GcmStandInVersion`n", [Text.UTF8Encoding]::new($false))
+  return $exe
+}
+
+# The helper value that runs a program through Git's shell: '!', then its full path (forward slashes) in single quotes, each ' as '\''.
+function Get-ShellHelper([string]$File) { "!'" + $File.Replace('\', '/').Replace("'", "'\''") + "'" }
+
+# Puts the sandbox's computer in a phase's Git Credential Manager state, and returns the folder the phase puts on PATH ahead of the
+# computer's own (so the real Git for Windows' copy is never reached). The sandbox's own Git settings file (its user folder's
+# .gitconfig, which only the harness writes) holds an empty credential.helper entry, then the launcher's helper value, or is removed.
+#   set-up      (default) the launcher, and Git set to use it
+#   not-set-up  the launcher, and no helper setting
+#   wont-run    a git-credential-manager.exe and a git-credential-manager-core.exe that aren't programs, Git set to use the first
+# Windows has no none: the real Git for Windows carries the real program (the gate covers "missing" there).
+function Set-GcmPhase($Sandbox, [string]$Mode = 'set-up') {
+  if ($Mode -notin 'set-up', 'not-set-up', 'wont-run') { throw "Unknown Gcm mode '$Mode' (set-up, not-set-up or wont-run)." }
+  $settings = Join-Path $Sandbox.Home '.gitconfig'
+  Remove-Item -LiteralPath $settings -Force -ErrorAction SilentlyContinue
+  if ($Mode -eq 'wont-run') {
+    $dir = Join-Path $Sandbox.Harness 'gcm-wont-run'
+    New-Item -ItemType Directory -Force -Path $dir | Out-Null
+    foreach ($name in 'git-credential-manager.exe', 'git-credential-manager-core.exe') {
+      [IO.File]::WriteAllText((Join-Path $dir $name), "Not a program: a Git Credential Manager Windows won't start (tests/installer).`r`n")
+    }
+    $launcher = Join-Path $dir 'git-credential-manager.exe'
+  } else {
+    $dir = Join-Path $Sandbox.Harness 'gcm'
+    $launcher = New-GcmLauncher $dir
+  }
+  if ($Mode -ne 'not-set-up') {
+    $value = (Get-ShellHelper $launcher).Replace('\', '\\').Replace('"', '\"')
+    [IO.File]::WriteAllText($settings, "[credential]`n`thelper =`n`thelper = `"$value`"`n", [Text.UTF8Encoding]::new($false))
+  }
+  return $dir
 }
 
 # What a stop must never show (NoPrivateText): the stand-in host's address, an id shaped like a GUID (the repository's, the app's) or the
@@ -646,19 +695,33 @@ function Get-WingetCodeProblem([string]$Text) {
   return $null
 }
 
-# Writes the stand-in winget's answers (scenarios.ps1, Winget: id -> @{ Code = '0x<8 hex digits>'; Says = '<line>' }) as the
-# file HARNESS_WINGET_ANSWERS names (winget-standin.cs reads it). Returns its path.
+# Writes the stand-in winget's answers (scenarios.ps1, Winget: id -> @{ Code = '0x<8 hex digits>'; Says = '<line>' }, or
+# @{ UserGit = $true }) as the file HARNESS_WINGET_ANSWERS names (winget-standin.cs reads it). Returns its path.
 function Write-WingetAnswers([string]$Dir, [hashtable]$Answers) {
   New-Item -ItemType Directory -Force -Path $Dir | Out-Null
   $file = Join-Path $Dir 'winget-answers.txt'
   $lines = foreach ($id in ($Answers.Keys | Sort-Object)) {
     $a = $Answers[$id]
-    if ($a.UserGit) { throw "The stand-in winget has no user-Git answer yet ($id)." }
+    if ($a.UserGit) { "$id user-git"; continue }
     if ($a.Code -notmatch '^0x[0-9A-Fa-f]{8}$') { throw "The stand-in winget's answer for $id needs Code = '0x<8 hex digits>' (got '$($a.Code)')." }
     "$id $($a.Code) $($a.Says)"
   }
   [IO.File]::WriteAllText($file, (@($lines) -join "`r`n") + "`r`n", [Text.UTF8Encoding]::new($false))
   return $file
+}
+
+# The per-user folder Git for Windows installs into for a standard user, under a sandbox's local app-data folder: where the
+# stand-in winget's user-Git answer writes its stub git.exe (HARNESS_WINGET_USER_GIT), and Add-UserGitStub puts one.
+function Get-UserGitDir($Sandbox) { Join-Path $Sandbox.Local 'Programs\Git\cmd' }
+
+# A Git already installed for one user: the stub git.exe (the stand-in winget under that name, winget-standin.cs) in the
+# sandbox's per-user Git folder. For a scenario's Before on a bare computer, whose stand-in winget is built.
+function Add-UserGitStub($Sandbox) {
+  $standIn = Join-Path $Sandbox.Harness 'shim-winget\winget.exe'
+  if (-not (Test-Path -LiteralPath $standIn)) { throw "Add-UserGitStub needs the bare computer's stand-in winget ($standIn)." }
+  $dir = Get-UserGitDir $Sandbox
+  New-Item -ItemType Directory -Force -Path $dir | Out-Null
+  Copy-Item -LiteralPath $standIn -Destination (Join-Path $dir 'git.exe')
 }
 
 # Builds the stand-in winget (winget-standin.cs) as winget.exe in $Dir. Returns its folder, program and log.
@@ -731,9 +794,14 @@ function Get-RealFootprint {
     $item = Get-Item -LiteralPath (Join-Path $env:ProgramFiles $_) -ErrorAction SilentlyContinue
     if ($item) { "$_|$($item.Length)|$($item.LastWriteTimeUtc.Ticks)" } else { "$_|" }
   }) -join ';'
+  # Git in the real per-user Git folder, where Git for Windows installs for a standard user (and the stand-in winget's user-Git
+  # answer would write, given the real local app-data folder): size and stamp, '' when missing.
+  $userGitExe = Get-Item -LiteralPath (Join-Path $env:LOCALAPPDATA 'Programs\Git\cmd\git.exe') -ErrorAction SilentlyContinue
+  $userGit = if ($userGitExe) { "git.exe|$($userGitExe.Length)|$($userGitExe.LastWriteTimeUtc.Ticks)" } else { '' }
   & schtasks.exe /Query /TN $script:TaskName *> $null
   return [pscustomobject]@{
     ProgramFiles = $programFiles
+    UserGit = $userGit
     Files = $files
     Task = ($LASTEXITCODE -eq 0)
     Setup = $setupState
@@ -763,6 +831,7 @@ function Compare-RealFootprint($Before, $After = $null) {
     $problems += "registered the real scheduled task '$($script:TaskName)' (removed)"
   }
   if ("$($after.ProgramFiles)" -ne "$($Before.ProgramFiles)") { $problems += "changed Git or Node.js in the real Program Files folder (before: $($Before.ProgramFiles); after: $($after.ProgramFiles)): a real winget ran" }
+  if ("$($after.UserGit)" -ne "$($Before.UserGit)") { $problems += "changed Git in the real per-user Git folder $env:LOCALAPPDATA\Programs\Git\cmd (before: '$($Before.UserGit)'; after: '$($after.UserGit)')" }
   if ($after.Setup -ne $Before.Setup) { $problems += "changed the real setup folder $env:LOCALAPPDATA\MordecaiSetup" }
   if ($after.AppDir -and -not $Before.AppDir) { $problems += "made $env:USERPROFILE\Mordecai on the real computer" }
   return $problems
