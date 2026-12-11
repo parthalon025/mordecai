@@ -67,7 +67,8 @@
 //                       proxy, the only way it can get anywhere: through a closed port the harness holds it reaches nothing, and
 //                       through the stand-in host's proxy (refuse, sign-in) it is one CONNECT that is answered there.
 //                       The link call's two silent failures (#295): link-no-url makes "app share link create" exit 0 and print one line with no web
-//                       address ("Share link created for '<name>'."); link-url-fail makes it print its usual share address on standard output,
+//                       address ("Share link created for '<name>'.") and one red warning line on the error stream ("Warning: no link was returned
+//                       (FAKE_MS_FAIL=link-no-url)."), which a route must not say after "Microsoft said:" because the call exited 0; link-url-fail makes it print its usual share address on standard output,
 //                       one red line on the error stream ("The fake ms CLI was told to fail (FAKE_MS_FAIL=link-url-fail)."), and exit 1. link fails
 //                       the call as the other words do (red, a session line, exit 1, no address).
 //                       data-source-late:<connector> fails the add for that connector as data-source does, but only after it changed
@@ -622,7 +623,11 @@ if (verb === "app share link create") {
   const config = needConfig();
   if (fails.has("link")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=link).");
   // The two ways a link call can lie (#295): it exits 0 and prints no web address, and it prints its share address and still exits 1.
-  if (fails.has("link-no-url")) finish(0, `Share link created for '${config.appDisplayName}'.`);
+  // link-no-url also writes one red warning line to the error stream and still exits 0: a route that said it after "Microsoft said:" would be caught.
+  if (fails.has("link-no-url")) {
+    red("Warning: no link was returned (FAKE_MS_FAIL=link-no-url).");
+    finish(0, `Share link created for '${config.appDisplayName}'.`);
+  }
   if (fails.has("link-url-fail")) {
     process.stdout.write(`Share link created for '${config.appDisplayName}'. Share URL:\n${URL_BASE}/share/${config.appId}\n`);
     red("The fake ms CLI was told to fail (FAKE_MS_FAIL=link-url-fail).");

@@ -185,6 +185,9 @@ function Write-Setting([string]$name, [string]$value) {
   [IO.File]::WriteAllText((Join-Path $Tools $name), $value, (New-Object Text.UTF8Encoding $false))
 }
 
+# A refused share leaves sharing open: the 'share-later' setting reads yes (the bare word, no line break), so the next update asks again.
+function Set-ShareLater { Write-Setting 'share-later' 'yes' }
+
 # -FreshStart: the text itself says what to do next (start over, or a fix and then running again), so the dialog doesn't add
 # that running again picks up where it stopped. -Said: what Microsoft's setup tool said when the call before the stop failed ($MsSaid), added
 # after the plain words. Nothing is added when it said nothing a person can use.
@@ -398,6 +401,18 @@ function Read-SetupCheck {
   Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
   $global:LASTEXITCODE = $code
   return $out.TrimEnd("`r", "`n")
+}
+
+# The state of this run's sharing (the Module's shareState, one of its states), from what the run did: setup-check.mjs share-state. Returns
+# $null when the Module can't answer, and Get-ShareClosing then says only words that are true without it.
+function Get-ShareState([bool]$LinkMade, [string]$SharedWith, [bool]$Failed, [bool]$IsUpdate) {
+  try {
+    $state = Read-SetupCheck share-state $(if ($LinkMade) { 'made' } else { 'none' }) $(if ($SharedWith) { 'people' } else { 'none' }) $(if ($Failed) { 'failed' } else { 'ok' }) $(if ($IsUpdate) { 'update' } else { 'first' })
+    if ($LASTEXITCODE -eq 0 -and $state) { return $state }
+    return $null
+  } catch {
+    return $null
+  }
 }
 
 # What the closing words say about who can open the link: setup-check.mjs share-closing, one part at a time (the sentence before the
@@ -1374,7 +1389,7 @@ function Invoke-ShareWithPeople {
     Invoke-Ms app share "$emails"
     if ($LASTEXITCODE -ne 0) {
       $script:ShareFailed = $true
-      Write-Setting 'share-later' "yes`r`n"
+      Set-ShareLater
       Show-Info (Get-ShareStop 'people' $emails $MsSaid)
     }
     else { $script:ShareFailed = $false; $script:SharedWith = $emails }
@@ -1395,7 +1410,7 @@ if ($who -like 'Specific*') {
   else {
     # Nobody is added yet: the setting first, then the stop and the offer in one dialog (Cancel declines).
     $ShareFailed = $true
-    Write-Setting 'share-later' "yes`r`n"
+    Set-ShareLater
     $offer = Get-ShareOffer
     if (Confirm-Step ((Get-ShareStop 'link' '' $linkSaid) + "`r`n`r`n" + $offer[0]) $offer[1]) { Invoke-ShareWithPeople }
   }
@@ -1403,7 +1418,7 @@ if ($who -like 'Specific*') {
 # The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
 if ($AskedShare -and -not $ShareFailed) { Remove-Item -LiteralPath $ShareLaterFile -Force -ErrorAction SilentlyContinue }
 # Who can open the link, in the Module's words: the state is what this run did.
-$ShareState = if ($LinkMade) { 'link' } elseif ($SharedWith) { $(if ($Update) { 'update-people' } else { 'people' }) } elseif ($ShareFailed) { $(if ($Update) { 'update-failed' } else { 'failed' }) } else { $(if ($Update) { 'update' } else { 'just-me' }) }
+$ShareState = Get-ShareState $LinkMade $SharedWith $ShareFailed $Update
 
 # ---- 9. Done ----
 

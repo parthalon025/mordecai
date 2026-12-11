@@ -1124,6 +1124,11 @@ share_stop() {
   printf '\n\nThe Terminal window shows the details.\n'
 }
 
+# mark_share_later: a refused share leaves sharing open. The setting reads yes (the bare word, no line break), so the next update asks again.
+mark_share_later() {
+  mkdir -p "$TOOLS" && printf 'yes' > "$SHARE_LATER_FILE"
+}
+
 # share_with_people: asks for the addresses and shares with them. A refused share writes the setting first, so a dialog closed on the stop
 # loses nothing: the next update asks about sharing again. Sets SHARED_WITH when it worked and SHARE_FAILED when it was refused; an empty
 # list does neither.
@@ -1138,59 +1143,56 @@ share_with_people() {
     SHARED_WITH="$emails"
   else
     SHARE_FAILED=yes
-    mkdir -p "$TOOLS" && printf 'yes\n' > "$SHARE_LATER_FILE"
+    mark_share_later
     info "$(share_stop people "$emails" 1)"
   fi
 }
 
 if [ "$ASKED_SHARE" = yes ]; then
-WHO="$(choose "Mordecai is published. Who else should be able to open it?
+  WHO="$(choose "Mordecai is published. Who else should be able to open it?"$'\n\n'"Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive." \
+    "Just me for now" \
+    "Specific people (I'll type their work emails)" \
+    "Anyone in my organization who has the link")" || WHO="Just me for now"
 
-Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive." \
-  "Just me for now" \
-  "Specific people (I'll type their work emails)" \
-  "Anyone in my organization who has the link")" || WHO="Just me for now"
-
-case "$WHO" in
-  Specific*)
-    share_with_people
-    ;;
-  Anyone*)
-    step "Creating a link for your organization"
-    OUT="$(ms_read app share link create)"
-    LINK_STATUS=$?
-    printf '%s\n' "$OUT"
-    # A link counts as made only when the call exited 0 and printed an address that is not the app's own (the Module's share-link): the
-    # exit code was read on the line right after the call, before the print above overwrote it.
-    LINK="$(printf '%s\n%s\n' "$URL" "$OUT" | share_words share-link "$LINK_STATUS")" || LINK=""
-    if [ -n "$LINK" ]; then
-      URL="$LINK"
-      LINK_MADE=yes
-    else
-      # Nobody is added yet: the setting first, then the stop and the offer in one dialog (Cancel declines).
-      SHARE_FAILED=yes
-      mkdir -p "$TOOLS" && printf 'yes\n' > "$SHARE_LATER_FILE"
-      OFFER="$(share_words share-offer)" || OFFER="Share it with specific people instead?
-Share with people"
-      OFFER_QUESTION="$(printf '%s\n' "$OFFER" | sed -n 1p)"
-      OFFER_BUTTON="$(printf '%s\n' "$OFFER" | sed -n 2p)"
-      LINK_SAID=0
-      [ "$LINK_STATUS" = 0 ] || LINK_SAID=1
-      if confirm "$(share_stop link "" "$LINK_SAID")
-
-$OFFER_QUESTION" "$OFFER_BUTTON"; then share_with_people; fi
-    fi
-    ;;
-esac
-# The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
-[ "$SHARE_FAILED" = yes ] || rm -f "$SHARE_LATER_FILE"
+  case "$WHO" in
+    Specific*)
+      share_with_people
+      ;;
+    Anyone*)
+      step "Creating a link for your organization"
+      OUT="$(ms_read app share link create)"
+      LINK_STATUS=$?
+      printf '%s\n' "$OUT"
+      # A link counts as made only when the call exited 0 and printed an address that is not the app's own (the Module's share-link): the
+      # exit code was read on the line right after the call, before the print above overwrote it.
+      LINK="$(printf '%s\n%s\n' "$URL" "$OUT" | share_words share-link "$LINK_STATUS")" || LINK=""
+      if [ -n "$LINK" ]; then
+        URL="$LINK"
+        LINK_MADE=yes
+      else
+        # Nobody is added yet: the setting first, then the stop and the offer in one dialog (Cancel declines).
+        SHARE_FAILED=yes
+        mark_share_later
+        OFFER="$(share_words share-offer)" || OFFER="Share it with specific people instead?"$'\n'"Share with people"
+        OFFER_QUESTION="$(printf '%s\n' "$OFFER" | sed -n 1p)"
+        OFFER_BUTTON="$(printf '%s\n' "$OFFER" | sed -n 2p)"
+        # Microsoft's line is said only when the call failed (exit code not 0): a call that exited 0 and printed no address says none.
+        LINK_FAILED=0
+        [ "$LINK_STATUS" = 0 ] || LINK_FAILED=1
+        if confirm "$(share_stop link "" "$LINK_FAILED")"$'\n\n'"$OFFER_QUESTION" "$OFFER_BUTTON"; then share_with_people; fi
+      fi
+      ;;
+  esac
+  # The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
+  [ "$SHARE_FAILED" = yes ] || rm -f "$SHARE_LATER_FILE"
 fi
-# Who can open the link, in the Module's words: the state is what this run did.
-if [ "$LINK_MADE" = yes ]; then SHARE_STATE=link
-elif [ -n "$SHARED_WITH" ]; then if [ "$UPDATE" = yes ]; then SHARE_STATE=update-people; else SHARE_STATE=people; fi
-elif [ "$SHARE_FAILED" = yes ]; then if [ "$UPDATE" = yes ]; then SHARE_STATE=update-failed; else SHARE_STATE=failed; fi
-elif [ "$UPDATE" = yes ]; then SHARE_STATE=update
-else SHARE_STATE=just-me; fi
+# Who can open the link, in the Module's words: the state is what the run did, said to the Module as facts (the Module's share-state).
+SHARE_MADE=none; SHARE_PEOPLE=none; SHARE_REFUSED=ok; SHARE_WHEN=first
+[ "$LINK_MADE" != yes ] || SHARE_MADE=made
+[ -z "$SHARED_WITH" ] || SHARE_PEOPLE=people
+[ "$SHARE_FAILED" != yes ] || SHARE_REFUSED=failed
+[ "$UPDATE" != yes ] || SHARE_WHEN=update
+SHARE_STATE="$(share_words share-state "$SHARE_MADE" "$SHARE_PEOPLE" "$SHARE_REFUSED" "$SHARE_WHEN")" || SHARE_STATE=""
 
 # ---- 9. Done ----
 
