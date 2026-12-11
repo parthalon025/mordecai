@@ -1561,7 +1561,8 @@ export const NPM_SCENARIOS = {
     phases: [
       {
         entry: "package", env: { FAKE_NPM_FAIL: "install:EBUSY:once" }, npmLogs: "sandbox", npmInstalls: ["plain", "plain", "plain"], setupLacks: ["npm-error.txt"],
-        sawInWindow: [`${NPM_RERUN_LINE}[\\s\\S]*npm\\s+error\\s+code\\s+EBUSY`], notSaw: ["Setup stopped"], check: "fresh",
+        // Each on its own, as the Windows twin: the first try's error shows before the rerun line, and the rerun passes.
+        sawInWindow: [NPM_RERUN_LINE, "npm\\s+error\\s+code\\s+EBUSY"], notSaw: ["Setup stopped"], check: "fresh",
       },
     ],
   },
@@ -1601,13 +1602,14 @@ export const PROXY_UPLOAD_SCENARIOS = {
     phases: [uploadThroughProxy("refuse", "403")],
   },
   "proxy-upload-direct": {
-    description: "The run's own HTTPS_PROXY is the stand-in proxy, which asks for a sign-in (407), and the Mac is set to use the same one: one push, no retry, and the upload's proxy sentence (before #382 it said the cause was unknown).",
+    description: "The run's own HTTPS_PROXY is the stand-in proxy, which asks for a sign-in (407), and the Mac is set to use the same one: no retry through another proxy, and the upload's proxy sentence (before #382 it said the cause was unknown). The Mac's settings leave out its default addresses (*.local, 169.254/16) and the run's NO_PROXY doesn't, so setup tries once more leaving them out (#377's rule; the Windows fixture leaves nothing out): two pushes through the same proxy.",
     expect: "green",
     phases: [
       {
         entry: "package", proxySettings: "manual", proxyAnswer: "sign-in", runProxy: "own", env: { FAKE_MS_FAIL: "init-remote-proxy" }, expectStop: wordsPattern(UPLOAD_PROXY_TEXT),
-        notSaw: [PROXY_RETRY_LINE], lastSaw: [proxySaid("407"), ...UPLOAD_STOP_WORDS], lastNotSaw: ["127\\.0\\.0\\.1"], noPrivateText: true,
-        pushProxied: ["stand-in"], connects: 1, connectTo: "git.fake-ms.invalid:443", noMsCalls: NOTHING_AFTER_UPLOAD, globalUnchanged: true,
+        notSaw: [PROXY_RETRY_LINE], sawInWindow: [wordsPattern("Setup tries once more and leaves out of the proxy the addresses this computer leaves out, as your browser does.")],
+        lastSaw: [proxySaid("407"), ...UPLOAD_STOP_WORDS], lastNotSaw: ["127\\.0\\.0\\.1"], noPrivateText: true,
+        pushProxied: ["stand-in", "stand-in+loopback"], connects: 2, connectTo: "git.fake-ms.invalid:443", noMsCalls: NOTHING_AFTER_UPLOAD, globalUnchanged: true,
       },
     ],
   },

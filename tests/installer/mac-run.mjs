@@ -260,7 +260,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       // Git's event trace holds the run's own proxy variables; a user name and password in them is written <credentials> (#381, #382).
       hideTraceCredentials(sandbox.gitTrace2);
       const pushes = pushRoutes(sandbox, proxied.standIn, pushesBefore);
-      const hostCalls = readJsonLines(sandbox.gitHostLog).filter((c) => c.run === i + 1);
+      // The stand-in host logs the run number as setFakeGitHostRun wrote it, a string: compare as text (a number never matched it).
+      const hostCalls = readJsonLines(sandbox.gitHostLog).filter((c) => String(c.run) === String(i + 1));
       log(`\n### What happened (${r.seconds} s, exit code ${r.exitCode})`);
       r.events.forEach(log);
       log(`\n### Terminal\n${r.transcript}`);
