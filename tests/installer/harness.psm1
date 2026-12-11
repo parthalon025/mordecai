@@ -948,6 +948,15 @@ function Test-SetupFolder($Sandbox, [string[]]$Has = @(), [string[]]$Lacks = @()
   return $f
 }
 
+# ShareLater: the setup folder's 'share-later' setting after a phase, read as setup reads it: first line, trimmed, any letter case.
+# 'yes' (setup asks the sharing question at the next update) or 'absent' (no file). Returns the failures.
+function Test-ShareLater($Sandbox, [ValidateSet('yes', 'absent')][string]$Want) {
+  $p = Join-Path $Sandbox.Setup 'share-later'
+  $got = if (-not (Test-Path -LiteralPath $p)) { 'absent' } else { $first = @(([IO.File]::ReadAllText($p)) -split '\r?\n')[0]; if ($first.Trim().ToLower() -eq 'yes') { 'yes' } else { "'$($first.Trim())'" } }
+  if ($got -ne $Want) { return @("the setup folder's 'share-later' reads $got, not $Want") }
+  return @()
+}
+
 # NoLocalPath: what the person was shown (the black window and the dialogs) holds no part of the sandbox's local app-data path.
 function Test-NoLocalPath([string]$Shown, $Sandbox) {
   foreach ($p in @($Sandbox.Local, $Sandbox.Local.Replace('\', '/'))) {

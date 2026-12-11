@@ -433,6 +433,8 @@ try {
     # SetupHas / SetupLacks: what the setup folder holds afterwards; NoLocalPath: nothing shown names the local app-data path.
     $seen = @($seen) + @(Test-SetupFolder $sandbox $ph.SetupHas $ph.SetupLacks)
     if ($ph.NoLocalPath) { $seen = @($seen) + @(Test-NoLocalPath $shown $sandbox) }
+    # ShareLater: the 'share-later' setting after the phase, yes or absent.
+    if ($ph.ShareLater) { $seen = @($seen) + @(Test-ShareLater $sandbox $ph.ShareLater) }
     # NoPrivateText: the last message holds no address of the Git host, no id and no user folder.
     if ($ph.NoPrivateText) { $seen = @($seen) + @(Test-NoPrivateText $last $sandbox) }
     # Upstream: the remote the copy's branch tracks afterwards (the branch it is on, as the installers' own upload rule reads it).

@@ -505,6 +505,25 @@ foreach ($leak in @("fatal: Authentication failed for 'http://127.0.0.1:61234/a.
   Expect "a stop showing '$leak' is red" (@(Test-NoPrivateText "$cleanStop $leak" $privateSandbox).Count -eq 1)
 }
 
+# ShareLater: the setup folder's 'share-later' setting must read as the scenario says, read as setup reads it (first line, trimmed, any case).
+$shareScratch = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-sharelater-$PID"
+New-Item -ItemType Directory -Force -Path $shareScratch | Out-Null
+try {
+  $shareBox = [pscustomobject]@{ Setup = $shareScratch }
+  $shareFile = Join-Path $shareScratch 'share-later'
+  Expect 'no share-later file is absent, as a scenario saying absent wants' (@(Test-ShareLater $shareBox 'absent').Count -eq 0)
+  Expect 'no share-later file is red when the scenario says yes' (@(Test-ShareLater $shareBox 'yes').Count -eq 1)
+  foreach ($text in @("yes`r`n", "yes`n", ' YES ', "Yes`r`nand a second line")) {
+    [IO.File]::WriteAllText($shareFile, $text)
+    Expect "share-later written as '$($text -replace '\r', '\r' -replace '\n', '\n')' reads yes" (@(Test-ShareLater $shareBox 'yes').Count -eq 0)
+    Expect "share-later written as '$($text -replace '\r', '\r' -replace '\n', '\n')' is red when the scenario says absent" (@(Test-ShareLater $shareBox 'absent').Count -eq 1)
+  }
+  foreach ($text in @('no', "`r`nyes", 'yes please')) {
+    [IO.File]::WriteAllText($shareFile, $text)
+    Expect "share-later written as '$($text -replace '\r', '\r' -replace '\n', '\n')' is not yes: red when the scenario says yes" (@(Test-ShareLater $shareBox 'yes').Count -eq 1)
+  }
+} finally { Remove-Item -LiteralPath $shareScratch -Recurse -Force -ErrorAction SilentlyContinue }
+
 # ---- Where the app folder goes (Folder), and the checks beside it: the network form, the Windows folder, npm ----
 
 $folderScratch = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-folder-$PID"

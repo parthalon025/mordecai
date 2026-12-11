@@ -60,6 +60,7 @@
 #               "Download it now?" with no MORDECAI_DOWNLOAD_DIR, or Download, is allowed only under that guard (#343)
 #   Connects    how many CONNECT requests the stand-in proxy answered in this run
 #   Archive     broken: the getter's MORDECAI_ARCHIVE is a file that isn't a zip (tar fails)
+#   ShareLater  yes | absent: the setup folder's 'share-later' setting after the phase (first line, trimmed, any letter case; yes asks the sharing question at the next update)
 #   SetupHas/SetupLacks  names in the setup folder that must (not) be there afterwards ('node\node.exe', 'node-download.zip')
 #   NoLocalPath  $true: the black window and the dialogs never show the sandbox's local app-data path
 #   Git         a stand-in git first on PATH (fake-git.mjs path-git, harness.psm1 New-Shims -Git): old = Git 2.20.1, which refuses
@@ -318,6 +319,15 @@ $SharePeopleConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "2`r`n" },
 $SharePeopleCall = '^app share ana@example\.com,ben@example\.com$'
 $ShareLinkDialogs = @(@{ Match = '^Mordecai is published\. Who else'; Choose = 'Anyone in my organization who has the link'; Click = 'OK' })
 $ShareLinkConsole = @(@{ Prompt = 'Type 1, 2 or 3 \[1\]: '; Send = "3`r`n" })
+# What the closing message says about who can open the link, by the state of the run (spec #295; the words are setup-check.mjs
+# shareClosing's): a first install that chose "Just me", one that shared with the two example people, an update that asked nothing,
+# and an update that asked and added the two example people. The paste sentence belongs to a made share link alone.
+$PasteWords = 'so you can paste it into an email or chat'
+$ClosingJustMe = @('Its link is copied\. Only you can open it for now:', 'see "Share it later" in INSTALL\.md')
+$ClosingPeople = 'Its link is copied\. Only you and the people you shared it with \(ana@example\.com,ben@example\.com\) can open it:'
+$ClosingUpdate = 'Its link is copied\. It opens for you and for anyone who already has access:'
+$ClosingUpdatePeople = 'Its link is copied\. It opens for you, for ana@example\.com,ben@example\.com and for anyone who already has access:'
+$NoPasteWords = @('paste it into an email')
 # The line the black window shows on each way into the Node.js route: where PowerShell is blocked outright (Get-Mordecai.cmd
 # says it before downloading; Install-Mordecai.cmd says nothing), and where PowerShell starts but won't run Mordecai's setup
 # script (a Group Policy execution policy; both shells say it after their second question). The PowerShell route shows neither.
@@ -403,7 +413,7 @@ $Scenarios = @{
   'fresh-ps' = @{
     Description = 'First install from the unzipped release (Install-Mordecai.cmd), PowerShell dialogs, fake build.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'fault-deploy' = @{
     Description = 'fresh-ps where publishing fails (FAKE_MS_FAIL=deploy): setup stops in plain words, adds what Microsoft said with its details on one line and never the session ID, and goes no further.'
@@ -458,22 +468,22 @@ $Scenarios = @{
   'env-id-share-ps' = @{
     Description = 'fresh-ps registering in a made-up environment ID, then sharing with two made-up example.com addresses: both calls carry what was typed.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Dialogs = $EnvIdDialogs + $SharePeopleDialogs; MsCalls = @($EnvIdCall, $SharePeopleCall); Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; Dialogs = $EnvIdDialogs + $SharePeopleDialogs; MsCalls = @($EnvIdCall, $SharePeopleCall); LastSaw = @($ClosingPeople); LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'env-id-share-node' = @{
     Description = 'env-id-share-ps where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $EnvIdConsole + $SharePeopleConsole; MsCalls = @($EnvIdCall, $SharePeopleCall); Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $EnvIdConsole + $SharePeopleConsole; MsCalls = @($EnvIdCall, $SharePeopleCall); LastSaw = @($ClosingPeople); LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'share-link-ps' = @{
     Description = 'fresh-ps sharing with anyone in the organization who has the link: a link is created, and the closing message gives it.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Dialogs = $ShareLinkDialogs; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/'); Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; Dialogs = $ShareLinkDialogs; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/', "Its link is copied, $PasteWords"); Check = 'fresh' })
   }
   'share-link-node' = @{
     Description = 'share-link-ps where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $ShareLinkConsole; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/'); Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Console = $ShareLinkConsole; MsCalls = @('^app share link create$'); LastSaw = @('https://apps\.fake-ms\.invalid/share/', "Its link is copied, $PasteWords"); Check = 'fresh' })
   }
   'fault-build' = @{
     Description = 'fresh-ps where the app does not build (FAKE_NPM_FAIL=build).'
@@ -483,7 +493,7 @@ $Scenarios = @{
   'update-ps' = @{
     Description = 'fresh-ps, then Install-Mordecai.cmd again in the same folder: an update that keeps the registered app.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'package'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'package'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; LastSaw = @($ClosingUpdate); LastNotSaw = $NoPasteWords; Check = 'update' })
   }
   'get-mordecai-local' = @{
     Description = 'First install through Get-Mordecai.cmd, a local zip of this working tree standing in for the GitHub download.'
@@ -528,13 +538,13 @@ $Scenarios = @{
   'fresh-node' = @{
     Description = 'First install where PowerShell is blocked by a file Windows refuses to start (the others record every start instead): Install-Mordecai.cmd takes install-windows.cmd + .mjs.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked-file'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked-file'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'update-node' = @{
     Description = 'A first install where PowerShell is blocked, then Install-Mordecai.cmd again with PowerShell still blocked.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
-      @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
+      @{ Entry = 'package'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; LastSaw = @($ClosingUpdate); LastNotSaw = $NoPasteWords; Check = 'update' })
   }
   'get-mordecai-node' = @{
     Description = 'Get-Mordecai.cmd (local zip) where PowerShell is blocked.'
@@ -969,7 +979,7 @@ $SecondRemoteSortsFirst = {
 $ResumeAfterUploadStop = @{ Entry = 'package'; Check = 'resume' }
 
 # One scenario on both Windows routes: <name>-ps and <name>-node, the phases the same but for the route and its words (a key
-# ending in -ps or -node adds to that key on that route only). $Expect and $ExpectSymptom as a scenario's. With -BarePs the
+# ending in -ps or -node adds to that key on that route only: Saw, NotSaw, SawInWindow, LastSaw and Console). $Expect and $ExpectSymptom as a scenario's. With -BarePs the
 # PowerShell route's is just <name>.
 function Add-RouteScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '', [switch]$BarePs) {
   foreach ($route in 'ps', 'node') {
@@ -978,7 +988,7 @@ function Add-RouteScenario([hashtable]$To, [string]$Name, [string]$Description, 
       $copy = @{}
       foreach ($k in $ph.Keys) { $copy[$k] = $ph[$k] }
       if ($route -eq 'node') { $copy['PowerShell'] = 'blocked' }
-      foreach ($k in 'Saw', 'NotSaw', 'SawInWindow', 'LastSaw') {
+      foreach ($k in 'Saw', 'NotSaw', 'SawInWindow', 'LastSaw', 'Console') {
         if ($copy.ContainsKey("$k-$route")) { $copy[$k] = @($copy[$k] | Where-Object { $_ }) + @($copy["$k-$route"]) }
       }
       foreach ($k in @($copy.Keys | Where-Object { $_ -match '-(ps|node)$' })) { $copy.Remove($k) }
@@ -1047,6 +1057,28 @@ Add-UploadScenario $Upload 'upload-tracked-remote' 'An update where the copy als
   @{ Entry = 'package'; Check = 'fresh' },
   @{ Entry = 'package'; Before = $SecondRemoteSortsFirst; Upstream = 'origin'; Check = 'update' })
 foreach ($k in $Upload.Keys) { $Scenarios[$k] = $Upload[$k] }
+
+# ---- Sharing (spec #295): who can open the link, and the question an update asks only when sharing is open ----
+# Each scenario runs on the PowerShell route (-ps) and the Node.js route (-node), declared through one helper so a Mac self-test can
+# scan them (mac-scenarios.mjs has each one's Mac twin, under the same name). ShareLater (yes | absent) reads the setup folder's
+# 'share-later' setting after the phase.
+
+# One sharing scenario on both routes: <name>-ps and <name>-node.
+function Add-ShareScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) { Add-RouteScenario $To $Name $Description $Phases }
+
+# What the INSTALL.md line writes into the setup folder (echo yes>share-later: the word and a line break), made before a phase.
+$WriteShareLater = { param($Sandbox, $AppDir) [IO.File]::WriteAllText((Join-Path $Sandbox.Setup 'share-later'), "yes`r`n", [Text.ASCIIEncoding]::new()) }
+$AskedWhoElse = 'Who else should be able to open it'
+$NothingShared = @('app share', 'app share link create')
+$UninstallNodeConsole = @(@{ Prompt = 'Press Y to uninstall or N to cancel: '; Send = 'Y' }, @{ Prompt = 'Press any key to continue \. \. \. '; Close = $true; Done = $true })
+
+$Share = @{}
+Add-ShareScenario $Share 'share-later' 'A first install that chose "Just me" says only the Manager can open the link and where to read how to share later. The INSTALL.md line then writes yes into share-later: the update asks who else should open it, shares with two people, ends with the people it added and anyone who already has access, and the setting is gone. A third run asks nothing. A fourth is the uninstall, with the setting written again: no setup folder is left.' @(
+  @{ Entry = 'package'; LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'fresh' },
+  @{ Entry = 'package'; Before = $WriteShareLater; Dialogs = $SharePeopleDialogs; Console = $SharePeopleConsole; Saw = @($AskedWhoElse); MsCallCounts = @{ $SharePeopleCall = 1 }; LastSaw = @($ClosingUpdatePeople); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'update' },
+  @{ Entry = 'package'; NotSaw = @($AskedWhoElse); NoMsCalls = $NothingShared; LastSaw = @($ClosingUpdate); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'update' },
+  @{ Entry = 'uninstall'; Before = $WriteShareLater; 'Console-node' = $UninstallNodeConsole; Check = 'uninstalled' })
+foreach ($k in $Share.Keys) { $Scenarios[$k] = $Share[$k] }
 
 # ---- The app folder (#307, spec #304): names the build or the hand-over can't read, a network share, a user folder with an & ----
 # The app folder sits under an organization-style OneDrive name (Folder, relative to the sandbox), the user folder staying clean.

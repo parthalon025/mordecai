@@ -34,6 +34,8 @@ import {
   RETRY_NAMES,
   retryEnv,
   setupFolderShown,
+  SHARE_LATER,
+  shareClosing,
   signedOut,
   toolCause,
   toolStop,
@@ -91,6 +93,15 @@ function gestaltAsked() {
   return ["1", "yes", "true", "on"].includes(answer);
 }
 const wantGestalt = gestaltAsked();
+
+// Is sharing still open? The setup folder's 'share-later' setting, read the way 'gestalt' is: first line, trimmed, any letter case;
+// 'yes' only (the 'yes' and line break that INSTALL.md's echo writes work). An update asks the sharing question only then; a first
+// install always asks. install-windows.ps1 and install-mac.sh read it the same way.
+const shareLaterFile = path.join(tools, SHARE_LATER);
+function shareLaterAsked() {
+  if (!fs.existsSync(shareLaterFile)) return false;
+  return fs.readFileSync(shareLaterFile, "utf8").split(/\r?\n/)[0].trim().toLowerCase() === "yes";
+}
 
 // ---- Running programs ----
 
@@ -727,7 +738,12 @@ if (updates.files === "made") console.log("The weekly check for new versions nee
 
 // ---- 8. Sharing ----
 
-if (!isUpdate) {
+// A first install always asks. An update asks only when sharing is still open: the 'share-later' setting reads yes.
+const askedShare = !isUpdate || shareLaterAsked();
+let sharedWith = "";
+let linkMade = false;
+let shareFailed = false;
+if (askedShare) {
   const who = ask(
     "Mordecai is published. Who else should be able to open it?\n" +
       "Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive.\n" +
@@ -742,16 +758,25 @@ if (!isUpdate) {
     if (emails) {
       step(`Sharing with ${emails}`);
       if (!ms("app", "share", emails).ok) {
+        shareFailed = true;
         console.log("Sharing didn't work. Check the emails; you can share later with: ms app share their@email");
-      }
+      } else sharedWith = emails;
     }
   } else if (who === "3") {
     step("Creating a link for your organization");
     const out = ms.read("app", "share", "link", "create").out;
     console.log(out);
-    url = firstUrl(out) ?? url;
+    const made = firstUrl(out);
+    if (made) {
+      url = made;
+      linkMade = true;
+    }
   }
+  // The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
+  if (!shareFailed) fs.rmSync(shareLaterFile, { force: true });
 }
+// Who can open the link, in the Module's words: the state is what this run did.
+const shareState = linkMade ? "link" : sharedWith ? (isUpdate ? "update-people" : "people") : isUpdate ? "update" : "just-me";
 
 // ---- 9. Done ----
 
@@ -763,7 +788,10 @@ console.log(
     ? `Mordecai${version} is published. Everyone who uses it gets this version the next time they open it.`
     : "Mordecai is published.",
 );
-if (url) console.log(`Its link is copied, so you can paste it into an email or chat:\n${url}`);
+// The sentence before the link and the paragraph after it come from the Module.
+const shareWords = shareClosing(shareState, sharedWith, Boolean(url));
+if (url) console.log(`${shareWords.before}\n${url}`);
+if (shareWords.after) console.log(`\n${shareWords.after}`);
 // Ask Gestalt needs the connector and an agent named in gestalt.config.json (read when the app is built): say which is still missing.
 const agentNamed = wantGestalt && gestaltNamed(appDir);
 if (gestaltOff) {

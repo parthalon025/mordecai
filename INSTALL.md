@@ -385,6 +385,11 @@ Party, plan your week.
 
 ## Step 8: Share it with other managers
 
+The two commands below are for this by-hand guide only, where you installed the setup tool yourself
+(Step 1) and run them in the app folder. If you set Mordecai up the quickest way or the easy way,
+the tool isn't on your PATH, so they won't run: setup asks who else can open it, and
+[Share it later](#share-it-later) says what to do after that.
+
 ```bash
 ms app share manager1@yourcompany.com,manager2@yourcompany.com
 ```
@@ -398,6 +403,15 @@ ms app share link create
 ```
 
 Give `--access edit` only to someone who will help you publish updates.
+
+## Share it later
+
+If you chose **Just me for now**, or sharing didn't work when you set Mordecai up, you can share
+whenever you like. Write `yes` into the `share-later` setting in the installer's setup folder, then
+use **Update Mordecai**. Setup asks who else should be able to open it, the same question as the
+first time, and once you've answered it stops asking.
+
+- **Windows:** in Command Prompt: `echo yes> "%LOCALAPPDATA%\MordecaiSetup\share-later"`.
 
 ## Optional extras
 
