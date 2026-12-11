@@ -35,6 +35,7 @@ import {
   setupFolderShown,
   SHARE_LATER,
   shareClosing,
+  shareStop,
   signedOut,
   toolCause,
   toolStop,
@@ -755,9 +756,12 @@ if (askedShare) {
     const emails = typed(ask("Type their work emails, separated by commas")).replace(/\s/g, "");
     if (emails) {
       step(`Sharing with ${emails}`);
-      if (!ms("app", "share", emails).ok) {
+      const shared = ms("app", "share", emails);
+      if (!shared.ok) {
         shareFailed = true;
-        console.log("Sharing didn't work. Check the emails; you can share later with: ms app share their@email");
+        // The setting first, so a window closed on the stop loses nothing: the next update asks about sharing again.
+        fs.writeFileSync(shareLaterFile, "yes\r\n");
+        console.log(`\n${shareStop("people", shared.said, emails, "node")}\n`);
       } else sharedWith = emails;
     }
   } else if (who === "3") {
@@ -774,7 +778,19 @@ if (askedShare) {
   if (!shareFailed) fs.rmSync(shareLaterFile, { force: true });
 }
 // Who can open the link, in the Module's words: the state is what this run did.
-const shareState = linkMade ? "link" : sharedWith ? (isUpdate ? "update-people" : "people") : isUpdate ? "update" : "just-me";
+const shareState = linkMade
+  ? "link"
+  : sharedWith
+    ? isUpdate
+      ? "update-people"
+      : "people"
+    : shareFailed
+      ? isUpdate
+        ? "update-failed"
+        : "failed"
+      : isUpdate
+        ? "update"
+        : "just-me";
 
 // ---- 9. Done ----
 

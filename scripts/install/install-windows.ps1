@@ -397,6 +397,22 @@ function Get-ShareClosing([string]$State, [string]$Emails, [bool]$HasLink, [stri
   }
 }
 
+# The stop for a refused share: setup-check.mjs share-stop <kind> ps, with the typed addresses and Microsoft's line on its standard
+# input (in a file, as for Get-ShareClosing). $Said is passed only when the call failed ($MsSaid is empty otherwise). Returns the words
+# in the dialog's line breaks; when the Module can't answer, words that need none, so a refusal is never silent.
+function Get-ShareStop([string]$Kind, [string]$Emails, [string]$Said) {
+  $inFile = [IO.Path]::GetTempFileName()
+  try {
+    [IO.File]::WriteAllText($inFile, $Emails + "`n" + ($Said -replace '\r?\n', ' ') + "`n", (New-Object Text.UTF8Encoding $false))
+    $words = Read-SetupCheck -InFile $inFile share-stop $Kind ps
+    if ($LASTEXITCODE -eq 0 -and $words) { return ($words -replace '\r?\n', "`r`n") }
+  } catch { }
+  finally { Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue }
+  $text = "Sharing with $Emails didn't work, so these people were not added."
+  if ($Said) { $text += "`r`n`r`nMicrosoft said: $Said" }
+  return "$text`r`n`r`nThe black window shows the details."
+}
+
 # Every npm install and npm ci goes through Invoke-Npm (tests/lint/installer.mjs holds the installer to it): -Kind tool (Microsoft's
 # setup tool, $CliPackage) or app (the parts the app is built from), then npm's arguments. Call it as a statement of its own, so
 # npm's output stays on the black window. When npm fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause.
@@ -1283,7 +1299,12 @@ if ($who -like 'Specific*') {
     $emails = $emails -replace '\s', ''
     Write-Step "Sharing with $emails"
     Invoke-Ms app share "$emails"
-    if ($LASTEXITCODE -ne 0) { $ShareFailed = $true; Show-Info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email" }
+    if ($LASTEXITCODE -ne 0) {
+      $ShareFailed = $true
+      # The setting first, so a window closed on the stop loses nothing: the next update asks about sharing again.
+      Write-Setting 'share-later' "yes`r`n"
+      Show-Info (Get-ShareStop 'people' $emails $MsSaid)
+    }
     else { $SharedWith = $emails }
   }
 } elseif ($who -like 'Anyone*') {
@@ -1296,7 +1317,7 @@ if ($who -like 'Specific*') {
 # The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
 if ($AskedShare -and -not $ShareFailed) { Remove-Item -LiteralPath $ShareLaterFile -Force -ErrorAction SilentlyContinue }
 # Who can open the link, in the Module's words: the state is what this run did.
-$ShareState = if ($LinkMade) { 'link' } elseif ($SharedWith) { $(if ($Update) { 'update-people' } else { 'people' }) } else { $(if ($Update) { 'update' } else { 'just-me' }) }
+$ShareState = if ($LinkMade) { 'link' } elseif ($SharedWith) { $(if ($Update) { 'update-people' } else { 'people' }) } elseif ($ShareFailed) { $(if ($Update) { 'update-failed' } else { 'failed' }) } else { $(if ($Update) { 'update' } else { 'just-me' }) }
 
 # ---- 9. Done ----
 
