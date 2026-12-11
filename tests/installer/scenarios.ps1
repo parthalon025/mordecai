@@ -272,6 +272,9 @@ $BuildStop = "The app didn't build"
 $InMordecaiFolder = 'Install-Mordecai in your Mordecai folder \("[^"]+"\)'
 $GetterFirstStopWords = "Fix the problem and double-click Get-Mordecai again, or $InMordecaiFolder`: it picks up where it stopped\."
 $GetterUpdateStopWords = "Fix the problem and double-click Get-Mordecai \(or Update Mordecai\) again, or $InMordecaiFolder`: it picks up where it stopped\."
+# The PowerShell route's pop-up ends the same way (spec #305, ticket #313): "You can fix the problem and ..." where the black window says "Fix the problem and ...".
+$GetterFirstPopupWords = $GetterFirstStopWords -replace "^Fix", "You can fix"
+$GetterUpdatePopupWords = $GetterUpdateStopWords -replace "^Fix", "You can fix"
 # What a person must be told when Copilot Studio was asked for (MORDECAI_GESTALT=1) and Microsoft refused it: Ask Gestalt is off,
 # everything else works, and setup went on. A default install never mentions Copilot Studio at all.
 $GestaltOffWords = @('Ask Gestalt is off')
@@ -683,6 +686,31 @@ $Scenarios = @{
         LastNotSaw = @('double-click Install-Mordecai again')
         NoMsCalls = $EveryMsVerb
       })
+  }
+  # The PowerShell route's pop-ups name the way the Manager came in (spec #305, ticket #313): the same entries as the black-window
+  # route above (Get-Mordecai.cmd sets MORDECAI_ENTRY), read by install-windows.ps1. The Git, Node.js and no-winget stops that run
+  # before setup can call its Module open a real browser or need a click on Install, which the harness never gives: the gate's lint
+  # (tests/lint/installer-rerun.mjs) holds those.
+  'getter-stop-build-ps' = @{
+    Description = 'Get-Mordecai.cmd (local zip), a first install on the PowerShell route with the build failing (FAKE_NPM_FAIL=build): the "Setup stopped" pop-up tells the Manager to double-click Get-Mordecai again, or Install-Mordecai in the Mordecai folder, and never names the Update Mordecai icon (a first install has none).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; LastSaw = @($GetterFirstPopupWords); LastNotSaw = @('Update Mordecai') })
+  }
+  'update-icon-stop-ps' = @{
+    Description = 'A green first install through Get-Mordecai.cmd on the PowerShell route, then the Update Mordecai icon with the build failing: the pop-up adds (or Update Mordecai) to the Get-Mordecai words.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; LastSaw = @($GetterUpdatePopupWords) })
+  }
+  'package-stop-keeps-words-ps' = @{
+    Description = 'The guard of the two above: Install-Mordecai.cmd on the PowerShell route, the same fault. It sets no entry, so the pop-up keeps today''s words: double-click Install-Mordecai again, never Get-Mordecai.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; LastSaw = @('You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped\.'); LastNotSaw = @('Get-Mordecai', 'Mordecai folder') })
+  }
+  'getter-git-too-old-ps' = @{
+    Description = 'git-too-old through Get-Mordecai.cmd on the PowerShell route: the Git floor''s stop, which ends in the Module''s "then run setup again", ends in the entry''s words instead (git-too-old keeps the Module''s own words under Install-Mordecai).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove + @("then double-click Get-Mordecai again, or $InMordecaiFolder\."); LastNotSaw = @('run setup again'); NoMsCalls = $NothingAfterAFailedSave })
   }
   'signin-cli-1.1' = @{
     Description = 'Signed out, with "ms auth status" answering the way cmr-cli 1.1.0 does (exit 0, a warning; --json says signedIn false): the sign-in step must run.'

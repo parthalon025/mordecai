@@ -188,6 +188,29 @@ function Write-Setting([string]$name, [string]$value) {
 # A refused share leaves sharing open: the 'share-later' setting reads yes (the bare word, no line break), so the next update asks again.
 function Set-ShareLater { Write-Setting 'share-later' 'yes' }
 
+# How to run setup again, in the way the Manager came in (MORDECAI_ENTRY, which Get-Mordecai.cmd sets: get-mordecai for a first install,
+# get-mordecai-update for an update; Install-Mordecai sets nothing, so its words stay "double-click Install-Mordecai again"; spec #305).
+# The one table is setup-check.mjs RERUN_TABLE: once Node.js is known to work ($NodeReady, set after the Node.js check) the words come
+# from it (rerun-words). The stops before that (the download page, Git and Node.js, and any stop when node gives nothing) use the
+# copy below, which the installer lint holds equal to the table's phrases. Every sentence in this file that says how to run setup again
+# takes the words from here; -Capital starts a sentence with them. $AgainNamed: the entry named a way in of its own.
+$NodeReady = $false
+$AgainNamed = $false
+function Get-AgainWords([switch]$Capital) {
+  $entry = "$($env:MORDECAI_ENTRY)".Trim().ToLower()
+  # rerun-words-begin
+  $words = 'double-click Install-Mordecai again'; $script:AgainNamed = $false
+  if ($entry -eq 'get-mordecai') { $words = "double-click Get-Mordecai again, or Install-Mordecai in your Mordecai folder (""$AppDir"")"; $script:AgainNamed = $true }
+  if ($entry -eq 'get-mordecai-update') { $words = "double-click Get-Mordecai (or Update Mordecai) again, or Install-Mordecai in your Mordecai folder (""$AppDir"")"; $script:AgainNamed = $true }
+  # rerun-words-end
+  if ($NodeReady) {
+    $said = Read-SetupCheck rerun-words windows "$($env:MORDECAI_ENTRY)" $AppDir
+    if ($LASTEXITCODE -eq 0 -and $said) { $words = $said }
+  }
+  if ($Capital) { $words = $words.Substring(0, 1).ToUpper() + $words.Substring(1) }
+  return $words
+}
+
 # -FreshStart: the text itself says what to do next (start over, or a fix and then running again), so the dialog doesn't add
 # that running again picks up where it stopped. -Said: what Microsoft's setup tool said when the call before the stop failed ($MsSaid), added
 # after the plain words. Nothing is added when it said nothing a person can use.
@@ -197,7 +220,7 @@ function Stop-Setup([string]$text, [switch]$FreshStart, [string]$Said = '') {
   if ($Said) { $text += "`r`n`r`nMicrosoft said: $Said" }
   Write-Host ''
   Write-Host "Setup stopped: $text" -ForegroundColor Yellow
-  $again = if ($FreshStart) { '' } else { ' You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped.' }
+  $again = if ($FreshStart) { '' } else { " You can fix the problem and $(Get-AgainWords): it picks up where it stopped." }
   Show-Info "Setup stopped.`r`n`r`n$text`r`n`r`nThe black window shows the details.$again"
   exit 1
 }
@@ -495,7 +518,7 @@ function Invoke-Npm([string]$Kind) {
     Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue
   } else {
     $folder = if ($Kind -eq 'tool') { $Tools } else { $AppDir }
-    $said = Read-SetupCheck npm-stop ps $Kind $Tools $CliPackage $folder
+    $said = Read-SetupCheck npm-stop ps $Kind $Tools $CliPackage $folder "$($env:MORDECAI_ENTRY)"
     $what = if ($Kind -eq 'tool') { "Microsoft's setup tool ($CliPackage)" } else { 'the parts the app is built from' }
     $script:NpmStop = if ($LASTEXITCODE -eq 0 -and $said) { $said -replace '\r?\n', "`r`n" } else { "Couldn't install $what. The lines starting with ""npm error"" in the black window say what went wrong." }
   }
@@ -602,7 +625,7 @@ function Install-Program([string]$name, [string]$wingetId, [string]$page, [strin
     $code = $LASTEXITCODE
     if ($code -eq 0 -or $WingetWentIn -contains $code) { Update-Path } else { $script:WingetHex = '{0:X8}' -f $code }
   } else {
-    if (Confirm-Step "Mordecai needs $name.`r`n`r`nClick Open download page, install it with the normal installer, then double-click Install-Mordecai again." 'Open download page') {
+    if (Confirm-Step "Mordecai needs $name.`r`n`r`nClick Open download page, install it with the normal installer, then $(Get-AgainWords)." 'Open download page') {
       Start-Process $page
     }
     exit 0
@@ -653,15 +676,15 @@ function Stop-NodeDownload([ValidateSet('download', 'certificate', 'proxy', 'scr
   Remove-NodeLeftovers
   if ($script:InTools) { Pop-Location; $script:InTools = $false }
   $text = switch ($Kind) {
-    'download' { "Couldn't download Node.js from nodejs.org. Check your internet connection and double-click Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'download' { "Couldn't download Node.js from nodejs.org. Check your internet connection and $(Get-AgainWords). If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
     'proxy' { "Couldn't download Node.js from nodejs.org. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block nodejs.org. Show them the curl line in the window behind this message. They can also install Node.js $NodeFloor or newer (an LTS version) on this computer." }
     'script' { "Couldn't download Node.js from nodejs.org. This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them the curl line in the window behind this message. They can also install Node.js $NodeFloor or newer (an LTS version) on this computer." }
     'certificate' { "Couldn't download Node.js from nodejs.org. Windows didn't accept the certificate this network showed for the download. On a company network, this is for your IT admin: show them the curl line above. On any other network, don't download Node.js over it. They can also install Node.js $NodeFloor or newer (an LTS version) on this computer." }
-    'mismatch' { "The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. Double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
-    'unchecked' { "Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }
-    'unpack' { "Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
-    'no-tools' { "This version of Windows has no built-in curl and tar, which setup downloads Node.js with. Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }
-    'wont-run' { "Node.js was downloaded, but Windows wouldn't run it from your user folder. Installing Node.js for everyone on this computer needs an administrator: ask your IT admin to install Node.js $NodeFloor or newer (an LTS version), then double-click Install-Mordecai again." }
+    'mismatch' { "The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. $(Get-AgainWords -Capital) to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'unchecked' { "Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then $(Get-AgainWords)." }
+    'unpack' { "Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then $(Get-AgainWords). If it stops here again, ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer." }
+    'no-tools' { "This version of Windows has no built-in curl and tar, which setup downloads Node.js with. Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then $(Get-AgainWords)." }
+    'wont-run' { "Node.js was downloaded, but Windows wouldn't run it from your user folder. Installing Node.js for everyone on this computer needs an administrator: ask your IT admin to install Node.js $NodeFloor or newer (an LTS version), then $(Get-AgainWords)." }
   }
   Stop-Setup -FreshStart $text
 }
@@ -860,8 +883,8 @@ if ($Chip -eq 'x86' -and (Get-NodeMajor) -lt $NodeFloor) { Stop-Setup -FreshStar
 Write-Step 'Checking for Git'
 if (-not (Test-Command 'git')) {
   Install-Program 'Git' 'Git.Git' 'https://git-scm.com/download/win'
-  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Git (winget ended with code 0x$WingetHex). Install Git for Windows yourself from git-scm.com, or ask your IT admin to install it, then double-click Install-Mordecai again." }
-  if (-not (Test-Command 'git')) { Stop-Setup 'Git was installed, but this window cannot find it yet. Close this window and double-click Install-Mordecai again.' }
+  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Git (winget ended with code 0x$WingetHex). Install Git for Windows yourself from git-scm.com, or ask your IT admin to install it, then $(Get-AgainWords)." }
+  if (-not (Test-Command 'git')) { Stop-Setup "Git was installed, but this window cannot find it yet. Close this window and $(Get-AgainWords)." }
 }
 
 Write-Step 'Checking for Node.js'
@@ -878,9 +901,12 @@ if ($nodeMajor -lt $NodeFloor) {
   } else {
     Install-Program "Node.js (version $NodeFloor or newer)" 'OpenJS.NodeJS.LTS' 'https://nodejs.org/en/download' "`r`n`r`nIf Windows asks for an administrator's name and password and you don't have them, click No: setup then offers another way."
     if ($WingetHex) { Install-OwnNode -OldMajor $nodeMajor -Hex $WingetHex }
-    elseif ((Get-NodeMajor) -lt $NodeFloor) { Stop-Setup "Node.js $NodeFloor or newer was not found. Close this window and double-click Install-Mordecai again. If it still stops here, install the LTS version from nodejs.org." }
+    elseif ((Get-NodeMajor) -lt $NodeFloor) { Stop-Setup "Node.js $NodeFloor or newer was not found. Close this window and $(Get-AgainWords). If it still stops here, install the LTS version from nodejs.org." }
   }
 }
+
+# Node.js works from here on: the stops after this ask the setup Module for the re-run words (Get-AgainWords).
+$NodeReady = $true
 
 # The app folder's path (setup-check.mjs folder-stop, spec #304): where the build can't work (an &, a ^ or a ; in the path, or a network
 # share) or the setup tool can't start (those characters in the setup folder's path), setup stops here, before it installs anything for
@@ -918,7 +944,7 @@ $toolCheck = $LASTEXITCODE
 # With the lock handed over, a tool that asks for the unlocked install (1) is a check that failed to run: stop, never install the
 # tool's newest parts without the lock.
 if ($toolCheck -eq 1 -and $CliLock.Count) { $toolCheck = 4 }
-if ($toolCheck -eq 2) { Stop-Setup "Couldn't replace Microsoft's setup tool in $Tools. Close any other window that uses it, then double-click Install-Mordecai again." }
+if ($toolCheck -eq 2) { Stop-Setup "Couldn't replace Microsoft's setup tool in $Tools. Close any other window that uses it, then $(Get-AgainWords)." }
 if ($toolCheck -eq 1) {
   New-Item -ItemType Directory -Force -Path $Tools | Out-Null
   Invoke-Npm tool install --prefix $Tools $CliPackage --no-fund --no-audit
@@ -981,7 +1007,12 @@ if (-not (Test-Path '.git')) {
     # Anything else, a failure of that check included, keeps the plain words. That stop already ends "then run setup again", so it
     # takes no second re-run line (-FreshStart).
     $tooOld = "$(& git --version 2>$null | & node $SetupCheck git-floor)".Trim()
-    if ($LASTEXITCODE -eq 0 -and $tooOld) { Stop-Setup -FreshStart $tooOld }
+    if ($LASTEXITCODE -eq 0 -and $tooOld) {
+      # The Module's stop ends "then run setup again.": where the entry named a way in, that last sentence takes the entry's words.
+      $again = Get-AgainWords
+      if ($AgainNamed) { $tooOld = $tooOld -replace 'run setup again\.$', ($again.Replace('$', '$$') + '.') }
+      Stop-Setup -FreshStart $tooOld
+    }
     Stop-Setup "Couldn't prepare this folder with Git."
   }
 }
@@ -1108,7 +1139,7 @@ Write-Step 'Building the app (a few minutes)'
 # only way on is a fresh start.
 & node $SetupCheck sdk $AppDir
 $sdkCheck = $LASTEXITCODE
-if ($sdkCheck -eq 2) { Stop-Setup "Couldn't change the connector code in $AppDir. Close any program that has files in the Mordecai folder open, then double-click Install-Mordecai again." }
+if ($sdkCheck -eq 2) { Stop-Setup "Couldn't change the connector code in $AppDir. Close any program that has files in the Mordecai folder open, then $(Get-AgainWords)." }
 if ($sdkCheck -ne 0) {
   Stop-Setup -FreshStart ("This folder was set up by a different version of Microsoft's setup tool, so the app can't be built from it.`r`n`r`n" +
     "Delete this folder:`r`n$AppDir`r`nand the setup folder:`r`n$Tools`r`n`r`nThen download Get-Mordecai.cmd again and double-click it.")
