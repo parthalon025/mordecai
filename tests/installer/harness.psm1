@@ -240,12 +240,23 @@ function Get-ToolTreeDrift([string]$Setup, [string]$LockFile) {
 
 # What a double-click gets from Explorer, rebuilt from the registry, with every per-user folder moved into the sandbox.
 # Nothing of this shell's own environment (Git Bash, pwsh 7's PSModulePath, MORDECAI_*) leaks in.
+# The names of the computer's and the user's variables a run never gets: the ones the run sets itself, and Node.js's certificate
+# settings, so a run starts as Node.js does on a computer nobody has set up for a company network (a certificate scenario sets
+# what it needs in its phase's Env; tests/installer/selftest.ps1 proves none of them reaches a run).
+$script:RunEnvSkip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|GCM_.*|XDG_.*|HOME.*|NODE_OPTIONS|NODE_USE_SYSTEM_CA|NODE_EXTRA_CA_CERTS|SSL_CERT_FILE)$'
+
+# The registry's variables (one scope's, as [Environment]::GetEnvironmentVariables gives them) a run keeps, expanded.
+function Select-RunVariables($Vars) {
+  $kept = @{}
+  foreach ($k in $Vars.Keys) { if ($k -notmatch $script:RunEnvSkip) { $kept[$k] = [Environment]::ExpandEnvironmentVariables([string]$Vars[$k]) } }
+  return $kept
+}
+
 function New-ChildEnvironment($Sandbox, [hashtable]$Extra, [string[]]$PathFirst, [string]$NpmCache, [switch]$Bare, [string[]]$BareKeep = @()) {
   $e = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase)
-  $skip = '^(Path|PSModulePath|TEMP|TMP|USERNAME|OneDrive.*|npm_config_.*|MORDECAI_.*|FAKE_.*|GIT_.*|GCM_.*|XDG_.*|HOME.*)$'
   foreach ($scope in 'Machine', 'User') {
-    $vars = [Environment]::GetEnvironmentVariables($scope)
-    foreach ($k in $vars.Keys) { if ($k -notmatch $skip) { $e[$k] = [Environment]::ExpandEnvironmentVariables([string]$vars[$k]) } }
+    $vars = Select-RunVariables ([Environment]::GetEnvironmentVariables($scope))
+    foreach ($k in $vars.Keys) { $e[$k] = $vars[$k] }
   }
   # The ones Windows sets for the session rather than in the registry (the registry's USERNAME is SYSTEM).
   foreach ($k in 'SystemRoot', 'SystemDrive', 'windir', 'ComSpec', 'PATHEXT', 'OS', 'PROCESSOR_ARCHITECTURE', 'PROCESSOR_IDENTIFIER',
@@ -335,6 +346,60 @@ function Test-CredentialHelpers($Sandbox) {
   if (-not (Test-Path -LiteralPath $Sandbox.GitTrace)) { return @() }
   $found = @(& node $script:FakeGit other-helpers $Sandbox.GitTrace $Sandbox.Dir)
   return @($found | Where-Object { $_ } | ForEach-Object { "Git ran a credential helper other than the stand-in: $_" })
+}
+
+# ---- The certificate retry (#339) ----
+
+# Whether one logged npm or ms call ran with Node.js trusting the computer's certificates (the trust option in its NODE_OPTIONS).
+function Test-CallTrusts($Call) { return " $($Call.nodeOptions) " -match '\s--use-system-ca\s' }
+
+# The certificate retry as the stand-in npm's and ms's logs show it, against a phase's keys. Returns the problems.
+#   NpmInstalls      'plain'/'trust' for each npm install and npm ci of the run, in order (the setup tool's and the app's).
+#   TrustStays       every npm and ms call from the first trusting one on trusts too (the rest of the run).
+#   NodeOptionsKept  text every trusting call's NODE_OPTIONS still holds (the Manager's own options).
+#   NoTrust          no call trusts (a failure that isn't a certificate one never retries).
+function Test-NpmTrust([object[]]$NpmCalls, [object[]]$MsCalls, $Phase) {
+  $f = [Collections.Generic.List[string]]::new()
+  $installs = @($NpmCalls | Where-Object { $_.argv -and $_.argv[0] -in 'install', 'i', 'ci' })
+  if ($null -ne $Phase.NpmInstalls) {
+    $got = @($installs | ForEach-Object { if (Test-CallTrusts $_) { 'trust' } else { 'plain' } }) -join ','
+    $want = @($Phase.NpmInstalls) -join ','
+    if ($got -ne $want) { $f.Add("npm installs ran as [$got], not [$want] ('trust': with the computer's certificates; npm $(@($installs | ForEach-Object { $_.argv -join ' ' }) -join ' | '))") }
+  }
+  $all = @(@($NpmCalls | ForEach-Object { [pscustomobject]@{ At = [datetimeoffset]$_.at; What = "npm $($_.argv -join ' ')"; Call = $_ } }) +
+    @($MsCalls | ForEach-Object { [pscustomobject]@{ At = [datetimeoffset]$_.at; What = "ms $($_.argv -join ' ')"; Call = $_ } }) | Sort-Object At)
+  if ($Phase.TrustStays) {
+    $first = [array]::FindIndex([object[]]$all, [Predicate[object]] { param($c) Test-CallTrusts $c.Call })
+    if ($first -lt 0) { $f.Add('no npm or ms call ever ran with the computer''s certificates') }
+    else {
+      $lost = @($all[$first..($all.Count - 1)] | Where-Object { -not (Test-CallTrusts $_.Call) })
+      if ($lost.Count) { $f.Add("after the retry these calls ran without the computer's certificates: $(@($lost | ForEach-Object { $_.What }) -join ' | ')") }
+    }
+  }
+  if ($Phase.NodeOptionsKept) {
+    $dropped = @($all | Where-Object { (Test-CallTrusts $_.Call) -and $_.Call.nodeOptions -notmatch [regex]::Escape($Phase.NodeOptionsKept) })
+    if ($dropped.Count) { $f.Add("the retry dropped NODE_OPTIONS' '$($Phase.NodeOptionsKept)' from: $(@($dropped | ForEach-Object { "$($_.What) (NODE_OPTIONS=$($_.Call.nodeOptions))" }) -join ' | ')") }
+  }
+  if ($Phase.NoTrust) {
+    $trusted = @($all | Where-Object { Test-CallTrusts $_.Call })
+    if ($trusted.Count) { $f.Add("a call ran with the computer's certificates, though nothing failed on a certificate: $(@($trusted | ForEach-Object { $_.What }) -join ' | ')") }
+  }
+  return $f.ToArray()
+}
+
+# What a run must never change outside itself (GlobalUnchanged): the user's and the computer's NODE_OPTIONS (read only), and
+# npm's and Git's own settings files in the sandbox's home.
+function Get-GlobalSettings($Sandbox) {
+  $read = { param($p) if (Test-Path -LiteralPath $p) { [IO.File]::ReadAllText($p) } else { $null } }
+  return [ordered]@{
+    "the user's NODE_OPTIONS" = [Environment]::GetEnvironmentVariable('NODE_OPTIONS', 'User')
+    "the computer's NODE_OPTIONS" = [Environment]::GetEnvironmentVariable('NODE_OPTIONS', 'Machine')
+    "the home's .npmrc" = & $read (Join-Path $Sandbox.Home '.npmrc')
+    "the home's .gitconfig" = & $read (Join-Path $Sandbox.Home '.gitconfig')
+  }
+}
+function Compare-GlobalSettings($Before, $After) {
+  return @($Before.Keys | Where-Object { $Before[$_] -cne $After[$_] } | ForEach-Object { "the run changed $_ (a setting outside the run)" })
 }
 
 # ---- Git Credential Manager on the sandbox's computer (the phase key Gcm) ----

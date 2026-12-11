@@ -576,5 +576,19 @@ try {
   }
 } finally { Remove-Item -LiteralPath $folderScratch -Recurse -Force -ErrorAction SilentlyContinue }
 
+# A run starts as Node.js does on a computer nobody set up for a company network: none of Node.js's certificate settings
+# reaches it from the computer's or the user's variables (a certificate scenario sets what it needs in its phase's Env).
+$certificateVariables = 'NODE_OPTIONS', 'NODE_USE_SYSTEM_CA', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE'
+$registryLike = @{ NODE_OPTIONS = '--use-system-ca'; node_use_system_ca = '1'; NODE_EXTRA_CA_CERTS = 'C:\certs\root.pem'; SSL_CERT_FILE = 'C:\certs\root.pem'; ComSpec = 'C:\Windows\system32\cmd.exe' }
+$kept = Select-RunVariables $registryLike
+Expect "the run's variables keep the others (got: $($kept.Keys -join ', '))" ($kept.Contains('ComSpec'))
+foreach ($name in $certificateVariables) { Expect "the run's variables drop $name, in any case" (-not $kept.Contains($name)) }
+$envSandbox = [pscustomobject]@{ Home = 'C:\h\home'; Local = 'C:\h\l'; Roaming = 'C:\h\r'; Temp = 'C:\h\t'; Setup = 'C:\h\s'; OneDrive = 'C:\h\o'; Icons = 'C:\h\i'
+  Harness = 'C:\h\x'; MsLog = 'C:\h\m'; NpmLog = 'C:\h\n'; Window = 'C:\h\w'; GitTrace = 'C:\h\g'; GitHost = ''; Dir = 'C:\h' }
+$runEnv = New-ChildEnvironment $envSandbox @{} @() 'C:\h\cache'
+foreach ($name in $certificateVariables) { Expect "a run's environment carries no $name (got: $($runEnv[$name]))" (-not $runEnv.ContainsKey($name)) }
+$withOptions = New-ChildEnvironment $envSandbox @{ NODE_OPTIONS = '--max-old-space-size=4096' } @() 'C:\h\cache'
+Expect "a phase's Env still sets NODE_OPTIONS for its run" ($withOptions['NODE_OPTIONS'] -eq '--max-old-space-size=4096')
+
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
 Write-Host 'Harness self-test: ok'

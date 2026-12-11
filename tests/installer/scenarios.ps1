@@ -80,6 +80,13 @@
 #   GcmWindows  how many times the stand-in Git Credential Manager (fake-git.mjs) opened its sign-in window in this run
 #   NoPrivateText  $true: the last message shows no address of the Git host, no GUID-shaped id and no user folder
 #   Upstream    the remote the copy's branch must track afterwards ('origin')
+#   NpmLogs     sandbox: npm's debug logs go to a folder of the run's own (npm_config_logs_dir), as a certificate scenario needs
+#   NpmInstalls 'plain' or 'trust' for each npm install and npm ci of the run, in order (trust: NODE_OPTIONS held --use-system-ca)
+#   TrustStays  $true: every npm and ms call from the first one with the trust option on carries it too (the rest of the run)
+#   NodeOptionsKept  text every call with the trust option still has in NODE_OPTIONS (the Manager's own options)
+#   NoTrust     $true: no npm or ms call carries the trust option
+#   GlobalUnchanged  $true: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, read only; the
+#               sandbox home's .npmrc and .gitconfig)
 #   Gcm         this computer's Git Credential Manager in the phase (harness.psm1 Set-GcmPhase): set-up (default) the stand-in's
 #               launcher (gcm-standin.cs) on PATH and the sandbox's own Git settings set to use it; not-set-up the launcher on PATH
 #               and no helper setting; wont-run a git-credential-manager.exe and a -core.exe on PATH, ahead of Git's own folder,
@@ -941,26 +948,27 @@ $SecondRemoteSortsFirst = {
 $ResumeAfterUploadStop = @{ Entry = 'package'; Check = 'resume' }
 
 # One scenario on both Windows routes: <name>-ps and <name>-node, the phases the same but for the route and its words (a key
-# ending in -ps or -node adds to that key on that route only). $Expect and $ExpectSymptom as a scenario's.
-function Add-RouteScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '') {
+# ending in -ps or -node adds to that key on that route only). $Expect and $ExpectSymptom as a scenario's. With -BarePs the
+# PowerShell route's is just <name>.
+function Add-RouteScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '', [switch]$BarePs) {
   foreach ($route in 'ps', 'node') {
     # Not $phases: PowerShell names are case-blind, so that would overwrite $Phases for the next route.
     $expanded = foreach ($ph in $Phases) {
       $copy = @{}
       foreach ($k in $ph.Keys) { $copy[$k] = $ph[$k] }
       if ($route -eq 'node') { $copy['PowerShell'] = 'blocked' }
-      foreach ($k in 'Saw', 'NotSaw', 'SawInWindow') {
+      foreach ($k in 'Saw', 'NotSaw', 'SawInWindow', 'LastSaw') {
         if ($copy.ContainsKey("$k-$route")) { $copy[$k] = @($copy[$k] | Where-Object { $_ }) + @($copy["$k-$route"]) }
       }
       foreach ($k in @($copy.Keys | Where-Object { $_ -match '-(ps|node)$' })) { $copy.Remove($k) }
       $copy
     }
-    $To["$Name-$route"] = @{
+    $To[$(if ($BarePs -and $route -eq 'ps') { $Name } else { "$Name-$route" })] = @{
       Description = "$Description$(if ($route -eq 'node') { ' PowerShell blocked (install-windows.mjs).' } else { ' PowerShell dialogs.' })"
       Expect = $Expect
       Phases = @($expanded)
     }
-    if ($ExpectSymptom) { $To["$Name-$route"].ExpectSymptom = $ExpectSymptom }
+    if ($ExpectSymptom) { $To[$(if ($BarePs -and $route -eq 'ps') { $Name } else { "$Name-$route" })].ExpectSymptom = $ExpectSymptom }
   }
 }
 
@@ -1144,6 +1152,42 @@ Add-GcmScenario $Gcm 'gcm-said-missing' 'The default computer, where the tool st
 Add-GcmScenario $Gcm 'gcm-said-start' 'The default computer, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): today the stop names Copilot Managed Runtime, not Git Credential Manager.' @(
   @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-gcm-start' }; Check = 'fresh' })
 foreach ($k in $Gcm.Keys) { $Scenarios[$k] = $Gcm[$k] }
+
+# ---- A network that checks secure connections (#339) ----
+# The stand-in npm fails every install with npm 11's certificate failure (FAKE_NPM_FAIL=cert) until Node.js trusts the computer's
+# certificates (the trust option in NODE_OPTIONS), or even then (cert-always). Setup tries once more with that option, keeps it
+# for the rest of the run, and changes nothing outside the run. Each runs with npm's logs in the sandbox (NpmLogs) and npm's
+# normal cache. The words as the spec says them, any run of spaces between words (a window may wrap them).
+function Get-WordsPattern([string]$Text) { return ([regex]::Escape($Text)) -replace '\\ ', '\s+' }
+$CertRetryLine = Get-WordsPattern "The network showed a certificate that Node.js doesn't trust. Company networks that check secure connections do this. Setup tries once more, and for the rest of this run it trusts the certificates this computer already trusts, as your browser does."
+$CertNpmWords = Get-WordsPattern "Node.js doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it."
+$CertNpmSaid = [regex]::Escape('npm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)')
+$CertToolStop = "Couldn't download Microsoft's setup tool \(@microsoft/cmr-cli@1\.1\.0\)\. $CertNpmWords"
+# The whole stop, npm's line after an empty line. The PowerShell route's dialog breaks the paragraph with CRLF CRLF, which the
+# harness reads as two line breaks (Read-Dialog folds CRLF); the bytes themselves are proven on npm-stop by tests/lint/installer-network.mjs.
+$CertToolStopWhole = @{ LastSaw = @("$CertToolStop\r?\n\r?\n$CertNpmSaid") }
+$NpmNetworkWords = 'Check your internet connection, or ask your IT admin whether a proxy is in the way\.'
+$CertRetried = "$CertRetryLine[\s\S]*added \d+ packages?"
+$Cert = @{}
+Add-RouteScenario $Cert 'cert-tool' 'A network that checks secure connections (FAKE_NPM_FAIL=cert): the setup tool''s npm ci fails on the certificate, setup says it tries once more with the certificates this computer trusts, and from then on every npm and ms call carries the trust option; it publishes, and no setting outside the run changed.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); TrustStays = $true; GlobalUnchanged = $true
+    SawInWindow = @($CertRetried); NotSaw = @($NpmNetworkWords); Check = 'fresh' }) -BarePs
+Add-RouteScenario $Cert 'cert-every-run' 'The trust option lasts one run: a first install on such a network retries the setup tool''s install; the update after it starts without the option again, retries the app''s install with it, and publishes. No setting outside either run changed.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); TrustStays = $true; GlobalUnchanged = $true; SawInWindow = @($CertRetried); Check = 'fresh' },
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust'); TrustStays = $true; GlobalUnchanged = $true; SawInWindow = @($CertRetried); Check = 'update' }) -BarePs
+Add-RouteScenario $Cert 'cert-always' 'A certificate this computer doesn''t trust either (cert-always), with a made-up company package source as npm''s registry: one retry, then the certificate stop with npm''s line, never the package source''s words, and no call to the setup tool.' @(
+  (@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert-always'; npm_config_registry = 'https://packages.contoso.invalid/npm/' }; NpmLogs = 'sandbox'; ExpectStop = $CertToolStop
+    LastNotSaw = @("didn't have a part", 'contoso\.invalid', '--use-system-ca'); NpmInstalls = @('plain', 'trust'); SawInWindow = @($CertRetryLine); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $CertToolStopWhole)) -BarePs
+Add-RouteScenario $Cert 'cert-keeps-node-options' 'The Manager''s own NODE_OPTIONS (--max-old-space-size=4096) on such a network: the retry adds the trust option after it, and every later call carries both.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert'; NODE_OPTIONS = '--max-old-space-size=4096' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); TrustStays = $true
+    NodeOptionsKept = '--max-old-space-size=4096'; SawInWindow = @($CertRetried); Check = 'fresh' }) -BarePs
+Add-RouteScenario $Cert 'cert-already-trusted' 'A computer whose NODE_OPTIONS already trusts its certificates (--use-system-ca), on a network whose certificate it doesn''t trust (cert-always): no retry and no retry line, one install of the setup tool, and the certificate stop with npm''s line (read from npm''s debug log).' @(
+  (@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert-always'; NODE_OPTIONS = '--use-system-ca' }; NpmLogs = 'sandbox'; ExpectStop = $CertToolStop; NotSaw = @($CertRetryLine)
+    NpmInstalls = @('trust'); NoMsCalls = $EveryMsVerb } + $CertToolStopWhole)) -BarePs
+Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry, no certificate words, no call with the trust option, and today''s stop.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\. $NpmNetworkWords"; NotSaw = @($CertRetryLine, 'NODE_EXTRA_CA_CERTS')
+    NoTrust = $true; NpmInstalls = @('plain', 'plain'); NoMsCalls = @('app deploy') }) -BarePs
+foreach ($k in $Cert.Keys) { $Scenarios[$k] = $Cert[$k] }
 
 # Git installed for one user (#322), route without PowerShell only: Git for Windows installs into the per-user Git folder for a
 # standard user, where install-windows.cmd doesn't look today, so it stops once with the restart words right after the Git step.
