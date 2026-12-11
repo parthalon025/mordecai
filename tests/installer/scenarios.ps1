@@ -1263,9 +1263,10 @@ Add-RouteScenario $Cert 'cert-keeps-node-options' 'The Manager''s own NODE_OPTIO
 Add-RouteScenario $Cert 'cert-already-trusted' 'A computer whose NODE_OPTIONS already trusts its certificates (--use-system-ca), on a network whose certificate it doesn''t trust (cert-always): no retry and no retry line, one install of the setup tool, and the certificate stop with npm''s line (read from npm''s debug log).' @(
   (@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert-always'; NODE_OPTIONS = '--use-system-ca' }; NpmLogs = 'sandbox'; ExpectStop = $CertToolStop; NotSaw = @($CertRetryLine)
     NpmInstalls = @('trust'); NoMsCalls = $EveryMsVerb } + $CertToolStopWhole)) -BarePs
-Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry, no certificate words, no call with the trust option, and today''s stop.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\. $NpmNetworkWords"; NotSaw = @($CertRetryLine, 'NODE_EXTRA_CA_CERTS')
-    NoTrust = $true; NpmInstalls = @('plain', 'plain'); NoMsCalls = @('app deploy') }) -BarePs
+# Only its purpose (the #340 cross-spec check), as the Mac twin: the stop's wording and the npm calls are other tickets' (#331, #378).
+Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry line, no certificate words, and no call with the trust option.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\."; NotSaw = @($CertRetryLine, $CertNpmWords, 'NODE_EXTRA_CA_CERTS')
+    NoTrust = $true }) -BarePs
 # Microsoft's setup tool on such a network (#342), with the pinned tool's own sentences (FAKE_MS_FAIL cert-login, cert-init-always,
 # cert-init-presented, offline-init): sign-in recovers with the trust option; registering that still fails names certificates or the
 # network, never Copilot Managed Runtime, and keeps "Microsoft said:". Exact counts of the tool's calls (MsCallCounts) and which ran with

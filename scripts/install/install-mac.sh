@@ -247,32 +247,33 @@ gcm_stop() {
 # Every npm install and npm ci goes through npm_call (tests/lint/installer-network.mjs holds the installer to it): npm_call <tool|app>
 # <npm's arguments>, tool for Microsoft's setup tool ($CLI_PACKAGE), app for the parts the app is built from. npm runs exactly as
 # written, its output on the Terminal window. When it fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause
-# (npm names each log by the time it started, so the time is noted first, in whole seconds as the Mac's date gives it). A certificate
-# Node.js doesn't trust (a company network that checks secure connections) gets one more try: retry-env says what to export for the
-# rest of this run (NODE_OPTIONS with the trust option, so Node.js trusts the certificates this Mac trusts, as the browser does) and
-# the line to show, and the call runs again with its error stream through tee to npm-error.txt and on to the window as it comes.
+# (npm names each log by the time it started, so the time is noted first, in milliseconds as on Windows; whole seconds from date
+# only if node can't say). A certificate Node.js doesn't trust (a company network that checks secure connections) gets one more
+# try: retry-env says what to export for the rest of this run (NODE_OPTIONS with the trust option, so Node.js trusts the
+# certificates this Mac trusts, as the browser does) and the line to show, and the call runs again with its error stream through tee to npm-error.txt and on to the window as it comes.
 # Nothing is set outside this run. No retry applies to any other cause, or when the run already trusts the computer's certificates.
-# When the call still fails, NPM_STOP holds the stop's whole words (setup-check.mjs npm-stop). The exit code is npm's.
+# When the call still fails, NPM_STOP holds the stop's whole words (setup-check.mjs npm-stop, or plain words of the same kind when
+# it printed nothing). The exit code is npm's.
 NPM_STOP=""
 npm_call() {
-  local kind="$1" since status retry line
+  local kind="$1" since status retry
   shift
   NPM_STOP=""
-  since="$(date +%s)000"
+  since="$(node -e 'process.stdout.write(String(Date.now()))' 2>/dev/null)" || since="$(date +%s)000"
   npm "$@"
   status=$?
   if [ "$status" -ne 0 ] && [ "$(node "$SETUP_CHECK" npm-log "$since" "$1" "$TOOLS" 2>/dev/null)" = certificate ] &&
     retry="$(node "$SETUP_CHECK" retry-env npm 2>/dev/null)"; then
-    # retry-env prints NAME=value lines, then the lines to show.
-    while IFS= read -r line; do
-      case "${line%%=*}" in
-        "$line" | '' | [0-9]* | *[!A-Za-z0-9_]*) [ -z "$line" ] || printf '%s\n' "$line" ;;
-        *) export "$line" ;;
-      esac
-    done <<< "$retry"
+    use_retry_env "$retry"
     { npm "$@" 2>&1 1>&3 3>&- | tee "$NPM_ERRORS" >&2; status=${PIPESTATUS[0]}; } 3>&1
   fi
-  [ "$status" -eq 0 ] || NPM_STOP="$(node "$SETUP_CHECK" npm-stop mac "$kind" "$TOOLS" "$CLI_PACKAGE")"
+  if [ "$status" -ne 0 ]; then
+    NPM_STOP="$(node "$SETUP_CHECK" npm-stop mac "$kind" "$TOOLS" "$CLI_PACKAGE")"
+    if [ -z "$NPM_STOP" ]; then
+      if [ "$kind" = tool ]; then NPM_STOP="Microsoft's setup tool ($CLI_PACKAGE)"; else NPM_STOP="the parts the app is built from"; fi
+      NPM_STOP="Couldn't download $NPM_STOP. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with \"npm error\" in the Terminal window say what went wrong."
+    fi
+  fi
   rm -f "$NPM_ERRORS"
   return "$status"
 }

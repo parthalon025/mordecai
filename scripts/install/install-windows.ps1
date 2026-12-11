@@ -357,7 +357,8 @@ function Read-SetupCheck {
 # to set for the rest of this run (NODE_OPTIONS with the trust option, so Node.js trusts the certificates this computer trusts,
 # as the browser does) and the line to show, and the call runs again through the relay, which keeps npm's error text in
 # npm-error.txt. Nothing is set outside this run. No retry applies to any other cause, or when the run already trusts the
-# computer's certificates. When the call still fails, $NpmStop is the stop's whole words (npm-stop), else ''.
+# computer's certificates. When the call still fails, $NpmStop is the stop's whole words (npm-stop), or plain words of the same
+# kind when npm-stop printed nothing, else ''. $LASTEXITCODE is npm's: callers stop on it, not on $NpmStop.
 $NpmErrors = Join-Path $Tools 'npm-error.txt'
 $NpmStop = ''
 function Invoke-Npm([string]$Kind) {
@@ -374,7 +375,13 @@ function Invoke-Npm([string]$Kind) {
       $code = $LASTEXITCODE
     }
   }
-  if ($code -ne 0) { $script:NpmStop = Read-SetupCheck npm-stop ps $Kind $Tools $CliPackage }
+  if ($code -ne 0) {
+    $script:NpmStop = Read-SetupCheck npm-stop ps $Kind $Tools $CliPackage
+    if (-not $script:NpmStop) {
+      $what = if ($Kind -eq 'tool') { "Microsoft's setup tool ($CliPackage)" } else { 'the parts the app is built from' }
+      $script:NpmStop = "Couldn't download $what. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with ""npm error"" in the black window say what went wrong."
+    }
+  }
   Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue
   $global:LASTEXITCODE = $code
 }
@@ -707,10 +714,10 @@ if ($toolCheck -eq 2) { Stop-Setup "Couldn't replace Microsoft's setup tool in $
 if ($toolCheck -eq 1) {
   New-Item -ItemType Directory -Force -Path $Tools | Out-Null
   Invoke-Npm tool install --prefix $Tools $CliPackage --no-fund --no-audit
-  if ($NpmStop) { Stop-Setup $NpmStop }
+  if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }
 } elseif ($toolCheck -eq 3) {
   Invoke-Npm tool ci --prefix $Tools --no-fund --no-audit --ignore-scripts
-  if ($NpmStop) { Stop-Setup $NpmStop }
+  if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }
 } elseif ($toolCheck -ne 0) {
   Stop-Setup -FreshStart ("This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts\install\cli is missing or was changed. The black window says what is wrong.`r`n`r`n" +
     'Download the newest Get-Mordecai.cmd and double-click it.')
@@ -867,7 +874,7 @@ if ($sdkCheck -ne 0) {
     "Delete this folder:`r`n$AppDir`r`nand the setup folder:`r`n$Tools`r`n`r`nThen download Get-Mordecai.cmd again and double-click it.")
 }
 Invoke-Npm app install --no-fund --no-audit
-if ($NpmStop) { Stop-Setup $NpmStop }
+if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }
 & npm run build
 if ($LASTEXITCODE -ne 0) { Stop-Setup "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the black window." }
 

@@ -5,7 +5,8 @@
 //     form). This is the one rule for it: a later ticket adds its own forms to GLOBAL_CHANGES and writes no second rule.
 //   Twenty-fifth rule, retry only: the trust option (--use-system-ca) is written only in the setup Module's constant (TRUST_OPTION in
 //     scripts/install/setup-check.mjs); each installer sets NODE_OPTIONS only inside its route's retrying helpers (RETRY_HELPERS);
-//     and every npm install and npm ci in the installers runs through the route's npm helper (Invoke-Npm, npmCall, npm_call).
+//     and every npm install and npm ci in the installers runs through the route's npm helper (Invoke-Npm, npmCall, npm_call); on the
+//     PowerShell route the line after it stops on npm's exit code (npmStopProblems).
 //   Twenty-sixth rule, the pinned download (#326, docs/adr/0021): setup's own Node.js comes from nodejs.org by one curl call
 //     per shell, held to its form: the system's curl by full path, -q first, https only, --fail, the named connect-wait and
 //     low-speed constants, saved as node-download.zip or .tar.gz, no redirect, no weakening, no verbose or trace output, and
@@ -216,6 +217,20 @@ export function npmHelperProblems(rel, text, helper) {
   return codeLinesOf(rel, text)
     .filter(({ line, n }) => RUNS_NPM_INSTALL.test(line) && !inside.has(n))
     .map(({ n }) => `${rel}:${n}: runs npm install or npm ci outside ${helper}. Every npm install goes through the route's npm helper, which tries once more after a certificate failure (the twenty-fifth rule).`);
+}
+
+/**
+ * The PowerShell route's stop after npm (#339 review): every statement that runs Invoke-Npm is followed by the line that stops on
+ * npm's exit code, so a failed install stops even when npm-stop printed nothing ($NpmStop is then plain words Invoke-Npm made).
+ */
+export const NPM_STOP_LINE = "if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }";
+export function npmStopProblems(rel, text) {
+  if (!/\.ps1$/i.test(rel)) return [];
+  const code = codeLinesOf(rel, text);
+  return code
+    .filter(({ line }) => /^\s*Invoke-Npm\s/.test(line))
+    .filter(({ n }) => code.find((c) => c.n > n)?.line.trim() !== NPM_STOP_LINE)
+    .map(({ n }) => `${rel}:${n}: runs Invoke-Npm without the next line stopping on npm's exit code (${NPM_STOP_LINE}). A failed install stops on the failure itself, never on whether the stop's words came (the twenty-fifth rule).`);
 }
 
 // ---- Twenty-sixth rule: the pinned download (#326, docs/adr/0021) ----
@@ -1129,7 +1144,12 @@ export function networkFailures(app, files, harness) {
   expect("NODE_OPTIONS exported inside npm_call", nodeOptionsProblems("x.sh", helperSh, ["npm_call"]), 0);
   expect("an export NODE_OPTIONS= outside npm_call", nodeOptionsProblems("x.sh", `${helperSh}export NODE_OPTIONS="--max-old-space-size=4096"\n`, ["npm_call"]), 1);
   expect("an export NODE_OPTIONS= in another function", nodeOptionsProblems("x.sh", `${helperSh}ms_call() {\n  export NODE_OPTIONS="$x"\n}\n`, ["npm_call"]), 1);
+  expect("a set NODE_OPTIONS= in an installer file with no retrying helper", nodeOptionsProblems("x.cmd", 'set "NODE_OPTIONS=--max-old-space-size=4096"\r\n', RETRY_HELPERS["x.cmd"] ?? []), 1);
+  expect("NODE_OPTIONS in a cmd comment", nodeOptionsProblems("x.cmd", 'rem never set "NODE_OPTIONS=" here\r\n', []), 0);
   expect("npm install through npm_call", npmHelperProblems("x.sh", `${helperSh}npm_call app install --no-fund --no-audit || stop "$NPM_STOP"\n`, "npm_call"), 0);
+  expect("Invoke-Npm, then the stop on npm's exit code", npmStopProblems("x.ps1", `Invoke-Npm app install --no-fund\r\n${NPM_STOP_LINE}\r\n`), 0);
+  expect("Invoke-Npm, then a stop keyed on the stop's words", npmStopProblems("x.ps1", "Invoke-Npm app install --no-fund\r\nif ($NpmStop) { Stop-Setup $NpmStop }\r\n"), 1);
+  expect("Invoke-Npm with no stop after it", npmStopProblems("x.ps1", "Invoke-Npm app install --no-fund\r\nWrite-Host 'done'\r\n"), 1);
   expect("a bare npm install outside npm_call", npmHelperProblems("x.sh", `${helperSh}npm install --no-fund --no-audit || stop "x"\n`, "npm_call"), 1);
   expect("a bare npm ci outside npm_call", npmHelperProblems("x.sh", `${helperSh}  3) npm ci --prefix "$TOOLS" --no-fund ;;\n`, "npm_call"), 1);
 
@@ -1485,10 +1505,12 @@ export function networkFailures(app, files, harness) {
   const winValue = (name) => Number(new RegExp(String.raw`^\s*set\s+"${name}=(\d+)"\s*$`, "im").exec(winCmd)?.[1] ?? NaN);
   const macWant = Object.fromEntries(MAC_CONSTANTS.map((name) => [name, winValue(name)]));
   failures.push(...macFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER), MAC_FETCH_PRESENCE), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, MAC_FETCH_PRESENCE));
-  for (const [rel, helpers] of Object.entries(RETRY_HELPERS)) failures.push(...nodeOptionsProblems(rel, read(rel), helpers));
+  // Every installer file: a file outside RETRY_HELPERS has no helper, so any NODE_OPTIONS it sets is red.
+  for (const rel of files) failures.push(...nodeOptionsProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []));
+  for (const rel of Object.keys(RETRY_HELPERS)) if (!files.includes(rel)) failures.push(`${rel}: is in RETRY_HELPERS but not in the installer files the lint reads (the twenty-fifth rule).`);
   for (const [rel, helper] of Object.entries(NPM_HELPERS)) {
     const text = read(rel);
-    failures.push(...npmHelperProblems(rel, text, helper));
+    failures.push(...npmHelperProblems(rel, text, helper), ...npmStopProblems(rel, text));
     if (!insideFunctions(text, [helper]).size) failures.push(`${rel}: has no ${helper}, the npm helper every npm install goes through (the twenty-fifth rule).`);
   }
   if (!read(TRUST_CONSTANT.rel).split(/\r?\n/).some((line) => line.trim() === TRUST_CONSTANT.line)) failures.push(`${TRUST_CONSTANT.rel}: the trust option's constant must read ${TRUST_CONSTANT.line}`);
