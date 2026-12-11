@@ -44,7 +44,7 @@ sign-in logs show under that application.
 **You need:**
 
 - A Microsoft 365 **work or school** account. A personal Microsoft account won't work.
-- A Windows or Mac computer where you can install programs.
+- A 64-bit Windows computer, or a Mac where you can install programs.
 
 ## The quickest way
 
@@ -468,6 +468,7 @@ What stays:
 | "Couldn't change the connector code in ..." | A program has a file in your Mordecai folder open (often a code editor, a terminal or File Explorer), so the installer couldn't rewrite it. Close that program and double-click Install-Mordecai (or Get-Mordecai) again: it finishes from where it stopped. |
 | "Mordecai isn't unzipped yet" on Windows | You double-clicked `Install-Mordecai.cmd` inside Mordecai.zip, so Windows ran it alone, without the rest of Mordecai. Right-click Mordecai.zip, choose **Extract All**, then double-click `Install-Mordecai.cmd` in the new folder. |
 | Setup stopped while building or saving, and a Manager's Mordecai folder is inside OneDrive | OneDrive syncs a build's tens of thousands of files, and an `&`, `^` or `;` in the OneDrive folder's name stops the build. Move the whole Mordecai folder to your user folder (`C:\Users\<you>` on Windows, the folder with your name under Users on a Mac), then double-click `Install-Mordecai` there: it finishes from where it stopped. |
+| "Mordecai can't be set up on this computer: it runs 32-bit Windows ..." on Windows | Yours. Node.js, which Mordecai needs, comes only for 64-bit Windows, so setup stopped before it installed anything. Set Mordecai up on a 64-bit Windows computer or a Mac. (To see which Windows you have: **Settings** > **System** > **About**, **System type**.) |
 | "Windows couldn't install Git (winget ended with code 0x...)" on Windows | Windows' installer (winget) said Git didn't go in, for example because your organization turned winget off (code 0x8A15003A). Yours or your IT admin's: install Git for Windows yourself from [git-scm.com](https://git-scm.com/download/win) (it needs no administrator), or ask your IT admin to install it, then double-click Install-Mordecai again. Give IT the code. |
 | "Windows couldn't install Node.js (winget ended with code 0x...)" on Windows | Windows' installer (winget) said Node.js didn't go in. Node.js installs for everyone on the computer, so it needs an administrator: clicking No in the administrator box gives code 0x8A15010C. Your IT admin's: ask them to install Node.js 24 or newer (an LTS version) on this computer, then double-click Install-Mordecai again. |
 | "Access is denied" on Windows, then "Press any key to continue" | This is an older copy of Get-Mordecai.cmd or of the **Update Mordecai** icon: Microsoft Defender blocks the way they started PowerShell. Download [Get-Mordecai.cmd](https://github.com/parthalon025/mordecai/releases/download/installer/Get-Mordecai.cmd) again and double-click it. It also replaces the **Update Mordecai** icon with one that works. If your organization blocks PowerShell, it installs without it; if Git or Node.js can't be installed either, ask IT to install them. |

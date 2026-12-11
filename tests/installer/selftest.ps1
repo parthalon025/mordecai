@@ -506,7 +506,7 @@ try {
   $elevated = Get-NetworkRunProblem 'E:\x\y' $true { param($share) $true }
   Expect "an elevated run is a problem that says why (got: $elevated)" ($elevated -match 'elevated' -and $elevated -match 'Windows folder')
   $elevatedOnly = Get-ElevatedRunProblem $true 'x'
-  Expect "an elevated run is refused for a Windows phase too, and a normal one is not (got: $elevatedOnly)" ($elevatedOnly -match 'elevated' -and $null -eq (Get-ElevatedRunProblem $false 'x'))
+  Expect "an elevated run is refused for a WindowsFolder phase too, and a normal one is not (got: $elevatedOnly)" ($elevatedOnly -match 'elevated' -and $null -eq (Get-ElevatedRunProblem $false 'x'))
   Expect 'the fallback folders are the Windows folder and Windows PowerShell''s own' ((Get-FallbackFolders).Count -eq 2 -and (Get-FallbackFolders)[1] -like '*\WindowsPowerShell\v1.0')
   # A whole run on a computer that is elevated, or can't open its share, ends with exit code 2 and the reason: never green or red.
   foreach ($case in @(@{ Fixture = 'elevated'; Says = 'this run is elevated' }, @{ Fixture = 'no-share'; Says = "can't open the administrative share" })) {

@@ -945,7 +945,8 @@ function Invoke-Installer {
     [scriptblock]$Say = { param($line) },
     [string]$WindowChecks = '',
     [string]$WingetStandIn = '',
-    [string]$DownloadDir = ''
+    [string]$DownloadDir = '',
+    [switch]$Wow64
   )
   $start = Get-Date
   $wingetLog = if ($WingetStandIn) { Join-Path $WingetStandIn 'winget-calls.jsonl' } else { '' }
@@ -953,7 +954,11 @@ function Invoke-Installer {
   # What Get-ClickRisk weighs for a click now: the stand-in's calls are this run's, read from its log at the click.
   $guard = { @{ Path = $Environment['Path']; StandInDir = $WingetStandIn; DownloadDir = $DownloadDir
       WingetCalls = $(if ($wingetLog) { @(Read-JsonLines $wingetLog).Count - $wingetBefore } else { 0 }) } }
-  $psi = [Diagnostics.ProcessStartInfo]::new((Join-Path $env:SystemRoot 'System32\cmd.exe'), "/c `"`"$File`" 2>&1`"")
+  # -Wow64: a 32-bit window on 64-bit Windows (SysWOW64's cmd). Windows itself gives that window and every 32-bit program it starts
+  # PROCESSOR_ARCHITECTURE=x86 and PROCESSOR_ARCHITEW6432=AMD64; setting the two for a 64-bit cmd can't show it, because Windows
+  # gives a 64-bit program PROCESSOR_ARCHITECTURE=AMD64 and no PROCESSOR_ARCHITEW6432 whenever its environment holds the second.
+  $shell = Join-Path $env:SystemRoot $(if ($Wow64) { 'SysWOW64\cmd.exe' } else { 'System32\cmd.exe' })
+  $psi = [Diagnostics.ProcessStartInfo]::new($shell, "/c `"`"$File`" 2>&1`"")
   $psi.WorkingDirectory = Split-Path -Parent $File
   $psi.UseShellExecute = $false
   $psi.CreateNoWindow = $true

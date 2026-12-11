@@ -78,11 +78,11 @@ try {
   Log "# $Scenario ($build)`n$($def.Description)`nExpect: $($def.Expect)`nSandbox: $($sandbox.Dir)`nStarted: $($started.ToString('s'))`nRepository: $RepoRoot"
 
   $before = Get-RealFootprint
-  # A scenario with a Network or Windows phase can end up working in a Windows folder (from a network folder cmd falls back to the
+  # A scenario with a Network or WindowsFolder phase can end up working in a Windows folder (from a network folder cmd falls back to the
   # Windows folder; PowerShell stays in its own folder when its Set-Location fails): nothing of the stand-ins may appear in either
   # (Test-WindowsFolderClean, read after the run beside the real footprint).
   $windowsBefore = @{}
-  if (@($def.Phases | Where-Object { $_.Network -or $_.Windows }).Count) { foreach ($f in Get-FallbackFolders) { $windowsBefore[$f] = @(Get-WindowsFolderFootprint $f) } }
+  if (@($def.Phases | Where-Object { $_.Network -or $_.WindowsFolder }).Count) { foreach ($f in Get-FallbackFolders) { $windowsBefore[$f] = @(Get-WindowsFolderFootprint $f) } }
   # The platform's Git host for this run (fake-git.mjs): every phase's copy uploads to it, signed in through the stand-in helper.
   $gitHost = Start-FakeGitHost $sandbox
   Log "Stand-in Git host: $($sandbox.GitHost) (process $($gitHost.Id))"
@@ -109,8 +109,10 @@ try {
     # own setup checks, and a run that takes the other one is red.
     $route = if ($ph.Route) { "$($ph.Route)" } elseif ($blocked) { 'node' } else { 'ps' }
     if ($route -notin 'ps', 'node', 'none') { throw "Unknown route '$route' (ps, node or none)." }
-    # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else.
-    $bare = if ($ph.Bare) { New-BareComputer $sandbox } else { $null }
+    if ($ph.Window -and $ph.Window -ne 'wow64') { throw "Unknown window '$($ph.Window)' (wow64)." }
+    # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else. Bare = @() is a
+    # bare computer whose run must ask winget for nothing (a stop before any winget request).
+    $bare = if ($null -ne $ph.Bare) { New-BareComputer $sandbox } else { $null }
     if (($ph.Winget -or $ph.KeepGit) -and -not $bare) { throw 'Winget and KeepGit are for a bare computer (Bare = <package ids>).' }
     $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare) -Git "$($ph.Git)"
     # Gcm: this phase's Git Credential Manager (harness.psm1 Set-GcmPhase), its folder ahead of the computer's own Git.
@@ -164,7 +166,7 @@ try {
     if (-not $appDir) { throw "No app folder for entry '$($ph.Entry)': the setup folder records none." }
     # Network: the installer starts from the folder's network form, \\<this computer>\<drive>$\..., and MORDECAI_DIR is it too. A computer
     # that can't open that share, or an elevated run, is a harness failure (exit code 2), never a verdict.
-    if ($ph.Windows) { $problem = Get-ElevatedRunProblem -Why 'the installer is expected to lose its working folder and stay in a Windows folder'; if ($problem) { throw "Windows: $problem" } }
+    if ($ph.WindowsFolder) { $problem = Get-ElevatedRunProblem -Why 'the installer is expected to lose its working folder and stay in a Windows folder'; if ($problem) { throw "Windows: $problem" } }
     if ($ph.Network) {
       if ($ph.Entry -notin 'package', 'get-mordecai') { throw "Network is for the package and get-mordecai entries, not '$($ph.Entry)'." }
       $problem = Get-NetworkRunProblem $file
@@ -245,7 +247,7 @@ try {
     try {
       $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) `
         -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
-        -Say { param($line) Write-Host "   $line" }
+        -Say { param($line) Write-Host "   $line" } -Wow64:($ph.Window -eq 'wow64')
     } finally { Exit-ClipboardTurn $turn }
     $calls = @(Read-JsonLines $sandbox.MsLog | Select-Object -Skip $msBefore)
     $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)

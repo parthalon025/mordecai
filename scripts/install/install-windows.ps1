@@ -37,6 +37,10 @@ $Title = 'Mordecai setup'
 # The oldest Node.js major Mordecai runs on: every Node.js check and sentence here uses this name, and install-windows.cmd
 # names the same floor (the gate's installer lint holds them equal).
 $NodeFloor = 24
+# The computer's chip, read once: the 64-bit architecture Windows names for a 32-bit window (PROCESSOR_ARCHITEW6432) when it is
+# set, else the processor architecture. x86 here is 32-bit Windows; AMD64 is win-x64 and ARM64 is win-arm64. install-windows.cmd
+# reads it the same way (CHIP).
+$Chip = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
 $Repo = if ($env:MORDECAI_REPO) { $env:MORDECAI_REPO } else { 'parthalon025/mordecai' }   # where updates come from
 # Updates download the newest release; this branch is where the updater script comes from, and what
 # they download before the first release exists.
@@ -360,6 +364,10 @@ if ($Update) {
 
 # ---- 2. Tools: Git and Node.js ----
 
+# 32-bit Windows: Node.js comes only for 64-bit Windows, so with no Node.js at or above the floor on PATH setup stops here, before
+# any winget request. The installer lint holds this check before the Git step, and its sentence the same as install-windows.cmd's.
+if ($Chip -eq 'x86' -and (Get-NodeMajor) -lt $NodeFloor) { Stop-Setup -FreshStart "Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node.js $NodeFloor, which Mordecai needs, comes only for 64-bit Windows. Set Mordecai up on a 64-bit Windows computer or a Mac." }
+
 Write-Step 'Checking for Git'
 if (-not (Test-Command 'git')) {
   Install-Program 'Git' 'Git.Git' 'https://git-scm.com/download/win'
@@ -568,14 +576,27 @@ function Set-Updates {
     Write-Setting 'repo' $Repo
     Write-Setting 'branch' $Branch
 
-    # Runs a copy of the app's own Get-Mordecai.cmd, the same updater install-windows.mjs writes. Each
-    # update refreshes that file, and the copy means an update never rewrites the script it is running.
-    # It names no folder: Get-Mordecai.cmd reads app-dir from the setup folder.
+    # Runs a copy of the app's own Get-Mordecai.cmd, the same updater install-windows.mjs writes, byte for
+    # byte. It names no folder: Get-Mordecai.cmd reads app-dir from the setup folder. The update it starts
+    # writes this file again while it runs, and cmd reads on in a running batch file at its old byte count:
+    # older icons land in the colons and end the way their own text ended, and this one hands off in one
+    # parenthesised line, which cmd reads whole before it runs (the installer lint's twenty-second rule).
     $updater = Join-Path $Tools 'Update Mordecai.cmd'
     $lines = @(
       '@echo off',
       'rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.',
-      'rem It runs a copy of Get-Mordecai.cmd, so the update never changes a file while it runs.',
+      'rem The update writes this file again while it runs: older icons land in the colons below.',
+      'goto run',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      '::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::::',
+      'if not defined RUN (echo. & pause & exit /b)',
+      'if not "%RUN:mordecai-update-=%"=="%RUN%" del "%RUN%" 2>nul',
+      'exit /b',
+      ':run',
       'setlocal',
       'rem app-dir is UTF-8: without this, a folder name with accents is read wrongly and the copy fails.',
       'chcp 65001 >nul',
@@ -584,9 +605,7 @@ function Set-Updates {
       'set "RUN=%TEMP%\mordecai-update-%RANDOM%.cmd"',
       'copy /y "%APPDIR%\Get-Mordecai.cmd" "%RUN%" >nul',
       'if errorlevel 1 goto missing',
-      'call "%RUN%"',
-      'del "%RUN%" 2>nul',
-      'exit /b',
+      '(call "%RUN%" & del "%RUN%" 2>nul & exit /b)',
       ':missing',
       'echo Mordecai isn''t in "%APPDIR%" any more. Download Get-Mordecai.cmd again: see INSTALL.md.',
       'pause')
