@@ -38,6 +38,7 @@ import {
   SHARE_OFFER_QUESTION,
   shareClosing,
   shareLink,
+  shareState,
   shareStop,
   signedOut,
   toolCause,
@@ -770,6 +771,8 @@ const askedShare = !isUpdate || shareLaterAsked();
 let sharedWith = "";
 let linkMade = false;
 let shareFailed = false;
+// A refused share leaves sharing open: the setting reads yes (the bare word, no line break), so the next update asks again.
+const markShareLater = () => fs.writeFileSync(shareLaterFile, "yes");
 if (askedShare) {
   // Asks for the addresses and shares with them. A refused share writes the setting first, so a window closed on the stop loses nothing:
   // the next update asks about sharing again. Sets sharedWith when it worked, shareFailed when it was refused; an empty list does neither.
@@ -780,7 +783,7 @@ if (askedShare) {
     const shared = ms("app", "share", emails);
     if (!shared.ok) {
       shareFailed = true;
-      fs.writeFileSync(shareLaterFile, "yes\r\n");
+      markShareLater();
       console.log(`\n${shareStop("people", shared.said, emails, "node")}\n`);
     } else {
       shareFailed = false;
@@ -811,7 +814,7 @@ if (askedShare) {
     } else {
       // Nobody is added yet: the setting first, then the stop and the offer, as the other routes do.
       shareFailed = true;
-      fs.writeFileSync(shareLaterFile, "yes\r\n");
+      markShareLater();
       console.log(`\n${shareStop("link", call.said, "", "node")}`);
       if (confirm(SHARE_OFFER_QUESTION)) shareWithPeople();
     }
@@ -820,19 +823,7 @@ if (askedShare) {
   if (!shareFailed) fs.rmSync(shareLaterFile, { force: true });
 }
 // Who can open the link, in the Module's words: the state is what this run did.
-const shareState = linkMade
-  ? "link"
-  : sharedWith
-    ? isUpdate
-      ? "update-people"
-      : "people"
-    : shareFailed
-      ? isUpdate
-        ? "update-failed"
-        : "failed"
-      : isUpdate
-        ? "update"
-        : "just-me";
+const closingState = shareState({ linkMade, sharedWith, failed: shareFailed, update: isUpdate });
 
 // ---- 9. Done ----
 
@@ -845,7 +836,7 @@ console.log(
     : "Mordecai is published.",
 );
 // The sentence before the link and the paragraph after it come from the Module.
-const shareWords = shareClosing(shareState, sharedWith, Boolean(url));
+const shareWords = shareClosing(closingState, sharedWith, Boolean(url));
 if (url) console.log(`${shareWords.before}\n${url}`);
 if (shareWords.after) console.log(`\n${shareWords.after}`);
 // Ask Gestalt needs the connector and an agent named in gestalt.config.json (read when the app is built): say which is still missing.
