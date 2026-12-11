@@ -29,6 +29,10 @@
 //     list read, a fetch_pinned call for git-credential-manager naming the four setup-folder names (GCM_SETUP_NAMES), the mark
 //     written before the download (curl, or the MORDECAI_DOWNLOAD_DIR copy), no Git Credential Manager version literal, and the three
 //     download constants named once with the Windows values.
+//   Twenty-eighth rule, the proxy (#377, #378): reg.exe and scutil start only by full path in every installer file (FULL_PATH_ONLY);
+//     the proxy variables, NODE_USE_ENV_PROXY and NODE_OPTIONS are set only inside a route's retrying helpers (RETRY_HELPERS,
+//     retryVariableProblems; a later ticket adds the getter's hand-on and the Node.js download's retry there); each Windows helper
+//     applies only the fixed names (RETRY_NAMES in the setup Module: APPLIED_NAMES); no proxy credential flag.
 // It also proves the setup Module's npm pieces on fixtures every run: reading npm's debug log (the samples are the harness's own,
 // tests/installer/npm-samples.mjs), the trust option, retry-env, the words and npm-stop. Each rule is red on its fixture every run.
 import { spawnSync } from "node:child_process";
@@ -45,9 +49,22 @@ import {
   npmDebugLog,
   npmLogsFolder,
   npmLogSaid,
+  INSTALLER_RETRY_LINE,
+  LEAVE_OUT_LINE,
   npmStop,
+  parseWindowsProxy,
+  PROXY_ADD_ON,
+  proxySentence,
+  readProxy,
   RETRY_LINE,
+  RETRY_NAMES,
+  ROUTE_WORDS,
+  scriptSentence,
+  stopChoice,
   retryEnv,
+  runProxy,
+  TOOL_PROXY_LINE,
+  TRUST_ADD_ON,
   SIGN_IN_AGAIN_LINE,
   TOOL_CERTIFICATE_LEAD,
   TOOL_UNREACHABLE_LEAD,
@@ -60,6 +77,7 @@ import {
 } from "../../scripts/install/setup-check.mjs";
 import { PROXY_CERTIFICATE_NAME } from "../installer/fake-git.mjs";
 import { NODE_HINT, NPM_SAMPLES, npmDebugLogName, npmDebugLogText, npmErrorText } from "../installer/npm-samples.mjs";
+import { WINDOWS_PROXY_SAMPLES } from "../installer/proxy-samples.mjs";
 
 // Whether a line is only a comment, by the file's own comment syntax (as installer.mjs reads it).
 const isComment = (rel, line) => (/\.cmd$/i.test(rel) ? /^\s*(rem\b|::)/i : /\.(mjs|js)$/i.test(rel) ? /^\s*(\/\/|\/?\*)/ : /^\s*#/).test(line);
@@ -130,7 +148,9 @@ export const GLOBAL_CHANGES = [
   ["certutil -addstore", /\bcertutil(\.exe)?\b[^\n]*-addstore\b/i],
   ["security add-trusted-cert", /\bsecurity\s+add-trusted-cert\b/],
   ["reg add or reg delete", /(^|[\s&|;("'])reg(\.exe)?\s+(add|delete)\b/i],
-  ["netsh winhttp set proxy", /\bnetsh(\.exe)?\s+winhttp\s+set\s+proxy\b/i],
+  ["netsh winhttp set, import or reset proxy", /\bnetsh(\.exe)?\s+winhttp\s+(set|import|reset)\s+proxy\b/i],
+  // A proxy credential: setup never signs in to a proxy (#377).
+  ["a proxy credential flag", /(^|\s)(--proxy-(user|ntlm|negotiate|anyauth|basic|digest)\b|-U\s)/],
   ["networksetup", /\bnetworksetup\b/],
   ["scutil other than /usr/sbin/scutil --proxy", { test: (line) => /\bscutil\b/.test(line.replaceAll("/usr/sbin/scutil --proxy", "")) }],
   ["a write to a shell profile", new RegExp(String.raw`(>>?|\btee\b(\s+-a)?)\s*["']?[^\s"'|;&]*${SHELL_PROFILES}|\b(Add-Content|Set-Content|Out-File)\b[^\n]*\$PROFILE\b|>>?\s*["']?\$PROFILE\b`, "i")],
@@ -198,15 +218,70 @@ function insideFunctions(text, names) {
   return inside;
 }
 
-// A write of NODE_OPTIONS, in any installer's language.
-const SETS_NODE_OPTIONS = /\$env:NODE_OPTIONS\s*=(?!=)|Env:\\?NODE_OPTIONS\b|SetEnvironmentVariable\(\s*['"]NODE_OPTIONS['"]|\bNODE_OPTIONS\s*=(?!=)|\[\s*["']NODE_OPTIONS["']\s*\]\s*=(?!=)|\bset\s+"?NODE_OPTIONS=|\bexport\s+NODE_OPTIONS\b/i;
+// The variables only a retry sets: NODE_OPTIONS (#339), and the proxy variables and NODE_USE_ENV_PROXY (#377).
+const RETRY_VARIABLES = String.raw`NODE_OPTIONS|HTTPS_PROXY|HTTP_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY`;
+// A write of one of them, in any installer's language (an object key too, for the proxy variables: { ...env, HTTPS_PROXY: x }).
+const SETS_RETRY_VARIABLE = new RegExp(
+  [
+    String.raw`\$env:(${RETRY_VARIABLES})\s*=(?!=)`,
+    String.raw`(?<!\$)Env:\\?(${RETRY_VARIABLES})\b`,
+    String.raw`SetEnvironmentVariable\(\s*['"](${RETRY_VARIABLES})['"]`,
+    String.raw`(?<![\w$.])(${RETRY_VARIABLES})\s*=(?!=)`,
+    String.raw`\.(${RETRY_VARIABLES})\s*=(?!=)`,
+    String.raw`\[\s*["'](${RETRY_VARIABLES})["']\s*\]\s*=(?!=)`,
+    String.raw`\bset\s+"?(${RETRY_VARIABLES})=`,
+    String.raw`\bexport\s+(${RETRY_VARIABLES})\b`,
+    String.raw`(?<![\w$])(HTTPS_PROXY|HTTP_PROXY|ALL_PROXY|NO_PROXY|NODE_USE_ENV_PROXY)["']?\s*:(?!:)`,
+  ].join("|"),
+  "i",
+);
 
-/** The lines of one installer that set NODE_OPTIONS outside its retrying helpers (`helpers`: their function names). */
-export function nodeOptionsProblems(rel, text, helpers = []) {
+/** The lines of one installer that set NODE_OPTIONS, a proxy variable or NODE_USE_ENV_PROXY outside its retrying helpers (`helpers`: their function names). */
+export function retryVariableProblems(rel, text, helpers = []) {
   const inside = insideFunctions(text, helpers);
   return codeLinesOf(rel, text)
-    .filter(({ line, n }) => SETS_NODE_OPTIONS.test(line) && !inside.has(n))
-    .map(({ n }) => `${rel}:${n}: sets NODE_OPTIONS outside the retrying helpers (${helpers.join(", ") || "none"}). Only a retry after a certificate failure sets it, for the rest of the run (the twenty-fifth rule).`);
+    .filter(({ line, n }) => SETS_RETRY_VARIABLE.test(line) && !inside.has(n))
+    .map(({ n }) => `${rel}:${n}: sets NODE_OPTIONS, a proxy variable or NODE_USE_ENV_PROXY outside the retrying helpers (${helpers.join(", ") || "none"}). Only a retry after a failure sets them, for the rest of the run (the twenty-fifth and twenty-eighth rules).`);
+}
+
+// ---- Twenty-eighth rule: the proxy (#377, #378) ----
+
+/** Programs started only by full path (by bare name, a program in the current folder or earlier on PATH would answer instead). */
+export const FULL_PATH_ONLY = [
+  ["reg.exe by a bare name", /\(\s*["']reg(\.exe)?["']|(^|[\s&|;("'])reg(\.exe)?\s+(query|add|delete|import|export|save|load|unload|copy|compare|restore)\b/i],
+  ["scutil by a bare name", /(^|[^/\w-])scutil\b/],
+];
+/** The lines of one installer file that start reg.exe or scutil by a bare name. */
+export function fullPathProblems(rel, text) {
+  const problems = [];
+  for (const { line, n } of codeLinesOf(rel, text)) {
+    const hit = FULL_PATH_ONLY.find(([, re]) => re.test(line));
+    if (hit) problems.push(`${rel}:${n}: starts ${hit[0]}. reg.exe runs as %SystemRoot%\\System32\\reg.exe and scutil as /usr/sbin/scutil (the twenty-eighth rule).`);
+  }
+  return problems;
+}
+
+/**
+ * Where each Windows installer applies a retry's variables, and the fixed list it checks each name against (RETRY_NAMES in the
+ * setup Module). The Mac's (read, case, export) comes with its retry (#379).
+ */
+export const APPLIED_NAMES = {
+  "scripts/install/install-windows.ps1": { list: /^\$RetryNames\s*=\s*@\(([^)]*)\)\s*$/m, applies: /Set-Item\s+-LiteralPath\s+"Env:\$\(\$Matches\[1\]\)"/, checks: /\$RetryNames\s+-ccontains\s+\$Matches\[1\]/ },
+  "scripts/install/install-windows.mjs": { list: null, applies: /Object\.assign\(\s*env\b|\benv\[\s*name\s*\]\s*=(?!=)/, checks: /\bRETRY_NAMES\b/ },
+};
+/** The lines of a Windows installer that apply a retry's names without checking them against the fixed list (or a list that isn't RETRY_NAMES). */
+export function appliedNamesProblems(rel, text, names, shape = APPLIED_NAMES[rel]) {
+  const problems = [];
+  if (!shape) return problems;
+  if (shape.list) {
+    const m = shape.list.exec(text);
+    const listed = m ? [...m[1].matchAll(/'([^']*)'/g)].map((x) => x[1]) : null;
+    if (JSON.stringify(listed) !== JSON.stringify([...names])) problems.push(`${rel}: its list of the names a retry may set is ${JSON.stringify(listed)}, not the setup Module's RETRY_NAMES ${JSON.stringify([...names])} (the twenty-eighth rule).`);
+  }
+  for (const { line, n } of codeLinesOf(rel, text)) {
+    if (shape.applies.test(line) && !shape.checks.test(line)) problems.push(`${rel}:${n}: applies a name the setup Module printed without checking it against the fixed list on the same line (the twenty-eighth rule).`);
+  }
+  return problems;
 }
 
 // An npm install or npm ci an installer runs itself.
@@ -794,6 +869,194 @@ export function macConstantProblems(rel, text, want, presence = false, names = M
   return problems;
 }
 
+// ---- The setup Module's proxy pieces (#377, #378), proven every run ----
+
+/** The reader's answer with no proxy, for fixtures that must never read this computer's settings. */
+const NO_PROXY_READING = Object.freeze({ kind: "none", address: "", leaveOut: [] });
+// An empty settings file (no proxy) for the commands the fixtures run, and the run's proxy variables emptied.
+const NO_PROXY_FILE = path.join(os.tmpdir(), "mordecai-lint-no-proxy.txt");
+fs.writeFileSync(NO_PROXY_FILE, "");
+const PROXY_FREE_ENV = { HTTPS_PROXY: "", HTTP_PROXY: "", ALL_PROXY: "", NO_PROXY: "", NODE_USE_ENV_PROXY: "", MORDECAI_PROXY_SETTINGS: NO_PROXY_FILE };
+
+/**
+ * The proxy reader, the run's own proxy, the npm causes, the retry rule and the stop choice, on fixtures (the reader's are the
+ * harness's own, tests/installer/proxy-samples.mjs). `same(what, got, want)` counts and records each. Returns more failures.
+ */
+function proxyFailures(app, same) {
+  const failures = [];
+  const NONE = Object.freeze({ kind: "none", address: "", leaveOut: [] });
+  const module = path.join(app, "scripts/install/setup-check.mjs");
+
+  // The Windows reader: every sample gives its kind, address and list.
+  for (const [name, sample] of Object.entries(WINDOWS_PROXY_SAMPLES)) same(`the Windows proxy reader on ${name}`, parseWindowsProxy(sample.text), sample.want);
+  // With the lever set, the reader reads the file and starts no program; without it, it starts reg.exe by its full path, both queries.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-proxy-"));
+  try {
+    const lever = path.join(dir, "settings.txt");
+    fs.writeFileSync(lever, WINDOWS_PROXY_SAMPLES["leave-out"].text);
+    const started = [];
+    const recording = (file, args) => {
+      started.push([file, ...args]);
+      return args.includes("ProxySettingsPerUser") ? "" : WINDOWS_PROXY_SAMPLES.manual.text;
+    };
+    same("the reader with the lever", readProxy({ env: { MORDECAI_PROXY_SETTINGS: lever, SystemRoot: "C:\\Windows" }, exec: recording, platform: "win32" }), WINDOWS_PROXY_SAMPLES["leave-out"].want);
+    same("the reader with the lever starts no program", started, []);
+    same("the reader without the lever", readProxy({ env: { SystemRoot: "C:\\Windows" }, exec: recording, platform: "win32" }), WINDOWS_PROXY_SAMPLES.manual.want);
+    same("the reader without the lever starts reg.exe by its full path, both queries", started, [
+      ["C:\\Windows\\System32\\reg.exe", "query", "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings"],
+      ["C:\\Windows\\System32\\reg.exe", "query", "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\CurrentVersion\\Internet Settings", "/v", "ProxySettingsPerUser"],
+    ]);
+    same("the reader never throws: reg.exe fails", readProxy({ env: { SystemRoot: "C:\\Windows" }, exec: () => { throw new Error("no reg.exe"); }, platform: "win32" }), NONE);
+    same("the reader never throws: the lever names no file", readProxy({ env: { MORDECAI_PROXY_SETTINGS: path.join(dir, "none.txt") }, exec: recording, platform: "win32" }), NONE);
+    // The print command: refuses without the lever (nothing printed, a non-zero exit); with it, the answer on one line.
+    const print = (env) => spawnSync(process.execPath, [module, "proxy-settings"], { encoding: "utf8", env: { ...process.env, MORDECAI_PROXY_SETTINGS: "", ...env } });
+    const refused = print({});
+    same("proxy-settings without the lever prints nothing and fails", [refused.status !== 0, refused.stdout, refused.stderr], [true, "", ""]);
+    const printed = print({ MORDECAI_PROXY_SETTINGS: lever });
+    same("proxy-settings with the lever", [printed.status, printed.stdout], [0, "proxy http://proxy.fabrikam.example:8080 .corp.fabrikam.example,intranet,192.168.40.7\n"]);
+    fs.writeFileSync(lever, WINDOWS_PROXY_SAMPLES["inject-command"].text);
+    const injected = print({ MORDECAI_PROXY_SETTINGS: lever });
+    same("proxy-settings on an injection sample", [injected.status, injected.stdout, injected.stderr], [0, "none\n", ""]);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // The causes: npm's network codes (and EPERM or EACCES on connect or getaddrinfo) are network, E407 proxy-refused, E403 unknown.
+  for (const code of ["ECONNRESET", "ECONNREFUSED", "ENOTFOUND", "ETIMEDOUT", "ERR_SOCKET_TIMEOUT", "EAI_FAIL", "EAI_AGAIN", "ENETUNREACH", "EHOSTUNREACH", "ECONNABORTED", "FETCH_ERROR"]) {
+    same(`npmCause(${code})`, npmCause(code), "network");
+  }
+  for (const [code, syscall, cause] of [["EPERM", "connect", "network"], ["EACCES", "getaddrinfo", "network"], ["EPERM", "open", "unknown"], ["EACCES", "", "unknown"], ["E407", "", "proxy-refused"], ["E403", "", "unknown"]]) {
+    same(`npmCause(${code}, ${syscall || "no syscall"})`, npmCause(code, syscall), cause);
+  }
+  const ci = ["ci", "--prefix", "C:\\Users\\ana\\AppData\\Local\\MordecaiSetup", "--no-fund", "--no-audit", "--ignore-scripts"];
+  for (const [name, cause] of [["ENOTFOUND", "network"], ["ECONNRESET", "network"], ["EPERM_CONNECT", "network"], ["E407", "proxy-refused"]]) {
+    same(`npm 11 log for ${name}`, npmLogSaid(npmDebugLogText(ci, NPM_SAMPLES[name])).cause, cause);
+    same(`npm's error text for ${name}`, npmLogSaid(npmErrorText(NPM_SAMPLES[name])).cause, cause);
+  }
+  same("NPM_CAUSES' rows", Object.keys(NPM_CAUSES), ["certificate", "network", "proxy-refused"]);
+
+  // The run's own proxy: only the host and port; a user name and password are dropped when the value is parsed.
+  for (const [value, want] of [
+    ["http://proxy.fabrikam.example:8080", { address: "http://proxy.fabrikam.example:8080", credentials: false }],
+    ["http://user:secret@proxy.fabrikam.example:8080/", { address: "http://proxy.fabrikam.example:8080", credentials: true }],
+    ["proxy.fabrikam.example:3128", { address: "http://proxy.fabrikam.example:3128", credentials: false }],
+    ["https://PROXY.Fabrikam.example:443", { address: "http://proxy.fabrikam.example:443", credentials: false }],
+    ["http://proxy.fabrikam.example", { address: "", credentials: false }],
+    ["p&echo x:8080", { address: "", credentials: false }],
+    ["", { address: "", credentials: false }],
+  ]) same(`the run's proxy ${JSON.stringify(value)}`, runProxy(value), want);
+
+  // The retry rule: a table of program, cause, run environment and reading, with the variables and lines each answers.
+  const PROXY = "http://127.0.0.1:8080";
+  const reading = (address, leaveOut = []) => ({ kind: "proxy", address, leaveOut });
+  const SCRIPT = { kind: "script", address: "", leaveOut: [] };
+  const R = reading(PROXY);
+  const SOURCE = reading(PROXY, ["packages.contoso.invalid"]);
+  const LOOPBACK = "localhost,127.0.0.1,::1";
+  const HANDED_ON = { HTTPS_PROXY: PROXY, HTTP_PROXY: PROXY, NO_PROXY: LOOPBACK, NODE_USE_ENV_PROXY: "1" };
+  const CREDENTIALS = "http://user:secret@proxy.example:8080";
+  const proxyVars = { HTTPS_PROXY: PROXY, HTTP_PROXY: PROXY, NO_PROXY: LOOPBACK, NODE_USE_ENV_PROXY: "1" };
+  const rows = [
+    ["npm, network, the computer's proxy", "npm", "network", {}, R, {}, { vars: { ...proxyVars, NODE_OPTIONS: TRUST_OPTION }, says: [INSTALLER_RETRY_LINE, TRUST_ADD_ON] }],
+    ["npm, network, already trusting", "npm", "network", { NODE_OPTIONS: TRUST_OPTION }, R, {}, { vars: proxyVars, says: [INSTALLER_RETRY_LINE] }],
+    ["npm, network, no proxy setting (a plain reset)", "npm", "network", {}, NO_PROXY_READING, {}, null],
+    ["npm, network, a proxy script", "npm", "network", {}, SCRIPT, {}, null],
+    ["npm, proxy-refused, the run's proxy is the computer's", "npm", "proxy-refused", { HTTPS_PROXY: PROXY }, R, {}, null],
+    ["npm, proxy-refused, a stale HTTPS_PROXY", "npm", "proxy-refused", { HTTPS_PROXY: "http://old-proxy.fabrikam.example:3128" }, R, {}, { vars: { ...proxyVars, NODE_OPTIONS: TRUST_OPTION }, says: [INSTALLER_RETRY_LINE, TRUST_ADD_ON] }],
+    ["npm, network, the run's NO_PROXY kept", "npm", "network", { NO_PROXY: "intranet.fabrikam.example" }, R, {}, { vars: { ...proxyVars, NO_PROXY: `${LOOPBACK},intranet.fabrikam.example`, NODE_OPTIONS: TRUST_OPTION }, says: [INSTALLER_RETRY_LINE, TRUST_ADD_ON] }],
+    ["npm, network, the hand-on and a company source left out", "npm", "network", HANDED_ON, SOURCE, {}, { vars: { NO_PROXY: `${LOOPBACK},packages.contoso.invalid`, NODE_OPTIONS: TRUST_OPTION }, says: [LEAVE_OUT_LINE, TRUST_ADD_ON] }],
+    ["npm, network, the hand-on, nothing to leave out", "npm", "network", HANDED_ON, R, {}, null],
+    ["npm, network, ALL_PROXY only (npm doesn't use it)", "npm", "network", { ALL_PROXY: PROXY }, R, {}, { vars: { ...proxyVars, NODE_OPTIONS: TRUST_OPTION }, says: [INSTALLER_RETRY_LINE, TRUST_ADD_ON] }],
+    ["git, network, ALL_PROXY only (Git uses it)", "git", "network", { ALL_PROXY: PROXY }, R, {}, null],
+    ["tool, network, HTTPS_PROXY the tool isn't using", "tool", "network", { HTTPS_PROXY: "http://proxy.fabrikam.example:8080" }, NO_PROXY_READING, {}, { vars: { NO_PROXY: LOOPBACK, NODE_USE_ENV_PROXY: "1", NODE_OPTIONS: TRUST_OPTION }, says: [TOOL_PROXY_LINE, TRUST_ADD_ON] }],
+    ["tool, network, HTTPS_PROXY with a user name and password", "tool", "network", { HTTPS_PROXY: CREDENTIALS }, NO_PROXY_READING, {}, null],
+    ["npm, network, HTTPS_PROXY with a user name, the same address", "npm", "network", { HTTPS_PROXY: CREDENTIALS }, reading("http://proxy.example:8080"), {}, null],
+    ["tool, network, before a sign-in", "tool", "network", {}, R, { signIn: true }, { vars: { ...proxyVars, NODE_OPTIONS: TRUST_OPTION }, says: [INSTALLER_RETRY_LINE, TRUST_ADD_ON, SIGN_IN_AGAIN_LINE] }],
+    ["npm, certificate, with the computer's proxy", "npm", "certificate", {}, R, {}, { vars: { ...proxyVars, NODE_OPTIONS: TRUST_OPTION }, says: [RETRY_LINE, PROXY_ADD_ON] }],
+    ["npm, certificate, no proxy setting", "npm", "certificate", {}, NO_PROXY_READING, {}, { vars: { NODE_OPTIONS: TRUST_OPTION }, says: [RETRY_LINE] }],
+    ["git, certificate", "git", "certificate", {}, R, {}, null],
+    ["npm, unknown", "npm", "unknown", {}, R, {}, null],
+  ];
+  const CAUSES = ["certificate", "network", "proxy-refused"];
+  for (const [what, program, cause, env, read, more, want] of rows) {
+    const got = retryEnv(program, env, { cause, reading: read, ...more });
+    same(`retry-env: ${what}`, got, want);
+    if (/secret|user:/.test(JSON.stringify(got))) failures.push(`self-test: retry-env (${what}) shows a user name or password: ${JSON.stringify(got)}`);
+    if (!got) continue;
+    // The invariant: after the answer, asking again for any program and cause gives no retry.
+    const after = { ...env, ...got.vars };
+    for (const again of ["npm", "tool", "git", "curl"]) {
+      for (const c of CAUSES) {
+        const more2 = retryEnv(again, after, { cause: c, reading: read });
+        if (more2) failures.push(`self-test: after retry-env (${what}), ${again} ${c} still answers ${JSON.stringify(more2)}`);
+      }
+    }
+  }
+  // The words, exactly, in plain ASCII.
+  const WORDS = {
+    INSTALLER_RETRY_LINE: [INSTALLER_RETRY_LINE, "Setup couldn't connect directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run."],
+    LEAVE_OUT_LINE: [LEAVE_OUT_LINE, "Setup tries once more and leaves out of the proxy the addresses this computer leaves out, as your browser does."],
+    TOOL_PROXY_LINE: [TOOL_PROXY_LINE, "Microsoft's setup tool doesn't use the proxy in the HTTPS_PROXY setting by itself, so setup tries once more and tells it to, for the rest of this run."],
+    TRUST_ADD_ON: [TRUST_ADD_ON, "For the rest of this run it also trusts the certificates this computer already trusts, as your browser does."],
+    PROXY_ADD_ON: [PROXY_ADD_ON, "It also goes through the proxy this computer is set to use, as your browser does."],
+    proxySentence: [proxySentence("<site>", "<detail>"), "This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block <site>. Show them <detail>."],
+    scriptSentence: [scriptSentence("<detail>"), "This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them <detail>."],
+  };
+  for (const [what, [got, want]] of Object.entries(WORDS)) {
+    same(`the words: ${what}`, got, want);
+    if (!/^[\x20-\x7e]*$/.test(got)) failures.push(`self-test: ${what} must be plain ASCII (the Windows scripts show them)`);
+  }
+  same("ROUTE_WORDS", ROUTE_WORDS, { ps: "the black window", node: "this window", mac: "the Terminal window" });
+
+  // The stop choice, row by row: a certificate cause, a proxy that refused, a connection that failed through the run's proxy, one
+  // that failed with no proxy where the computer finds its proxy through a script, and anything else (the stop's own words).
+  for (const [what, cause, used, read, want] of [
+    ["certificate", "certificate", "", R, "certificate"],
+    ["a proxy refused", "proxy-refused", "", NO_PROXY_READING, "proxy"],
+    ["network through the run's proxy", "network", PROXY, NO_PROXY_READING, "proxy"],
+    ["network, no proxy, a script", "network", "", SCRIPT, "script"],
+    ["network, no proxy, no setting", "network", "", NO_PROXY_READING, ""],
+    ["network, no proxy, a manual setting", "network", "", R, ""],
+    ["unknown, through a proxy", "unknown", PROXY, SCRIPT, ""],
+  ]) same(`stopChoice: ${what}`, stopChoice(cause, { used: runProxy(used), reading: read }), want);
+
+  // npm's stop: "Couldn't download <what>. " then the sentence with npm's package source and the route's window word; with no proxy
+  // situation, today's words byte for byte.
+  const toolWhat = "Microsoft's setup tool (@microsoft/cmr-cli@1.1.0)";
+  const npmDetail = (route) => `the lines starting with "npm error" in ${ROUTE_WORDS[route]}`;
+  const offline = npmErrorText(NPM_SAMPLES.ENOTFOUND);
+  same("npm-stop ps, network through the run's proxy", npmStop("ps", "tool", { spec: "@microsoft/cmr-cli@1.1.0", errors: offline, env: { HTTPS_PROXY: PROXY }, reading: R }),
+    `Couldn't download ${toolWhat}. ${proxySentence("npm's package source", npmDetail("ps"))}`);
+  same("npm-stop node, a proxy that asks for a sign-in", npmStop("node", "app", { errors: npmErrorText(NPM_SAMPLES.E407), env: {}, reading: NO_PROXY_READING }),
+    `Couldn't download the parts the app is built from. ${proxySentence("npm's package source", npmDetail("node"))}`);
+  same("npm-stop mac, network through the run's proxy", npmStop("mac", "app", { errors: offline, env: { https_proxy: PROXY }, reading: NO_PROXY_READING }),
+    `Couldn't download the parts the app is built from. ${proxySentence("npm's package source", npmDetail("mac"))}`);
+  same("npm-stop ps, network, a proxy script", npmStop("ps", "app", { errors: offline, env: {}, reading: SCRIPT }),
+    `Couldn't download the parts the app is built from. ${scriptSentence(npmDetail("ps"))}`);
+  same("npm-stop ps, network, no proxy setting: today's words", npmStop("ps", "app", { errors: offline, env: {}, reading: NO_PROXY_READING }),
+    `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the black window say what went wrong.`);
+  same("npm-stop node, a company source, network, no proxy: today's words", npmStop("node", "tool", { spec: "x@1.0.0", errors: offline, env: {}, reading: NO_PROXY_READING, ask: () => "https://npm.fabrikam.example/feed/" }),
+    `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in this window.`);
+  same("npm-stop ps, certificate through a proxy stays the certificate stop", npmStop("ps", "app", { errors: npmErrorText(NPM_SAMPLES.SELF_SIGNED_CERT_IN_CHAIN), env: { HTTPS_PROXY: PROXY }, reading: R }).includes("NODE_EXTRA_CA_CERTS"), true);
+  // No stop holds the proxy's address, a user name or a password.
+  const withUser = npmStop("ps", "app", { errors: offline, env: { HTTPS_PROXY: CREDENTIALS }, reading: NO_PROXY_READING });
+  for (const secret of ["user", "secret", "proxy.example", "8080", "127.0.0.1"]) if (withUser.includes(secret)) failures.push(`self-test: npm's proxy stop shows ${secret}: ${withUser}`);
+
+  same("the names a shell applies", [...RETRY_NAMES], ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_OPTIONS"]);
+  // The command: the cause as a word, the lever's settings.
+  const leverDir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-retry-"));
+  try {
+    const lever = path.join(leverDir, "manual.txt");
+    fs.writeFileSync(lever, WINDOWS_PROXY_SAMPLES.manual.text);
+    const run = spawnSync(process.execPath, [module, "retry-env", "npm", "network"], { encoding: "utf8", env: { ...process.env, ...PROXY_FREE_ENV, NODE_OPTIONS: "", MORDECAI_PROXY_SETTINGS: lever } });
+    same("setup-check.mjs retry-env npm network", [run.status, run.stdout], [0,
+      `HTTPS_PROXY=http://proxy.fabrikam.example:8080\nHTTP_PROXY=http://proxy.fabrikam.example:8080\nNO_PROXY=${LOOPBACK}\nNODE_USE_ENV_PROXY=1\nNODE_OPTIONS=${TRUST_OPTION}\n${INSTALLER_RETRY_LINE}\n${TRUST_ADD_ON}\n`]);
+  } finally {
+    fs.rmSync(leverDir, { recursive: true, force: true });
+  }
+  return failures;
+}
+
 // ---- The rules, and the setup Module's npm pieces, proven every run ----
 
 /** The failures of the network rules on this repository (`files`: the installer files; `harness`: the harness files), and of their fixtures. */
@@ -812,7 +1075,7 @@ export function networkFailures(app, files, harness) {
   // The cause table: the six trust codes are its certificate row, every other code is unknown.
   same("the certificate trust codes", [...CERTIFICATE_CODES], ["SELF_SIGNED_CERT_IN_CHAIN", "DEPTH_ZERO_SELF_SIGNED_CERT", "UNABLE_TO_GET_ISSUER_CERT_LOCALLY", "UNABLE_TO_GET_ISSUER_CERT", "UNABLE_TO_VERIFY_LEAF_SIGNATURE", "CERT_UNTRUSTED"]);
   same("NPM_CAUSES' certificate row is the trust codes", NPM_CAUSES.certificate, CERTIFICATE_CODES);
-  for (const code of ["ECONNRESET", "E404", "ETARGET", "CERT_HAS_EXPIRED", ""]) same(`npmCause(${code || "no code"})`, npmCause(code), "unknown");
+  for (const code of ["E404", "ETARGET", "CERT_HAS_EXPIRED", "E403", "EPERM", ""]) same(`npmCause(${code || "no code"})`, npmCause(code), "unknown");
 
   // Reading npm's log: npm 11's lines for each trust code, with Node.js's hint and without it, give the same line; other codes and
   // a log with no code give unknown. The error text (the relay's) reads the same.
@@ -825,7 +1088,7 @@ export function networkFailures(app, files, harness) {
     same(`npm's error text for ${code}`, npmLogSaid(npmErrorText(sample)), want);
   }
   same("the stop's line for SELF_SIGNED_CERT_IN_CHAIN", npmLogSaid(npmDebugLogText(ci, NPM_SAMPLES.SELF_SIGNED_CERT_IN_CHAIN)).line, "self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)");
-  for (const name of ["ECONNRESET", "E404", "ETARGET", "none"]) same(`npm 11 log for ${name}`, npmLogSaid(npmDebugLogText(ci, NPM_SAMPLES[name])).cause, "unknown");
+  for (const name of ["E404", "ETARGET", "none"]) same(`npm 11 log for ${name}`, npmLogSaid(npmDebugLogText(ci, NPM_SAMPLES[name])).cause, "unknown");
   same("a log with no failure", npmLogSaid(npmDebugLogText(ci)), { cause: "unknown", code: "", line: "" });
 
   // A log that names a made-up company registry with a user, a token-like query and a proxy address: the line holds none of them.
@@ -898,11 +1161,12 @@ export function networkFailures(app, files, harness) {
     same(`NODE_OPTIONS after the retry from ${JSON.stringify(given)}`, withTrustOption(given), next);
   }
   // retry-env: NODE_USE_SYSTEM_CA=1 alone is not yet trusting; an option already there means no retry; git and curl get nothing here.
-  same("retry-env npm with NODE_USE_SYSTEM_CA=1 alone", retryEnv("npm", { NODE_USE_SYSTEM_CA: "1" }), { vars: { NODE_OPTIONS: TRUST_OPTION }, says: [RETRY_LINE] });
-  same("retry-env tool with the Manager's options", retryEnv("tool", { NODE_OPTIONS: "--max-old-space-size=4096" }), { vars: { NODE_OPTIONS: `--max-old-space-size=4096 ${TRUST_OPTION}` }, says: [RETRY_LINE] });
-  same("retry-env npm already trusting", retryEnv("npm", { NODE_OPTIONS: TRUST_OPTION }), null);
-  same("retry-env git", retryEnv("git", {}), null);
-  const command = (args, env) => spawnSync(process.execPath, [path.join(app, "scripts/install/setup-check.mjs"), ...args], { encoding: "utf8", env: { ...process.env, ...env } });
+  same("retry-env npm with NODE_USE_SYSTEM_CA=1 alone", retryEnv("npm", { NODE_USE_SYSTEM_CA: "1" }, { reading: NO_PROXY_READING }), { vars: { NODE_OPTIONS: TRUST_OPTION }, says: [RETRY_LINE] });
+  same("retry-env tool with the Manager's options", retryEnv("tool", { NODE_OPTIONS: "--max-old-space-size=4096" }, { reading: NO_PROXY_READING }), { vars: { NODE_OPTIONS: `--max-old-space-size=4096 ${TRUST_OPTION}` }, says: [RETRY_LINE] });
+  same("retry-env npm already trusting", retryEnv("npm", { NODE_OPTIONS: TRUST_OPTION }, { reading: NO_PROXY_READING }), null);
+  same("retry-env git", retryEnv("git", {}, { reading: NO_PROXY_READING }), null);
+  // Every command runs with no proxy of its own and the empty settings file as the lever, so none reads this computer's proxy.
+  const command = (args, env) => spawnSync(process.execPath, [path.join(app, "scripts/install/setup-check.mjs"), ...args], { encoding: "utf8", env: { ...process.env, ...PROXY_FREE_ENV, ...env } });
   const run = command(["retry-env", "npm"], { NODE_OPTIONS: "", NODE_USE_SYSTEM_CA: "1" });
   same("setup-check.mjs retry-env npm", [run.status, run.stdout], [0, `NODE_OPTIONS=${TRUST_OPTION}\n${RETRY_LINE}\n`]);
   const none = command(["retry-env", "npm"], { NODE_OPTIONS: TRUST_OPTION });
@@ -993,8 +1257,8 @@ export function networkFailures(app, files, harness) {
   same("toolStop, another line", toolStop(...signIn, "AADSTS50020: User account from identity provider does not exist in tenant."), signIn.join(" "));
   same("toolStop, no line, no advice", toolStop("Microsoft's setup tool didn't start.", "", ""), "Microsoft's setup tool didn't start.");
   // retry-env tool before a repeated sign-in: the retry line, then the sign-in line; nothing when the run already trusts.
-  same("retry-env tool before a sign-in", retryEnv("tool", {}, { signIn: true }), { vars: { NODE_OPTIONS: TRUST_OPTION }, says: [RETRY_LINE, SIGN_IN_AGAIN_LINE] });
-  same("retry-env tool before a sign-in, already trusting", retryEnv("tool", { NODE_OPTIONS: TRUST_OPTION }, { signIn: true }), null);
+  same("retry-env tool before a sign-in", retryEnv("tool", {}, { signIn: true, reading: NO_PROXY_READING }), { vars: { NODE_OPTIONS: TRUST_OPTION }, says: [RETRY_LINE, SIGN_IN_AGAIN_LINE] });
+  same("retry-env tool before a sign-in, already trusting", retryEnv("tool", { NODE_OPTIONS: TRUST_OPTION }, { signIn: true, reading: NO_PROXY_READING }), null);
   const signInRun = command(["retry-env", "tool", "sign-in"], { NODE_OPTIONS: "" });
   same("setup-check.mjs retry-env tool sign-in", [signInRun.status, signInRun.stdout], [0, `NODE_OPTIONS=${TRUST_OPTION}\n${RETRY_LINE}\n${SIGN_IN_AGAIN_LINE}\n`]);
   const piped = (args, input) => spawnSync(process.execPath, [path.join(app, "scripts/install/setup-check.mjs"), ...args], { encoding: "utf8", input });
@@ -1008,6 +1272,8 @@ export function networkFailures(app, files, harness) {
     const leadRun = piped(["tool-lead"], `${line}\r\n`);
     same(`setup-check.mjs tool-lead for ${cause || "another line"}`, [leadRun.status, leadRun.stdout], lead ? [0, `${lead}\n`] : [1, ""]);
   }
+
+  failures.push(...proxyFailures(app, same));
 
   // Twenty-third rule: each form red in a made-up installer file.
   for (const [rel, line] of [
@@ -1056,6 +1322,10 @@ export function networkFailures(app, files, harness) {
     ["x.cmd", 'reg add "HKCU\\Environment" /v NODE_OPTIONS /d x /f'],
     ["x.cmd", 'reg delete "HKCU\\Environment" /v NODE_OPTIONS /f'],
     ["x.cmd", "netsh winhttp set proxy proxy.fabrikam.example:3128"],
+    ["x.cmd", "netsh winhttp import proxy source=ie"],
+    ["x.cmd", 'curl.exe -x "%PROXY%" --proxy-user ana:secret -o m.zip "%URL%"'],
+    ["x.cmd", 'curl.exe -x "%PROXY%" --proxy-negotiate -U : -o m.zip "%URL%"'],
+    ["x.sh", 'curl -x "$proxy" --proxy-ntlm -o m.zip "$url"'],
     ["x.sh", 'networksetup -setsecurewebproxy Wi-Fi "$host" 3128'],
     ["x.sh", 'proxy=$(scutil --proxy)'],
     ["x.sh", "echo 'export NODE_OPTIONS=x' >> ~/.zshrc"],
@@ -1085,11 +1355,54 @@ export function networkFailures(app, files, harness) {
   expect("the trust option in the Module, outside its constant", trustOptionProblems(TRUST_CONSTANT.rel, `${TRUST_CONSTANT.line}\nconst again = "${TRUST_OPTION}";\n`), 1);
   const psHelpers = RETRY_HELPERS["scripts/install/install-windows.ps1"];
   const helperPs = ["function Invoke-Npm([string]$Kind) {", "  $env:NODE_OPTIONS = $value", "  & npm @args", "}", ""].join("\n");
-  expect("NODE_OPTIONS set inside Invoke-Npm", nodeOptionsProblems("x.ps1", helperPs, psHelpers), 0);
-  expect("NODE_OPTIONS set at top level", nodeOptionsProblems("x.ps1", `${helperPs}$env:NODE_OPTIONS = '${TRUST_OPTION}'\n`, psHelpers), 1);
-  expect("NODE_OPTIONS set in another function", nodeOptionsProblems("x.ps1", `${helperPs}function Get-Ready {\n  Set-Item -Path Env:NODE_OPTIONS -Value x\n}\n`, psHelpers), 1);
-  expect("NODE_OPTIONS set at top level (Node.js route)", nodeOptionsProblems("x.mjs", "env.NODE_OPTIONS = withTrustOption(env.NODE_OPTIONS);\n", RETRY_HELPERS["scripts/install/install-windows.mjs"]), 1);
-  expect("NODE_OPTIONS read, not set", nodeOptionsProblems("x.mjs", "const now = env.NODE_OPTIONS ?? '';\nif (env.NODE_OPTIONS === x) {}\n", []), 0);
+  expect("NODE_OPTIONS set inside Invoke-Npm", retryVariableProblems("x.ps1", helperPs, psHelpers), 0);
+  expect("NODE_OPTIONS set at top level", retryVariableProblems("x.ps1", `${helperPs}$env:NODE_OPTIONS = '${TRUST_OPTION}'\n`, psHelpers), 1);
+  expect("NODE_OPTIONS set in another function", retryVariableProblems("x.ps1", `${helperPs}function Get-Ready {\n  Set-Item -Path Env:NODE_OPTIONS -Value x\n}\n`, psHelpers), 1);
+  expect("NODE_OPTIONS set at top level (Node.js route)", retryVariableProblems("x.mjs", "env.NODE_OPTIONS = withTrustOption(env.NODE_OPTIONS);\n", RETRY_HELPERS["scripts/install/install-windows.mjs"]), 1);
+  expect("NODE_OPTIONS read, not set", retryVariableProblems("x.mjs", "const now = env.NODE_OPTIONS ?? '';\nif (env.NODE_OPTIONS === x) {}\n", []), 0);
+  // The proxy variables and NODE_USE_ENV_PROXY: only inside the retrying helpers, in every form.
+  for (const [rel, line] of [
+    ["x.ps1", "$env:HTTPS_PROXY = 'http://127.0.0.1:8080'"],
+    ["x.ps1", "Set-Item -Path Env:NO_PROXY -Value x"],
+    ["x.cmd", 'set "HTTPS_PROXY=http://127.0.0.1:8080"'],
+    ["x.cmd", "set NODE_USE_ENV_PROXY=1"],
+    ["x.mjs", "env.HTTP_PROXY = proxy;"],
+    ["x.mjs", 'env["NO_PROXY"] = list;'],
+    ["x.mjs", "spawnSync(git, args, { env: { ...env, HTTPS_PROXY: proxy } });"],
+    ["x.sh", 'export NODE_USE_ENV_PROXY=1'],
+    ["x.sh", 'https_proxy="$proxy" curl -x "$proxy" -o x "$url"'],
+  ]) expect(`a proxy variable set outside the helpers: ${line}`, retryVariableProblems(rel, `${line}\n`, []), 1);
+  for (const [rel, line] of [
+    ["x.ps1", "if ($env:HTTPS_PROXY) { $x = 1 }"],
+    ["x.mjs", 'const used = envValue(env, "HTTPS_PROXY");'],
+    ["x.mjs", "const NO_PROXY_SETTING = Object.freeze({});"],
+  ]) expect(`a proxy variable read, not set: ${line}`, retryVariableProblems(rel, `${line}\n`, []), 0);
+  expect("a proxy variable set inside Invoke-Npm", retryVariableProblems("x.ps1", "function Invoke-Npm([string]$Kind) {\n  $env:HTTPS_PROXY = $p\n}\n", psHelpers), 0);
+  // reg.exe and scutil only by full path.
+  for (const [rel, line] of [
+    ["x.mjs", 'spawnSync("reg", ["query", key, "/v", "Desktop"]);'],
+    ["x.mjs", 'execFileSync("reg.exe", ["query", key]);'],
+    ["x.cmd", 'for /f "tokens=3" %%a in (\'reg query "%KEY%" /v ProxyServer\') do set "P=%%a"'],
+    ["x.ps1", "$out = & reg.exe query $key"],
+    ["x.sh", "settings=$(scutil --proxy)"],
+  ]) expect(`a bare program: ${line}`, fullPathProblems(rel, `${line}\n`), 1);
+  for (const [rel, line] of [
+    ["x.mjs", 'const reg = path.win32.join(env.SystemRoot, "System32", "reg.exe");'],
+    ["x.cmd", 'for /f "tokens=3" %%a in (\'"%SystemRoot%\\System32\\reg.exe" query "%KEY%" /v ProxyServer\') do set "P=%%a"'],
+    ["x.sh", "settings=$(/usr/sbin/scutil --proxy)"],
+    ["x.mjs", "const registry = 1;"],
+  ]) expect(`a program by full path: ${line}`, fullPathProblems(rel, `${line}\n`), 0);
+  // Only the fixed names applied.
+  const psApply = (list, apply) => `${list}\nfunction Invoke-Npm {\n${apply}\n}\n`;
+  const psList = "$RetryNames = @('HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY', 'NODE_OPTIONS')";
+  const psChecked = `  if ($line -match '^(\\w+)=(.*)$') { if ($RetryNames -ccontains $Matches[1]) { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] } }`;
+  const psUnchecked = `  if ($line -match '^(\\w+)=(.*)$') { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] }`;
+  const PS = "scripts/install/install-windows.ps1";
+  expect("the fixed names, checked", appliedNamesProblems(PS, psApply(psList, psChecked), RETRY_NAMES), 0);
+  expect("a name applied unchecked", appliedNamesProblems(PS, psApply(psList, psUnchecked), RETRY_NAMES), 1);
+  expect("a list that isn't the Module's", appliedNamesProblems(PS, psApply("$RetryNames = @('HTTPS_PROXY', 'PATH')", psChecked), RETRY_NAMES), 1);
+  expect("the Node.js route, unchecked", appliedNamesProblems("scripts/install/install-windows.mjs", "Object.assign(env, retry.vars);\n", RETRY_NAMES), 1);
+  expect("the Node.js route, checked", appliedNamesProblems("scripts/install/install-windows.mjs", "for (const name of RETRY_NAMES) if (name in retry.vars) env[name] = retry.vars[name];\n", RETRY_NAMES), 0);
   expect("npm install through Invoke-Npm", npmHelperProblems("x.ps1", `${helperPs}Invoke-Npm 'app' install --no-fund --no-audit\n`, "Invoke-Npm"), 0);
   expect("a bare npm install outside Invoke-Npm", npmHelperProblems("x.ps1", `${helperPs}& npm install --no-fund --no-audit\n`, "Invoke-Npm"), 1);
   expect("a bare npm ci outside Invoke-Npm", npmHelperProblems("x.ps1", `${helperPs}& npm ci --prefix $Tools --no-fund\n`, "Invoke-Npm"), 1);
@@ -1097,9 +1410,9 @@ export function networkFailures(app, files, harness) {
   expect("npm config get is not an install", npmHelperProblems("x.ps1", "& npm config get registry\n", "Invoke-Npm"), 0);
   // The same rules in a made-up Mac script: its helper is a bash function (npm_call() { ... }).
   const helperSh = ["npm_call() {", "  export \"$line\"", "  export NODE_OPTIONS=\"$value\"", "  npm \"$@\"", "}", ""].join("\n");
-  expect("NODE_OPTIONS exported inside npm_call", nodeOptionsProblems("x.sh", helperSh, ["npm_call"]), 0);
-  expect("an export NODE_OPTIONS= outside npm_call", nodeOptionsProblems("x.sh", `${helperSh}export NODE_OPTIONS="--max-old-space-size=4096"\n`, ["npm_call"]), 1);
-  expect("an export NODE_OPTIONS= in another function", nodeOptionsProblems("x.sh", `${helperSh}ms_call() {\n  export NODE_OPTIONS="$x"\n}\n`, ["npm_call"]), 1);
+  expect("NODE_OPTIONS exported inside npm_call", retryVariableProblems("x.sh", helperSh, ["npm_call"]), 0);
+  expect("an export NODE_OPTIONS= outside npm_call", retryVariableProblems("x.sh", `${helperSh}export NODE_OPTIONS="--max-old-space-size=4096"\n`, ["npm_call"]), 1);
+  expect("an export NODE_OPTIONS= in another function", retryVariableProblems("x.sh", `${helperSh}ms_call() {\n  export NODE_OPTIONS="$x"\n}\n`, ["npm_call"]), 1);
   expect("npm install through npm_call", npmHelperProblems("x.sh", `${helperSh}npm_call app install --no-fund --no-audit || stop "$NPM_STOP"\n`, "npm_call"), 0);
   expect("a bare npm install outside npm_call", npmHelperProblems("x.sh", `${helperSh}npm install --no-fund --no-audit || stop "x"\n`, "npm_call"), 1);
   expect("a bare npm ci outside npm_call", npmHelperProblems("x.sh", `${helperSh}  3) npm ci --prefix "$TOOLS" --no-fund ;;\n`, "npm_call"), 1);
@@ -1443,7 +1756,7 @@ export function networkFailures(app, files, harness) {
   failures.push(...macFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER), MAC_FETCH_PRESENCE), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, MAC_FETCH_PRESENCE));
   // The Git Credential Manager download (#375) is on: the routine, the list, its call and its constants must be there.
   failures.push(...macGcmFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, true, MAC_DOWNLOAD_CONSTANTS));
-  for (const [rel, helpers] of Object.entries(RETRY_HELPERS)) failures.push(...nodeOptionsProblems(rel, read(rel), helpers));
+  for (const rel of files) failures.push(...retryVariableProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []), ...fullPathProblems(rel, read(rel)), ...appliedNamesProblems(rel, read(rel), RETRY_NAMES));
   for (const [rel, helper] of Object.entries(NPM_HELPERS)) {
     const text = read(rel);
     failures.push(...npmHelperProblems(rel, text, helper));

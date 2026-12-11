@@ -105,19 +105,26 @@
 //   node scripts/install/setup-check.mjs npm-log <since> <command word> <setup folder>
 //     After an npm call failed: finds npm's debug log of the call that started at <since> (ms since 1970) with that command word
 //     ("ci", "install") in npm's log folder (logs-dir, else _logs in its cache; it asks npm), keeps the log's error lines in
-//     npm-error.txt in the setup folder (the error text npm-stop reads when the call ran once), and prints the cause: certificate
-//     (a certificate trust code, NPM_CAUSES) or unknown (any other code, or no log). Exit 0.
+//     npm-error.txt in the setup folder (the error text npm-stop reads when the call ran once), and prints the cause (NPM_CAUSES):
+//     certificate (a certificate trust code), network (couldn't connect), proxy-refused (E407) or unknown (any other code, or no
+//     log). Exit 0.
 //   node scripts/install/setup-check.mjs npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>]
 //     Prints the whole stop of a failed npm install (npmStop), never empty, from the error text kept in npm-error.txt in the
-//     setup folder (the relay's from the call's last run, or npm-log's): a certificate stop, or today's words for any other cause
-//     and when no text was kept. tool names Microsoft's setup tool with <spec>; app the parts the app is built from. The route
+//     setup folder (the relay's from the call's last run, or npm-log's): a certificate stop; the proxy sentence when a proxy refused
+//     or the run used one and couldn't connect; the script sentence when it couldn't connect and the computer finds its proxy
+//     through a script (the stop choice, stopChoice); else today's words, also when no text was kept. tool names Microsoft's setup tool with <spec>; app the parts the app is built from. The route
 //     decides the words' window and paragraph break (ps: CRLF CRLF, for its dialog; mac: the Terminal window's). Exit 0; 2 for
 //     other arguments.
-//   node scripts/install/setup-check.mjs retry-env <npm|tool|git|curl> [sign-in]
-//     0  setup's one retry applies to the program: NAME=value lines (the environment to set for the rest of the run), then the
-//        lines the window shows. npm and the tool get NODE_OPTIONS with the trust option (TRUST_OPTION) added. sign-in: the tool's
-//        call is auth login, and the sign-in line (SIGN_IN_AGAIN_LINE) follows the retry line
-//     1  it doesn't (the run already trusts the computer's certificates, or the program gets nothing): nothing is printed
+//   node scripts/install/setup-check.mjs retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in]
+//     After a call failed with that cause (certificate when none is named). It reads this computer's proxy (readProxy) only when
+//     the rule needs it.
+//     0  setup's one retry applies to the program (retryEnv): NAME=value lines, only names of RETRY_NAMES (the environment to set
+//        for the rest of the run), then the lines the window shows. sign-in: the tool's call is auth login, and the sign-in line
+//        (SIGN_IN_AGAIN_LINE) comes last
+//     1  it doesn't: nothing is printed
+//   node scripts/install/setup-check.mjs proxy-settings
+//     For the harness's self-test: prints the proxy reader's answer for the settings file MORDECAI_PROXY_SETTINGS names (proxyLine).
+//     Without MORDECAI_PROXY_SETTINGS it prints nothing and exits 1, so it never shows this computer's own proxy.
 //   <the line error-line printed> | node scripts/install/setup-check.mjs tool-cause
 //     After a setup tool call failed (each route's tool helper, which tries a certificate cause once more through retry-env tool).
 //     0  the cause is printed (toolCause): certificate (one of the pinned tool's three certificate sentences) or unreachable
@@ -1278,13 +1285,35 @@ export const CERTIFICATE_CODES = Object.freeze([
 
 /**
  * Why an npm call failed, by npm's error code: each cause and its codes. Every other code, and a call with no log, is "unknown".
- * Every reader of npm's words maps codes only through this table (npmCause).
+ * Every reader of npm's words maps codes only through this table (npmCause). "network" (#377): npm couldn't connect, including EPERM
+ * or EACCES whose syscall is connect or getaddrinfo (written "<code> <syscall>"). "proxy-refused": only a proxy sends 407; E403 stays
+ * unknown here, because a package source sends it too.
  */
-export const NPM_CAUSES = Object.freeze({ certificate: CERTIFICATE_CODES });
+export const NPM_CAUSES = Object.freeze({
+  certificate: CERTIFICATE_CODES,
+  network: Object.freeze([
+    "ECONNRESET",
+    "ECONNREFUSED",
+    "ENOTFOUND",
+    "ETIMEDOUT",
+    "ERR_SOCKET_TIMEOUT",
+    "EAI_FAIL",
+    "EAI_AGAIN",
+    "ENETUNREACH",
+    "EHOSTUNREACH",
+    "ECONNABORTED",
+    "FETCH_ERROR",
+    "EPERM connect",
+    "EPERM getaddrinfo",
+    "EACCES connect",
+    "EACCES getaddrinfo",
+  ]),
+  "proxy-refused": Object.freeze(["E407"]),
+});
 
-/** The cause (NPM_CAUSES) of an npm error code: "unknown" for any code the table doesn't list, and for none. */
-export function npmCause(code) {
-  for (const [cause, codes] of Object.entries(NPM_CAUSES)) if (codes.includes(code)) return cause;
+/** The cause (NPM_CAUSES) of an npm error code and its syscall: "unknown" for any code the table doesn't list, and for none. */
+export function npmCause(code, syscall = "") {
+  for (const [cause, codes] of Object.entries(NPM_CAUSES)) if (code && (codes.includes(code) || codes.includes(`${code} ${syscall}`))) return cause;
   return "unknown";
 }
 
@@ -1308,17 +1337,121 @@ export const RETRY_LINE =
 export const NPM_CERTIFICATE_WORDS =
   "Node.js doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it.";
 
+// The retry's lines (#377): the installer's for a connection that failed directly, for the computer's list to leave out alone, for
+// the setup tool and the run's own HTTPS_PROXY; and the add-ons after a retry line when the trust option or the proxy goes in too.
+export const INSTALLER_RETRY_LINE =
+  "Setup couldn't connect directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run.";
+export const LEAVE_OUT_LINE = "Setup tries once more and leaves out of the proxy the addresses this computer leaves out, as your browser does.";
+export const TOOL_PROXY_LINE =
+  "Microsoft's setup tool doesn't use the proxy in the HTTPS_PROXY setting by itself, so setup tries once more and tells it to, for the rest of this run.";
+export const TRUST_ADD_ON = "For the rest of this run it also trusts the certificates this computer already trusts, as your browser does.";
+export const PROXY_ADD_ON = "It also goes through the proxy this computer is set to use, as your browser does.";
+
+/** The only variables a retry sets, in the order retry-env prints them; each shell applies only these names. */
+export const RETRY_NAMES = Object.freeze(["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_OPTIONS"]);
+/** The loopback addresses that always stay direct once a run uses a proxy (sign-in and the upload talk to this computer). */
+export const LOOPBACK = Object.freeze(["localhost", "127.0.0.1", "::1"]);
+// An entry of NO_PROXY setup keeps or writes.
+const SAFE_NO_PROXY = /^[A-Za-z0-9.:*-]+$/;
+
+// A variable of the run in any letter case (Windows keeps one per name; a Mac can hold both spellings): the upper case first.
+function envValue(env, name) {
+  if (env[name] != null && env[name] !== "") return String(env[name]);
+  const lower = name.toLowerCase();
+  if (env[lower] != null && env[lower] !== "") return String(env[lower]);
+  const key = Object.keys(env).find((k) => k.toUpperCase() === name && env[k] != null && env[k] !== "");
+  return key ? String(env[key]) : "";
+}
+
 /**
- * The environment setup's one retry sets for a program ("npm", "tool": Microsoft's setup tool; "git", "curl"), for the rest of the
- * run: { vars: { NAME: value }, says: [lines the window shows] }, or null when no retry applies. For npm and the tool, NODE_OPTIONS
- * with the trust option; null when the run already trusts the computer's certificates. Git and curl get nothing here. `signIn`: the
- * tool's call is `auth login`, so a browser opens again, and the window says so after the retry line (SIGN_IN_AGAIN_LINE).
+ * A proxy variable's value read for its host and port only: { address: "http://<host>:<port>" ("" when it doesn't parse or the
+ * safety rule refuses it), credentials: whether it carried a user name or password }. The user name and password are dropped here:
+ * never compared, put in an answer, shown or written.
  */
-export function retryEnv(program, env = process.env, { signIn = false } = {}) {
-  if (program !== "npm" && program !== "tool") return null;
-  const now = env.NODE_OPTIONS ?? "";
-  if (trustsComputerCertificates(now)) return null;
-  return { vars: { NODE_OPTIONS: withTrustOption(now) }, says: program === "tool" && signIn ? [RETRY_LINE, SIGN_IN_AGAIN_LINE] : [RETRY_LINE] };
+export function runProxy(value) {
+  const m = /^(?:[a-z][a-z0-9+.-]*:\/\/)?(?:([^@/]*)@)?([^:/@]+):([^:/@]+)\/?$/i.exec(String(value ?? "").trim());
+  return { address: m ? safeAddress(m[2], m[3]) : "", credentials: Boolean(m?.[1]) };
+}
+
+/**
+ * The proxy a program used, from the run's variables (runProxy): npm uses HTTPS_PROXY; Git and curl HTTPS_PROXY, else ALL_PROXY;
+ * Microsoft's setup tool HTTPS_PROXY only with NODE_USE_ENV_PROXY=1.
+ */
+export function usedProxy(program, env) {
+  if (program === "tool" && envValue(env, "NODE_USE_ENV_PROXY") !== "1") return runProxy("");
+  const https = envValue(env, "HTTPS_PROXY");
+  if (https || program === "npm" || program === "tool") return runProxy(https);
+  return runProxy(envValue(env, "ALL_PROXY"));
+}
+
+// The proxy reading `reading` gives: an answer, or a function that reads it (called once, only when a rule needs it).
+const readingOf = (reading) => {
+  let answer = null;
+  return () => (answer ??= (typeof reading === "function" ? reading() : reading) ?? NO_PROXY_SETTING);
+};
+
+/**
+ * setup's one retry for a program after a failure (#339, widened by #377): { vars: { NAME: value }, says: [lines the window shows] }
+ * for the rest of the run, or null when no retry applies. `program`: "npm", "tool" (Microsoft's setup tool), "git" or "curl".
+ * `cause`: "certificate" (npm and the tool, while the run doesn't trust the computer's certificates yet), or "network" and
+ * "proxy-refused" (any program, when the retry would go a different way: the computer's proxy, `reading` (readProxy's answer, or a
+ * function that reads it), differs from the one the program used; or the run already uses the computer's proxy and its NO_PROXY lacks
+ * addresses the computer leaves out; or, for the tool only, the run has an HTTPS_PROXY the tool isn't using yet and it carries no user
+ * name or password). Whatever triggers it, the retry turns on everything the run doesn't have yet: the computer's proxy (HTTPS_PROXY,
+ * HTTP_PROXY), NO_PROXY with loopback, the computer's list and the run's own entries, NODE_USE_ENV_PROXY=1 whenever the run then has a
+ * proxy without a user name, and NODE_OPTIONS with the trust option. Each only where it changes something; every value is checked.
+ * `signIn`: the tool's call is `auth login`, so a browser opens again, and the window says so last (SIGN_IN_AGAIN_LINE).
+ */
+export function retryEnv(program, env = process.env, { signIn = false, cause = "certificate", reading = () => readProxy({ env }) } = {}) {
+  if (!["npm", "tool", "git", "curl"].includes(program)) return null;
+  const read = readingOf(reading);
+  const nodeOptions = env.NODE_OPTIONS ?? "";
+  const trusting = trustsComputerCertificates(nodeOptions);
+  const used = usedProxy(program, env);
+  const says = [];
+  let computerOn = false;
+  if (cause === "certificate") {
+    if ((program !== "npm" && program !== "tool") || trusting) return null;
+    const computer = read();
+    computerOn = computer.kind === "proxy" && computer.address !== used.address;
+    says.push(RETRY_LINE, ...(computerOn ? [PROXY_ADD_ON] : []));
+  } else if (cause === "network" || cause === "proxy-refused") {
+    const computer = read();
+    const own = runProxy(envValue(env, "HTTPS_PROXY"));
+    const noProxy = envValue(env, "NO_PROXY").split(",").map((e) => e.trim().toLowerCase());
+    if (computer.kind === "proxy" && computer.address !== used.address) {
+      computerOn = true;
+      says.push(INSTALLER_RETRY_LINE);
+    } else if (computer.kind === "proxy" && computer.leaveOut.some((e) => !noProxy.includes(e))) says.push(LEAVE_OUT_LINE);
+    else if (program === "tool" && own.address && !own.credentials && envValue(env, "NODE_USE_ENV_PROXY") !== "1") says.push(TOOL_PROXY_LINE);
+    else return null;
+    if (!trusting) says.push(TRUST_ADD_ON);
+  } else return null;
+
+  const computer = read();
+  const vars = {};
+  const set = (name, value) => {
+    if (envValue(env, name) !== value) vars[name] = value;
+  };
+  if (computerOn) {
+    set("HTTPS_PROXY", computer.address);
+    set("HTTP_PROXY", computer.address);
+  }
+  const proxy = computerOn ? { address: computer.address, credentials: false } : runProxy(envValue(env, "HTTPS_PROXY"));
+  if (proxy.address) {
+    const leaveOut = computer.kind === "proxy" && computer.address === proxy.address ? computer.leaveOut : [];
+    const entries = [];
+    for (const entry of [...LOOPBACK, ...leaveOut, ...envValue(env, "NO_PROXY").split(",")].map((e) => e.trim())) {
+      if (entry && SAFE_NO_PROXY.test(entry) && !entries.some((e) => e.toLowerCase() === entry.toLowerCase())) entries.push(entry);
+    }
+    set("NO_PROXY", entries.join(","));
+    if (!proxy.credentials) set("NODE_USE_ENV_PROXY", "1");
+  }
+  if (!trusting) set("NODE_OPTIONS", withTrustOption(nodeOptions));
+  if (Object.values(vars).some((value) => /[\r\n]/.test(value))) return null;
+  if (program === "tool" && signIn) says.push(SIGN_IN_AGAIN_LINE);
+  // In RETRY_NAMES' order, so every shell prints and applies them the same way.
+  return { vars: Object.fromEntries(RETRY_NAMES.filter((name) => name in vars).map((name) => [name, vars[name]])), says };
 }
 
 // ---- Microsoft's setup tool on such a network (#339) ----
@@ -1368,6 +1501,94 @@ export function toolLead(line) {
 export function toolStop(first, advice, line) {
   return [first, toolLead(line) || advice].filter(Boolean).join(" ");
 }
+
+// ---- Networks that need a proxy (#377) ----
+
+/**
+ * A host setup accepts from the computer's settings or the run's own: letters, digits, dots and hyphens only (no user name, "@",
+ * space, quote, %, !, &, |, ^, underscore or IPv6 address); a port only as digits. Anything else is never used, so a strange value
+ * can't run as a command in cmd or bash.
+ */
+const SAFE_HOST = /^[A-Za-z0-9.-]+$/;
+const SAFE_PORT = /^\d{1,5}$/;
+const safeAddress = (host, port) => (SAFE_HOST.test(host) && SAFE_PORT.test(port) ? `http://${host.toLowerCase()}:${Number(port)}` : "");
+
+/** The reader's answer when there is no proxy to use (also anything it can't read). */
+const NO_PROXY_SETTING = Object.freeze({ kind: "none", address: "", leaveOut: Object.freeze([]) });
+
+/** Windows' internet settings keys the reader asks reg.exe about: the current user's, and the policy that can make them the computer's. */
+export const PROXY_KEYS = Object.freeze({
+  user: "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+  policy: "HKLM\\SOFTWARE\\Policies\\Microsoft\\Windows\\CurrentVersion\\Internet Settings",
+});
+
+/**
+ * The computer's proxy from what reg.exe prints for the two queries (PROXY_KEYS, one text): { kind, address, leaveOut }.
+ * kind "proxy": ProxyEnable 1 with a ProxyServer (a plain host:port for every scheme, or a per-scheme list's https= entry), the
+ * address as http://<host>:<port>, and ProxyOverride's addresses to leave out (plain hosts, IP addresses and .domain, with *.domain
+ * written .domain; <local> and other wildcards dropped). kind "script": an AutoConfigURL and no enabled proxy for secure
+ * connections (setup can't read a proxy script). kind "none": anything else, ProxySettingsPerUser 0 (policy sets one proxy for the
+ * whole computer, which this reader doesn't read), and any host or port the safety rule refuses. "Automatically detect settings"
+ * is not read: it is on by default.
+ */
+export function parseWindowsProxy(text) {
+  const values = {};
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const m = /^ {4}(\S(?:.*?\S)?) {4}(REG_[A-Z_]+)(?: {4}(.*))?$/.exec(line);
+    if (m && !(m[1] in values)) values[m[1]] = (m[3] ?? "").trim();
+  }
+  const dword = (name) => (/^0x[0-9a-f]+$/i.test(values[name] ?? "") ? Number.parseInt(values[name], 16) : null);
+  if (dword("ProxySettingsPerUser") === 0) return NO_PROXY_SETTING;
+  if (dword("ProxyEnable") === 1 && values.ProxyServer) {
+    const server = values.ProxyServer;
+    let target = server;
+    if (server.includes("=")) target = server.split(";").map((part) => /^https=(.*)$/i.exec(part.trim())?.[1] ?? "").find(Boolean) ?? "";
+    if (target) {
+      const m = /^(?:http:\/\/)?([^:/]*):([^:/]*)\/?$/i.exec(target);
+      const address = m ? safeAddress(m[1], m[2]) : "";
+      return address ? { kind: "proxy", address, leaveOut: proxyOverride(values.ProxyOverride) } : NO_PROXY_SETTING;
+    }
+  }
+  return values.AutoConfigURL ? { kind: "script", address: "", leaveOut: [] } : NO_PROXY_SETTING;
+}
+
+// ProxyOverride's addresses to leave out of the proxy: plain hosts, IP addresses and .domain (*.domain written .domain); <local>,
+// any other wildcard and anything the safety rule refuses are dropped.
+function proxyOverride(value) {
+  const kept = [];
+  for (const entry of String(value ?? "").split(";").map((e) => e.trim())) {
+    const name = entry.startsWith("*.") ? entry.slice(1) : entry;
+    if (name && !name.includes("*") && SAFE_HOST.test(name) && !kept.includes(name.toLowerCase())) kept.push(name.toLowerCase());
+  }
+  return kept;
+}
+
+// Runs a program by its full path and returns what it printed; "" when it couldn't run or failed.
+function execText(file, args) {
+  const result = spawnSync(file, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], windowsHide: true });
+  return result.status === 0 ? result.stdout : "";
+}
+
+/**
+ * The proxy this computer is set to use, as { kind, address, leaveOut } (parseWindowsProxy). It never throws: anything it can't
+ * read is "none". With MORDECAI_PROXY_SETTINGS set (the harness's lever, never a Manager's), it reads that file, which holds what
+ * reg.exe prints, and asks the computer nothing. Without it, on Windows, it starts reg.exe by its full path in the system folder
+ * (`exec(file, args)` returns what the program printed). The Mac's reader comes with the Mac's retry (#379): until then a Mac reads none.
+ */
+export function readProxy({ env = process.env, exec = execText, platform = process.platform } = {}) {
+  try {
+    const lever = env.MORDECAI_PROXY_SETTINGS;
+    if (platform !== "win32") return NO_PROXY_SETTING;
+    if (lever) return parseWindowsProxy(fs.readFileSync(lever, "utf8"));
+    const reg = path.win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "reg.exe");
+    return parseWindowsProxy(`${exec(reg, ["query", PROXY_KEYS.user])}\n${exec(reg, ["query", PROXY_KEYS.policy, "/v", "ProxySettingsPerUser"])}`);
+  } catch {
+    return NO_PROXY_SETTING;
+  }
+}
+
+/** The reader's answer on one line, as the print command shows it: "none", "script", or "proxy <address>[ <list,to,leave,out>]". */
+export const proxyLine = (reading) => [reading.kind, reading.address, reading.leaveOut.join(",")].filter(Boolean).join(" ");
 
 /** The file in the setup folder that keeps the error text of an npm call's last run, for its stop (npm-log, tee-errors, npm-stop). */
 export const NPM_ERRORS = "npm-error.txt";
@@ -1440,10 +1661,11 @@ export function npmLogSaid(text) {
   const lines = npmErrorLines(text);
   const code = lines.map((line) => /^code (\S+)$/.exec(line)?.[1]).find(Boolean) ?? "";
   if (!code) return { cause: "unknown", code: "", line: "" };
+  const syscall = lines.map((line) => /^syscall (\S+)$/.exec(line)?.[1]).find(Boolean) ?? "";
   const failed = lines.find((line) => line.includes("failed, reason: "));
   let reason = failed ? failed.slice(failed.indexOf("failed, reason: ") + "failed, reason: ".length).split(";")[0].trim() : "";
   if (reason.includes("://") || reason.includes("@") || reason.includes(TRUST_OPTION)) reason = "";
-  return { cause: npmCause(code), code, line: plainLine(reason ? `${reason} (${code})` : code) };
+  return { cause: npmCause(code, syscall), code, line: plainLine(reason ? `${reason} (${code})` : code) };
 }
 
 /**
@@ -1458,6 +1680,33 @@ export function keepNpmLog(ask, since, command, errorsFile) {
   fs.mkdirSync(path.dirname(errorsFile), { recursive: true });
   fs.writeFileSync(errorsFile, `${log.split(/\r?\n/).filter((line) => /^\d+ error\b/.test(line)).join("\n")}\n`);
   return npmLogSaid(log).cause;
+}
+
+// ---- The stop choice on a network that needs a proxy (#377) ----
+
+/** The window each route's stops point to: the PowerShell route's black window, the route without PowerShell's own, the Mac's Terminal. */
+export const ROUTE_WORDS = Object.freeze({ ps: "the black window", node: "this window", mac: "the Terminal window" });
+
+/** The proxy sentence: the run used a proxy and the connection through it failed, or a proxy refused. IT's move. */
+export const proxySentence = (site, detail) =>
+  `This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block ${site}. Show them ${detail}.`;
+/** The script sentence: the computer finds its proxy through a proxy script, which setup can't read. IT's move. */
+export const scriptSentence = (detail) =>
+  `This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account. Show them ${detail}.`;
+
+/**
+ * The stop choice, one table for every installer stop: "certificate" (#339's certificate stop) for a certificate cause; "proxy" (the
+ * proxy sentence) for a proxy that refused, or a connection that failed while the program used a proxy (`used`: usedProxy's
+ * answer, its own variables or the retry's); "script" (the script sentence) for a connection that failed with no proxy where the
+ * computer finds its proxy through a script (`reading`: readProxy's answer, or a function that reads it, called only then); and ""
+ * for anything else: the stop's own words.
+ */
+export function stopChoice(cause, { used = runProxy(""), reading = NO_PROXY_SETTING } = {}) {
+  if (cause === "certificate") return "certificate";
+  if (cause === "proxy-refused") return "proxy";
+  if (cause !== "network") return "";
+  if (used.address) return "proxy";
+  return readingOf(reading)().kind === "script" ? "script" : "";
 }
 
 // What each kind of npm install downloads, as its stop names it.
@@ -1494,15 +1743,22 @@ export const NPM_STOP_ROUTES = Object.keys(NPM_ROUTES);
 
 /**
  * The whole stop of a failed npm install, never empty. `route`: ps, node or mac; `kind`: tool (with `spec`, the tool's package spec) or
- * app; `errors`: the error text kept from the call's last run ("" when none was kept). A certificate cause: "Couldn't download
- * <what>. ", the npm certificate words, the route's paragraph break and "npm said: <line>", whatever npm's registry. Any other cause
- * keeps today's words: the company package source's when `ask("registry")` names a registry other than npm's own.
+ * app; `errors`: the error text kept from the call's last run ("" when none was kept); `env`: the run's variables after any retry;
+ * `reading`: the computer's proxy (readProxy's answer, or a function that reads it). The stop choice (stopChoice) first: a certificate
+ * cause gives "Couldn't download <what>. ", the npm certificate words, the route's paragraph break and "npm said: <line>"; the proxy or
+ * script sentence comes after "Couldn't download <what>. ", with npm's package source and the route's window (ROUTE_WORDS), whatever
+ * npm's registry. Anything else keeps today's words: the company package source's when `ask("registry")` names a registry other
+ * than npm's own.
  */
-export function npmStop(route, kind, { spec = "", errors = "", ask = () => "" } = {}) {
+export function npmStop(route, kind, { spec = "", errors = "", ask = () => "", env = {}, reading = NO_PROXY_SETTING } = {}) {
   const words = NPM_ROUTES[route];
   const what = NPM_WHAT[kind](spec);
   const said = npmLogSaid(errors);
-  if (said.cause === "certificate") return `Couldn't download ${what}. ${NPM_CERTIFICATE_WORDS}${words.paragraph}npm said: ${said.line}`;
+  const choice = stopChoice(said.cause, { used: usedProxy("npm", env), reading });
+  if (choice === "certificate") return `Couldn't download ${what}. ${NPM_CERTIFICATE_WORDS}${words.paragraph}npm said: ${said.line}`;
+  const detail = `the lines starting with "npm error" in ${ROUTE_WORDS[route]}`;
+  if (choice === "proxy") return `Couldn't download ${what}. ${proxySentence("npm's package source", detail)}`;
+  if (choice === "script") return `Couldn't download ${what}. ${scriptSentence(detail)}`;
   let source = "";
   try {
     source = words.source(new URL(String(ask("registry") ?? "").trim()));
@@ -1806,7 +2062,7 @@ function main([command, ...args]) {
     const kept = path.join(setupFolder, NPM_ERRORS);
     const errors = fs.existsSync(kept) ? fs.readFileSync(kept, "utf8") : "";
     // Written as bytes, so the PowerShell route's paragraph break (CRLF CRLF) reaches its dialog as it is.
-    process.stdout.write(`${npmStop(route, kind, { spec, errors, ask: askNpm })}\n`);
+    process.stdout.write(`${npmStop(route, kind, { spec, errors, ask: askNpm, env: process.env, reading: () => readProxy() })}\n`);
     return 0;
   }
   if (command === "tool-cause" || command === "tool-lead") {
@@ -1815,15 +2071,23 @@ function main([command, ...args]) {
     if (said) console.log(said);
     return said ? 0 : 1;
   }
+  if (command === "proxy-settings") {
+    // For the harness's self-test only: without the lever it prints nothing and fails, so it never shows the real computer's proxy.
+    if (!process.env.MORDECAI_PROXY_SETTINGS) return 1;
+    console.log(proxyLine(readProxy()));
+    return 0;
+  }
   if (command === "retry-env" && args[0]) {
-    const retry = retryEnv(args[0], process.env, { signIn: args[1] === "sign-in" });
+    // The cause and the sign-in flag in either order after the program; a call with no cause asks about a certificate (#339's).
+    const cause = args.slice(1).find((word) => ["certificate", "network", "proxy-refused"].includes(word)) ?? "certificate";
+    const retry = retryEnv(args[0], process.env, { signIn: args.slice(1).includes("sign-in"), cause });
     if (!retry) return 1;
     for (const [name, value] of Object.entries(retry.vars)) console.log(`${name}=${value}`);
     for (const line of retry.says) console.log(line);
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [sign-in] | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] | retry-env <npm|tool|git|curl> [certificate|network|proxy-refused] [sign-in] | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }

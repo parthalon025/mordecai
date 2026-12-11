@@ -5,8 +5,8 @@
 
 $ErrorActionPreference = 'Continue'   # native tools write to stderr; check $LASTEXITCODE instead
 
-$AppDir = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
-Set-Location $AppDir
+$AppDir = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\..')).Path
+Set-Location -LiteralPath $AppDir
 
 $Tools = if ($env:MORDECAI_SETUP_DIR) { $env:MORDECAI_SETUP_DIR } else { Join-Path $env:LOCALAPPDATA 'MordecaiSetup' }
 # Microsoft's setup tool, pinned: the one whose code generator writes for the SDK in package.json
@@ -201,16 +201,17 @@ function Remove-Ansi([string]$text) { return ($text -replace '\x1b\[[0-9;?]*[ -/
 # "Microsoft said:" (setup-check.mjs error-line), or '' when the tool said nothing a person can use. FORCE_COLOR=1 keeps
 # the tool's errors red in the file, which is how that line is found. -Read also returns what the tool printed, without
 # colour codes (auth status, the app's link, a share link). $LASTEXITCODE is the tool's. $MsErrorText keeps what a failed call
-# printed on its error stream, colour codes and all, for the registration stop (Get-GcmSaid). $MsBlocked is the stop for a tool Windows
-# refused to start (setup-check.mjs blocked-tool, read before the saved error text is deleted), or '' (its line breaks are the Module's).
+# printed on its error stream, colour codes and all, for the registration stop (Get-GcmSaid).
 # A call (not -Read) that failed on a certificate Node.js doesn't trust (setup-check.mjs tool-cause reads $MsSaid) gets one more
 # try, as Invoke-Npm's does: retry-env tool says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the
 # lines to show, the sign-in line too before a repeated auth login. Registering is tried again only while this copy has no
 # ms.config.json. No retry applies to any other line, or when the run already trusts the computer's certificates.
+# A retry sets only the names in $RetryNames (setup-check.mjs RETRY_NAMES; tests/lint/installer-network.mjs holds the two lists equal),
+# in this process for the rest of the run: the npm and tool calls, Git and Node.js after it inherit them. Nothing is saved.
+$RetryNames = @('HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY', 'NODE_OPTIONS')
 $MsErrors = Join-Path $Tools 'ms-error.txt'
 $MsSaid = ''
 $MsErrorText = ''
-$MsBlocked = ''
 function Invoke-Ms {
   param([switch]$Read)
   $callArgs = @($args)
@@ -235,7 +236,6 @@ function Invoke-Ms {
       if ($null -ne $ci) { [Environment]::SetEnvironmentVariable('CI', $ci) }
     }
     $script:MsSaid = ''
-    $script:MsBlocked = ''
     $errors = if (Test-Path -LiteralPath $MsErrors) { [IO.File]::ReadAllText($MsErrors) } else { '' }
     $script:MsErrorText = if ($code -ne 0) { $errors } else { '' }
     if ($Read -and $errors.Trim()) { Write-Host (Remove-Ansi $errors).TrimEnd() }
@@ -245,11 +245,6 @@ function Invoke-Ms {
       $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" error-line <"' + $MsErrors + '" >"' + $saidFile + '"'
       & cmd.exe /d /c '%MORDECAI_MS_CALL%'
       if ($LASTEXITCODE -eq 0) { $script:MsSaid = ([IO.File]::ReadAllText($saidFile)).Trim() }
-      # Windows refusing to start the tool (an AppLocker rule on the setup folder): the stop's words, before the saved error text goes.
-      # blocked-tool reads MORDECAI_SETUP_DIR from this run's environment for the setup folder it shows (else the default, as $Tools is).
-      $env:MORDECAI_MS_CALL = 'node "' + $SetupCheck + '" blocked-tool <"' + $MsErrors + '" >"' + $saidFile + '"'
-      & cmd.exe /d /c '%MORDECAI_MS_CALL%'
-      if ($LASTEXITCODE -eq 0) { $script:MsBlocked = ([IO.File]::ReadAllText($saidFile)).Trim() }
       Remove-Item -LiteralPath $saidFile -Force -ErrorAction SilentlyContinue
     }
     Remove-Item Env:MORDECAI_MS_CALL -ErrorAction SilentlyContinue
@@ -261,7 +256,7 @@ function Invoke-Ms {
     $retry = if ($verb -eq 'auth login') { Read-SetupCheck retry-env tool sign-in } else { Read-SetupCheck retry-env tool }
     if ($LASTEXITCODE -ne 0) { break }
     foreach ($line in ($retry -split "`r?`n")) {
-      if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] }
+      if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { if ($RetryNames -ccontains $Matches[1]) { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] } }
       elseif ($line) { Write-Host $line }
     }
   }
@@ -312,6 +307,22 @@ function Get-RegisterStop([string]$First, [string]$Advice) {
   return $today
 }
 
+# The stop for a tool Windows refused to start (an AppLocker rule on the setup folder): setup-check.mjs blocked-tool on the failed call's
+# error text, or '' when the tool's error isn't that refusal. Through files, as Get-RegisterStop's. blocked-tool reads MORDECAI_SETUP_DIR
+# from this run's environment for the setup folder it shows (else the default, as $Tools is). Its line breaks are the Module's.
+function Get-BlockedStop {
+  if (-not $MsErrorText.Trim()) { return '' }
+  $inFile = [IO.Path]::GetTempFileName()
+  $outFile = [IO.Path]::GetTempFileName()
+  [IO.File]::WriteAllText($inFile, $MsErrorText, (New-Object Text.UTF8Encoding $false))
+  $env:MORDECAI_SETUP_CALL = 'node "' + $SetupCheck + '" blocked-tool <"' + $inFile + '" >"' + $outFile + '"'
+  & cmd.exe /d /c '%MORDECAI_SETUP_CALL%'
+  $stop = if ($LASTEXITCODE -eq 0) { ([IO.File]::ReadAllText($outFile)).Trim() } else { '' }
+  Remove-Item Env:MORDECAI_SETUP_CALL -ErrorAction SilentlyContinue
+  Remove-Item -LiteralPath $inFile, $outFile -Force -ErrorAction SilentlyContinue
+  return $stop
+}
+
 # What setup-check.mjs gcm-state says, read the way every route reads it (gcmReading): ready, missing, wont-start or not-set-up, only on
 # exit 0 with a known word; '' for anything else (the check couldn't run), which means go on as today.
 function Read-GcmState {
@@ -356,11 +367,12 @@ function Read-SetupCheck {
 # Every npm install and npm ci goes through Invoke-Npm (tests/lint/installer.mjs holds the installer to it): -Kind tool (Microsoft's
 # setup tool, $CliPackage) or app (the parts the app is built from), then npm's arguments. Call it as a statement of its own, so
 # npm's output stays on the black window. When npm fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause.
-# A certificate Node.js doesn't trust (a company network that checks secure connections) gets one more try: retry-env says what
-# to set for the rest of this run (NODE_OPTIONS with the trust option, so Node.js trusts the certificates this computer trusts,
-# as the browser does) and the line to show, and the call runs again through the relay, which keeps npm's error text in
-# npm-error.txt. Nothing is set outside this run. No retry applies to any other cause, or when the run already trusts the
-# computer's certificates. When the call still fails, $NpmStop is the stop's whole words (npm-stop), else ''.
+# A certificate Node.js doesn't trust (a company network that checks secure connections), a connection that failed, or a proxy that
+# refused gets one more try when retry-env npm <cause> says one applies: it says what to set for the rest of this run (the proxy this
+# computer is set to use, the addresses to leave out of it, NODE_USE_ENV_PROXY, NODE_OPTIONS with the trust option; only names in
+# $RetryNames are set) and the lines to show, and the call runs again through the relay, which keeps npm's error text in
+# npm-error.txt. Nothing is set outside this run. When the call still fails, $NpmStop is the stop's whole words (npm-stop: the
+# certificate stop, the proxy or script sentence, or today's words), else ''.
 $NpmErrors = Join-Path $Tools 'npm-error.txt'
 $NpmStop = ''
 function Invoke-Npm([string]$Kind) {
@@ -369,11 +381,12 @@ function Invoke-Npm([string]$Kind) {
   $since = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   & npm @npmArgs
   $code = $LASTEXITCODE
-  if ($code -ne 0 -and (Read-SetupCheck npm-log "$since" $npmArgs[0] $Tools) -eq 'certificate') {
-    $retry = Read-SetupCheck retry-env npm
+  $cause = if ($code -ne 0) { Read-SetupCheck npm-log "$since" $npmArgs[0] $Tools } else { '' }
+  if ($cause -cin 'certificate', 'network', 'proxy-refused') {
+    $retry = Read-SetupCheck retry-env npm $cause
     if ($LASTEXITCODE -eq 0) {
       foreach ($line in ($retry -split "`r?`n")) {
-        if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] }
+        if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { if ($RetryNames -ccontains $Matches[1]) { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] } }
         elseif ($line) { Write-Host $line }
       }
       & node $SetupCheck tee-errors $NpmErrors npm @npmArgs
@@ -737,7 +750,8 @@ if ($toolCheck -eq 1) {
 Invoke-Ms --version
 if ($LASTEXITCODE -ne 0) {
   # Windows' own refusal is for the IT admin and isn't "Microsoft said:": the Module's stop, with this dialog's line breaks.
-  if ($MsBlocked) { Stop-Setup ($MsBlocked -replace "`r?`n", "`r`n") }
+  $blocked = Get-BlockedStop
+  if ($blocked) { Stop-Setup ($blocked -replace "`r?`n", "`r`n") }
   Stop-Setup (Get-MsStop "Microsoft's setup tool didn't start." '') -Said $MsSaid
 }
 # An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,

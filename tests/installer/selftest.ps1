@@ -750,5 +750,61 @@ Expect 'a yes to the download with no folder is allowed under the proxy guard' (
 Expect 'a yes to the download with another folder stays refused under the proxy guard' ($null -ne (Get-DownloadRisk 'Y' 'C:\elsewhere' 'C:\h\x\downloads' -ProxyGuarded))
 Expect 'Download in a dialog with no folder is allowed under the proxy guard' ($null -eq (Get-ClickRisk 'Download' '' '' 0 '' -ProxyGuarded))
 
+
+# ---- A network that needs a proxy (#377, #378): the settings fixture, the held port and the reader ----
+
+# Every phase names a settings fixture (MORDECAI_PROXY_SETTINGS) whose proxy, and the run's own HTTPS_PROXY and HTTP_PROXY, are on
+# 127.0.0.1; anything else is refused before the run starts (Get-LoopbackProxyRisk).
+$fixtureAt = 'http://127.0.0.1:50124'
+$loopbackManual = "HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Internet Settings`r`n    ProxyEnable    REG_DWORD    0x1`r`n    ProxyServer    REG_SZ    127.0.0.1:50124`r`n    ProxyOverride    REG_SZ    <local>`r`n"
+$settingsEnv = & $guardEnv @{ MORDECAI_PROXY_SETTINGS = 'C:\h\x\proxy-settings-1\harness-manual.txt' }
+$risk = Get-LoopbackProxyRisk (& $guardEnv @{}) $loopbackManual
+Expect "a phase with no settings fixture is refused (got: $risk)" ($risk -match 'MORDECAI_PROXY_SETTINGS')
+Expect 'a phase whose fixture names a proxy on 127.0.0.1 is allowed' ($null -eq (Get-LoopbackProxyRisk $settingsEnv $loopbackManual))
+Expect 'a phase whose fixture names no proxy is allowed' ($null -eq (Get-LoopbackProxyRisk $settingsEnv "    ProxyEnable    REG_DWORD    0x0`r`n"))
+$risk = Get-LoopbackProxyRisk $settingsEnv ($loopbackManual -replace '127\.0\.0\.1:50124', 'proxy.fabrikam.example:8080')
+Expect "a fixture naming a proxy elsewhere is refused (got: $risk)" ($risk -match 'proxy\.fabrikam\.example')
+$risk = Get-LoopbackProxyRisk $settingsEnv ($loopbackManual -replace '<local>', '<local>;packages.contoso.invalid')
+Expect "a fixture whose leave-out list names a host is allowed (it reaches nothing: the list is left out of the proxy, got: $risk)" ($null -eq $risk)
+Expect 'a fixture naming a proxy script elsewhere is refused' ($null -ne (Get-LoopbackProxyRisk $settingsEnv "    AutoConfigURL    REG_SZ    http://wpad.fabrikam.example/proxy.pac`r`n"))
+Expect 'a run whose HTTPS_PROXY is the fixture''s proxy is allowed' ($null -eq (Get-LoopbackProxyRisk (& $guardEnv @{ MORDECAI_PROXY_SETTINGS = 'C:\h\s.txt'; HTTPS_PROXY = $fixtureAt; HTTP_PROXY = $fixtureAt }) $loopbackManual))
+Expect 'a run whose HTTPS_PROXY is elsewhere is refused' ($null -ne (Get-LoopbackProxyRisk (& $guardEnv @{ MORDECAI_PROXY_SETTINGS = 'C:\h\s.txt'; HTTPS_PROXY = 'http://proxy.fabrikam.example:8080' }) $loopbackManual))
+Expect 'a run whose http_proxy is elsewhere is refused' ($null -ne (Get-LoopbackProxyRisk (& $guardEnv @{ MORDECAI_PROXY_SETTINGS = 'C:\h\s.txt'; http_proxy = 'http://10.0.0.5:3128' }) $loopbackManual))
+
+# The computer's own NODE_USE_ENV_PROXY and MORDECAI_PROXY_SETTINGS never reach a run (the phase sets its own fixture).
+$kept = Select-RunVariables @{ NODE_USE_ENV_PROXY = '1'; Mordecai_Proxy_Settings = 'C:\elsewhere.txt'; ComSpec = 'C:\Windows\system32\cmd.exe' }
+Expect "the run's variables drop NODE_USE_ENV_PROXY and MORDECAI_PROXY_SETTINGS, in any case" (-not $kept.Contains('NODE_USE_ENV_PROXY') -and -not $kept.Contains('Mordecai_Proxy_Settings') -and $kept.Contains('ComSpec'))
+
+# The held port refuses a connection at once, and nothing else can take it while it is held.
+$held = New-HeldPort
+try {
+  $client = [Net.Sockets.TcpClient]::new()
+  $refused = $false
+  try { $client.Connect([Net.IPAddress]::Loopback, $held.Port) } catch { $refused = $true } finally { $client.Dispose() }
+  Expect "the held port $($held.Port) refuses a connection" $refused
+  $other = [Net.Sockets.Socket]::new([Net.Sockets.AddressFamily]::InterNetwork, [Net.Sockets.SocketType]::Stream, [Net.Sockets.ProtocolType]::Tcp)
+  $taken = $false
+  try { $other.Bind([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, $held.Port)) } catch { $taken = $true } finally { $other.Dispose() }
+  Expect "no other socket can take the held port $($held.Port)" $taken
+} finally { $held.Socket.Dispose() }
+
+# The reader on every injection sample (tests/installer/proxy-samples.mjs): the proxy-settings command prints "none" and nothing else,
+# and no sample's command runs (its CANARY never shows).
+$samplesDir = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-proxy-$PID"
+$repo = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+& node (Join-Path $PSScriptRoot 'proxy-samples.mjs') write $samplesDir | Out-Null
+Expect 'proxy-samples.mjs writes the samples' ($LASTEXITCODE -eq 0)
+$injections = @(& node --input-type=module -e "import { WINDOWS_PROXY_SAMPLES } from 'file:///$(($PSScriptRoot -replace '\\', '/'))/proxy-samples.mjs'; for (const [n, s] of Object.entries(WINDOWS_PROXY_SAMPLES)) if (s.injection) console.log(n);")
+Expect "the samples hold injection samples (got: $($injections -join ', '))" ($injections.Count -ge 5)
+try {
+  foreach ($name in $injections) {
+    $was = $env:MORDECAI_PROXY_SETTINGS
+    $env:MORDECAI_PROXY_SETTINGS = Join-Path $samplesDir "$name.txt"
+    try { $out = & node (Join-Path $repo 'scripts\install\setup-check.mjs') proxy-settings 2>&1 } finally { $env:MORDECAI_PROXY_SETTINGS = $was }
+    $text = (@($out) -join "`n").Trim()
+    Expect "the reader reads the injection sample $name as none, and runs nothing (got: $text)" ($text -ceq 'none' -and $text -notmatch 'CANARY')
+  }
+} finally { Remove-Item -LiteralPath $samplesDir -Recurse -Force -ErrorAction SilentlyContinue }
+
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
 Write-Host 'Harness self-test: ok'

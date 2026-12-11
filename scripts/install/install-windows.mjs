@@ -30,6 +30,8 @@ import {
   npmStop,
   prepareSdk,
   prepareTool,
+  readProxy,
+  RETRY_NAMES,
   retryEnv,
   setupFolderShown,
   signedOut,
@@ -111,8 +113,7 @@ function run(program, args, mode = "show") {
  * the call failed, said is the line a stop adds after "Microsoft said:" (errorLine in setup-check.mjs), or "" when the tool
  * said nothing a person can use. FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found.
  * ms.read(...) also returns what the tool printed, without colour codes (whether anyone is signed in, the app's link, a
- * share link). errors is what a failed call printed on its error stream, colour codes and all (registerStop reads it); blocked is the stop for a tool Windows
- * refused to start (blockedToolStop), or "".
+ * share link). errors is what a failed call printed on its error stream, colour codes and all (registerStop and blockedStop read it).
  * A call (not ms.read) that failed on a certificate Node.js doesn't trust (toolCause of said) gets one more try, as npmCall's does:
  * retryEnv says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the lines to show, the sign-in line
  * too before a repeated auth login. Registering is tried again only while this copy has no ms.config.json. No retry applies to any
@@ -125,9 +126,14 @@ function msCall(read, args) {
     if (args[0] === "app" && args[1] === "init" && fs.existsSync("ms.config.json")) return call;
     const retry = retryEnv("tool", env, { signIn: args[0] === "auth" && args[1] === "login" });
     if (!retry) return call;
-    for (const line of retry.says) console.log(line);
-    Object.assign(env, retry.vars);
+    applyRetry(retry);
   }
+}
+// Shows a retry's lines and sets its variables (only names in RETRY_NAMES) in this process for the rest of the run: npm, the setup
+// tool, Git and Node.js after it inherit them. Nothing is saved.
+function applyRetry(retry) {
+  for (const line of retry.says) console.log(line);
+  for (const name of RETRY_NAMES) if (name in retry.vars) env[name] = retry.vars[name];
 }
 // One run of the tool, as msCall describes it.
 function msRun(read, args) {
@@ -156,7 +162,7 @@ function msRun(read, args) {
     fs.rmSync(errorsFile, { force: true });
   }
   const ok = result.status === 0;
-  return { ok, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors), errors: ok ? "" : errors, blocked: ok ? "" : blockedStop(errors) };
+  return { ok, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors), errors: ok ? "" : errors };
 }
 // The stop for a setup tool Windows refused to start (blockedToolStop), from what a failed call printed on its error stream: "" when it
 // wasn't that refusal, and when the check throws (the stop keeps its own words then).
@@ -279,28 +285,28 @@ const firstUrl = (text) => /https:\/\/[^\s"'<>]+/.exec(text)?.[0] ?? null;
  * Every npm install and npm ci, through one helper (tests/lint/installer.mjs holds the installer to it): `kind` "tool" (Microsoft's
  * setup tool, cliPackage) or "app" (the parts the app is built from), `args` npm's arguments. npm's output stays on this window.
  * Returns "" when npm finished, else the stop's whole words (npmStop in setup-check.mjs). When npm fails, its debug log of the call
- * gives the cause (keepNpmLog). A certificate Node.js doesn't trust (a company network that checks secure connections) gets one
- * more try: retryEnv says what to set for the rest of this run (NODE_OPTIONS with the trust option, so Node.js trusts the
- * certificates this computer trusts, as the browser does) and the line to show, and the call runs again through the relay, which
- * keeps npm's error text. Nothing is set outside this run. No retry applies to any other cause, or when the run already trusts
- * the computer's certificates.
+ * gives the cause (keepNpmLog). A certificate Node.js doesn't trust (a company network that checks secure connections), a
+ * connection that failed, or a proxy that refused gets one more try when retryEnv says one applies: it says what to set for the
+ * rest of this run (the proxy this computer is set to use, the addresses to leave out of it, NODE_USE_ENV_PROXY, NODE_OPTIONS with
+ * the trust option) and the lines to show (applyRetry), and the call runs again through the relay, which keeps npm's error text.
+ * Nothing is set outside this run.
  */
 function npmCall(kind, args) {
   const errorsFile = path.join(tools, NPM_ERRORS);
   const ask = (key) => npm(["config", "get", key], "capture").out.trim();
   const since = Date.now();
   let ok = npm(args).ok;
-  if (!ok && keepNpmLog(ask, since, args[0], errorsFile) === "certificate") {
-    const retry = retryEnv("npm", env);
+  const cause = ok ? "" : keepNpmLog(ask, since, args[0], errorsFile);
+  if (["certificate", "network", "proxy-refused"].includes(cause)) {
+    const retry = retryEnv("npm", env, { cause });
     if (retry) {
-      for (const line of retry.says) console.log(line);
-      Object.assign(env, retry.vars);
+      applyRetry(retry);
       ok = spawnSync(process.execPath, [path.join(here, "setup-check.mjs"), "tee-errors", errorsFile, "npm", ...args], { stdio: "inherit" }).status === 0;
     }
   }
   const errors = !ok && fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
   fs.rmSync(errorsFile, { force: true });
-  return ok ? "" : npmStop("node", kind, { spec: cliPackage, errors, ask });
+  return ok ? "" : npmStop("node", kind, { spec: cliPackage, errors, ask, env, reading: () => readProxy({ env }) });
 }
 
 // ---- 2. Microsoft's setup tool (Git and Node.js are ready: install-windows.cmd checked) ----
@@ -376,7 +382,8 @@ if (toolReady === "install") {
 const toolStarts = ms("--version");
 // Windows refusing to start the tool (an AppLocker rule on the setup folder) is Windows' words, for the IT admin: blockedToolStop's stop, no "Microsoft said:".
 if (!toolStarts.ok) {
-  if (toolStarts.blocked) stopSetup(toolStarts.blocked);
+  const blocked = blockedStop(toolStarts.errors);
+  if (blocked) stopSetup(blocked);
   stopSetup(toolStop("Microsoft's setup tool didn't start.", "", toolStarts.said), { said: toolStarts.said });
 }
 // An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
@@ -656,10 +663,12 @@ function writeIfChanged(file, text) {
   fs.writeFileSync(file, text);
 }
 
-// The Desktop folder, wherever Windows keeps it (often inside OneDrive).
+// The Desktop folder, wherever Windows keeps it (often inside OneDrive). reg.exe runs by its full path in the system folder: a bare
+// name would find a reg.exe in the current folder or earlier on PATH first (#377).
 function desktopFolder() {
   const key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\User Shell Folders";
-  const result = spawnSync("reg", ["query", key, "/v", "Desktop"], { encoding: "utf8" });
+  const reg = path.win32.join(env.SystemRoot || env.windir || "C:\\Windows", "System32", "reg.exe");
+  const result = spawnSync(reg, ["query", key, "/v", "Desktop"], { encoding: "utf8" });
   const value = /Desktop\s+REG_(?:EXPAND_)?SZ\s+(.+)/.exec(result.stdout ?? "")?.[1]?.trim();
   if (!value) return path.join(env.USERPROFILE || "", "Desktop");
   return value.replace(/%([^%]+)%/g, (whole, name) => env[name] ?? whole);
