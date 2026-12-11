@@ -1119,8 +1119,8 @@ $Scenarios['percent-get-node'] = @{
   Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['bracket-ps'] = @{
-  Description = 'A [ and ] in the parent, PowerShell route: Resolve-Path and Set-Location in the first two lines of install-windows.ps1 read the path as a wildcard pattern.'
-  Expect = "red: Setup stopped: Couldn't prepare this folder with Git."
+  Description = 'A [ and ] in the parent, PowerShell route: the first two lines of install-windows.ps1 read and enter the app folder by literal path (before #309 Resolve-Path and Set-Location read it as a wildcard pattern, found nothing, and Git ran in the Windows PowerShell folder: Setup stopped at "Couldn''t prepare this folder with Git."). The Windows-folder guard stays: a red run would have run Git there.'
+  Expect = 'green'
   Phases = @(@{ Entry = 'package'; Folder = $Bracket; WindowsFolder = $true; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['bracket-node'] = @{
