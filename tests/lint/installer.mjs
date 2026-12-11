@@ -2212,6 +2212,51 @@ export function proxyGuideProblems(guide) {
   return problems;
 }
 
+// ---- The sign-in's other guide words (spec #354, ticket #360) ----
+// The three routes say the same words before the browser opens (SIGN_IN_NEXT_WORDS; each shell keeps its own copy, as the spec says),
+// and Step 2 of the manual way holds their tab clause. The IT paragraph "setup signs in twice" says that a Conditional Access policy
+// needing a compliant or joined device covers the first sign-in, and which browsers pass it. The uninstall section's "What stays" says
+// the setup tool's own sign-in stays, and that installing again shows that account and offers "Use a different account".
+export const SIGN_IN_TAB_CLAUSE = 'leave the browser tab open until it says "You can close this window now"';
+export const SIGN_IN_NEXT_WORDS = `Next, a browser opens. Sign in with your Microsoft 365 work or school account, and ${SIGN_IN_TAB_CLAUSE}. Then come back here.`;
+export const SIGN_IN_GUIDE_HEAD = "For your IT admin: setup signs in twice.";
+export const SIGN_IN_GUIDE_CLAUSES = ["compliant or joined device", "first sign-in", "default browser", "Microsoft Edge signed in to the work profile", "Chrome with the Microsoft Single Sign On extension"];
+export const SIGN_IN_STAYS_CLAUSES = ["setup tool's own sign-in", "shows that account", '"Use a different account"'];
+const SIGN_IN_ROUTES = ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"];
+const readSignInRoutes = () => Object.fromEntries(SIGN_IN_ROUTES.map((rel) => [rel, fs.readFileSync(path.join(APP, rel), "utf8")]));
+export function signInGuideProblems(guide, routes = readSignInRoutes()) {
+  const problems = [];
+  for (const [rel, text] of Object.entries(routes)) {
+    // The Mac's words sit in a double-quoted bash string, its quotes written \".
+    const said = rel.endsWith(".sh") ? text.replace(/\\"/g, '"') : text;
+    if (!said.includes(SIGN_IN_NEXT_WORDS)) problems.push(`${rel}: the words before the browser opens aren't the three routes' shared words: ${JSON.stringify(SIGN_IN_NEXT_WORDS)} (#360).`);
+  }
+  const lines = guide.text.replace(/\r\n/g, "\n").split("\n");
+  // The [first, end) line numbers (1-based) of the "## <heading>" section, or null.
+  const section = (heading) => {
+    const at = lines.findIndex((line) => line.trim() === `## ${heading}`);
+    if (at < 0) return null;
+    const next = lines.findIndex((line, i) => i > at && /^##\s/.test(line));
+    return [at + 1, next < 0 ? lines.length + 1 : next + 1];
+  };
+  const within = ([first, end], item) => item.line > first && item.line < end;
+  const step2 = section("Step 2: Sign in");
+  if (!step2) problems.push(`${GUIDE_REL}: no "## Step 2: Sign in" section (#360).`);
+  else if (!guide.items.some((item) => within(step2, item) && squash(item.text).includes(SIGN_IN_TAB_CLAUSE))) problems.push(`${GUIDE_REL}:${step2[0]}: Step 2 doesn't say to ${SIGN_IN_TAB_CLAUSE} (#360).`);
+  const paragraphs = findGuideRow(guide, { paragraphStart: SIGN_IN_GUIDE_HEAD });
+  if (paragraphs.length !== 1) problems.push(`${GUIDE_REL}: ${paragraphs.length} paragraphs start with "${SIGN_IN_GUIDE_HEAD}", expected one, under "Before you start".`);
+  else for (const clause of SIGN_IN_GUIDE_CLAUSES) if (!squash(paragraphs[0].text).includes(clause)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${SIGN_IN_GUIDE_HEAD}" doesn't say "${clause}" (#360).`);
+  const uninstall = section("Uninstalling Mordecai");
+  const staysAt = uninstall ? guide.items.find((item) => within(uninstall, item) && item.text.trim() === "What stays:") : null;
+  if (!staysAt) problems.push(`${GUIDE_REL}: no "What stays:" list under "## Uninstalling Mordecai" (#360).`);
+  else {
+    const stays = guide.items.filter((item) => within(uninstall, item) && item.line > staysAt.line && /^\s*-\s/.test(item.text));
+    if (!stays.some((item) => SIGN_IN_STAYS_CLAUSES.every((clause) => squash(item.text).includes(clause))))
+      problems.push(`${GUIDE_REL}:${staysAt.line}: "What stays" has no item that says ${SIGN_IN_STAYS_CLAUSES.map((c) => JSON.stringify(c)).join(", ")} (#360).`);
+  }
+  return problems;
+}
+
 // The sixteenth rule's patterns: a sentence that recommends one of these folders as the place to unzip.
 export const GUIDE_RECOMMENDS = [
   [/such as (your )?(Documents|Desktop|OneDrive)/i, "recommends Documents, Desktop or OneDrive with \"such as\""],
@@ -5658,6 +5703,26 @@ function lint() {
       expectProblems("a workflow with no path filter or upload line", installerWorkflowProblems("name: x\n"), 6);
       failures.push(...macLineProblems());
     }
+  }
+
+  // ---- The sign-in's other guide words (#360): the routes' shared words, Step 2's tab clause, the IT note, what stays ----
+  {
+    const real = readGuide().text;
+    const routes = readSignInRoutes();
+    const step2 = real.slice(real.indexOf("## Step 2: Sign in"), real.indexOf("## Step 3"));
+    const stays = real.slice(real.indexOf("What stays:"), real.indexOf(`## ${GUIDE_TROUBLE}`));
+    // A clause as the guide may wrap it: any run of spaces, line breaks and indentation between its words.
+    const loose = (clause) => new RegExp(clause.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+"), "g");
+    expectProblems("the guide and the three routes as they are", signInGuideProblems(readGuide(real), routes), 0);
+    expectProblems("Step 2 without the tab clause", signInGuideProblems(readGuide(real.replace(step2, step2.replace(loose(SIGN_IN_TAB_CLAUSE), "come back here"))), routes), 1);
+    expectProblems("the tab clause wrapped over two lines in Step 2 still counts", signInGuideProblems(readGuide(real.replace(step2, step2.replace(loose(SIGN_IN_TAB_CLAUSE), SIGN_IN_TAB_CLAUSE.replace("browser tab", "browser\n  tab")))), routes), 0);
+    expectProblems("the tab clause only outside Step 2", signInGuideProblems(readGuide(real.replace(step2, step2.replace(loose(SIGN_IN_TAB_CLAUSE), "come back here")).replace("## Step 2: Sign in", `Also ${SIGN_IN_TAB_CLAUSE}.\n\n## Step 2: Sign in`)), routes), 1);
+    expectProblems("an IT paragraph without the Edge clause", signInGuideProblems(readGuide(real.replace(loose(SIGN_IN_GUIDE_CLAUSES[3]), "a browser")), routes), 1);
+    expectProblems("no IT sign-in paragraph", signInGuideProblems(readGuide(real.replace(`**${SIGN_IN_GUIDE_HEAD}**`, "**For IT.**")), routes), 1);
+    expectProblems("What stays without the sign-in item", signInGuideProblems(readGuide(real.replace(stays, stays.replace(loose('"Use a different account"'), "another way"))), routes), 1);
+    expectProblems("a route whose words before the browser lose the tab clause", signInGuideProblems(readGuide(real), { ...routes, "scripts/install/install-windows.mjs": routes["scripts/install/install-windows.mjs"].replace(SIGN_IN_TAB_CLAUSE, "wait") }), 1);
+    expectProblems("the Mac's words, quotes written \\\", match", signInGuideProblems(readGuide(real), { "scripts/install/install-mac.sh": `info "${SIGN_IN_NEXT_WORDS.replaceAll('"', '\\"')}"` }), 0);
+    failures.push(...signInGuideProblems(readGuide()));
   }
 
   // ---- The AppLocker start-places rule: the guide's IT paragraph names every place the installers start something from ----
