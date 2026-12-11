@@ -1805,7 +1805,9 @@ export const GETTER_PROXY_WORDS = Object.freeze({
  * into every release's notes (it calls the command); the installer lint holds each to this text.
  *
  * Each line holds its download in a variable and runs it only when curl succeeded (`|| s=""`: a download that dropped part-way, or
- * a curl that failed after printing something, runs nothing) and the text starts with `#!`. Anything else prints the stop and sets the
+ * a curl that failed after printing something, runs nothing) and the text starts with `#!`. It asks the raw address first and the same
+ * script as a release download on github.com only when that gave no script (#316), so a filter that blocks the raw host but lets release
+ * downloads through no longer stops the Manager; when both give none, the stop shows after both curl error lines. Anything else prints the stop and sets the
  * status to 1 with `(exit 1)`: the line never calls `exit` itself, which would close the Terminal window. A `!` appears only inside
  * single quotes (the shell a paste reaches expands history). The text works in zsh and in the bash 3.2 macOS ships. On success it
  * fetches the same script from the same address and runs it with `/bin/bash -c`, the Terminal as its input, as the line always did.
@@ -1820,7 +1822,12 @@ export function macLine({ repo, kind }) {
     ? `Uninstall stopped: couldn't download Mordecai's uninstaller, so nothing was removed. ${proxy}`
     : `Setup stopped: couldn't download Mordecai's setup program. ${proxy} Or download Mordecai.zip in your browser from https://github.com/${repo}/releases/latest/download/Mordecai.zip and do what INSTALL.md says for this message (under If something goes wrong).`;
   const run = `${kind === "gestalt" ? "MORDECAI_GESTALT=1 " : ""}/bin/bash -c "$s"`;
-  return `s="$(curl -fsSL https://raw.githubusercontent.com/${repo}/main/scripts/install/${file})" || s=""; case "$s" in '#!'*) ${run};; *) echo "${stop}"; (exit 1);; esac`;
+  // The first address is the raw host, as every line pasted or published before has asked; the second is the same file on the "installer"
+  // release (installer.yml keeps it there), asked only when the first gave no script. The loop stops at the first answer that came from a
+  // successful curl and starts with `#!`; a failed curl, a block page or a partial download leaves `s` empty or wrong and the next address is tried.
+  const first = `https://raw.githubusercontent.com/${repo}/main/scripts/install/${file}`;
+  const second = `https://github.com/${repo}/releases/download/installer/${file}`;
+  return `for u in ${first} ${second}; do s="$(curl -fsSL "$u")" || s=""; case "$s" in '#!'*) break;; esac; done; case "$s" in '#!'*) ${run};; *) echo "${stop}"; (exit 1);; esac`;
 }
 
 /**
