@@ -774,12 +774,12 @@ $Scenarios = @{
   'git-too-old' = @{
     Description = 'fresh-ps on a computer whose Git is 2.20.1 (the stand-in Git, old): git init -b main fails, and setup stops naming the Git found and the 2.28 Mordecai needs, and says to update Git or ask IT. Git is on PATH, so winget is never asked. Nothing is registered, connected or published.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NoMsCalls = $NothingAfterAFailedSave })
+    Phases = @(@{ Entry = 'package'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NotSaw = $PicksUpWhereItStopped; NoMsCalls = $NothingAfterAFailedSave })
   }
   'git-too-old-node' = @{
     Description = 'git-too-old where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NoMsCalls = $NothingAfterAFailedSave })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NotSaw = $PicksUpWhereItStopped; NoMsCalls = $NothingAfterAFailedSave })
   }
   'cli-lock-missing' = @{
     Description = 'fresh-ps where the release''s setup tool lock (scripts\install\cli\package-lock.json) is missing: setup stops before installing anything, says which file, and says to get Mordecai again, not that running again picks up.'

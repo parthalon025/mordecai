@@ -250,6 +250,8 @@ export const SCENARIOS = {
         git: "old",
         expectStop: "Couldn't prepare this folder with Git\\. Mordecai needs Git 2\\.28 or newer, and this computer has Git 2\\.20\\.1\\.",
         lastSaw: ["Update Git \\(git-scm\\.com has the newest\\), or ask your IT admin to update it"],
+        // The stop already says to run setup again: no second re-run line after it.
+        notSaw: ["picks up where it stopped"],
         noMsCalls: ["app init", "app add data-source", "app deploy"],
       },
     ],
