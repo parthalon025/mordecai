@@ -78,7 +78,9 @@ proxy's address in HTTPS_PROXY, never a user name or password.
 
 - A Microsoft 365 **work or school** account. A personal Microsoft account won't work.
 - A 64-bit Windows computer, or a Mac where you can install programs.
-- On a Mac: Git Credential Manager, the program Git signs in to Microsoft with.
+- On a Mac: Git Credential Manager, the program Git signs in to Microsoft with. If your Mac doesn't
+  have it, setup offers to download it into the setup folder (this needs macOS 14 or newer), or you
+  can install it yourself.
 
 ## The quickest way
 
@@ -132,6 +134,7 @@ Update Mordecai (see [Uninstalling](#uninstalling-mordecai)).
    |---|---|
    | Install Git or Node.js? (only if they're missing) | Click **Install** (Windows) or follow the download link (Mac), then start the installer again. On Windows, if a box then asks for an administrator's name and password and you don't have them, click **No**: setup then offers another way |
    | Download Node.js now? (Windows, only when Windows couldn't install it) | Click **Download** (in the black window, press **Y**). Setup downloads Node.js from nodejs.org into its own setup folder, checks it against the checksum nodejs.org published, and uses it for Mordecai only. It needs no administrator and changes nothing else on the computer. **Cancel** (**N**) cancels |
+   | Download Git Credential Manager? (Mac, only when the Mac doesn't have it) | Click **Download**. Setup downloads Git Credential Manager from its makers' release page on GitHub into its setup folder, checks it against the checksum the release pins, and uses it for Mordecai setup only. It needs no administrator password and changes none of your Git settings. **Cancel** stops setup and says how to install it yourself |
    | Sign in | Your work or school account, in the browser that opens |
    | What should the app be called? | Keep **Mordecai**, or type another name |
    | Did IT give you an environment ID? | Paste it if they did; otherwise leave it empty |
@@ -174,6 +177,15 @@ nothing is installed for the computer, no saved setting changes, and the Uninsta
 To allow it, let `https://nodejs.org/dist/` through your proxy and let programs run from the setup
 folder (an AppLocker or App Control rule for that path), or install Node.js 24 or newer yourself.
 Git must already be installed ([Step 1](#step-1-install-the-tools)): setup downloads only Node.js.
+
+On a Mac without Git Credential Manager, setup asks, then downloads Git Credential Manager's `.tar.gz`
+from its GitHub release (`https://github.com/git-ecosystem/git-credential-manager/releases/`, which
+redirects once to `release-assets.githubusercontent.com`) with the Mac's own curl, at the version and
+SHA-256 checksum the release pins in `downloads.txt`. It checks the download before it unpacks
+anything, unpacks it into its setup folder (`~/.mordecai-setup/gcm`), and runs it from there for
+setup's own Git calls only: it changes no Git setting and installs nothing for the Mac, and the
+Uninstall icon removes it. To allow it, let both addresses through your proxy, or install Git
+Credential Manager yourself (it needs macOS 14 or newer).
 
 **For your IT admin: where AppLocker blocks scripts and programs.** With AppLocker script rules
 enforced, a Manager's double-click (as a standard user, not an administrator) on a downloaded or unzipped

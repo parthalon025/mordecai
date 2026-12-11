@@ -19,13 +19,16 @@ import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
-  downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, npmTrustProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
+  downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
-  UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, macUninstallLine, uninstallLineProblems, noNodeProblem, nodeStepHomeProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
+  UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, macUninstallLine, uninstallLineProblems, noNodeProblem, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
 } from "./mac-harness.mjs";
 import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { XCODE_SELECT_DEFAULT } from "./mac-standin.mjs";
+
+// A file's text, or null when it isn't there (Git's trace is absent when Git never ran).
+const readIfThere = (file) => (fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null);
 
 /** The verdict line, whether it is what the scenario expects, and the exit code. Pure, so the self-test can show it on fixtures. */
 export function verdictLines({ def, verdict, symptom }) {
@@ -252,7 +255,11 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           // Git reached no credential helper but the stand-in (Git's trace), in any run: a real one would sign in for real.
           ...credentialHelperProblems(sandbox),
           // gcmLauncher: Git signed in through the stand-in launcher in that folder of the harness folder (Git's trace).
-          ...(ph.gcmLauncher ? launcherRanProblems(read(sandbox.gitTrace), `${sandbox.harness}/${ph.gcmLauncher}`) : []),
+          ...(ph.gcmLauncher ? launcherRanProblems(readIfThere(sandbox.gitTrace), `${sandbox.harness}/${ph.gcmLauncher}`) : []),
+          // gcmOwn: Git signed in through setup's own copy in the setup folder's gcm folder (Git's trace).
+          ...(ph.gcmOwn ? launcherRanProblems(readIfThere(sandbox.gitTrace), `${sandbox.setup}/gcm`) : []),
+          // gcmStep: the Git Credential Manager part of the Terminal and its dialogs show no home folder and no helper value.
+          ...(ph.gcmStep ? gcmStepProblems({ transcript: r.transcript, dialogs: records.dialogs, home: sandbox.home }) : []),
           // gcmWindows: how many times the stand-in Git Credential Manager opened its sign-in window in this run.
           ...(ph.gcmWindows !== undefined && windows !== ph.gcmWindows ? [`Git Credential Manager opened its sign-in window ${windows} time(s) in this run, not ${ph.gcmWindows}`] : []),
           // noPrivateText: the last message holds no address of the Git host, no id and no home folder.
@@ -265,6 +272,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...(ph.noHomePathInNodeStep ? nodeStepHomeProblems({ transcript: r.transcript, dialogs: records.dialogs, home: sandbox.home }) : []),
           ...setupFolderProblems({ setup: sandbox.setup, has: ph.setupHas, lacks: ph.setupLacks }),
           ...setupNodeProblems(ph.setupNode, sandbox.setup),
+          ...setupGcmProblems(ph.setupGcm, sandbox.setup),
           ...ownNodeProblems(ph.ownNode, records.ownNode),
           ...openedProblems(ph.opened, records.opens),
           ...(ph.noMsCalls ?? []).filter((verb) => calls.some((c) => msVerb(c) === verb)).map((verb) => `ms was asked to '${verb}', which this run must never reach`),
@@ -273,7 +281,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           // xcodeInstallCalls: exactly this many `xcode-select --install` requests (the licence stops make none; the working path one).
           ...xcodeInstallCallProblems(ph.xcodeInstallCalls, records.xcodeSelect),
           // npmInstalls, trustStays, nodeOptionsKept, noTrust: the certificate retry, from the stand-in npm's and ms's logs.
-          ...npmTrustProblems({ npmCalls, msCalls: calls, phase: ph }),
+          ...trustRetryProblems({ npmCalls, msCalls: calls, phase: ph }),
           // globalUnchanged: the run changed no setting outside itself (the sandbox home's .npmrc, .gitconfig and shell profiles).
           ...(ph.globalUnchanged ? globalSettingProblems(settingsBefore, globalSettings(sandbox)) : []),
           // The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock.

@@ -1,5 +1,6 @@
-// npm's failures, one copy for every reader: the installer harness's stand-in npm (fake-npm.mjs), the gate's fixtures
-// (tests/lint/installer-network.mjs) and the setup Module's npm-stop all read these. Each sample is one failure as npm 11 shows it
+// npm's failures, one copy for every reader: the installer harness's stand-in npm (fake-npm.mjs) and the gate's fixtures
+// (tests/lint/installer-network.mjs, including its npm-stop fixtures) read these. The setup Module (setup-check.mjs) never imports
+// them: it ships to Managers, and tests/ does not. Each sample is one failure as npm 11 shows it
 // twice: its error text (the "npm error ..." lines on its error stream) and its debug-log lines (the "<n> error ..." lines it writes
 // to <logs-dir>/<time>-debug-0.log), so the error-text reader and the debug-log reader see the same failure in every stand-in mode.
 // The addresses are made up (.invalid); the reasons are Node.js's own words for each code.
