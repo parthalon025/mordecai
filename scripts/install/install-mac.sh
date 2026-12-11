@@ -558,12 +558,10 @@ setup_updates() {
     # The question's last sentence says where Update Mordecai is from what was made (the Module; the setup folder if it can't run).
     local where
     updates_words question
-    where="$UPDATES_TEXT"
-    [ -n "$where" ] || where="You can also update any time with Update Mordecai in this folder:
-$TOOLS"
+    where="${UPDATES_TEXT:+ $UPDATES_TEXT}"
     if confirm "Check for new versions of Mordecai each week?
 
-When there's a new version, a window asks whether to update. Nothing updates without your click. $where" "Check weekly"; then
+When there's a new version, a window asks whether to update. Nothing updates without your click.$where" "Check weekly"; then
       echo yes > "$TOOLS/check-updates"
     else
       echo no > "$TOOLS/check-updates"
@@ -586,7 +584,7 @@ case $? in
   1) UPDATES_WARNING="" ;;
   *)
     UPDATES_WARNING=""
-    if [ "$FILES_STATE" != made ] || [ "$DESKTOP_STATE" != made ] || [ "$WEEKLY_STATE" = failed ]; then
+    if [ "$FILES_STATE" != made ] || [ "$DESKTOP_STATE" != made ] || [ "$WEEKLY_STATE" = failed ] || [ "$WEEKLY_STATE" = denied ]; then
       UPDATES_WARNING="Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
     fi
     ;;
@@ -650,17 +648,11 @@ elif [ "$WANT_GESTALT" = yes ] && [ "$AGENT_NAMED" = no ]; then
 
 Microsoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $APP_DIR, then update Mordecai."
 fi
-# The closing words from the Module (the update sentence, then the Uninstall sentence): one paragraph, with a line break after a path
-# on its own line. If the Module can't run, only words that are true without it.
+# The closing words from the Module (the update sentence, then the Uninstall sentence), already one paragraph with a line break after a
+# path on its own line. If the Module can't run, only words that are true without it.
 updates_words closing
 CLOSING="$UPDATES_TEXT"
-if [ -z "$CLOSING" ]; then
-  if [ "$FILES_STATE" = made ]; then CLOSING="To update later, double-click Update Mordecai in this folder:$NL$TOOLS"; else CLOSING="To update later, update the way you installed."; fi
-fi
-case "$CLOSING" in
-  *"$NL"*"$NL"*) ;;
-  *) CLOSING="${CLOSING//$NL/ }" ;;
-esac
+[ -n "$CLOSING" ] || CLOSING="To update later, update the way you installed."
 if confirm "$DONE${URL:+
 
 Its link is copied, so you can paste it into an email or chat:
