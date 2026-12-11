@@ -60,7 +60,7 @@ import {
   MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems,
   downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msCallProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   HELD_PROXY, PROXY_ENV_NAMES, callRoute, childrenEndedProblems, canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun,
-  withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT, appBuildProblems, appFilesAsProblems, appLacksProblems, firstAppProblems, tempLacksProblems, lockKeptProblems, OWN_CONFIG_COPY, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz,
+  withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT, appBuildProblems, appFilesAsProblems, appLacksProblems, firstAppProblems, hostCallsFor, tempLacksProblems, lockKeptProblems, OWN_CONFIG_COPY, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz,
   removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems, msOrderProblems, holdFakeMsAccounts, FAKE_MS_OTHER_ACCOUNT,
   FAKE_MS_SEVERAL_ACCOUNTS, msSameEnvProblems,
 } from "./mac-harness.mjs";
@@ -656,6 +656,10 @@ expect("overwrite-config refuses an app folder with no ms.config.json of its own
   const before = answerDialog(SETUP_DIALOGS, dialog("dialog", downloadWords("Mordecai", "mac", "harness@contoso.example"), ["OK"]));
   expect("the default rules answer the words before the download with OK", before.problem === null && before.record.click === "OK" && !before.record.symptom);
   expect("the twins' saw words are the Module's", new RegExp(SCENARIOS["second-computer"].phases[1].saw[1].replace(/^dialog: /, "")).test(listed.text));
+  // The stand-in host writes each line's run as a string ("2"); the phase's lines are found by the phase's number all the same.
+  const hostLog = path.join(dir, "fake-git-host.jsonl");
+  fs.writeFileSync(hostLog, `${JSON.stringify({ run: "1", method: "CONNECT" })}\n${JSON.stringify({ run: "2", method: "CONNECT" })}\n${JSON.stringify({ run: "2", method: "GET" })}\n`);
+  expect("the stand-in host's lines of phase 2 are found by the number 2", hostCallsFor(hostLog, 2).length === 2 && hostCallsFor(hostLog, 1).length === 1 && hostCallsFor(hostLog, 3).length === 0);
   expect("the new computer's checks count app clone among the calls that must keep the Terminal", testMsConsole([{ argv: ["app", "clone", "--app", "x", "/t"], stdout: "redirected" }]).length === 1);
 }
 // old-module (#383): the app folder's setup Module becomes one that knows retry-env but not curl-stop, the word the Update icon looks

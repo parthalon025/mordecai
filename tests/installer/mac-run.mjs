@@ -19,7 +19,7 @@ import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, childrenEndedProblems, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, resolveAppFolder, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msCallProblems, appBuildProblems, appFilesAsProblems,
-  lockKeptProblems, msVerb, newSandbox, pinnedCli, msOrderProblems, appLacksProblems, firstAppProblems, tempLacksProblems,
+  lockKeptProblems, msVerb, newSandbox, pinnedCli, msOrderProblems, appLacksProblems, firstAppProblems, hostCallsFor, tempLacksProblems,
   clipboardProblems, shareLaterProblems, downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   canaryProblems, curlProxiedProblems, envProxyProblems, msSameEnvProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
@@ -267,7 +267,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       // Git's event trace holds the run's own proxy variables; a user name and password in them is written <credentials> (#381, #382).
       hideTraceCredentials(sandbox.gitTrace2);
       const pushes = pushRoutes(sandbox, proxied.standIn, pushesBefore);
-      const hostCalls = readJsonLines(sandbox.gitHostLog).filter((c) => c.run === i + 1);
+      const hostCalls = hostCallsFor(sandbox.gitHostLog, i + 1);
       log(`\n### What happened (${r.seconds} s, exit code ${r.exitCode})`);
       r.events.forEach(log);
       log(`\n### Terminal\n${r.transcript}`);

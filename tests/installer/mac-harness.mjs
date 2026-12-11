@@ -43,6 +43,8 @@ const readJsonLines = (file, skip = 0) =>
     ? fs.readFileSync(file, "utf8").split("\n").filter((l) => l.trim()).slice(skip).map((l) => JSON.parse(l))
     : [];
 export const countLines = (file) => readJsonLines(file).length;
+/** The stand-in Git host's log lines for phase `run` (1, 2, ...): the host writes the run as it read it from its words file, a string. */
+export const hostCallsFor = (file, run) => readJsonLines(file).filter((c) => String(c.run) === String(run));
 export { readJsonLines };
 // Built from the escape character (no control characters in a regex literal: eslint's no-control-regex).
 const ESC = String.fromCharCode(27);
