@@ -158,7 +158,11 @@ import {
   clearTool,
   errorLine,
   foreignSdkImports,
+  gcmHelper,
+  gcmReading,
   gcmSaid,
+  gcmState,
+  gcmStateAnswer,
   gcmStop,
   GIT_FLOOR,
   gestaltNamed,
@@ -622,6 +626,67 @@ export function gcmLiteralProblems(rel, text) {
   return codeLines(rel, text)
     .filter(({ line }) => GCM_WORDS.some((re) => re.test(line)))
     .map(({ n }) => `${rel}:${n}: holds a Git Credential Manager stop's words. Take them from the Module (setup-check.mjs gcm-stop or gcm-said; install-windows.mjs imports gcmStop and gcmSaid), so every route says the same.`);
+}
+
+// The Git Credential Manager check's place (spec #369 decision 10, #374): on every route it comes after the Node.js check, at its place
+// in one order (the folder check, Windows only, #308; this check; the earlier-publish question, #347), and before the setup-tool step
+// and the sign-in. Each route's markers, as regexes on code lines: where the Node.js check is (the route without PowerShell has it in
+// install-windows.cmd, which starts install-windows.mjs only after it, so its file starts there), the check's calls, the neighbours
+// (a ticket that builds one adds its marker here; null until then), the setup-tool step and the sign-in step.
+export const GCM_ORDER = {
+  "scripts/install/install-windows.ps1": {
+    node: /^\s*Write-Step 'Checking for Node\.js'/,
+    check: /^\s*\$\w+\s*=\s*Read-GcmState\b/,
+    before: [["the folder check (#308)", /\bfolder-stop\b/]],
+    after: [],
+    tool: /^\s*Write-Step "Getting Microsoft's setup tool"/,
+    signIn: /^\s*Write-Step 'Signing in to Microsoft 365'/,
+  },
+  "scripts/install/install-windows.mjs": {
+    node: null,
+    check: /\bgcmStateAnswer\(/,
+    before: [],
+    after: [],
+    tool: /^\s*step\("Getting Microsoft's setup tool"\)/,
+    signIn: /^\s*step\("Signing in to Microsoft 365"\)/,
+  },
+  "scripts/install/install-mac.sh": {
+    node: /^\s*step "Checking for Node\.js"/,
+    check: /^\s*gcm_state\s*$/,
+    before: [],
+    after: [],
+    tool: /^\s*step "Getting Microsoft's setup tool"/,
+    signIn: /^\s*step "Signing in to Microsoft 365"/,
+  },
+};
+/** Where each route's Git Credential Manager check stands (`texts`: an installer's path to its text), as one problem each. */
+export function gcmOrderProblems(texts, order = GCM_ORDER) {
+  const problems = [];
+  for (const [rel, m] of Object.entries(order)) {
+    const code = codeLines(rel, texts[rel] ?? "");
+    const first = (re) => code.find(({ line }) => re.test(line))?.n ?? 0;
+    const checks = code.filter(({ line }) => m.check.test(line)).map(({ n }) => n);
+    if (!checks.length) {
+      problems.push(`${rel}: runs no Git Credential Manager check (setup-check.mjs gcm-state) before the setup-tool step.`);
+      continue;
+    }
+    const [early, late] = [Math.min(...checks), Math.max(...checks)];
+    const node = m.node ? first(m.node) : 0;
+    if (m.node && (!node || node > early)) problems.push(`${rel}:${early}: the Git Credential Manager check comes before the Node.js check${node ? ` (line ${node})` : ""}; it comes after it.`);
+    for (const [what, re] of [["the setup-tool step", m.tool], ["the sign-in", m.signIn]]) {
+      const at = first(re);
+      if (!at || at < late) problems.push(`${rel}:${late}: the Git Credential Manager check comes after ${what}${at ? ` (line ${at})` : " (not found)"}; it comes before it.`);
+    }
+    for (const [what, re] of m.before) {
+      const at = first(re);
+      if (at && at > early) problems.push(`${rel}:${at}: ${what} comes after the Git Credential Manager check (line ${early}); it comes before it.`);
+    }
+    for (const [what, re] of m.after) {
+      const at = first(re);
+      if (at && at < late) problems.push(`${rel}:${at}: ${what} comes before the Git Credential Manager check (line ${late}); it comes after it.`);
+    }
+  }
+  return problems;
 }
 
 /** The frozen files that `listing(folder)` (the names in a folder, "." for the top) doesn't list, by exact name: a case-only rename counts. */
@@ -2547,6 +2612,218 @@ function lint() {
     literal("a comment that names the sentence", "scripts/install/install-mac.sh", `# the stop says "${STOPS.mac.missing}"\n`, 0);
     literal("the Module itself", "scripts/install/setup-check.mjs", `const S = "${STOPS.windows.missing}";\n`, 0);
     for (const rel of files) failures.push(...gcmLiteralProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
+  }
+  // The check before the sign-in (setup-check.mjs gcmState, gcm-state; spec #369 decision 1, #374): it mirrors the pinned tool's own
+  // check, rule for rule, with an injected program runner. A computer here is what each start answers (by name, or a full path),
+  // what `git --exec-path` and `git config --get-all credential.helper` answer, and which PATH folders hold an executable.
+  {
+    const startError = (outcome) => {
+      if (outcome === "exit") return Object.assign(new Error("Command failed: --version"), { status: 1 });
+      return Object.assign(new Error(`spawn ${outcome}`), { code: outcome, ...(outcome === "EBADARCH" ? { errno: -86 } : {}) });
+    };
+    // computer: { platform, byName: { name: outcome }, files: { full path: outcome }, execPath (string, or null when it fails),
+    // helpers (the lines, or null when git config fails), PATH (folders), executables (full paths) }. An outcome is "ok", "ENOENT",
+    // "EACCES", "EBADARCH" or "exit" (a non-zero --version). Every start is recorded, so a fixture can say what was never tried.
+    const runnerFor = (computer) => {
+      const started = [];
+      const platform = computer.platform ?? "darwin";
+      const sep = platform === "win32" ? ";" : ":";
+      return {
+        started,
+        options: {
+          platform,
+          env: { PATH: (computer.PATH ?? []).join(sep) },
+          start: (file) => {
+            started.push(file);
+            const outcome = /[\\/]/.test(file) ? (computer.files?.[file] ?? "ENOENT") : (computer.byName?.[file] ?? "ENOENT");
+            return outcome === "ok" ? { success: true } : { success: false, error: startError(outcome) };
+          },
+          git: (args) => {
+            if (args[0] === "--exec-path") return computer.execPath ? { success: true, stdout: `${computer.execPath}\n` } : { success: false, stdout: "" };
+            if (computer.helpers === null) return { success: false, stdout: "" };
+            const lines = computer.helpers ?? [];
+            return lines.length ? { success: true, stdout: `${lines.join("\n")}\n` } : { success: false, stdout: "" };
+          },
+          isExecutable: (file) => (computer.executables ?? []).includes(file),
+        },
+      };
+    };
+    const GCM = "git-credential-manager";
+    const MAC_DIR = "/usr/local/share/gcm-core";
+    const MAC_GCM = `${MAC_DIR}/${GCM}`;
+    const MAC_EXEC = "/Library/Developer/CommandLineTools/usr/libexec/git-core";
+    const WIN_EXEC = "C:\\Program Files\\Git\\mingw64\\libexec\\git-core";
+    const WIN_BIN_GCM = "C:\\Program Files\\Git\\mingw64\\bin\\git-credential-manager.exe";
+    const onPath = { byName: { [GCM]: "ok" }, PATH: ["/usr/bin", MAC_DIR], executables: [MAC_GCM], execPath: MAC_EXEC };
+    const SECRET = "!f() { echo password=fixture-not-a-secret; }; f";
+    const STATE_TESTS = [
+      // Lookup and order.
+      ["found on PATH, set up", { ...onPath, helpers: ["manager"] }, "ready"],
+      ["found on PATH, not set up: the first PATH folder that holds an executable of that name", { ...onPath, PATH: ["/usr/bin", "/opt/empty", MAC_DIR, "/opt/later"], executables: [MAC_GCM, `/opt/later/${GCM}`], helpers: [] }, `not-set-up !'${MAC_GCM}'`],
+      ["found on PATH, a folder ahead holds one that isn't executable", { ...onPath, PATH: ["/opt/plain", MAC_DIR], executables: [MAC_GCM], helpers: [] }, `not-set-up !'${MAC_GCM}'`],
+      ["only in the exec-path", { execPath: MAC_EXEC, files: { [`${MAC_EXEC}/${GCM}`]: "ok" }, helpers: [] }, `not-set-up !'${MAC_EXEC}/${GCM}'`],
+      ["only in the Windows bin folder", { platform: "win32", execPath: WIN_EXEC, files: { [WIN_BIN_GCM]: "ok" }, helpers: [] }, `not-set-up !'${WIN_BIN_GCM}'`],
+      ["only in the Windows bin folder, set up", { platform: "win32", execPath: WIN_EXEC, files: { [WIN_BIN_GCM]: "ok" }, helpers: ["manager"] }, "ready"],
+      ["only the -core name", { byName: { [`${GCM}-core`]: "ok" }, PATH: [MAC_DIR], executables: [`${MAC_GCM}-core`], execPath: MAC_EXEC, helpers: [] }, `not-set-up !'${MAC_GCM}-core'`],
+      ["the first name won't start and -core starts", { byName: { [GCM]: "EACCES", [`${GCM}-core`]: "ok" }, PATH: [MAC_DIR], executables: [`${MAC_GCM}-core`], execPath: MAC_EXEC, helpers: ["manager-core"] }, "ready"],
+      ["both names not found", { execPath: MAC_EXEC, helpers: ["manager"] }, "missing"],
+      ["both names not found, on Windows", { platform: "win32", execPath: WIN_EXEC, helpers: ["manager"] }, "missing"],
+      ["the first name missing and -core won't start", { byName: { [`${GCM}-core`]: "exit" }, execPath: MAC_EXEC, helpers: ["manager"] }, "wont-start"],
+      ["a permission refusal", { byName: { [GCM]: "EACCES" }, execPath: MAC_EXEC, helpers: ["manager"] }, "wont-start"],
+      ["a wrong-chip refusal", { byName: { [GCM]: "EBADARCH" }, execPath: MAC_EXEC, helpers: ["manager"] }, "wont-start"],
+      ["a non-zero --version", { byName: { [GCM]: "exit" }, execPath: MAC_EXEC, helpers: ["manager"] }, "wont-start"],
+      ["one in the exec-path that won't start", { files: { [`${MAC_EXEC}/${GCM}`]: "EACCES" }, execPath: MAC_EXEC, helpers: ["manager"] }, "wont-start"],
+      ["git --exec-path failing: a PATH-only lookup", { files: { [`${MAC_EXEC}/${GCM}`]: "ok" }, execPath: null, helpers: ["manager"] }, "missing"],
+      // The helper values.
+      ["manager", { ...onPath, helpers: ["manager"] }, "ready"],
+      ["manager-core", { ...onPath, helpers: ["  manager-core  "] }, "ready"],
+      ["a Mac path", { ...onPath, helpers: [MAC_GCM] }, "ready"],
+      ["a quoted Windows path with .exe", { platform: "win32", execPath: WIN_EXEC, files: { [WIN_BIN_GCM]: "ok" }, helpers: ['"C:/Program Files/Git/mingw64/bin/git-credential-manager.exe"'] }, "ready"],
+      ["the !'<path>' form, after an empty entry", { ...onPath, helpers: ["", "!'/Users/someone/gcm launcher/git-credential-manager'"] }, "ready"],
+      ["osxkeychain", { ...onPath, helpers: ["osxkeychain"] }, `not-set-up !'${MAC_GCM}'`],
+      ["a name that only starts the same", { ...onPath, helpers: ["/opt/git-credential-manager-helper"] }, `not-set-up !'${MAC_GCM}'`],
+      ["an empty value", { ...onPath, helpers: [""] }, `not-set-up !'${MAC_GCM}'`],
+      ["none at all", { ...onPath, helpers: [] }, `not-set-up !'${MAC_GCM}'`],
+      ["git config failing", { ...onPath, helpers: null }, `not-set-up !'${MAC_GCM}'`],
+      ["a made-up inline secret helper", { ...onPath, helpers: [SECRET] }, `not-set-up !'${MAC_GCM}'`],
+    ];
+    for (const [what, computer, want] of STATE_TESTS) {
+      const { options } = runnerFor(computer);
+      let got;
+      try {
+        got = gcmState(options);
+      } catch (error) {
+        got = `threw ${error instanceof Error ? error.message : String(error)}`;
+      }
+      if (got !== want) failures.push(`self-test: gcmState (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    }
+    // -core is tried only when the first name fails, and git --exec-path failing means no exec-path file is ever started.
+    {
+      const { started, options } = runnerFor({ ...onPath, helpers: ["manager"] });
+      gcmState(options);
+      if (started.some((f) => f.includes("-core"))) failures.push(`self-test: gcmState tried the -core name though the first name started (${started.join(", ")})`);
+      const noExec = runnerFor({ files: { [`${MAC_EXEC}/${GCM}`]: "ok" }, execPath: null, helpers: [] });
+      gcmState(noExec.options);
+      if (noExec.started.some((f) => /[\\/]/.test(f))) failures.push(`self-test: gcmState started a file by path though git --exec-path failed (${noExec.started.join(", ")})`);
+    }
+    // The answer never holds a helper value it read: the secret helper's text is in no answer and no stop.
+    {
+      const { options } = runnerFor({ ...onPath, helpers: [SECRET] });
+      const answer = gcmStateAnswer(options);
+      const said = [answer.text, ...["windows", "mac"].flatMap((p) => ["missing", "not-set-up", "wont-start"].map((k) => gcmStop(p, k)))].join("\n");
+      if (said.includes("fixture-not-a-secret") || said.includes("echo password")) failures.push("self-test: a gcm-state answer or a Git Credential Manager stop holds the helper value it read");
+      if (answer.status !== 0) failures.push(`self-test: gcmStateAnswer on a found, unset program gave exit ${answer.status}`);
+    }
+    // Any error is no word and a non-zero exit: a runner that throws, and a program found by name that no PATH folder holds.
+    for (const [what, options] of [
+      ["a runner that throws", { ...runnerFor(onPath).options, start: () => { throw new Error("the runner broke"); } }],
+      ["a Git runner that throws", { ...runnerFor(onPath).options, git: () => { throw new Error("the runner broke"); } }],
+      ["found by name, but no PATH folder holds it", runnerFor({ ...onPath, PATH: ["/usr/bin"], helpers: [] }).options],
+    ]) {
+      const answer = gcmStateAnswer(options);
+      if (answer.status === 0 || answer.text !== "") failures.push(`self-test: gcmStateAnswer (${what}) gave exit ${answer.status} and ${JSON.stringify(answer.text)}, expected no word and a non-zero exit`);
+    }
+    // The reader every route uses: only exit 0 with a known word is acted on; anything else is "go on" (null).
+    const READ_TESTS = [
+      [0, "ready", { kind: "ready", helper: "" }],
+      [0, "missing\n", { kind: "missing", helper: "" }],
+      [0, "wont-start", { kind: "wont-start", helper: "" }],
+      [0, `not-set-up !'${MAC_GCM}'`, { kind: "not-set-up", helper: `!'${MAC_GCM}'` }],
+      [1, "ready", null],
+      [2, "", null],
+      [0, "", null],
+      [0, "maybe", null],
+      [0, "not-set-up", null],
+      [0, "not-set-up osxkeychain", null],
+      [0, "Usage: node setup-check.mjs", null],
+    ];
+    for (const [status, text, want] of READ_TESTS) {
+      const got = gcmReading(status, text);
+      if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: gcmReading(${status}, ${JSON.stringify(text)}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    }
+    // The command on this computer answers with a known word and exit 0, or nothing and a non-zero exit: never anything else.
+    const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-state"], { encoding: "utf8" });
+    if (!(run.status === 0 && gcmReading(0, run.stdout)) && !(run.status !== 0 && run.stdout === "")) failures.push(`self-test: setup-check.mjs gcm-state gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    // gcm-helper: "!", the path in single quotes, each ' written as '\''; each matches the tool's helper pattern.
+    const TOOL_HELPER = /(?:^|[\\/])git-credential-manager(?:-core)?(?:\.exe)?(?:["']|\s|$)/i;
+    for (const [file, want] of [
+      ["/Users/someone/.mordecai-setup/gcm/git-credential-manager", "!'/Users/someone/.mordecai-setup/gcm/git-credential-manager'"],
+      ["/Users/some one/gcm launcher/git-credential-manager", "!'/Users/some one/gcm launcher/git-credential-manager'"],
+      ["/Users/o'brien/.mordecai-setup/gcm/git-credential-manager", "!'/Users/o'\\''brien/.mordecai-setup/gcm/git-credential-manager'"],
+    ]) {
+      const got = gcmHelper(file);
+      if (got !== want || !got.startsWith("!") || !TOOL_HELPER.test(got)) failures.push(`self-test: gcmHelper(${JSON.stringify(file)}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      const cli = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-helper", file], { encoding: "utf8" });
+      if (cli.status !== 0 || cli.stdout !== `${want}\n`) failures.push(`self-test: setup-check.mjs gcm-helper (${JSON.stringify(file)}) gave exit ${cli.status} and ${JSON.stringify(cli.stdout)}`);
+    }
+    const none = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-helper"], { encoding: "utf8" });
+    if (none.status === 0) failures.push("self-test: setup-check.mjs gcm-helper with no path gave exit 0");
+    // The check's place: red on each route out of order, green on the real files.
+    const real = Object.fromEntries(Object.keys(GCM_ORDER).map((rel) => [rel, fs.readFileSync(path.join(APP, rel), "utf8")]));
+    const orderCase = (what, texts, count, order) => {
+      const got = gcmOrderProblems(texts, order);
+      if (got.length !== count) failures.push(`self-test: the Git Credential Manager check's place, ${what}: expected ${count} problem(s), got ${got.length}: ${JSON.stringify(got)}`);
+    };
+    const PS = "scripts/install/install-windows.ps1";
+    const MJS = "scripts/install/install-windows.mjs";
+    const MAC = "scripts/install/install-mac.sh";
+    const psFixture = (...steps) => ({ ...real, [PS]: steps.join("\r\n") });
+    const NODE_PS = "Write-Step 'Checking for Node.js'";
+    const CHECK_PS = "$gcmKind = Read-GcmState";
+    const TOOL_PS = "Write-Step \"Getting Microsoft's setup tool\"";
+    const SIGN_PS = "Write-Step 'Signing in to Microsoft 365'";
+    const FOLDER_PS = "$folder = & node $SetupCheck folder-stop $wordsFile $AppDir $Tools $HOME $env:SystemDrive";
+    orderCase("the real installers", real, 0);
+    orderCase("the PowerShell route in order", psFixture(NODE_PS, CHECK_PS, TOOL_PS, SIGN_PS), 0);
+    orderCase("the PowerShell route with no check", psFixture(NODE_PS, TOOL_PS, SIGN_PS), 1);
+    orderCase("the PowerShell route's check before the Node.js check", psFixture(CHECK_PS, NODE_PS, TOOL_PS, SIGN_PS), 1);
+    orderCase("the PowerShell route's check after the setup-tool step", psFixture(NODE_PS, TOOL_PS, CHECK_PS, SIGN_PS), 1);
+    orderCase("the PowerShell route's check after the sign-in", psFixture(NODE_PS, TOOL_PS, SIGN_PS, CHECK_PS), 2);
+    orderCase("a comment that names the check doesn't count", psFixture(NODE_PS, `# ${CHECK_PS}`, TOOL_PS, SIGN_PS), 1);
+    orderCase("the folder check before this check", psFixture(NODE_PS, FOLDER_PS, CHECK_PS, TOOL_PS, SIGN_PS), 0);
+    orderCase("the folder check after this check", psFixture(NODE_PS, CHECK_PS, FOLDER_PS, TOOL_PS, SIGN_PS), 1);
+    const later = { ...GCM_ORDER, [PS]: { ...GCM_ORDER[PS], after: [["the earlier-publish question (#347)", /\bearlier-publish\b/]] } };
+    orderCase("a neighbour that comes after this check, in order", psFixture(NODE_PS, CHECK_PS, "$x = Read-SetupCheck earlier-publish", TOOL_PS, SIGN_PS), 0, later);
+    orderCase("a neighbour that comes after this check, before it", psFixture(NODE_PS, "$x = Read-SetupCheck earlier-publish", CHECK_PS, TOOL_PS, SIGN_PS), 1, later);
+    orderCase("the route without PowerShell's check after the setup-tool step", { ...real, [MJS]: 'step("Getting Microsoft\'s setup tool");\nconst x = gcmStateAnswer();\nstep("Signing in to Microsoft 365");\n' }, 1);
+    orderCase("the Mac's second check after the setup-tool step", { ...real, [MAC]: 'step "Checking for Node.js"\ngcm_state\nstep "Getting Microsoft\'s setup tool"\ngcm_state\nstep "Signing in to Microsoft 365"\n' }, 1);
+    orderCase("the Mac's check before the Node.js check", { ...real, [MAC]: 'gcm_state\nstep "Checking for Node.js"\nstep "Getting Microsoft\'s setup tool"\nstep "Signing in to Microsoft 365"\n' }, 1);
+    // The PowerShell route's reader of gcm-state (Read-GcmState), run in Windows PowerShell with Read-SetupCheck standing in for the
+    // command: only exit 0 with a known word is acted on. (The route without PowerShell reads with gcmReading itself; the Mac's reader
+    // is proven by tests/installer/mac-selftest.mjs.)
+    if (process.platform === "win32") {
+      const psText = fs.readFileSync(path.join(APP, PS), "utf8");
+      const fn = psText.match(/^function Read-GcmState \{[\s\S]*?^\}/m)?.[0] ?? "function Read-GcmState { return 'broken' }";
+      const cases = [
+        ["ready", 0, "ready"],
+        ["wont-start", 0, "wont-start"],
+        ["missing", 0, "missing"],
+        ["not-set-up !'C:\\Program Files\\Git\\mingw64\\bin\\git-credential-manager.exe'", 0, "not-set-up"],
+        ["ready", 1, ""],
+        ["", 2, ""],
+        ["", 0, ""],
+        ["maybe", 0, ""],
+        ["not-set-up", 0, ""],
+        ["not-set-up manager", 0, ""],
+        ["READY", 0, ""],
+      ];
+      const script = [
+        "function Read-SetupCheck { $global:LASTEXITCODE = [int]$env:STUB_CODE; return [string]$env:STUB_ANSWER }",
+        fn,
+        "$k = Read-GcmState",
+        "[Console]::Out.Write('[' + $k + ']')",
+      ].join("\r\n");
+      const file = path.join(os.tmpdir(), `mordecai-gcm-reader-${process.pid}.ps1`);
+      fs.writeFileSync(file, script);
+      try {
+        for (const [answer, code, want] of cases) {
+          const r = spawnSync("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file], { encoding: "utf8", env: { ...process.env, STUB_ANSWER: answer, STUB_CODE: String(code) } });
+          if (r.stdout !== `[${want}]`) failures.push(`self-test: install-windows.ps1's Read-GcmState read exit ${code} with ${JSON.stringify(answer)} as ${JSON.stringify(r.stdout)}, expected [${want}]`);
+        }
+      } finally {
+        fs.rmSync(file, { force: true });
+      }
+    }
   }
   // The relay the Windows installers run every setup tool call through: the program's error stream on this window as it comes
   // and whole in the file, its exit code ours; a program that can't start gives exit 1 and the file its error.

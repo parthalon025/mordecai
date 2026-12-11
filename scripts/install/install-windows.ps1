@@ -303,6 +303,16 @@ function Get-RegisterStop([string]$First, [string]$Advice) {
   return $today
 }
 
+# What setup-check.mjs gcm-state says, read the way every route reads it (gcmReading): ready, missing, wont-start or not-set-up, only on
+# exit 0 with a known word; '' for anything else (the check couldn't run), which means go on as today.
+function Read-GcmState {
+  $answer = Read-SetupCheck gcm-state
+  if ($LASTEXITCODE -ne 0) { return '' }
+  if ($answer -cmatch '\A(ready|missing|wont-start)\z') { return $answer }
+  if ($answer -cmatch "\Anot-set-up !'.+\z") { return 'not-set-up' }
+  return ''
+}
+
 function Get-FirstUrl([string]$text) {
   $m = [regex]::Match($text, 'https://[^\s"''<>]+')
   if ($m.Success) { return $m.Value }
@@ -664,6 +674,17 @@ if ($nodeMajor -lt $NodeFloor) {
     if ($WingetHex) { Install-OwnNode -OldMajor $nodeMajor -Hex $WingetHex }
     elseif ((Get-NodeMajor) -lt $NodeFloor) { Stop-Setup "Node.js $NodeFloor or newer was not found. Close this window and double-click Install-Mordecai again. If it still stops here, install the LTS version from nodejs.org." }
   }
+}
+
+# Git Credential Manager, checked the setup tool's way (setup-check.mjs gcm-state; spec #369): the tool won't register the app without
+# it, so a computer whose Git doesn't use it, or where Windows won't start it, stops here, before the setup tool and the sign-in. Windows
+# never downloads it and never sets a helper. Nothing is shown when it is ready, and a check that couldn't run goes on as today (the
+# tool's own check still stands behind it).
+$gcmKind = Read-GcmState
+if ($gcmKind -and $gcmKind -ne 'ready') {
+  $gcmStop = Read-SetupCheck gcm-stop windows $gcmKind
+  if ($LASTEXITCODE -ne 0 -or -not $gcmStop) { $gcmStop = "Setup couldn't finish getting ready to sign in. Please open an issue on Mordecai's GitHub page with the text in the black window." }
+  Stop-Setup $gcmStop
 }
 
 Write-Step "Getting Microsoft's setup tool"
