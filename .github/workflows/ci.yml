@@ -357,7 +357,7 @@ jobs:
     runs-on: macos-15
     # The harness's own limits add up to 110 minutes in the worst case for the eight (40 for fresh with the real build, 10 for each of the
     # other seven). The scenarios step carries that limit, so one that runs out counts as a failure and the logs are still uploaded; the
-    # upload, Node.js, Git Credential Manager, certificate, sign-in and register fault, account question, connector action, Git, Git and Apple tool, npm and pin-check
+    # skip, upload, Node.js, Git Credential Manager, certificate, sign-in and register fault, account question, connector action, Git, Git and Apple tool, npm and pin-check
     # steps have limits of their own (each scenario takes well under a minute with the fake build). The job's own limit is above their sum
     # (340 minutes), so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too. A ticket that
     # adds a step or raises a step's limit raises this one with it.

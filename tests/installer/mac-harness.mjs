@@ -13,7 +13,7 @@ import zlib from "node:zlib";
 import { FAKE_GIT, GIT_TRACE2_ENV_VARS, PATH_GIT_MODES, otherHelpers, pushRoute, tracedPushes } from "./fake-git.mjs";
 import { CHIPS, CURL_MODES, CURL_NETWORKS, XCODE_SELECT_MODES } from "./mac-standin.mjs";
 import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
-import { trustsComputerCertificates } from "../../scripts/install/setup-check.mjs";
+import { SKIP_PHRASES, trustsComputerCertificates } from "../../scripts/install/setup-check.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const REPO_ROOT = path.resolve(HERE, "..", "..");
@@ -1408,21 +1408,31 @@ export function msCallCountProblems(counts, calls) {
 const isAppInstall = (call) => ["install", "i", "ci"].includes(call.argv?.[0]) && !call.argv.includes("--prefix");
 const isBuild = (call) => call.argv?.[0] === "run" && call.argv?.[1] === "build";
 
+// The skip's words: the Module's own phrase (SKIP_PHRASES.skip), any run of spaces between words, so a change of wording there moves it too.
+export const SKIP_WORDS_PATTERN = new RegExp(SKIP_PHRASES.skip.split(/\s+/).map((word) => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("\\s+"));
+
 /**
  * The guard by a phase's last app install (#386; the Windows harness's Test-AppBuild), which the stand-in setup tool's local-build refusal
  * was until a Git-backed deploy stopped needing a build folder: if that install exited 0, exactly one `npm run build` followed it. If it
  * failed, no `npm run build` followed it (#388), and: when the Terminal (`window`) shows the skip's words, setup skipped its own check, so
  * the uploaded commit (`appDir`'s Git) carries the release's package-lock.json (`release`, lockKeptProblems), a publish that failed after
  * the skip included; else, when a stop ended the phase (`stopped`), no git push (`pushes`, this phase's count from Git's event trace) and
- * no `ms app deploy` ran after it. A phase with no app install has nothing to hold.
+ * no `ms app deploy` ran after it. A good install never shows the skip's words and never calls `ms app build-status`. A phase with no
+ * app install has nothing to hold.
  */
-export const SKIP_WORDS_PATTERN = /skips\s+its\s+own\s+check\s+of\s+the\s+app/;
 export function appBuildProblems({ npmCalls = [], msCalls = [], pushes = 0, stopped = false, window = "", appDir = "", release = "" }) {
   const at = npmCalls.findLastIndex(isAppInstall);
   if (at < 0) return [];
   const last = npmCalls[at];
   const builds = npmCalls.slice(at + 1).filter(isBuild).length;
-  if (last.exit === 0) return builds === 1 ? [] : [`the app's install worked, but ${builds} npm run build followed it, not one`];
+  if (last.exit === 0) {
+    // A good install never shows the skip's words and never asks for Microsoft's build report (#388).
+    return [
+      ...(builds === 1 ? [] : [`the app's install worked, but ${builds} npm run build followed it, not one`]),
+      ...(SKIP_WORDS_PATTERN.test(window) ? ["the app's install worked, but the Terminal shows the skip's words"] : []),
+      ...(msCalls.some((c) => msVerb(c) === "app build-status") ? ["the app's install worked, but 'ms app build-status' was called"] : []),
+    ];
+  }
   if (SKIP_WORDS_PATTERN.test(window)) {
     return [
       ...(builds ? [`the app's install failed and setup skipped its own check, but ${builds} npm run build followed it`] : []),

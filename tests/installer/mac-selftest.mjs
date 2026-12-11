@@ -57,7 +57,7 @@ import {
   NODE_MODES, prepareDownloads, LINE_ROUTES, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macGuideLine, lineAddressProblems, lineRoute, exitStatusProblems, noAppFolderProblems, curlAskedProblems, withoutJobControlNoise, LINE_SHELLS, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, gcmStepProblems, setupGcmProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, shareLaterProblems, clipboardProblems, setupNodeProblems, sudoProblems,
   writeGcmLauncher, DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msCallProblems, msOrderProblems, holdFakeMsAccounts, FAKE_MS_OTHER_ACCOUNT, FAKE_MS_SEVERAL_ACCOUNTS, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   HELD_PROXY, PROXY_ENV_NAMES, callRoute, childrenEndedProblems, canaryProblems, curlProxiedProblems, envProxyProblems, msSameEnvProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun, withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT,
-  appBuildProblems, lockKeptProblems, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
+  SKIP_WORDS_PATTERN, appBuildProblems, lockKeptProblems, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, CURL_NETWORKS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, curlArgsLogged, curlGetsThrough, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { linePhaseProblem } from "./mac-run.mjs";
@@ -65,7 +65,7 @@ import { readGuide } from "../lint/installer.mjs";
 import { ACCOUNT_QUESTION_NOT_SAW, ACCOUNT_SCENARIOS, BEFORES, CHECKS, CI_GROUPS, SHARE_SCENARIOS, CONSOLE_ANSWERS, ENTRIES, FAULT_SCENARIOS, GCM_SCENARIOS, LINE_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, GIT_TRACE2_ENV_VARS, PATH_GIT_MODES, hideTraceCredentials, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
-import { accountState, accountWords, parseMacProxy, shareClosing, uploadWords } from "../../scripts/install/setup-check.mjs";
+import { SKIP_PHRASES, accountState, accountWords, parseMacProxy, shareClosing, uploadWords } from "../../scripts/install/setup-check.mjs";
 import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
 import { npmAnswer } from "./fake-npm.mjs";
@@ -1418,6 +1418,13 @@ expect("FAKE_MS_FAIL=link still prints no address and exits 1", linkFail.status 
   expect("guard: a failed install that ended in a stop, then a push, is red", /upload/.test(appBuildProblems({ npmCalls: [installFailed], msCalls: [], pushes: 1, stopped: true }).join()));
   expect("guard: a failed install that ended in a stop, then a deploy, is red", /app deploy/.test(appBuildProblems({ npmCalls: [installFailed], msCalls: [deployCall(1, 5)], pushes: 0, stopped: true }).join()));
   expect("guard: a phase with no app install has nothing to hold", appBuildProblems({ npmCalls: [tool], msCalls: [], pushes: 0, stopped: true }).length === 0);
+  // A good install never shows the skip's words and never asks for Microsoft's build report (#388): both red on any phase.
+  const skipLine = "Setup couldn't download the parts the app is built from, so it skips its own check of the app and goes on.";
+  const buildStatus = { argv: ["app", "build-status", "--show-log"], exit: 0, at: "2026-12-11T10:00:08.000Z" };
+  expect("guard: a good install whose Terminal shows the skip's words is red", /skip's words/.test(appBuildProblems({ npmCalls: [tool, installOk, build(3)], msCalls: [], pushes: 1, stopped: false, window: skipLine }).join()));
+  expect("guard: a good install, then ms app build-status, is red", /build-status/.test(appBuildProblems({ npmCalls: [tool, installOk, build(3)], msCalls: [buildStatus, deployCall(0, 9)], pushes: 1, stopped: false }).join()));
+  // The guard's skip pattern is the Module's own phrase (SKIP_PHRASES.skip): a change of wording there turns this red, not the guard blind.
+  expect("guard: the skip pattern matches the Module's skip phrase", new RegExp(`^(?:${SKIP_WORDS_PATTERN.source})$`).test(SKIP_PHRASES.skip));
   const deployed = readJsonLines(native.log);
   expect("lockKept: the uploaded commit's lock is the release's", lockKeptProblems({ appDir: native.copy, msCalls: deployed, release: releaseLock }).length === 0);
   expect("lockKept: a lock that differs from the release's is red", /package-lock\.json/.test(lockKeptProblems({ appDir: native.copy, msCalls: deployed, release: `${releaseLock} ` }).join()));
