@@ -167,16 +167,20 @@ export const SCENARIOS = {
     ],
   },
   "desktop-unwritable": {
-    description: "A first install on a Mac whose Desktop cannot be written (desktop-unwritable: macOS's Desktop prompt answered Don't Allow, or a profile that denies it): setup must warn that the icons are not on the desktop and open the setup folder, and neither the weekly question nor the closing dialog may say \"on your desktop\". Red until the Mac installer checks each Desktop copy (#287): today no warning shows, both dialogs promise an icon that is not there, and setup opens nothing.",
-    expect: "red",
-    expectSymptom: "^check failed: the Manager was never shown: dialog: Mordecai is published, but setup couldn't put .* \\(and 3 more",
+    description: "A first install on a Mac whose Desktop cannot be written (desktop-unwritable: macOS's Desktop prompt answered Don't Allow, or a profile that denies it): setup checks each Desktop copy, opens the setup folder, warns that the icons are not on the desktop (the Module's Mac words for a denied Desktop), and neither the weekly question nor the closing dialog says \"on your desktop\": both name the setup folder. Green since #287 (the phase's dialog rule answers the warning with OK, as no symptom).",
+    expect: "green",
     phases: [
       {
         entry: "get-mordecai",
         before: "desktop-unwritable",
         desktopRefused: true,
-        saw: ["dialog: Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons on your desktop\\."],
+        dialogs: [{ match: "^Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons on your desktop\\.", click: "OK" }],
+        saw: [
+          "dialog: Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons on your desktop\\. macOS refused to let Terminal change your desktop folder\\..*Files & Folders.*IT admin.*Setup opened that folder for you\\.",
+          "dialog: Check for new versions of Mordecai each week\\?[^\\n]*You can also update any time with Update Mordecai in this folder:",
+        ],
         notSaw: ["dialog: Check for new versions of Mordecai each week\\?[^\\n]*on your desktop"],
+        lastSaw: ["double-click Update Mordecai in this folder:"],
         lastNotSaw: ["on your desktop"],
         check: "fresh",
       },

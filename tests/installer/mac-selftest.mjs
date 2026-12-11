@@ -366,7 +366,7 @@ expect("an open of another folder is red", desktopRefusedProblems({ sandbox: ref
 expect("two opens are red", desktopRefusedProblems({ sandbox: refusedSandbox, records: opens([refusedSandbox.setup], [refusedSandbox.setup]) }).length === 1);
 fs.writeFileSync(path.join(refusedSandbox.desktop, "Update Mordecai.command"), "x");
 expect("an icon on the Desktop is red, though its write was refused", desktopRefusedProblems({ sandbox: refusedSandbox, records: opens([refusedSandbox.setup]) }).some((p) => /Update Mordecai\.command' is on the Desktop/.test(p)));
-expect("the desktop-unwritable scenario is expected red, runs the set-up step and holds the phase to desktopRefused", SCENARIOS["desktop-unwritable"]?.expect === "red" && SCENARIOS["desktop-unwritable"].phases.every((p) => p.before === "desktop-unwritable" && p.desktopRefused === true));
+expect("the desktop-unwritable scenario is expected green, runs the set-up step, holds the phase to desktopRefused and answers the warning with OK as no symptom", SCENARIOS["desktop-unwritable"]?.expect === "green" && SCENARIOS["desktop-unwritable"].phases.every((p) => p.before === "desktop-unwritable" && p.desktopRefused === true && (p.dialogs ?? []).some((d) => d.click === "OK" && !d.symptom && new RegExp(d.match).test("Mordecai is published, but setup couldn't put the Update Mordecai and Uninstall Mordecai icons on your desktop. macOS refused"))));
 
 // ---- quarantined and noDownloadMark: Apple's download mark on the Uninstall Mordecai icon (the xattr tool is a stand-in here: any system) ----
 
