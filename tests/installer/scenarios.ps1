@@ -346,6 +346,13 @@ $StopRefusedCode = "Microsoft didn't register the app: Microsoft refused the req
 $StopAccounts = "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen\. It is your move: send the line below to whoever supports Mordecai, who can clear the extra accounts\."
 $SaidTimeout = 'Microsoft said: Failed to resolve a developer environment\. Timed out waiting for a Developer environment to provision\. Try again\. To retry, run the same command again\. Alternatively, pass --environment-id <id> to use a known environment\.'
 $SaidRefusedCode = 'Microsoft said: AADSTS53003: Access has been blocked by Conditional Access policies\. The access policy does not allow token issuance\. Timestamp: 2026-12-10 09:41:07Z \(fake, FAKE_MS_FAIL=init-aadsts\)'
+# With an environment ID typed (#293): the nothing-placed words that name the setting and the organization, and the creation-refused stop, whose
+# line is the stand-in's assumed wording (FAKE_MS_FAIL=init-creation-off, which only an --environment-id call hits).
+$CreationSetting = 'Allow app creation with the Copilot Managed Runtime command line interface \(CLI\)'
+$StopNothingPlacedId = @("Microsoft didn't register the app\. Check the environment ID first", $CreationSetting, 'is available to your organization')
+$NoOldIdAdvice = @('turned on for that environment')
+$StopCreationOff = "Microsoft didn't register the app: that environment doesn't let people create apps with the setup tool\. This is for your IT admin: ask them to turn on `"$CreationSetting`" for that environment \(in the admin center, under Copilot > Settings > Managed apps\), or to make you an admin of that environment\."
+$SaidCreationOff = 'Microsoft said: App creation with the command line interface is not allowed in the environment \(assumed wording, fake, FAKE_MS_FAIL=init-creation-off\)\.'
 $SaidAccounts = 'Microsoft said: Multiple accounts are cached and no active account is selected\. <email> <email> Run `ms auth switch` to choose the account to use \(fake, FAKE_MS_FAIL=init-accounts\)\.'
 $NoGuid = @('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 $NoSessionId = @('Session ID', 'Operation ID')
@@ -493,14 +500,18 @@ $Scenarios = @{
       @{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' })
   }
   'fault-register-env-id' = @{
-    Description = 'fault-register with a made-up environment ID typed in: the call carries it, and the stop says to check it and adds what Microsoft said.'
+    Description = 'fault-register with a made-up environment ID typed in: the call carries it, and the stop says to check it, names the setting IT checks and that Copilot Managed Runtime is available to the organization (never "turned on for that environment"), and adds what Microsoft said. Run again with the fault gone: one registration, with the ID.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') })
+    Phases = @(
+      @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit) + $StopNothingPlacedId; LastNotSaw = $NoSessionId + $NoOldIdAdvice; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+      @{ Entry = 'package'; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); MsCallCounts = @{ '^app init' = 1 }; Check = 'fresh' })
   }
   'fault-register-env-id-node' = @{
     Description = 'fault-register-env-id where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') })
+    Phases = @(
+      @{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'init' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = "Microsoft didn't register the app\. Check the environment ID"; LastSaw = @($SaidInit) + $StopNothingPlacedId; LastNotSaw = $NoSessionId + $NoOldIdAdvice; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+      @{ Entry = 'package'; PowerShell = 'blocked'; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); MsCallCounts = @{ '^app init' = 1 }; Check = 'fresh' })
   }
   'fault-signin' = @{
     Description = 'fresh-ps where Microsoft refuses the sign-in (FAKE_MS_FAIL=login): setup stops asking about Copilot Managed Runtime, adds what Microsoft said, and registers nothing.'
@@ -1126,6 +1137,9 @@ Add-RouteScenario $Register 'fault-register-refused-code' 'Microsoft refuses reg
 Add-RouteScenario $Register 'fault-register-accounts' 'Microsoft''s setup tool holds several accounts and none is chosen (FAKE_MS_FAIL=init-accounts): setup stops with the several-accounts sentence (the Manager''s move), the line after "Microsoft said:" shows both addresses as <email> and never in full, and nothing is connected. Run again with the fault gone: one registration.' @(
   @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-accounts' }; ExpectStop = $StopAccounts; LastSaw = @($SaidAccounts); LastNotSaw = $NoSessionId + $NoGuid + @('ana@contoso\.example', 'ben@fabrikam\.example'); Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
   @{ Entry = 'package'; Check = 'fresh' }) -BarePs
+Add-RouteScenario $Register 'fault-register-id-creation-off' 'An environment ID typed in for an environment where app creation with the command line is off (FAKE_MS_FAIL=init-creation-off): the call carries the ID, setup stops with the creation-refused sentence that names the setting and is for the IT admin (never "turned on for that environment"), the line after "Microsoft said:" is the tool''s, and nothing is connected. Run again with the fault gone: one registration, with the ID.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-creation-off' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = $StopCreationOff; LastSaw = @($SaidCreationOff); LastNotSaw = $NoSessionId + $NoGuid + $NoOldIdAdvice; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); MsCallCounts = @{ '^app init' = 1 }; Check = 'fresh' }) -BarePs
 foreach ($k in $Register.Keys) { $Scenarios[$k] = $Register[$k] }
 
 # ---- Sharing (spec #295): who can open the link, and the question an update asks only when sharing is open ----
@@ -1184,14 +1198,13 @@ $LinkStopDecline = @{ Match = "^Microsoft didn't make a link for your whole orga
 $OfferConsole = @{ Prompt = 'Share it with specific people instead\? Press Y and Enter for yes, or just Enter for no: ' }
 $OfferYes = $OfferConsole + @{ Send = "y`r`n" }
 $OfferNo = $OfferConsole + @{ Send = "`r`n" }
-$ClosingLinkFailedWords = @('Its link is copied\. Only you can open it for now, because sharing didn''t work:', 'Setup asks about sharing again the next time you update Mordecai\.')
 Add-ShareScenario $Share 'share-link-fail' 'The link for the whole organization is refused (FAKE_MS_FAIL=link) and the offer is declined: the dialog says Microsoft made no link, repeats Microsoft''s line and ends with the offer; the last message says only the Manager can open the link because sharing didn''t work, with no paste sentence; no share call is made; the setting is left on.' @(
   @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link' }; Dialogs = $ShareLinkDialogs + @($LinkStopDecline); Console = $ShareLinkConsole + @($OfferNo); MsCalls = @('^app share link create$'); NoMsCalls = @('app share')
-    Saw = @($StopLink, $SaidLink, $OfferWords); LastSaw = $ClosingLinkFailedWords; LastNotSaw = $NoPasteWords; ShareLater = 'yes'; Check = 'fresh' })
+    Saw = @($StopLink, $SaidLink, $OfferWords); LastSaw = $ClosingFailed; LastNotSaw = $NoPasteWords; ShareLater = 'yes'; Check = 'fresh' })
 Add-ShareScenario $Share 'share-link-url-fail' 'The link call prints a share address and exits 1 (FAKE_MS_FAIL=link-url-fail), the offer is declined: the exit code is read, so the address is not taken as a share link. The same words as share-link-fail, and the last message does not hold the address.' @(
   @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link-url-fail' }; Dialogs = $ShareLinkDialogs + @($LinkStopDecline); Console = $ShareLinkConsole + @($OfferNo); MsCalls = @('^app share link create$'); NoMsCalls = @('app share')
-    Saw = @($StopLink, $SaidLinkUrlFail, $OfferWords); LastSaw = $ClosingLinkFailedWords; LastNotSaw = $NoPasteWords + @($ShareAddress); ShareLater = 'yes'; Check = 'fresh' })
-Add-ShareScenario $Share 'share-link-no-url' 'The link call exits 0 and prints no address (FAKE_MS_FAIL=link-no-url), and the offer is accepted with two addresses: the dialog has the same first sentence and no "Microsoft said:" (the call did not fail), the one share call carries the cleaned addresses, the last message is the people words, and the setting is gone.' @(
+    Saw = @($StopLink, $SaidLinkUrlFail, $OfferWords); LastSaw = $ClosingFailed; LastNotSaw = $NoPasteWords + @($ShareAddress); ShareLater = 'yes'; Check = 'fresh' })
+Add-ShareScenario $Share 'share-link-no-url' 'The link call exits 0, prints no address and writes one warning line to its error stream (FAKE_MS_FAIL=link-no-url), and the offer is accepted with two addresses: the dialog has the same first sentence and no "Microsoft said:" (the call did not fail, so its warning is not a refusal from Microsoft), the one share call carries the cleaned addresses, the last message is the people words, and the setting is gone.' @(
   @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link-no-url' }; Dialogs = $ShareLinkDialogs + @($LinkStopDialog) + @($SharePeopleDialogs[1]); Console = $ShareLinkConsole + @($OfferYes) + @($SharePeopleConsole[1]); MsCalls = @('^app share link create$', $SharePeopleCall); MsCallCounts = @{ $SharePeopleCall = 1 }
     Saw = @($StopLink, $OfferWords, "Share link created for"); NotSaw = @('Microsoft said:'); LastSaw = @($ClosingPeople); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'fresh' })
 Add-ShareScenario $Share 'share-link-and-people-fail' 'Both shares are refused (FAKE_MS_FAIL=link,share) and the offer is accepted: the link stop and then the people stop, in that order; the last message is the failed words and the setting is left on.' @(

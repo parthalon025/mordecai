@@ -71,12 +71,17 @@
 //                       AADSTS53003 Conditional Access sentence (made-up trace and correlation ids and a timestamp), one red print and the session
 //                       line. init-accounts fails "app init", with or without an ID, as the tool does when more than one account is cached and none
 //                       is chosen: two made-up addresses on indented lines, then the tool's "Run `ms auth switch` ..." line, in one red print.
+//                       init-creation-off (#293) fails "app init" as the tool is assumed to when app creation with the command line is off
+//                       for the environment, only when an --environment-id is passed (with none the tool goes its own way and registers as
+//                       usual): one red print, "App creation with the command line interface is not allowed in the environment", marked as
+//                       assumed wording (Microsoft's real text is not documented; spec #281, Further Notes 1), and the session line.
 //                       init-remote-proxy (#377, #382) is not a failure: "app init" links the copy to an https:// address on a .invalid
 //                       host (https://git.fake-ms.invalid/<app id>.git) instead of the stand-in Git host, so the upload goes to the run's
 //                       proxy, the only way it can get anywhere: through a closed port the harness holds it reaches nothing, and
 //                       through the stand-in host's proxy (refuse, sign-in) it is one CONNECT that is answered there.
 //                       The link call's two silent failures (#295): link-no-url makes "app share link create" exit 0 and print one line with no web
-//                       address ("Share link created for '<name>'."); link-url-fail makes it print its usual share address on standard output,
+//                       address ("Share link created for '<name>'.") and one red warning line on the error stream ("Warning: no link was returned
+//                       (FAKE_MS_FAIL=link-no-url)."), which a route must not say after "Microsoft said:" because the call exited 0; link-url-fail makes it print its usual share address on standard output,
 //                       one red line on the error stream ("The fake ms CLI was told to fail (FAKE_MS_FAIL=link-url-fail)."), and exit 1. link fails
 //                       the call as the other words do (red, a session line, exit 1, no address).
 //                       data-source-late:<connector> fails the add for that connector as data-source does, but only after it changed
@@ -198,6 +203,10 @@ const AADSTS_REFUSED =
 // More than one account cached and none chosen (#291): the tool's message, the two made-up addresses on indented lines, then its next step.
 const ACCOUNTS_CACHED =
   "Multiple accounts are cached and no active account is selected.\n  ana@contoso.example\n  ben@fabrikam.example\nRun `ms auth switch` to choose the account to use (fake, FAKE_MS_FAIL=init-accounts).";
+
+// App creation with the command line is off for the environment an ID names (#293). The wording is assumed: Microsoft documents the setting,
+// not the text the tool prints when it is off, so the sentence says so.
+const CREATION_OFF = "App creation with the command line interface is not allowed in the environment (assumed wording, fake, FAKE_MS_FAIL=init-creation-off).";
 
 // CI=true makes the real 1.1.0 sign in as a service principal, and without its three credentials every call but --version
 // fails with this sentence, exit 4 (checked on 2026-12-10 with an empty profile). See CI in the environment list above.
@@ -534,6 +543,7 @@ if (verb === "app init") {
   }
   if (fails.has("init-aadsts")) fail(AADSTS_REFUSED);
   if (fails.has("init-accounts")) fail(ACCOUNTS_CACHED);
+  if (fails.has("init-creation-off") && typeof flags["environment-id"] === "string") fail(CREATION_OFF);
   if (fails.has("init")) fail("The environment is not enabled for Copilot Managed Runtime (fake, FAKE_MS_FAIL=init).");
   if (readConfig()) fail(`${CONFIG} already exists in this directory. Use a new directory or delete the existing config.`);
   const appId = crypto.randomUUID();
@@ -655,7 +665,11 @@ if (verb === "app share link create") {
   const config = needConfig();
   if (fails.has("link")) fail("The fake ms CLI was told to fail (FAKE_MS_FAIL=link).");
   // The two ways a link call can lie (#295): it exits 0 and prints no web address, and it prints its share address and still exits 1.
-  if (fails.has("link-no-url")) finish(0, `Share link created for '${config.appDisplayName}'.`);
+  // link-no-url also writes one red warning line to the error stream and still exits 0: a route that said it after "Microsoft said:" would be caught.
+  if (fails.has("link-no-url")) {
+    red("Warning: no link was returned (FAKE_MS_FAIL=link-no-url).");
+    finish(0, `Share link created for '${config.appDisplayName}'.`);
+  }
   if (fails.has("link-url-fail")) {
     process.stdout.write(`Share link created for '${config.appDisplayName}'. Share URL:\n${URL_BASE}/share/${config.appId}\n`);
     red("The fake ms CLI was told to fail (FAKE_MS_FAIL=link-url-fail).");

@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
-  gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, appBuildProblems, lockKeptProblems, msVerb, newSandbox, pinnedCli,
+  gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msCallProblems, appBuildProblems, lockKeptProblems, msVerb, newSandbox, pinnedCli,
   clipboardProblems, shareLaterProblems, downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
@@ -348,6 +348,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...appBuildProblems({ npmCalls, msCalls: calls, pushes: pushes.length, stopped: hasSymptom || !done }),
           // lockKept: the uploaded commit carries the release's package-lock.json.
           ...(ph.lockKept ? lockKeptProblems({ appDir, msCalls: calls, release: fs.readFileSync(path.join(REPO_ROOT, "package-lock.json"), "utf8") }) : []),
+          // msCalls: each pattern matched at least one call (the call carried the typed environment ID).
+          ...msCallProblems(ph.msCalls, calls),
           // xcodeInstallCalls: exactly this many `xcode-select --install` requests (the licence stops make none; the working path one).
           ...xcodeInstallCallProblems(ph.xcodeInstallCalls, records.xcodeSelect),
           // npmInstalls, trustStays, nodeOptionsKept, noTrust: the certificate retry, from the stand-in npm's and ms's logs.
