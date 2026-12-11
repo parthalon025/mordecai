@@ -57,11 +57,12 @@ $started = Get-Date
 function Log([string]$text) { if ($logWriter) { $logWriter.WriteLine($text) } }
 
 try {
-  if (-not $slot.WaitOne(0)) {
+  # A run on a fixture computer (MORDECAI_HARNESS_FIXTURE, the self-test's) ends before any installer starts: it takes no slot.
+  if ($env:MORDECAI_HARNESS_FIXTURE) { } elseif (-not $slot.WaitOne(0)) {
     Write-Host 'Waiting for a free slot (two installer runs at a time)...'
     if (-not $slot.WaitOne([TimeSpan]::FromMinutes(60))) { throw 'No free slot after 60 minutes.' }
   }
-  $haveSlot = $true
+  $haveSlot = -not $env:MORDECAI_HARNESS_FIXTURE
   $started = Get-Date   # TIME is the run itself, not the wait for a slot
   Remove-OldHarnessFiles
 
@@ -77,6 +78,11 @@ try {
   Log "# $Scenario ($build)`n$($def.Description)`nExpect: $($def.Expect)`nSandbox: $($sandbox.Dir)`nStarted: $($started.ToString('s'))`nRepository: $RepoRoot"
 
   $before = Get-RealFootprint
+  # A scenario with a Network or WindowsFolder phase can end up working in a Windows folder (from a network folder cmd falls back to the
+  # Windows folder; PowerShell stays in its own folder when its Set-Location fails): nothing of the stand-ins may appear in either
+  # (Test-WindowsFolderClean, read after the run beside the real footprint).
+  $windowsBefore = @{}
+  if (@($def.Phases | Where-Object { $_.Network -or $_.WindowsFolder }).Count) { foreach ($f in Get-FallbackFolders) { $windowsBefore[$f] = @(Get-WindowsFolderFootprint $f) } }
   # The platform's Git host for this run (fake-git.mjs): every phase's copy uploads to it, signed in through the stand-in helper.
   $gitHost = Start-FakeGitHost $sandbox
   Log "Stand-in Git host: $($sandbox.GitHost) (process $($gitHost.Id))"
@@ -103,6 +109,8 @@ try {
     # own setup checks, and a run that takes the other one is red.
     $route = if ($ph.Route) { "$($ph.Route)" } elseif ($blocked) { 'node' } else { 'ps' }
     if ($route -notin 'ps', 'node', 'none') { throw "Unknown route '$route' (ps, node or none)." }
+    # NoIcons = <icon folders>: the folders this phase's install check expects to hold no icons ('Desktop', 'Programs'); an unknown name is refused now.
+    $noIcons = @(Assert-IconFolders @($ph.NoIcons | Where-Object { $_ }))
     if ($ph.Window -and $ph.Window -ne 'wow64') { throw "Unknown window '$($ph.Window)' (wow64)." }
     # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else. Bare = @() is a
     # bare computer whose run must ask winget for nothing (a stop before any winget request).
@@ -137,14 +145,7 @@ try {
     $titles = @('Mordecai setup')
     $dialogs = $SetupDialogs
     switch ($ph.Entry) {
-      'package' {
-        $appDir = Join-Path $sandbox.Home "Documents\Mordecai-$phaseVersion"
-        if (-not (Test-Path -LiteralPath $appDir)) {
-          [IO.Compression.ZipFile]::ExtractToDirectory($phaseZip, (Join-Path $sandbox.Home 'Documents'))
-          if ($ph.Motw) { Set-InternetZone $appDir }
-        }
-        $file = Join-Path $appDir 'Install-Mordecai.cmd'
-      }
+      'package' { $entry = Get-PackageEntry $sandbox $ph $phaseZip $phaseVersion; $appDir = $entry.AppDir; $file = $entry.File }
       'zip-view' {
         # Install-Mordecai.cmd double-clicked inside Mordecai.zip without extracting it: Windows copies that one file out to a
         # temporary folder of its own and runs it there, with nothing of Mordecai beside it.
@@ -154,15 +155,7 @@ try {
         $archive = [IO.Compression.ZipFile]::OpenRead($phaseZip)
         try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("Mordecai-$phaseVersion/Install-Mordecai.cmd"), $file, $true) } finally { $archive.Dispose() }
       }
-      'get-mordecai' {
-        $appDir = Join-Path $sandbox.Home 'Mordecai'
-        $file = Join-Path $sandbox.Home 'Downloads\Get-Mordecai.cmd'
-        if ($ph.Release) {
-          # That release's own Get-Mordecai.cmd, as its zip carries it.
-          $archive = [IO.Compression.ZipFile]::OpenRead($phaseZip)
-          try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("Mordecai-$phaseVersion/Get-Mordecai.cmd"), $file, $true) } finally { $archive.Dispose() }
-        } else { Copy-Item -LiteralPath (Join-Path $RepoRoot 'Get-Mordecai.cmd') -Destination $file -Force }
-      }
+      'get-mordecai' { $entry = Get-GetterEntry $sandbox $ph $phaseZip $phaseVersion; $appDir = $entry.AppDir; $file = $entry.File }
       'update-icon' { $appDir = $recorded; $file = Join-Path $sandbox.Setup 'Update Mordecai.cmd' }
       # The Get-Mordecai.cmd an install left in the app folder, double-clicked there: the copy step rewrites the file it runs.
       'app-getter' { $appDir = $recorded; $file = if ($recorded) { Join-Path $recorded 'Get-Mordecai.cmd' } else { '' } }
@@ -173,6 +166,16 @@ try {
       default { throw "Unknown entry '$($ph.Entry)'." }
     }
     if (-not $appDir) { throw "No app folder for entry '$($ph.Entry)': the setup folder records none." }
+    # Network: the installer starts from the folder's network form, \\<this computer>\<drive>$\..., and MORDECAI_DIR is it too. A computer
+    # that can't open that share, or an elevated run, is a harness failure (exit code 2), never a verdict.
+    if ($ph.WindowsFolder) { $problem = Get-ElevatedRunProblem -Why 'the installer is expected to lose its working folder and stay in a Windows folder'; if ($problem) { throw "Windows: $problem" } }
+    if ($ph.Network) {
+      if ($ph.Entry -notin 'package', 'get-mordecai') { throw "Network is for the package and get-mordecai entries, not '$($ph.Entry)'." }
+      $problem = Get-NetworkRunProblem $file
+      if ($problem) { throw "Network: $problem" }
+      $file = Get-NetworkForm $file
+      $appDir = Get-NetworkForm $appDir
+    }
     # Dialogs / Console: this phase's own answers, tried before the scenario file's (an environment ID, a sharing choice).
     if ($ph.Dialogs) { $dialogs = @($ph.Dialogs) + @($dialogs) }
     $console = if ($ph.Console) { @($ph.Console) + @($ConsoleAnswers) } else { $ConsoleAnswers }
@@ -218,6 +221,11 @@ try {
       }
     }
     if ($policy) { $extra['HARNESS_PS_POLICY'] = $policy }
+    # NpmLogs = 'sandbox': npm's debug logs (and the stand-in npm's) in a folder of the run's own, where the installers find them.
+    if ($ph.NpmLogs -eq 'sandbox') {
+      $extra['npm_config_logs_dir'] = Join-Path $sandbox.Dir 'npm-logs'
+      New-Item -ItemType Directory -Force -Path $extra['npm_config_logs_dir'] | Out-Null
+    }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
     Set-FakeGitHostRun $sandbox ($i + 1) "$($extra['FAKE_MS_FAIL'])"
     $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache -Bare:([bool]$bare) -BareKeep $(if ($ph.KeepGit) { @('git.exe') } else { @() })
@@ -231,6 +239,7 @@ try {
     Write-Host "== $label"
     Write-Host "   $file"
     Log "`n## $label`nFile: $file`nApp folder: $appDir`nExtra environment: $(($extra.Keys | Sort-Object | ForEach-Object { "$_=$($extra[$_])" }) -join '; ')"
+    $globalBefore = Get-GlobalSettings $sandbox
     $msBefore = (Read-JsonLines $sandbox.MsLog).Count
     $psStartsBefore = @(Get-PowerShellStarts (Get-PowerShellStartsDir $sandbox)).Count
     $npmBefore = (Read-JsonLines $sandbox.NpmLog).Count
@@ -267,6 +276,8 @@ try {
     Log $r.Transcript
     Log "`n### ms calls"
     $calls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
+    Log "`n### npm calls"
+    $npmCalls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
     Log "`n### Git Credential Manager (the stand-in)"
     $gcmCalls | ForEach-Object { Log ($_ | ConvertTo-Json -Compress -Depth 5) }
     Log "`n### Git host (the stand-in)"
@@ -298,6 +309,8 @@ try {
     # NoMsCalls: ms verbs this run must never have reached (a run that stops before publishing makes no deploy call).
     $seen = @($seen) + @($ph.NoMsCalls | Where-Object { $_ } | Where-Object { $verb = $_; @($calls | Where-Object { (Get-MsVerb $_) -eq $verb }).Count } |
       ForEach-Object { "ms was asked to '$_', which this run must never reach" })
+    # NoNpmCalls: a run that stops before the app is installed never reaches npm.
+    if ($ph.NoNpmCalls) { $seen = @($seen) + @(Test-NoNpmCalls $npmCalls) }
     # MsCalls: regexes for calls this run must have made (the arguments, joined by spaces), such as an environment ID.
     $seen = @($seen) + @($ph.MsCalls | Where-Object { $_ } | Where-Object { $re = $_; -not @($calls | Where-Object { ($_.argv -join ' ') -match $re }).Count } |
       ForEach-Object { "ms was never asked: $_ (it was asked: $(($calls | ForEach-Object { $_.argv -join ' ' }) -join ' | '))" })
@@ -345,11 +358,15 @@ try {
       if (-not $branch) { $seen = @($seen) + @("the copy is on no branch, so it tracks no remote (not '$($ph.Upstream)')") }
       elseif ($tracks -ne $ph.Upstream) { $seen = @($seen) + @("the copy's branch $branch tracks '$tracks', not '$($ph.Upstream)'") }
     }
+    # NpmInstalls, TrustStays, NodeOptionsKept, NoTrust: the certificate retry, from the stand-in npm's and ms's logs (Test-NpmTrust).
+    $seen = @($seen) + @(Test-NpmTrust -NpmCalls $npmCalls -MsCalls $calls -Phase $ph)
+    # GlobalUnchanged: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, the home's .npmrc or .gitconfig).
+    if ($ph.GlobalUnchanged) { $seen = @($seen) + @(Compare-GlobalSettings $globalBefore (Get-GlobalSettings $sandbox)) }
     if (-not $ph.ExpectStop -and -not $r.Symptom -and $r.Done) {
       $gestalt = if ($ph.Gestalt) { $ph.Gestalt } else { 'none' }
       $failures = switch ($ph.Check) {
-        'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Route $route -Gestalt $gestalt }
-        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Route $route -Update -ToolReplaced:([bool]$ph.ToolReplaced) -NpmCalls $npmCalls -Gestalt $gestalt }
+        'fresh' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Route $route -Gestalt $gestalt -NoIcons $noIcons }
+        'update' { Test-Install -Sandbox $sandbox -AppDir $appDir -Calls $calls -Version $version -Route $route -Update -ToolReplaced:([bool]$ph.ToolReplaced) -NpmCalls $npmCalls -Gestalt $gestalt -NoIcons $noIcons }
         # An earlier release's own install (Release = '<tag>'): the setup that finished is the starting point, not a thing under test.
         'released' { @() }
         # A first install run again after it stopped: registering and connecting were done, so it does neither again.
@@ -402,6 +419,12 @@ try {
   }
 
   $touched = @(Compare-RealFootprint $before)
+  # A stand-in file in the Windows folder is the verdict whatever else the run did: the run wrote where it never may.
+  $windowsWrites = @($windowsBefore.Keys | ForEach-Object { Test-WindowsFolderClean $windowsBefore[$_] $_ })
+  if ($windowsWrites.Count) {
+    Log "`n### The Windows folder`n$($windowsWrites -join "`n")"
+    $symptom = "touched the Windows folder: $($windowsWrites -join '; ')"
+  }
   if ($touched.Count) {
     Log "`n### The real computer`n$($touched -join "`n")"
     if (-not $symptom) { $symptom = "touched the real computer: $($touched -join '; ')" }

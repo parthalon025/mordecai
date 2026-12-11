@@ -17,7 +17,8 @@
 //   FAKE_MS_CONTRACT    the contract snapshot (required). The harness packs a copy into this package and names it; the
 //                       installer lint names the repository's.
 //   FAKE_MS_CHECK_ONLY  1: only check the call against the snapshot, then exit 0, or print the refusal and exit 1.
-//   FAKE_MS_LOG         JSON lines, one per call: { at, argv, cwd, exit, ...what it did }
+//   FAKE_MS_LOG         JSON lines, one per call: { at, argv, cwd, exit, nodeOptions, ...what it did } (nodeOptions: NODE_OPTIONS as
+//                       the call got it, so the harness sees a certificate retry's trust option reach every later call)
 //   FAKE_MS_STATE       folder for the sign-in flag (default: the log's folder)
 //   FAKE_MS_REMOTES     folder for the bare git repositories "app init" links (default: <state>\remotes)
 //   FAKE_GIT_HOST       the stand-in platform Git host's address (tests/installer/fake-git.mjs host, which serves FAKE_MS_REMOTES).
@@ -84,7 +85,7 @@ const extra = {};
 function finish(code, ...lines) {
   for (const line of lines) (code === 0 ? process.stdout : process.stderr).write(`${line}\n`);
   fs.mkdirSync(path.dirname(logFile), { recursive: true });
-  fs.appendFileSync(logFile, `${JSON.stringify({ at: new Date().toISOString(), argv, cwd: process.cwd(), exit: code, ...extra })}\n`);
+  fs.appendFileSync(logFile, `${JSON.stringify({ at: new Date().toISOString(), argv, cwd: process.cwd(), exit: code, nodeOptions: env.NODE_OPTIONS ?? "", ...extra })}\n`);
   process.exit(code);
 }
 

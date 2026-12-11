@@ -187,7 +187,9 @@ export function routingExec({ root, passThrough = [], answer = () => undefined, 
     const tools = lockedInstall(args, cwd);
     if (tools) return toolInstall(command, tools);
     if (!within(root, cwd)) return refused(command, `${cwd} is outside the temp folder`);
-    const ruled = npmAnswer(args, { cwd });
+    // FAKE_NPM_BUILD=shim reaches the rules here too (the app's install lays the stub build tool); the build then is left to the real
+    // npm, which this Adapter never starts, so it is canned.
+    const ruled = npmAnswer(args, { cwd, build: command.env?.FAKE_NPM_BUILD ?? "" });
     if (!ruled) return canned(command);
     const result = { ok: ruled.exit === 0, out: captured(command, `${ruled.stdout}${ruled.stderr}`) };
     return { answer: ruled.refused ? "refused" : "npm rules", result };
