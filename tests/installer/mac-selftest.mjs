@@ -28,6 +28,10 @@
 //     refuses-home) answer each mode with Apple's exact text, record each call, and refuse a call or a mode they don't have; a phase that
 //     names an unknown mode is refused; xcodeInstallCalls counts the --install calls; the six Git-step scenarios are recorded red
 //   - older-update-icon leaves the setup folder an Update icon one line shorter: its remark is gone, the rest is as setup wrote it
+//   - the download stand-in: the one downloads-list writer lists the built .tar.gz (flat, the launcher reporting the listed version) with
+//     its real hash under the publisher's file name, and each variant differs from the good case only in what it names; every phase gets
+//     both levers (MORDECAI_DOWNLOADS, MORDECAI_DOWNLOAD_DIR) and may unset both; Download is answered only while MORDECAI_DOWNLOAD_DIR
+//     names the sandbox's download folder; a curl call for a stand-in's file is red (a download left the runner)
 //   - the certificate retry (#339): npm installs that ran other than plain or trusting as a phase names them, a call after the retry
 //     without the trust option, a retry that dropped the Manager's own NODE_OPTIONS, a trusting call where none may trust, and a run
 //     that wrote the sandbox home's .npmrc, .gitconfig or a shell profile are each red; and no run gets the runner's NODE_OPTIONS,
@@ -38,8 +42,8 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import {
-  DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, npmTrustProblems, stopDialogProblems, downloadMarkProblems, gcmNoneRefusal, invokeEntry, lastMessage, msCallCountProblems, msVerb, npmCliPath, pinnedCli, platformProblem,
-  phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, removeSandbox, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeStandins, xcodeInstallCallProblems,
+  DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, npmTrustProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
+  phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { NEVER_CLICK, XCODE_SELECT_MODES, answerDialog, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
@@ -769,6 +773,104 @@ expect("one on the phase's PATH is refused, naming it", (gcmNoneRefusal({ PATH: 
 fs.rmSync(path.join(reachDir, "bin", "git-credential-manager"));
 fs.writeFileSync(path.join(reachDir, "git-core", "git-credential-manager-core"), "");
 expect("one in Git's exec-path is refused, naming it", (gcmNoneRefusal({ PATH: path.join(reachDir, "bin") }, path.join(reachDir, "git-core")) ?? "").includes("git-credential-manager-core"));
+
+// ---- The download stand-in: one downloads-list writer, a .tar.gz with the launcher, and its variants ----
+
+const pins = pinnedDownloads("git-credential-manager");
+expect("the repository's list pins Git Credential Manager for both Mac chips", pins.length === 2 && pins.map((p) => p.chip).sort().join(",") === "darwin-arm64,darwin-x64");
+for (const chip of ["darwin-arm64", "darwin-x64"]) {
+  const dl = fresh(`downloads-${chip}`);
+  const good = writeDownloads({ list: path.join(dl, "good.txt"), dir: path.join(dl, "good") }, downloadItems({ pins, chip, variant: "good", build: gcmArchive }));
+  const pin = pins.find((p) => p.chip === chip);
+  const line = good.lines.find((l) => l.chip === chip);
+  const file = path.join(dl, "good", pin.file);
+  expect(`${chip}: the list names the publisher's file name and the pinned version`, line?.file === pin.file && line?.version === pin.version);
+  expect(`${chip}: the built archive's hash is the list's`, fs.existsSync(file) && sha256(fs.readFileSync(file)) === line?.hash);
+  const entries = readTarGz(fs.readFileSync(file));
+  const program = entries.find((e) => e.name === "git-credential-manager");
+  expect(`${chip}: the archive is flat, like the publisher's, and holds the launcher as a program`, entries.length > 0 && entries.every((e) => !e.name.includes("/")) && program && (program.mode & 0o111) !== 0);
+  expect(`${chip}: the launcher reports the listed version in the real program's form`, program && program.body.toString("utf8").includes(`--version) echo '${pin.version}+`));
+  expect(`${chip}: the list is in the downloads list's format, one line per item`, fs.readFileSync(path.join(dl, "good.txt"), "utf8").split("\n").filter((l) => l && !l.startsWith("#")).every((l) => /^git-credential-manager \d+\.\d+\.\d+ darwin-(arm64|x64) [0-9a-f]{64} gcm-osx-(arm64|x64)-\d+\.\d+\.\d+\.tar\.gz$/.test(l)));
+  // Each variant differs from the good case only in what it names: the list's lines and the folder's files, compared one by one.
+  const goodList = fs.readFileSync(path.join(dl, "good.txt"), "utf8");
+  const goodFiles = Object.fromEntries(fs.readdirSync(path.join(dl, "good")).map((f) => [f, fs.readFileSync(path.join(dl, "good", f))]));
+  const other = pins.find((p) => p.chip !== chip);
+  for (const variant of DOWNLOAD_VARIANTS.filter((v) => v !== "good")) {
+    const v = writeDownloads({ list: path.join(dl, `${variant}.txt`), dir: path.join(dl, variant) }, downloadItems({ pins, chip, variant, build: gcmArchive }));
+    const list = fs.readFileSync(path.join(dl, `${variant}.txt`), "utf8");
+    const files = Object.fromEntries(fs.readdirSync(path.join(dl, variant)).map((f) => [f, fs.readFileSync(path.join(dl, variant, f))]));
+    const mine = v.lines.find((l) => l.chip === chip);
+    const sameOther = v.lines.find((l) => l.chip === other.chip)?.hash === good.lines.find((l) => l.chip === other.chip)?.hash && files[other.file]?.equals(goodFiles[other.file]);
+    const sameLine = (keys) => keys.every((k) => mine?.[k] === line[k]);
+    const sameFile = files[pin.file]?.equals(goodFiles[pin.file]);
+    const ok = {
+      "file-missing": () => list === goodList && !(pin.file in files),
+      "wrong-hash": () => sameLine(["program", "version", "file"]) && /^[0-9a-f]{64}$/.test(mine?.hash ?? "") && mine?.hash !== line.hash && sameFile,
+      "no-chip-line": () => !mine && !list.includes(` ${chip} `) && sameFile,
+      "short-hash": () => sameLine(["program", "version", "file"]) && mine?.hash === line.hash.slice(0, 63) && sameFile,
+      "bad-archive": () => sameLine(["program", "version", "file"]) && files[pin.file] && !(files[pin.file][0] === 0x1f && files[pin.file][1] === 0x8b) && mine?.hash === sha256(files[pin.file]),
+      "not-a-program": () => sameLine(["program", "version", "file"]) && files[pin.file] && mine?.hash === sha256(files[pin.file]) && (() => {
+        const p = readTarGz(files[pin.file]).find((e) => e.name === "git-credential-manager");
+        return p && (p.mode & 0o111) === 0 && !p.body.toString("utf8").startsWith("#!");
+      })(),
+      "other-version": () => sameLine(["program", "version", "file"]) && files[pin.file] && mine?.hash === sha256(files[pin.file]) && (() => {
+        const p = readTarGz(files[pin.file]).find((e) => e.name === "git-credential-manager");
+        const said = /--version\) echo '([^']*)'/.exec(p?.body.toString("utf8") ?? "")?.[1] ?? "";
+        return (p.mode & 0o111) !== 0 && /^\d+\.\d+\.\d+\+/.test(said) && !said.startsWith(`${pin.version}+`);
+      })(),
+    }[variant]();
+    expect(`${chip}: the ${variant} variant differs from the good case only in what it names`, ok === true && sameOther === true && Object.keys(files).length === Object.keys(goodFiles).length - (variant === "file-missing" ? 1 : 0));
+  }
+}
+expect("a phase naming an unknown gcmDownload variant is refused, and a known one passes", /Unknown gcmDownload variant 'nope'/.test(phaseModeProblem({ gcmDownload: "nope" }) ?? "") && phaseModeProblem({ gcmDownload: "wrong-hash" }) === null);
+expect("an unknown variant is refused", (() => {
+  try {
+    downloadItems({ pins, chip: "darwin-arm64", variant: "nope", build: gcmArchive });
+    return false;
+  } catch (e) {
+    return /Unknown download variant 'nope'/.test(e.message);
+  }
+})());
+expect("the runner's chip is read the installer's way: sysctl's arm64 answer first, then uname", runnerChip({ sysctl: "1", uname: "x86_64" }) === "darwin-arm64" && runnerChip({ sysctl: "0", uname: "x86_64" }) === "darwin-x64" && runnerChip({ sysctl: "", uname: "arm64" }) === "darwin-arm64");
+
+// ---- The levers: on by default on every phase, a phase may unset both, and Download only with MORDECAI_DOWNLOAD_DIR naming the sandbox's folder ----
+
+const leverBox = { harness: "/sb/harness", downloads: "/sb/downloads", downloadsList: "/sb/harness/downloads.txt" };
+const byDefault = phaseExtra({ sandbox: leverBox, phase: { entry: "package" } });
+expect("every phase gets MORDECAI_DOWNLOADS (the written list) and MORDECAI_DOWNLOAD_DIR (the sandbox's download folder)", byDefault.MORDECAI_DOWNLOADS === "/sb/harness/downloads.txt" && byDefault.MORDECAI_DOWNLOAD_DIR === "/sb/downloads");
+const unset = phaseExtra({ sandbox: leverBox, phase: { entry: "package", env: { MORDECAI_DOWNLOADS: null, MORDECAI_DOWNLOAD_DIR: null } } });
+const unsetEnv = buildEnvironment({ sandbox: { home: "/sb/home", tmp: "/sb/tmp", harness: "/sb/harness" }, extra: unset, pathFirst: [], base: { PATH: "/usr/bin" } });
+expect("a phase may unset both levers", !("MORDECAI_DOWNLOADS" in unsetEnv) && !("MORDECAI_DOWNLOAD_DIR" in unsetEnv));
+expect("the getter's MORDECAI_ARCHIVE stays on the entries that fetch the getter", phaseExtra({ sandbox: leverBox, phase: { entry: "update-icon" }, zip: "/sb/Mordecai.zip" }).MORDECAI_ARCHIVE === "/sb/Mordecai.zip" && !("MORDECAI_ARCHIVE" in byDefault));
+const download = dialog("dialog", "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and this Mac doesn't have it.", ["Cancel", "Download"]);
+const downloadRule = SETUP_DIALOGS.find((r) => new RegExp(r.match).test(download.text));
+expect("a dialog rule answers the download question with Download by default", downloadRule?.click === "Download");
+expect("Download is answered when MORDECAI_DOWNLOAD_DIR names the sandbox's folder", answerDialog(SETUP_DIALOGS, download, { leverDir: "/sb/downloads", sandboxDir: "/sb/downloads" }).problem === null);
+for (const [why, guard] of [["is unset", { sandboxDir: "/sb/downloads" }], ["names another folder", { leverDir: "/elsewhere", sandboxDir: "/sb/downloads" }], ["has no sandbox folder to name", { leverDir: "/sb/downloads" }]]) {
+  const refused = answerDialog(SETUP_DIALOGS, download, guard);
+  expect(`Download is refused when MORDECAI_DOWNLOAD_DIR ${why}`, refused.exit === 1 && /may not click 'Download': MORDECAI_DOWNLOAD_DIR isn't the sandbox's folder/.test(refused.problem ?? ""));
+}
+expect("a scenario can answer Cancel instead", answerDialog([{ match: "^Microsoft's setup tool needs Git Credential Manager", click: "Cancel" }, ...SETUP_DIALOGS], download, {}).problem === null);
+const askDownload = ["-e", "on run argv", "-e", 'display dialog (item 1 of argv) with title (item 2 of argv) buttons {"Cancel", "Download"} default button 2 cancel button 1', "-e", "end run", download.text, "Mordecai setup"];
+const leverRules = { dialogs: SETUP_DIALOGS, curl: {}, downloadDir: path.join(standinHome, "downloads") };
+const withLever = (dir) => {
+  fs.writeFileSync(path.join(standinHome, "rules.json"), JSON.stringify(leverRules));
+  const e = { ...process.env, MAC_HARNESS_DIR: standinHome };
+  if (dir === undefined) delete e.MORDECAI_DOWNLOAD_DIR;
+  else e.MORDECAI_DOWNLOAD_DIR = dir;
+  return spawnSync(process.execPath, [STANDIN, "osascript", ...askDownload], { env: e, encoding: "utf8" });
+};
+expect("the osascript stand-in answers Download with MORDECAI_DOWNLOAD_DIR naming the sandbox's folder", withLever(path.join(standinHome, "downloads")).status === 0);
+const before = readJsonLines(path.join(standinHome, "problems.jsonl")).length;
+expect("the osascript stand-in refuses Download without MORDECAI_DOWNLOAD_DIR", withLever(undefined).status === 1 && readJsonLines(path.join(standinHome, "problems.jsonl")).slice(before).some((p) => p.kind === "dialog" && /MORDECAI_DOWNLOAD_DIR/.test(p.text)));
+expect("and with MORDECAI_DOWNLOAD_DIR naming another folder", withLever(path.join(standinHome, "elsewhere")).status === 1);
+
+// ---- No download leaves the runner: the curl stand-in's log shows no call for a stand-in's file ----
+
+const listed = writeDownloads({ list: path.join(fresh("left"), "list.txt"), dir: fresh("left-dir") }, downloadItems({ pins, chip: "darwin-arm64", variant: "no-chip-line", build: gcmArchive })).files;
+expect("a curl log with no call for a stand-in's file passes", downloadLeftProblems([{ url: "https://raw.githubusercontent.com/x/y/main/scripts/install/get-mordecai.sh" }], listed).length === 0);
+const left = downloadLeftProblems([{ url: `https://github.com/git-ecosystem/git-credential-manager/releases/download/v${pins[0].version}/${pins[0].file}` }], listed);
+expect("a curl call for a stand-in's file, listed or not, is a failure naming it: the download left the runner", left.length === 1 && left[0].includes(pins[0].file) && /MORDECAI_DOWNLOAD_DIR/.test(left[0]));
 
 // ---- The stand-in setup tool's data-policy mode (fake-ms/bin/ms.mjs: FAKE_MS_SKIP, FAKE_MS_PRISTINE), on a copy of one committed service file ----
 // What a data policy does to the real tool: an add leaves the listed actions out of the connector's service file, prints the "Skipped" line and

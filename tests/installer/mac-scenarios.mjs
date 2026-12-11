@@ -43,6 +43,10 @@
 //               space, and no helper setting; wont-run a launcher on PATH without execute permission; none no launcher and no setting
 //               (the runner first looks, the setup tool's way, for any Git Credential Manager the phase could reach, and ends the run
 //               as harness-failed, exit 2, naming it)
+//   gcmDownload the download stand-in for Git Credential Manager in this phase (mac-harness.mjs prepareDownloads, DOWNLOAD_VARIANTS):
+//               good (default), file-missing, wrong-hash, no-chip-line, short-hash, bad-archive, not-a-program, other-version. Every
+//               phase gets MORDECAI_DOWNLOADS (the sandbox's list) and MORDECAI_DOWNLOAD_DIR (its download folder); env may set both
+//               to null, which unsets them
 //   msCallCounts  a map from a call pattern (a regex on the call's arguments joined by spaces) to the exact number of setup-tool
 //               calls this run must have made that match it, as { "^app deploy$": 1 }; a different count fails, naming it
 //   npmLogs     sandbox: npm's debug logs go to a folder of the run's own (npm_config_logs_dir), as a certificate scenario needs
@@ -77,6 +81,9 @@ export const SETUP_DIALOGS = [
   { match: "^This sets up your own copy of Mordecai", click: "Start" },
   { match: "^Publish Mordecai", click: "Update" },
   { match: "^Mordecai needs ", click: "Cancel", symptom: true },
+  // The Git Credential Manager download question (spec #369): Download, which the osascript stand-in answers only while
+  // MORDECAI_DOWNLOAD_DIR names the sandbox's download folder; a scenario answers Cancel with a rule of its own (its dialogs come first).
+  { match: "^Microsoft's setup tool needs Git Credential Manager", click: "Download" },
   { match: "^Your Mac needs Apple's command line tools", click: "OK", symptom: true },
   { match: "^Next, a browser opens", click: "OK" },
   { match: "^Next, setup uploads your copy to Microsoft", click: "OK" },
@@ -107,7 +114,7 @@ export const CHECKS = ["fresh", "update", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
-  "keeps", "noMsCalls", "msCallCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls",
+  "keeps", "noMsCalls", "msCallCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
