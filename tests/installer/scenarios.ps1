@@ -31,6 +31,19 @@
 #               installs nothing. The run must have asked winget for exactly those ids, one `install --id <id>` request each, and
 #               the Program Files folder must be as it was. The harness refuses a console answer of yes to "Install it now?" in a
 #               run where the first winget on PATH isn't the stand-in (Get-UnsafeWingetAnswer).
+#   Folder      package, get-mordecai: the app folder, relative to the sandbox (not to the user folder), unzipped there only when
+#               it is missing; for get-mordecai MORDECAI_DIR is that folder. The user folder, the setup folder and the temporary
+#               folder stay clean, so a scenario puts the app folder under any parent name (an organization's OneDrive folder
+#               with an &, ^, ;, % or [ ] in it). harness.psm1: Resolve-AppFolder, Get-PackageEntry, Get-GetterEntry.
+#   Network     $true: the installer runs from the app folder's network form, \\<this computer>\<drive>$\..., for the file it starts and
+#               for MORDECAI_DIR. A computer that can't open that share, or an elevated run, ends the run with exit code 2 and says
+#               why (never green or red); the run also fails if any of ms.config.json, node_modules, dist or .git appears in the
+#               Windows folder, where cmd falls back to from a network folder (harness.psm1: Get-NetworkRunProblem,
+#               Test-WindowsFolderClean).
+#   WindowsFolder $true: the installer is expected to lose its working folder and stay in a Windows folder (PowerShell's own, when its
+#               Set-Location fails), so the run is refused when elevated (exit code 2) and fails if a stand-in file appears there,
+#               as for Network (harness.psm1: Get-ElevatedRunProblem, Get-FallbackFolders).
+#   NoNpmCalls  $true: this run must never have called npm (a stop before the app is installed; harness.psm1: Test-NoNpmCalls)
 #   Winget      a bare computer's stand-in winget answers per package id: @{ 'Git.Git' = @{ Code = '0x8A15003A'; Says = '<line>' } }
 #               (the code it exits with and the line it prints; an id without one exits 0), or @{ UserGit = $true }: Git installed
 #               for one user, a stub git.exe in the sandbox's per-user Git folder (harness.psm1: Get-UserGitDir) and exit 0. On the
@@ -38,7 +51,7 @@
 #   KeepGit     $true: the bare computer keeps Git on PATH, so only Node.js is missing.
 #   Git         a stand-in git first on PATH (fake-git.mjs path-git, harness.psm1 New-Shims -Git): old = Git 2.20.1, which refuses
 #               `git init -b`. Every call its mode doesn't answer runs this computer's Git. Not with Bare (no Git there at all).
-#   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, ...; a name set to $null is removed)
+#   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, FAKE_NPM_BUILD=shim, ...; a name set to $null is removed)
 #   Window      wow64: the installer starts in a 32-bit window on 64-bit Windows (SysWOW64's cmd), where Windows itself sets
 #               PROCESSOR_ARCHITECTURE=x86 and PROCESSOR_ARCHITEW6432=AMD64. Env can't show that: Windows gives a 64-bit program
 #               AMD64 and drops PROCESSOR_ARCHITEW6432 whenever its environment holds it. Env = $X86 alone is 32-bit Windows.
@@ -71,7 +84,6 @@
 #               folder is still required, and an unknown name is refused (harness.psm1: Assert-IconFolders)
 #   A Before that calls Set-IconFolderDenied $Sandbox @('Desktop') denies the current user the right to create files in that sandbox
 #               icon folder (harness.psm1; it refuses any other folder, and Remove-Sandbox resets the rule before it deletes)
-
 #   NpmLogs     sandbox: npm's debug logs go to a folder of the run's own (npm_config_logs_dir), as a certificate scenario needs
 #   NpmInstalls 'plain' or 'trust' for each npm install and npm ci of the run, in order (trust: NODE_OPTIONS held --use-system-ca)
 #   TrustStays  $true: every npm and ms call from the first one with the trust option on carries it too (the rest of the run)
@@ -429,7 +441,7 @@ $Scenarios = @{
   }
   'fault-build' = @{
     Description = 'fresh-ps where the app does not build (FAKE_NPM_FAIL=build).'
-    Expect = "red: Setup stopped: The app didn't build. ..."
+    Expect = "red: Setup stopped: The app didn't build."
     Phases = @(@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'build' }; Check = 'fresh' })
   }
   'update-ps' = @{
@@ -1019,6 +1031,95 @@ Add-UploadScenario $Upload 'upload-tracked-remote' 'An update where the copy als
   @{ Entry = 'package'; Before = $SecondRemoteSortsFirst; Upstream = 'origin'; Check = 'update' })
 foreach ($k in $Upload.Keys) { $Scenarios[$k] = $Upload[$k] }
 
+# ---- The app folder (#307, spec #304): names the build or the hand-over can't read, a network share, a user folder with an & ----
+# The app folder sits under an organization-style OneDrive name (Folder, relative to the sandbox), the user folder staying clean.
+# FAKE_NPM_BUILD=shim makes the build the real one's: the stand-in npm lays a stub vite with the launcher npm itself writes, and
+# `npm run build` goes to the real npm, which runs it through cmd.exe, where an & cuts the launcher's path.
+$Shim = @{ FAKE_NPM_BUILD = 'shim' }
+$AppFolder = { param($parent) "$parent\Documents\Mordecai" }
+$Amp = & $AppFolder 'OneDrive - Smith & Jones'
+$Caret = & $AppFolder 'OneDrive - Smith ^ Jones'
+$Semicolon = & $AppFolder 'OneDrive - Smith; Jones'
+$Percent = & $AppFolder 'OneDrive - Smith%Jones'
+$Bracket = & $AppFolder 'OneDrive - Smith [Jones]'
+$OddName = & $AppFolder "OneDrive - Zoë Núñez (Org), Inc! a=b O'Brien"
+$Scenarios['amp-ps'] = @{
+  Description = 'First install from a folder whose parent has an & (OneDrive - Smith & Jones), PowerShell route, the build as the real one runs it: cmd cuts npm''s launcher for the build tool at the &.'
+  Expect = "red: Setup stopped: The app didn't build."
+  Phases = @(@{ Entry = 'package'; Folder = $Amp; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['amp-node'] = @{
+  Description = 'amp-ps where PowerShell is blocked (install-windows.cmd and .mjs).'
+  Expect = "red: Setup stopped: The app didn't build."
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Amp; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['caret-ps'] = @{
+  Description = 'amp-ps with a ^ in the parent: cmd mangles the launcher''s path.'
+  Expect = "red: Setup stopped: The app didn't build."
+  Phases = @(@{ Entry = 'package'; Folder = $Caret; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['caret-node'] = @{
+  Description = 'caret-ps where PowerShell is blocked: Install-Mordecai.cmd hands over to install-windows.cmd with call "<full path>", which reads the path a second time and eats the ^.'
+  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Caret; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['semicolon-ps'] = @{
+  Description = 'amp-ps with a ; in the parent: npm puts <folder>\node_modules\.bin on the search path and the ; splits it, so the build tool is never found.'
+  Expect = "red: Setup stopped: The app didn't build."
+  Phases = @(@{ Entry = 'package'; Folder = $Semicolon; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['percent-ps'] = @{
+  Description = 'Control: a % in the parent, PowerShell route. The PowerShell route installs from it today.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['percent-node'] = @{
+  Description = 'percent-ps where PowerShell is blocked: the hand-over to install-windows.cmd reads the path a second time and eats the %.'
+  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['percent-get-node'] = @{
+  Description = 'Get-Mordecai.cmd where PowerShell is blocked, copying the app into a folder with a % in its path (MORDECAI_DIR), then handing over to install-windows.cmd.'
+  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
+  Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['bracket-ps'] = @{
+  Description = 'A [ and ] in the parent, PowerShell route: Resolve-Path and Set-Location in the first two lines of install-windows.ps1 read the path as a wildcard pattern.'
+  Expect = "red: Setup stopped: Couldn't prepare this folder with Git."
+  Phases = @(@{ Entry = 'package'; Folder = $Bracket; WindowsFolder = $true; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['bracket-node'] = @{
+  Description = 'Control: bracket-ps where PowerShell is blocked; cmd and Node.js read the path as it is.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Bracket; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['unc-ps'] = @{
+  Description = 'The app folder reached through its network form (\\<this computer>\<drive>$\...), PowerShell route: cmd can''t use a network path as its working folder ("UNC paths are not supported. Defaulting to Windows directory.") and runs in the Windows folder, and setup goes on to the build. Nothing of the stand-ins may appear in the Windows folder.'
+  Expect = "red: Setup stopped: The app didn't build."
+  Phases = @(@{ Entry = 'package'; Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['unc-node'] = @{
+  Description = 'unc-ps where PowerShell is blocked: the launcher can''t enter the network folder ("CMD does not support UNC paths as current directories.") and runs on in the Windows folder, where Git has no repository to prepare.'
+  Expect = "red: Setup stopped: Couldn't prepare this folder with Git."
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = (& $AppFolder 'OneDrive - Contoso'); Network = $true; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['home-amp-get'] = @{
+  Description = 'Get-Mordecai.cmd, PowerShell route, for a person whose Windows user folder has an & (C:\Users\Smith & Jones): the setup folder and the default app folder both hold it. Red today because npm''s launcher for the setup tool (MordecaiSetup\node_modules\.bin\ms.cmd) is cut at the &, before the app folder matters.'
+  Expect = "red: Setup stopped: Microsoft's setup tool didn't start."
+  Home = 'Smith & Jones'
+  Phases = @(@{ Entry = 'get-mordecai'; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['odd-name-ps'] = @{
+  Description = 'Control: a parent with spaces, accents, parentheses, a comma, an exclamation mark, an equals sign and an apostrophe, PowerShell route. Nothing stops a name that builds.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; Folder = $OddName; Env = $Shim; Check = 'fresh' })
+}
+$Scenarios['odd-name-node'] = @{
+  Description = 'odd-name-ps where PowerShell is blocked.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $OddName; Env = $Shim; Check = 'fresh' })
+}
+
 # A refused icon folder (spec #280): the Desktop, the Start menu (Programs) or both are denied the right to create files, as Defender's
 # Controlled folder access or an offline redirected Desktop does. The folders are the sandbox's own (MORDECAI_SHORTCUT_DIR); the rule is reset
 # when the sandbox is removed. The install check expects no icons in a refused folder and both icons in the other. Red today: one refused
@@ -1121,9 +1222,9 @@ Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm 
 foreach ($k in $Cert.Keys) { $Scenarios[$k] = $Cert[$k] }
 
 # Git installed for one user (#322), route without PowerShell only: Git for Windows installs into the per-user Git folder for a
-# standard user, where install-windows.cmd doesn't look today, so it stops once with the restart words right after the Git step.
-# Each scenario holds the run to the fixed path (#323): on to the Node.js check, whose answer is the default (exit 0, nothing
-# installed), and Node.js's restart words. No PowerShell twin: that route rebuilds PATH from this computer's saved PATH, which
+# standard user. Before #323 install-windows.cmd looked only in Program Files and stopped with the restart words right after the
+# Git step; it now also looks in the per-user Git folder. Each scenario holds the run to that path: on to the Node.js check,
+# whose answer is the default (exit 0, nothing installed), and Node.js's restart words. No PowerShell twin: that route rebuilds PATH from this computer's saved PATH, which
 # the PATH rebuild guard refuses, and the real per-user installer writes that saved PATH.
 $RestartStop = "Setup stopped: the new program was installed, but this window can't find it yet\."
 $UserGitPhase = @{
@@ -1137,12 +1238,12 @@ $UserGitPhase = @{
 }
 $Scenarios['git-per-user-node'] = @{
   Description = 'bare-computer where winget installs Git for one user (the user-Git answer: a stub git.exe in the per-user Git folder, exit 0), PowerShell blocked: setup finds that Git and goes on to the Node.js check, whose install leaves nothing, so it stops with the restart words after Node.js.'
-  Expect = "red: Setup stopped: the new program was installed, but this window can't find it yet. (right after ==== Installing Git: setup looks for Git in Program Files only)"
+  Expect = 'green'
   Phases = @($UserGitPhase + @{ Winget = @{ 'Git.Git' = @{ UserGit = $true } } })
 }
 $Scenarios['git-per-user-already-node'] = @{
   Description = 'git-per-user-node where Git is already in the per-user Git folder (not on this window''s PATH), so winget answers 0x8A15002B (no applicable update): setup finds that Git and goes on to the Node.js check, whose install leaves nothing, so it stops with the restart words after Node.js.'
-  Expect = "red: Setup stopped: the new program was installed, but this window can't find it yet. (right after ==== Installing Git: setup looks for Git in Program Files only)"
+  Expect = 'green'
   Phases = @($UserGitPhase + @{
       Before = { param($Sandbox, $AppDir) Add-UserGitStub $Sandbox }
       Winget = @{ 'Git.Git' = @{ Code = '0x8A15002B'; Says = $WingetWentInAnswers['0x8A15002B'] } }

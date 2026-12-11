@@ -464,6 +464,17 @@ const FAKE_NPM = fileURLToPath(new URL("../installer/fake-npm.mjs", import.meta.
   fs.rmSync(linked);
   check("routing: the stand-in npm reached through a link still refuses the setup tool without its lock", viaLink.status === 1 && viaLink.stderr.includes("without its lock"), show(viaLink));
 
+  // FAKE_NPM_BUILD=shim (the rules' own mode, which the harness's stand-in npm sets from its environment): the app's install lays a
+  // stub vite and the launchers npm's own cmd-shim writes; the build is the real npm's, which this Adapter never starts, so canned.
+  const shimApp = path.join(root, "shim app");
+  fs.mkdirSync(shimApp, { recursive: true });
+  fs.writeFileSync(path.join(shimApp, "package.json"), JSON.stringify({ name: "app", scripts: { build: "vite build" } }));
+  const shimInstall = exec({ program: "npm", args: ["install"], cwd: shimApp, mode: "capture", env: { ...TRAP_ENV, FAKE_NPM_BUILD: "shim" } });
+  const bins = path.join(shimApp, "node_modules", ".bin");
+  check("routing: shim mode lays the stub vite and its launchers", shimInstall.ok && ["vite", "vite.cmd", "vite.ps1"].every((f) => fs.existsSync(path.join(bins, f))) && fs.existsSync(path.join(shimApp, "node_modules", "vite", "bin", "vite.js")), show(shimInstall));
+  const shimBuild = exec({ program: "npm", args: ["run", "build"], cwd: shimApp, mode: "capture", env: { ...TRAP_ENV, FAKE_NPM_BUILD: "shim" } });
+  check("routing: shim mode leaves the build to the real npm, which is never started: canned, no dist", shimBuild.ok && shimBuild.out === "" && !fs.existsSync(path.join(shimApp, "dist")), show(shimBuild));
+
   const byName = npm(["install", "--prefix", path.join(root, "setup"), "@microsoft/cmr-cli@1.1.0"]);
   check("routing: the setup tool asked for by name, without its lock, is refused", byName.ok === false && byName.out.includes("without its lock"), show(byName));
   const other = npm(["--version"]);
@@ -472,7 +483,7 @@ const FAKE_NPM = fileURLToPath(new URL("../installer/fake-npm.mjs", import.meta.
   check("routing: npm in the caller's folder, outside the temp folder, is refused", elsewhere.ok === false && !fs.existsSync(path.join(process.cwd(), "node_modules", ".fake-npm-install")), show(elsewhere));
   check("routing: npm itself is never started", !fs.existsSync(REAL_NPM_STARTED), "the npm first on PATH started");
   const answers = exec.calls().map((call) => call.answer);
-  check("routing: npm calls are recorded with how they were answered", JSON.stringify(answers) === JSON.stringify(["npm rules", "npm rules", "npm rules", "refused", "canned", "refused"]), JSON.stringify(answers));
+  check("routing: npm calls are recorded with how they were answered", JSON.stringify(answers) === JSON.stringify(["npm rules", "npm rules", "npm rules", "npm rules", "canned", "refused", "canned", "refused"]), JSON.stringify(answers));
 }
 
 // The setup tool's install, answered from the lock in the setup folder: the stand-in setup tool (fake-ms) is laid under the
