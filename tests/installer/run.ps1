@@ -106,7 +106,7 @@ try {
     # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else.
     $bare = if ($ph.Bare) { New-BareComputer $sandbox } else { $null }
     if (($ph.Winget -or $ph.KeepGit) -and -not $bare) { throw 'Winget and KeepGit are for a bare computer (Bare = <package ids>).' }
-    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare)
+    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare) -Git "$($ph.Git)"
     if ($bare) { $pathFirst = @($bare.Winget.Dir) + @($pathFirst) }
     $recorded = Read-Setting $sandbox 'app-dir'
     $phaseZip = $zip

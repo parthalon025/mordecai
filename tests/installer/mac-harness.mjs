@@ -270,6 +270,14 @@ export function toolTreeDrift(setup, lockFile) {
 
 const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
 
+/** The first folder on the runner's PATH that holds git, or null. */
+function findGitDir(base = process.env) {
+  for (const d of (base.PATH ?? "").split(":")) {
+    if (d && fs.existsSync(path.join(d, "git"))) return d;
+  }
+  return null;
+}
+
 /**
  * What a Manager's Terminal gives an installer, built, not inherited: HOME and TMPDIR in the sandbox, PATH = the stand-ins, then
  * Node's folder, then the system folders (so `bash` is the system's 3.2), then Git's, the npm cache, the stand-in setup tool's
@@ -281,12 +289,7 @@ const SYSTEM_PATH = ["/usr/bin", "/bin", "/usr/sbin", "/sbin"];
  * copy's own settings (fake-git.mjs). A null value in `extra` removes the variable.
  */
 export function buildEnvironment({ sandbox, extra = {}, pathFirst, toolContract, base = process.env, nodeExecPath = process.execPath }) {
-  const gitDir = (() => {
-    for (const d of (base.PATH ?? "").split(":")) {
-      if (d && fs.existsSync(path.join(d, "git"))) return d;
-    }
-    return null;
-  })();
+  const gitDir = findGitDir(base);
   const dirs = [...pathFirst, path.dirname(nodeExecPath), ...SYSTEM_PATH, ...(gitDir ? [gitDir] : [])];
   const env = {
     HOME: sandbox.home,
@@ -437,10 +440,11 @@ export function prepareBefore(before, sandbox, appDir) {
 /**
  * The programs first on the installer's PATH: osascript, pbcopy, open, launchctl and curl (mac-standin.mjs), and npm
  * (fake-npm.mjs, which fakes the app's install and build unless `realBuild`, and always refuses the setup tool by its registry name).
- * Wrappers are bash 3.2 scripts that run the stand-in with this Node.js. Returns the folder.
+ * With `git` (a mode of fake-git.mjs path-git, the phase's git), also git: it answers as that mode's Git and runs the runner's Git for
+ * every other call. Wrappers are bash 3.2 scripts that run the stand-in with this Node.js. Returns the folder (one per build and Git mode).
  */
-export function writeStandins(sandbox, { realBuild }) {
-  const dir = path.join(sandbox.bin, realBuild ? "real-build" : "fake-build");
+export function writeStandins(sandbox, { realBuild, git = undefined }) {
+  const dir = path.join(sandbox.bin, `${realBuild ? "real-build" : "fake-build"}${git ? `-git-${git}` : ""}`);
   fs.mkdirSync(dir, { recursive: true });
   const wrap = (name, line) => {
     const file = path.join(dir, name);
@@ -449,6 +453,11 @@ export function writeStandins(sandbox, { realBuild }) {
   };
   for (const tool of ["osascript", "pbcopy", "open", "launchctl", "curl"]) wrap(tool, `exec '${process.execPath}' '${STANDIN}' ${tool} "$@"`);
   wrap("npm", `exec '${process.execPath}' '${FAKE_NPM}' ${realBuild ? "--real-build " : ""}"$@"`);
+  if (git) {
+    const gitDir = findGitDir();
+    if (!gitDir) throw new Error("No git on this Mac's PATH for the stand-in Git to hand its other calls to.");
+    wrap("git", `exec '${process.execPath}' '${FAKE_GIT}' path-git ${git} '${path.join(gitDir, "git")}' "$@"`);
+  }
   return dir;
 }
 
