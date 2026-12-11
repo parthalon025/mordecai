@@ -34,7 +34,9 @@ import {
   retryEnv,
   setupFolderShown,
   SHARE_LATER,
+  SHARE_OFFER_QUESTION,
   shareClosing,
+  shareLink,
   shareStop,
   signedOut,
   toolCause,
@@ -124,7 +126,7 @@ function run(program, args, mode = "show") {
  * the call failed, said is the line a stop adds after "Microsoft said:" (errorLine in setup-check.mjs), or "" when the tool
  * said nothing a person can use. FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found.
  * ms.read(...) also returns what the tool printed, without colour codes (whether anyone is signed in, the app's link, a
- * share link). errors is what a failed call printed on its error stream, colour codes and all (registerStop and blockedStop read it).
+ * share link), and code, the tool's exit code (null when it was stopped by a signal; shareLink reads it). errors is what a failed call printed on its error stream, colour codes and all (registerStop and blockedStop read it).
  * A call (not ms.read) that failed on a certificate Node.js doesn't trust, or couldn't reach the service (toolCause of said: certificate,
  * or unreachable asked as the cause network), gets one more try, as npmCall's does: retryEnv says what to set for the rest of this run
  * (NODE_OPTIONS with the trust option; the proxy this computer is set to use, or the run's own HTTPS_PROXY for the tool, with NO_PROXY and
@@ -175,7 +177,7 @@ function msRun(read, args) {
     fs.rmSync(errorsFile, { force: true });
   }
   const ok = result.status === 0;
-  return { ok, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors), errors: ok ? "" : errors };
+  return { ok, code: result.status, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors), errors: ok ? "" : errors };
 }
 // The stop for a setup tool Windows refused to start (blockedToolStop), from what a failed call printed on its error stream: "" when it
 // wasn't that refusal, and when the check throws (the stop keeps its own words then).
@@ -748,6 +750,22 @@ let sharedWith = "";
 let linkMade = false;
 let shareFailed = false;
 if (askedShare) {
+  // Asks for the addresses and shares with them. A refused share writes the setting first, so a window closed on the stop loses nothing:
+  // the next update asks about sharing again. Sets sharedWith when it worked, shareFailed when it was refused; an empty list does neither.
+  const shareWithPeople = () => {
+    const emails = typed(ask("Type their work emails, separated by commas")).replace(/\s/g, "");
+    if (!emails) return;
+    step(`Sharing with ${emails}`);
+    const shared = ms("app", "share", emails);
+    if (!shared.ok) {
+      shareFailed = true;
+      fs.writeFileSync(shareLaterFile, "yes\r\n");
+      console.log(`\n${shareStop("people", shared.said, emails, "node")}\n`);
+    } else {
+      shareFailed = false;
+      sharedWith = emails;
+    }
+  };
   const who = ask(
     "Mordecai is published. Who else should be able to open it?\n" +
       "Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive.\n" +
@@ -758,25 +776,23 @@ if (askedShare) {
     "1",
   );
   if (who === "2") {
-    const emails = typed(ask("Type their work emails, separated by commas")).replace(/\s/g, "");
-    if (emails) {
-      step(`Sharing with ${emails}`);
-      const shared = ms("app", "share", emails);
-      if (!shared.ok) {
-        shareFailed = true;
-        // The setting first, so a window closed on the stop loses nothing: the next update asks about sharing again.
-        fs.writeFileSync(shareLaterFile, "yes\r\n");
-        console.log(`\n${shareStop("people", shared.said, emails, "node")}\n`);
-      } else sharedWith = emails;
-    }
+    shareWithPeople();
   } else if (who === "3") {
     step("Creating a link for your organization");
-    const out = ms.read("app", "share", "link", "create").out;
-    console.log(out);
-    const made = firstUrl(out);
+    const call = ms.read("app", "share", "link", "create");
+    console.log(call.out);
+    // The exit code is read right after the call. A link counts as made only when the call exited 0 and printed an address that is
+    // not the app's own link (the Module's shareLink): the app's own link is never presented as one to share.
+    const made = shareLink(call.out, call.code, url ?? "");
     if (made) {
       url = made;
       linkMade = true;
+    } else {
+      // Nobody is added yet: the setting first, then the stop and the offer, as the other routes do.
+      shareFailed = true;
+      fs.writeFileSync(shareLaterFile, "yes\r\n");
+      console.log(`\n${shareStop("link", call.said, "", "node")}`);
+      if (confirm(SHARE_OFFER_QUESTION)) shareWithPeople();
     }
   }
   // The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.

@@ -61,10 +61,13 @@
 #   Connects    how many CONNECT requests the stand-in proxy answered in this run
 #   ConnectTo   the host:port every CONNECT of the run names (#380: github.com:443)
 #   ProxyAnswer refuse (403) | sign-in (407, Negotiate and NTLM): how the stand-in proxy answers each CONNECT; not with Proxy (#380)
-#   FirstTry    held (getter entries only, #380): no MORDECAI_ARCHIVE, and the first try goes to a closed port the phase holds, through
+#   FirstTry    held (#380, getter entries): no MORDECAI_ARCHIVE, and the first try goes to a closed port the phase holds, through
 #               the sandbox home's .curlrc (proxy = that port) so the run has no HTTPS_PROXY, or through HTTPS_PROXY with RunProxy canary.
 #               The run is refused unless NO_PROXY, ALL_PROXY, CURL_HOME and XDG_CONFIG_HOME are absent and curl is shown to read the
 #               .curlrc (harness.psm1 Get-HeldPortGuardRisk, Test-CurlSettingsRead)
+#               On an installer entry (#384) it is the Node.js download's first try, with no MORDECAI_DOWNLOAD_DIR: that curl reads no
+#               curl settings (-q), so the run's own HTTPS_PROXY is the held port; not with RunProxy, NodeDownload or Proxy. A yes
+#               to the download is allowed only under that guard or the stand-in proxy's (harness.psm1 Test-DownloadProxyGuard)
 #   Archive     broken: the getter's MORDECAI_ARCHIVE is a file that isn't a zip (tar fails)
 #   ShareLater  yes | absent: the setup folder's 'share-later' setting after the phase (first line, trimmed, any letter case; yes asks the sharing question at the next update)
 #   SetupHas/SetupLacks  names in the setup folder that must (not) be there afterwards ('node\node.exe', 'node-download.zip')
@@ -1118,6 +1121,34 @@ Add-ShareScenario $Share 'share-people-fail' 'Sharing with two people is refused
   @{ Entry = 'package'; Before = $WriteShareLater; Env = @{ FAKE_MS_FAIL = 'share' }; Dialogs = $SharePeopleDialogs + @($PeopleStopDialog); Console = $SharePeopleConsole; MsCalls = @($SharePeopleCall)
     Saw = @($StopPeople, $SaidShare); NotSaw = $NoShareAdvice; LastSaw = $ClosingUpdateFailed; LastNotSaw = @('Only you'); ShareLater = 'yes'; Check = 'update' })
 
+# The link for the whole organization counts as made only when the call exited 0 and printed an address that is not the app's own (spec #295,
+# shareLink). When it was not made, setup shows the link stop (Microsoft's line only when the call failed) and the offer in the same window:
+# one dialog on the PowerShell route (buttons Cancel and "Share with people"), the stop printed and a yes/no question on the Node.js route.
+# The dialog rules click OK or the named button, so a failure shows as the asserted words and not as "unexpected dialog".
+$StopLink = "Microsoft didn't make a link for your whole organization\."
+$OfferWords = 'Share it with specific people instead\?'
+$SaidLink = 'Microsoft said: The fake ms CLI was told to fail \(FAKE_MS_FAIL=link\)\.'
+$SaidLinkUrlFail = 'Microsoft said: The fake ms CLI was told to fail \(FAKE_MS_FAIL=link-url-fail\)\.'
+$ShareAddress = 'apps\.fake-ms\.invalid/share/'
+$LinkStopDialog = @{ Match = "^Microsoft didn't make a link for your whole organization"; Click = 'Share with people' }
+$LinkStopDecline = @{ Match = "^Microsoft didn't make a link for your whole organization"; Click = 'Cancel' }
+$OfferConsole = @{ Prompt = 'Share it with specific people instead\? Press Y and Enter for yes, or just Enter for no: ' }
+$OfferYes = $OfferConsole + @{ Send = "y`r`n" }
+$OfferNo = $OfferConsole + @{ Send = "`r`n" }
+$ClosingLinkFailedWords = @('Its link is copied\. Only you can open it for now, because sharing didn''t work:', 'Setup asks about sharing again the next time you update Mordecai\.')
+Add-ShareScenario $Share 'share-link-fail' 'The link for the whole organization is refused (FAKE_MS_FAIL=link) and the offer is declined: the dialog says Microsoft made no link, repeats Microsoft''s line and ends with the offer; the last message says only the Manager can open the link because sharing didn''t work, with no paste sentence; no share call is made; the setting is left on.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link' }; Dialogs = $ShareLinkDialogs + @($LinkStopDecline); Console = $ShareLinkConsole + @($OfferNo); MsCalls = @('^app share link create$'); NoMsCalls = @('app share')
+    Saw = @($StopLink, $SaidLink, $OfferWords); LastSaw = $ClosingLinkFailedWords; LastNotSaw = $NoPasteWords; ShareLater = 'yes'; Check = 'fresh' })
+Add-ShareScenario $Share 'share-link-url-fail' 'The link call prints a share address and exits 1 (FAKE_MS_FAIL=link-url-fail), the offer is declined: the exit code is read, so the address is not taken as a share link. The same words as share-link-fail, and the last message does not hold the address.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link-url-fail' }; Dialogs = $ShareLinkDialogs + @($LinkStopDecline); Console = $ShareLinkConsole + @($OfferNo); MsCalls = @('^app share link create$'); NoMsCalls = @('app share')
+    Saw = @($StopLink, $SaidLinkUrlFail, $OfferWords); LastSaw = $ClosingLinkFailedWords; LastNotSaw = $NoPasteWords + @($ShareAddress); ShareLater = 'yes'; Check = 'fresh' })
+Add-ShareScenario $Share 'share-link-no-url' 'The link call exits 0 and prints no address (FAKE_MS_FAIL=link-no-url), and the offer is accepted with two addresses: the dialog has the same first sentence and no "Microsoft said:" (the call did not fail), the one share call carries the cleaned addresses, the last message is the people words, and the setting is gone.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link-no-url' }; Dialogs = $ShareLinkDialogs + @($LinkStopDialog) + @($SharePeopleDialogs[1]); Console = $ShareLinkConsole + @($OfferYes) + @($SharePeopleConsole[1]); MsCalls = @('^app share link create$', $SharePeopleCall); MsCallCounts = @{ $SharePeopleCall = 1 }
+    Saw = @($StopLink, $OfferWords, "Share link created for"); NotSaw = @('Microsoft said:'); LastSaw = @($ClosingPeople); LastNotSaw = $NoPasteWords; ShareLater = 'absent'; Check = 'fresh' })
+Add-ShareScenario $Share 'share-link-and-people-fail' 'Both shares are refused (FAKE_MS_FAIL=link,share) and the offer is accepted: the link stop and then the people stop, in that order; the last message is the failed words and the setting is left on.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'link,share' }; Dialogs = $ShareLinkDialogs + @($LinkStopDialog) + @($SharePeopleDialogs[1], $PeopleStopDialog); Console = $ShareLinkConsole + @($OfferYes) + @($SharePeopleConsole[1]); MsCalls = @('^app share link create$', $SharePeopleCall)
+    Saw = @("$StopLink[\s\S]*$StopPeople", $SaidLink, $SaidShare); LastSaw = $ClosingFailed; LastNotSaw = $NoPasteWords; ShareLater = 'yes'; Check = 'fresh' })
+
 foreach ($k in $Share.Keys) { $Scenarios[$k] = $Share[$k] }
 
 # ---- The app folder (#307, spec #304): names the build or the hand-over can't read, a network share, a user folder with an & ----
@@ -1883,4 +1914,36 @@ $Scenarios['node-download-cert'] = @{
   Phases = @(Join-Phase $NodeFallbackPhasePs ($NodeCertMore + @{ ExpectStop = "Setup stopped: $NodeCertStopRe"; LastSaw = @($NodeCertStopRe) }))
 }
 
+# The Node.js download on a network that needs a proxy (#377, #384), with no download folder: its first try goes to a closed port the
+# phase holds (FirstTry = held, through the run's own HTTPS_PROXY: the download's curl takes -q and reads no curl settings), so it fails
+# at once with curl exit 7 and reaches nothing. The computer's proxy comes from a settings fixture: stand-in names the stand-in Git host,
+# which refuses each CONNECT (403) and counts it. The retry line, one CONNECT for nodejs.org:443, curl's line, then the Node.js proxy stop
+# with the route's detail. With a proxy script instead (script): no retry line and no CONNECT, and the proxy stop as well, because the
+# proxy that failed is the run's own. The script sentence itself needs a first try with no proxy of the run's own, which would reach
+# nodejs.org, so it is proven at the setup Module's seam (nodeDownloadProxyStop, in the installer lint's self-test), and the lint holds
+# each route's copy of that choice (NODE_STOP_CHOICE) and its words. Nothing is unpacked or run, and the download and the unpack folder are gone.
+$NodeProxyRetryLine = [regex]::Escape("Windows couldn't connect to nodejs.org directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it, and uses it for the rest of this run.")
+$NodeProxyStops = @{
+  node = "Couldn't download Node.js from nodejs.org. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block nodejs.org. Show them the curl line above. They can also install Node.js 24 or newer (an LTS version) on this computer."
+  ps = "Couldn't download Node.js from nodejs.org. This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block nodejs.org. Show them the curl line in the window behind this message. They can also install Node.js 24 or newer (an LTS version) on this computer."
+}
+$NodeProxyHeld = @{ NodeDownload = $null; FirstTry = 'held'; Saw = @(); SetupHas = @(); SetupLacks = $NodeLeftovers + @('node', 'node-download-error.txt'); NoMsCalls = $EveryMsVerb; NoNpmCalls = $true; Check = $null }
+$NodeProxyThrough = @{ ProxySettings = 'stand-in'; ProxyAnswer = 'refuse'; Connects = 1; ConnectTo = 'nodejs.org:443'; NotSaw = @('==== Checking the download', "Windows didn't accept the certificate", 'Check your internet connection')
+  SawInWindow = @("==== Downloading Node\.js[^\r\n]*\r?\n[\s\S]*$NodeProxyRetryLine\r?\ncurl: \(\d+\) [^\r\n]*") }
+$NodeProxyScript = @{ ProxySettings = 'script'; Connects = 0; NotSaw = @($NodeProxyRetryLine, '==== Checking the download', "Windows didn't accept the certificate", 'finds its proxy through a proxy script') }
+foreach ($route in 'node', 'ps') {
+  $base = if ($route -eq 'node') { $NodeFallbackPhase } else { $NodeFallbackPhasePs }
+  $stop = [regex]::Escape($NodeProxyStops[$route]) -replace '\\ ', '\s+'
+  $last = if ($route -eq 'ps') { @{ LastSaw = @($stop) } } else { @{} }
+  $Scenarios["node-fallback-proxy-$route"] = @{
+    Description = "Setup's own Node.js on the $(if ($route -eq 'node') { 'route without PowerShell' } else { 'PowerShell route' }), on a computer set to use a proxy in Windows' internet settings (the stand-in, which refuses with 403), with no download folder: the first try fails at the held port, the retry line, one CONNECT for nodejs.org:443, curl's line, and the Node.js proxy stop with this route's detail. Nothing unpacked, run or left."
+    Expect = 'green'
+    Phases = @(Join-Phase $base ((Join-Phase $NodeProxyHeld $NodeProxyThrough) + @{ ExpectStop = "Setup stopped: $stop" } + $last))
+  }
+  $Scenarios["node-fallback-script-$route"] = @{
+    Description = "node-fallback-proxy-$route on a computer that finds its proxy through a proxy script: no retry line and no CONNECT (the script names no proxy to try), and the Node.js proxy stop, since the proxy that failed is the run's own (the held port). The script sentence needs a first try with no proxy of the run's own, which would reach nodejs.org, so the setup Module proves it instead (nodeDownloadProxyStop). Nothing unpacked, run or left."
+    Expect = 'green'
+    Phases = @(Join-Phase $base ((Join-Phase $NodeProxyHeld $NodeProxyScript) + @{ ExpectStop = "Setup stopped: $stop" } + $last))
+  }
+}
 $Scenarios
