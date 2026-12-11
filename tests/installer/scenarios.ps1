@@ -437,31 +437,31 @@ $Scenarios = @{
   }
   'update-icon-from-1.13.1' = @{
     Description = 'fresh-ps, then release 1.13.1''s Update icon (rebuilt from its tag) over the setup folder''s, then that icon: the update writes this release''s icon over the running one, and cmd reads on in it at byte 486, where 1.13.1''s call line ended.'
-    Expect = "red: 'is not recognized as an internal or external command', then a second update: two app deploy calls"
+    Expect = 'green'
     Phases = @(@{ Entry = 'package'; Check = 'fresh' },
       @{ Entry = 'update-icon'; Before = (New-ReleasedUpdateIcon 'v1.13.1' 'ps'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'update-icon-from-1.13.1-node' = @{
     Description = 'update-icon-from-1.13.1 where PowerShell is blocked (1.13.1''s icon as install-windows.mjs wrote it, the same text).'
-    Expect = "red: 'is not recognized as an internal or external command', then a second download whose update question the closed input cancels"
+    Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
       @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = (New-ReleasedUpdateIcon 'v1.13.1' 'node'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'update-icon-from-1.8.0' = @{
     Description = 'fresh-ps, then a stand-in for the pop-up route''s Update icon from 1.8.0 to 1.13.0 (its update returns at byte 404 and it sets no folder variables), then that icon.'
-    Expect = 'red: Mordecai isn''t in "" any more ...'
+    Expect = 'green'
     Phases = @(@{ Entry = 'package'; Check = 'fresh' },
       @{ Entry = 'update-icon'; Before = $UpdateIconFrom180; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'update-icon-rewritten' = @{
     Description = 'fresh-ps, then the Update icon the install wrote with one 40-byte remark line more, so the update writes a different text over the running icon, as the first release that changes the icon will.'
-    Expect = "red: 'is not recognized as an internal or external command'"
+    Expect = 'green'
     Phases = @(@{ Entry = 'package'; Check = 'fresh' },
       @{ Entry = 'update-icon'; Before = $UpdateIconRewritten; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'update-icon-rewritten-node' = @{
     Description = 'update-icon-rewritten where PowerShell is blocked (the icon install-windows.mjs wrote).'
-    Expect = "red: 'is not recognized as an internal or external command'"
+    Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
       @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $UpdateIconRewritten; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
