@@ -11,9 +11,13 @@
 //               other address: nothing here reaches the network
 //   xcode-select  records each call (xcode-select.jsonl); `--install` answers as the phase's xcodeSelect mode says (rules.json), and
 //               nothing is ever installed (spec #361)
+//   uname, sysctl  answer the chip reads (`uname -m`, `sysctl -n hw.optional.arm64`) as the phase's chip says (arm64, x64, unknown)
+//               and leave every other call to the Mac's own program (spec #361)
+//   sudo        records each call (sudo.jsonl) and fails: setup never uses an administrator, so a run that calls it is red
 // Everything is recorded in the harness folder (MAC_HARNESS_DIR): dialogs.jsonl, clipboard.jsonl, opens.jsonl,
-// launchctl.jsonl, curl.jsonl, xcode-select.jsonl, and problems.jsonl for what the harness must turn red (a dialog no rule answers, a click the
+// launchctl.jsonl, curl.jsonl, xcode-select.jsonl, sudo.jsonl, and problems.jsonl for what the harness must turn red (a dialog no rule answers, a click the
 // plan may not make, a request nothing serves). rules.json holds the phase's rules: { dialogs: [...], curl: { url: file }, downloadDir }.
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -42,7 +46,7 @@ export function parseOsascript(args) {
     return item ? (argv[Number(item[1]) - 1] ?? "") : token.trim();
   };
   if (/choose from list/.test(script)) {
-    return { kind: "choose", text: argv[0] ?? "", title: "Mordecai setup", buttons: ["Cancel", "OK"], items: argv.slice(1) };
+    return { kind: "choose", text: argv[0] ?? "", title: "Mordecai setup", buttons: ["Cancel", "OK"], items: argv.slice(1), script };
   }
   const buttonList = script.match(/buttons \{([^}]*)\}/);
   const buttons = buttonList ? buttonList[1].split(",").map(word) : ["OK"];
@@ -53,6 +57,7 @@ export function parseOsascript(args) {
     title: title ? (argv[Number(title[1]) - 1] ?? "") : "",
     buttons,
     items: [],
+    script,
   };
 }
 
@@ -77,6 +82,11 @@ export function downloadClickRisk({ leverDir, sandboxDir } = {}) {
   return leverDir && sandboxDir && samePlace(leverDir, sandboxDir) ? null : "the plan may not click 'Download': MORDECAI_DOWNLOAD_DIR isn't the sandbox's folder, so setup would download for real";
 }
 
+/** Setup never asks for an administrator: why a dialog tool's script that says "with administrator privileges" is refused, or null. */
+export function adminPrivilegesProblem(script) {
+  return /with administrator privileges/i.test(script ?? "") ? "the dialog tool's script asks for an administrator ('with administrator privileges'), which setup never uses" : null;
+}
+
 /**
  * The answer to one dialog, from the phase's rules: the first rule whose `match` fits the text.
  * Returns { exit, stdout, stderr, record, problem }. A dialog no rule answers is a problem, and is answered Cancel
@@ -86,6 +96,8 @@ export function answerDialog(rules, dialog, guard = {}) {
   const rule = rules.find((r) => new RegExp(r.match).test(dialog.text));
   const canceled = { exit: 1, stdout: "", stderr: "execution error: User canceled. (-128)\n" };
   const record = { kind: dialog.kind, title: dialog.title, text: dialog.text, buttons: dialog.buttons };
+  const admin = adminPrivilegesProblem(dialog.script);
+  if (admin) return { ...canceled, record: { ...record, rule: rule?.match ?? null, click: "Cancel" }, problem: `${admin} (in: ${flat(dialog.text)})` };
   if (!rule) {
     const cancelable = dialog.buttons.includes("Cancel");
     return { ...(cancelable ? canceled : { exit: 0, stdout: "", stderr: "" }), record: { ...record, rule: null, click: cancelable ? "Cancel" : dialog.buttons[0] }, problem: `unexpected dialog: ${flat(dialog.text)}` };
@@ -93,11 +105,12 @@ export function answerDialog(rules, dialog, guard = {}) {
   const click = rule.click;
   const seen = { ...record, rule: rule.match, click, ...("fill" in rule ? { fill: rule.fill } : {}), ...(rule.choose ? { choose: rule.choose } : {}), ...(rule.symptom ? { symptom: true } : {}), ...(rule.done ? { done: true } : {}) };
   if (NEVER_CLICK.includes(click)) return { ...canceled, record: seen, problem: `the plan may not click '${click}' (in: ${flat(dialog.text)})` };
-  const risk = click === "Download" ? downloadClickRisk(guard) : null;
+  // The Download button, or a Download choice in a list (the Node.js question), downloads for real unless the levers feed it.
+  const risk = click === "Download" || /^Download\b/.test(rule.choose ?? "") ? downloadClickRisk(guard) : null;
   if (risk) return { ...canceled, record: seen, problem: `${risk} (in: ${flat(dialog.text)})` };
-  if (!dialog.buttons.includes(click)) return { ...canceled, record: seen, problem: `no '${click}' button in: ${flat(dialog.text)} (it has ${dialog.buttons.join(", ")})` };
   if ("fill" in rule && dialog.kind !== "ask") return { ...canceled, record: seen, problem: `no text box to fill in: ${flat(dialog.text)}` };
   if (rule.choose && !dialog.items.includes(rule.choose)) return { ...canceled, record: seen, problem: `no choice '${rule.choose}' in: ${flat(dialog.text)}` };
+  if (!dialog.buttons.includes(click)) return { ...canceled, record: seen, problem: `no '${click}' button in: ${flat(dialog.text)} (it has ${dialog.buttons.join(", ")})` };
   if (click === "Cancel") return { ...canceled, record: seen, problem: null };
   // The real osascript prints what the script returns: the typed text, or the chosen item.
   const stdout = dialog.kind === "ask" ? `${rule.fill ?? ""}\n` : dialog.kind === "choose" ? `${rule.choose ?? dialog.items[0] ?? ""}\n` : "";
@@ -136,6 +149,33 @@ export function xcodeSelectAnswer(mode, args, home) {
       return { exit: 1, stdout: "", stderr: `xcode-select: error: invalid developer directory '${home}/Applications/Xcode.app/Contents/Developer' (stand-in)\n` };
   }
 }
+
+// ---- uname and sysctl: the chip reads (spec #361) ----
+
+/** The chips a phase's `chip` may name. */
+export const CHIPS = ["arm64", "x64", "unknown"];
+
+/**
+ * What the Mac's chip reads answer for a phase's chip, or null for any other call (left to the Mac's own program). `sysctl -n
+ * hw.optional.arm64` prints 1 only for arm64 (0 for x64; for unknown it fails and prints nothing); `uname -m` prints x86_64 only for
+ * x64 (arm64 for arm64; a name no one matches for unknown). The installer calls both by bare name, so these answer in their place.
+ */
+export function chipAnswer(chip, tool, args) {
+  if (!CHIPS.includes(chip)) throw new Error(`chip stand-in: no chip '${chip}' (${CHIPS.join(", ")})`);
+  const call = args.join(" ");
+  if (tool === "sysctl" && call === "-n hw.optional.arm64") {
+    if (chip === "unknown") return { exit: 1, stdout: "", stderr: "sysctl: unknown oid 'hw.optional.arm64' (stand-in)\n" };
+    return { exit: 0, stdout: chip === "arm64" ? "1\n" : "0\n", stderr: "" };
+  }
+  if (tool === "uname" && call === "-m") return { exit: 0, stdout: `${{ arm64: "arm64", x64: "x86_64", unknown: "unknown" }[chip]}\n`, stderr: "" };
+  return null;
+}
+
+/** The programs the chip stand-ins hand every other call to. */
+const MAC_OWN = { uname: "/usr/bin/uname", sysctl: "/usr/sbin/sysctl" };
+
+/** What the sudo stand-in does: fails, as a Mac does when no password can be given, and runs nothing. */
+export const SUDO_ANSWER = { exit: 1, stdout: "", stderr: "sudo: a terminal is required to read the password (stand-in: setup never uses an administrator)\n" };
 
 function main() {
   const [tool, ...args] = process.argv.slice(2);
@@ -201,6 +241,22 @@ function main() {
       process.stdout.write(answer.stdout);
       process.stderr.write(answer.stderr);
       process.exit(answer.exit);
+      break;
+    }
+    case "uname":
+    case "sysctl": {
+      const answer = chipAnswer(rules.chip ?? "unknown", tool, args);
+      if (!answer) process.exit(spawnSync(MAC_OWN[tool], args, { stdio: "inherit" }).status ?? 1);
+      append("chip.jsonl", { tool, argv: args, chip: rules.chip });
+      process.stdout.write(answer.stdout);
+      process.stderr.write(answer.stderr);
+      process.exit(answer.exit);
+      break;
+    }
+    case "sudo": {
+      append("sudo.jsonl", { argv: args });
+      process.stderr.write(SUDO_ANSWER.stderr);
+      process.exit(SUDO_ANSWER.exit);
       break;
     }
     default:
