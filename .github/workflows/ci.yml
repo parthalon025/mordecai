@@ -672,8 +672,9 @@ jobs:
             for bin in "$dir/unpacked/git-credential-manager" "$dir/unpacked/"*.dylib; do
               name=${bin##*/}
               if ! /usr/bin/codesign --verify --strict "$bin"; then fail "$chip $name: codesign --verify --strict failed."; status=1; continue; fi
-              info=$(/usr/bin/codesign -dv "$bin" 2>&1)
-              printf '%s\n' "$info" | grep -Fxq "Authority=$authority" || { fail "$chip $name: not signed by $authority."; status=1; continue; }
+              # The Authority lines show from verbosity 2 (-dvv); -dv prints TeamIdentifier but no Authority.
+              info=$(/usr/bin/codesign -dvv "$bin" 2>&1)
+              printf '%s\n' "$info" | grep -Fxq "Authority=$authority" || { fail "$chip $name: not signed by $authority (codesign -dvv shows: $(printf '%s\n' "$info" | grep -E '^(Authority|TeamIdentifier|Signature)=' | tr '\n' ';'))."; status=1; continue; }
               printf '%s\n' "$info" | grep -Fxq "TeamIdentifier=$team" || { fail "$chip $name: team identifier isn't $team."; status=1; continue; }
               echo "$chip $name: valid (codesign --verify --strict); Authority=$authority; TeamIdentifier=$team"
             done
