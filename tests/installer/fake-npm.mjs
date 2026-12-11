@@ -19,7 +19,8 @@
 // out of the proxy (proxy-samples.mjs HARNESS_SOURCE_HOST); proxy-407 fails them with npm's E407 (a proxy that asks for a sign-in).
 // A call passed to the real npm loses the proxy variables first, so nothing reaches the network.
 //   FAKE_NPM_LOG   JSON lines, one per call: { at, argv, cwd, faked, exit, trust, nodeOptions, proxy: { https, http, noProxy,
-//                  useEnvProxy }, refused? } (proxy: HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY as the call had them)
+//                  useEnvProxy, exact }, refused? } (proxy: HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY as the call had them;
+//                  exact: each upper- and lower-case spelling of the first three as it was, which a Mac keeps apart)
 //   FAKE_NPM_FAIL  comma list: install (a dropped connection, ECONNRESET), build, cert, cert-always, offline, offline-always,
 //                  offline-source, proxy-407
 //   FAKE_NPM_PROXY the settings fixture's proxy (http://127.0.0.1:<port>), for offline
@@ -44,8 +45,16 @@ const envOf = (env, name) => {
   const key = Object.keys(env).find((k) => k.toUpperCase() === name);
   return key ? String(env[key] ?? "") : "";
 };
-/** The proxy variables of a call, as FAKE_NPM_LOG and FAKE_MS_LOG record them. */
-export const proxyOf = (env) => ({ https: envOf(env, "HTTPS_PROXY"), http: envOf(env, "HTTP_PROXY"), noProxy: envOf(env, "NO_PROXY"), useEnvProxy: envOf(env, "NODE_USE_ENV_PROXY") });
+// Each spelling a Mac keeps apart (a retry there sets both, #379); on Windows each reads the one variable of that name.
+const EXACT_NAMES = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"];
+/** The proxy variables of a call, as FAKE_NPM_LOG and FAKE_MS_LOG record them (`exact`: each spelling of EXACT_NAMES as it is). */
+export const proxyOf = (env) => ({
+  https: envOf(env, "HTTPS_PROXY"),
+  http: envOf(env, "HTTP_PROXY"),
+  noProxy: envOf(env, "NO_PROXY"),
+  useEnvProxy: envOf(env, "NODE_USE_ENV_PROXY"),
+  exact: Object.fromEntries(EXACT_NAMES.map((name) => [name, String(env[name] ?? "")])),
+});
 const noProxyHas = (proxy, names) => names.every((name) => proxy.noProxy.split(",").map((e) => e.trim().toLowerCase()).includes(name));
 const sameProxy = (a, b) => Boolean(a && b) && a.trim().replace(/\/+$/, "").toLowerCase() === b.trim().replace(/\/+$/, "").toLowerCase();
 

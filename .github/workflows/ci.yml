@@ -498,6 +498,32 @@ jobs:
           run_one fault-register 0
           exit $status
 
+      # A network that needs a proxy (spec #377, #379): every phase reads the Mac's proxy from a settings fixture (what /usr/sbin/scutil
+      # --proxy prints, every host 127.0.0.1); npm tries once more through the Mac's proxy, and its stop names the proxy or the script.
+      - name: The proxy scenarios (#379)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 20
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one proxy-npm 1
+          run_one proxy-npm-fails 1
+          run_one proxy-npm-script 1
+          run_one proxy-npm-none 0
+          run_one proxy-npm-canary 1
+          exit $status
+
       # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". All seven are
       # green (exit 0): setup names the blocked action (#336), and an update connects the connector once more (#334).
       - name: The connector action scenarios (#318)

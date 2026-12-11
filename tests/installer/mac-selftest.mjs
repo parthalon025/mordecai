@@ -36,6 +36,10 @@
 //     without the trust option, a retry that dropped the Manager's own NODE_OPTIONS, a trusting call where none may trust, and a run
 //     that wrote the sandbox home's .npmrc, .gitconfig or a shell profile are each red; and no run gets the runner's NODE_OPTIONS,
 //     NODE_USE_SYSTEM_CA, NODE_EXTRA_CA_CERTS or SSL_CERT_FILE
+//   - a network that needs a proxy (#379): every phase gets MORDECAI_PROXY_SETTINGS (the no-proxy fixture by default) and none of the
+//     runner's proxy variables, NODE_USE_ENV_PROXY or lever in any letter case; a phase that sets one in env, names an unknown fixture,
+//     or whose fixture or proxy names anything but 127.0.0.1 is refused; each fixture reads as its kind; npm installs that went other than
+//     a phase names them, a call after the retry off the proxy, and a CANARY file are each red
 import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -44,13 +48,15 @@ import process from "node:process";
 import {
   NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
   DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, npmTrustProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
+  PROXY_ENV_NAMES, callRoute, canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
 import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer } from "./fake-git.mjs";
-import { uploadWords } from "../../scripts/install/setup-check.mjs";
+import { parseMacProxy, uploadWords } from "../../scripts/install/setup-check.mjs";
+import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
 
 const failures = [];
@@ -1191,6 +1197,71 @@ expect("the getter file the update icon is served is in the repository", fs.exis
   expect("each stop scenario holds its exact sentence in the Terminal, the stop dialog and the stop", ["node-stop-download", "node-stop-mismatch", "node-stop-unpack", "node-stop-wont-run", "node-stop-other-version"].every((n) => { const p = SCENARIOS[n].phases[0]; return p.expectStop && p.lastSaw.length === 1 && p.stopDialog.length === 1 && p.setupHas.join() === "node-version" && p.setupLacks.includes("node-unpack") && p.noPrivateText === true && p.noHomePathInNodeStep === true; }));
   expect("a stop's dialog drops the generic tail: its pattern ends at the Terminal line", /The Terminal window shows the details\\\.\$$/.test(SCENARIOS["node-stop-mismatch"].phases[0].stopDialog[0]));
   expect("no Node.js scenario's phase counts as a release: none adds a versions.ts entry (the lander writes one entry for all of #274)", true);
+}
+
+// ---- A network that needs a proxy (#379): the Mac harness's proxy environment ----
+{
+  const dir = fs.mkdtempSync(path.join(scratch, "proxy-"));
+  const port = 54321;
+  const proxy = `http://127.0.0.1:${port}`;
+  // Every phase gets the lever, the no-proxy fixture by default, read as none.
+  const plain = proxyPhase({ dir, phase: { entry: "package" }, index: 0, port });
+  expect("a phase with no proxy option gets MORDECAI_PROXY_SETTINGS, the no-proxy fixture, and no proxy for the stand-in npm", plain.extra?.MORDECAI_PROXY_SETTINGS && parseMacProxy(fs.readFileSync(plain.extra.MORDECAI_PROXY_SETTINGS, "utf8")).kind === "none" && plain.extra.FAKE_NPM_PROXY === "" && !("HTTPS_PROXY" in plain.extra));
+  const manual = proxyPhase({ dir, phase: { entry: "package", proxySettings: "manual" }, index: 1, port });
+  expect("proxySettings manual reads as the stand-in's port on 127.0.0.1, which the stand-in npm waits for", parseMacProxy(fs.readFileSync(manual.extra.MORDECAI_PROXY_SETTINGS, "utf8")).address === proxy && manual.extra.FAKE_NPM_PROXY === proxy && manual.proxy === proxy);
+  const script = proxyPhase({ dir, phase: { entry: "package", proxySettings: "script" }, index: 2, port });
+  expect("proxySettings script reads as a proxy script", parseMacProxy(fs.readFileSync(script.extra.MORDECAI_PROXY_SETTINGS, "utf8")).kind === "script");
+  expect("every harness fixture names 127.0.0.1 only", Object.keys(HARNESS_MAC_PROXY_SETTINGS).every((kind) => !proxyPhase({ dir, phase: { proxySettings: kind }, port }).problem));
+  const run = proxyPhase({ dir, phase: { entry: "package", proxySettings: "manual", runProxy: "fixture" }, index: 3, port });
+  expect("runProxy fixture sets the run's proxy in both letter cases, to the fixture's", ["HTTPS_PROXY", "HTTP_PROXY", "https_proxy", "http_proxy"].every((n) => run.extra[n] === proxy));
+  // A phase proxy is a named option: a proxy variable, NODE_USE_ENV_PROXY or the lever in env is refused, in any letter case.
+  for (const name of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy", "NODE_USE_ENV_PROXY", "MORDECAI_PROXY_SETTINGS"]) {
+    expect(`a phase that sets ${name} in env is refused`, /a phase proxy is a named option/.test(proxyPhaseProblem({ env: { [name]: "http://127.0.0.1:1" } }) ?? ""));
+  }
+  expect("an unknown fixture is refused", /Unknown proxySettings 'pac'/.test(proxyPhaseProblem({ proxySettings: "pac" }) ?? ""));
+  expect("runProxy without the manual fixture is refused", /needs proxySettings manual/.test(proxyPhaseProblem({ runProxy: "fixture" }) ?? ""));
+  // A fixture or a phase proxy off 127.0.0.1 is refused.
+  for (const [what, text] of [
+    ["a made-up proxy host", HARNESS_MAC_PROXY_SETTINGS.manual.replaceAll("127.0.0.1", "proxy.fabrikam.example")],
+    ["a script on a made-up host", HARNESS_MAC_PROXY_SETTINGS.script.replace("127.0.0.1", "wpad.fabrikam.example")],
+    ["localhost", HARNESS_MAC_PROXY_SETTINGS.manual.replace("127.0.0.1", "localhost")],
+  ]) expect(`a fixture naming ${what} is refused`, /names 127\.0\.0\.1 only/.test(proxyPhase({ dir, phase: { proxySettings: "manual" }, port, settings: { ...HARNESS_MAC_PROXY_SETTINGS, manual: text } }).problem ?? ""));
+  for (const [name, value] of [["HTTPS_PROXY", "http://proxy.fabrikam.example:8080"], ["https_proxy", "http://user:secret@10.0.0.5:3128"], ["ALL_PROXY", "socks5://[fd00::8]:1080"], ["http_proxy", "localhost:3128"]]) {
+    expect(`a phase proxy ${name}=${value} is refused`, envProxyProblems({ PATH: "/usr/bin", [name]: value }).length === 1);
+  }
+  expect("a phase proxy on 127.0.0.1 is allowed", envProxyProblems({ HTTPS_PROXY: proxy, https_proxy: proxy, NO_PROXY: "localhost,127.0.0.1,::1" }).length === 0);
+  // The runner's own proxy variables never reach a phase, in any letter case; the harness's lever comes only from the phase's extra.
+  const runner = { PATH: process.env.PATH ?? "", HOME: "/Users/runner" };
+  for (const name of [...PROXY_ENV_NAMES, ...PROXY_ENV_NAMES.map((n) => n.toLowerCase())]) runner[name] = "http://proxy.fabrikam.example:8080";
+  const built = buildEnvironment({ sandbox: { home: "/sb/home", tmp: "/sb/tmp", npmCache: "/sb/npm", msLog: "/sb/ms.log", harness: "/sb/h", npmLog: "/sb/npm.log" }, extra: plain.extra, pathFirst: [], toolContract: "/sb/c.json", base: runner });
+  expect("the runner's proxy variables, NODE_USE_ENV_PROXY and lever are dropped in every letter case", Object.keys(built).filter((k) => PROXY_ENV_NAMES.includes(k.toUpperCase()) && k !== "MORDECAI_PROXY_SETTINGS").length === 0);
+  expect("the lever every phase gets is the harness's fixture, never the runner's", built.MORDECAI_PROXY_SETTINGS === plain.extra.MORDECAI_PROXY_SETTINGS);
+  // How each logged call went, and the phase keys that read it.
+  const exact = (value, noProxy) => ({ HTTPS_PROXY: value, https_proxy: value, HTTP_PROXY: value, http_proxy: value, NO_PROXY: noProxy, no_proxy: noProxy });
+  const via = (at, argv, p, { noProxy = "localhost,127.0.0.1,::1,.local", useEnvProxy = "1", lower = true } = {}) => ({
+    at: `2026-01-01T00:00:0${at}.000Z`, argv, proxy: { https: p, http: p, noProxy: p ? noProxy : "", useEnvProxy: p ? useEnvProxy : "", exact: { ...exact(p, p ? noProxy : ""), ...(lower ? {} : { https_proxy: "", http_proxy: "", no_proxy: "" }) } },
+  });
+  const ci = ["ci", "--prefix", "/sb/setup"];
+  expect("a call with no proxy variable is direct", callRoute(via(1, ci, ""), proxy) === "direct");
+  expect("a call through the proxy in every spelling, loopback left out and NODE_USE_ENV_PROXY=1, goes through the proxy", callRoute(via(1, ci, proxy), proxy) === "proxy");
+  expect("a call without the lower-case spellings is neither", callRoute(via(1, ci, proxy, { lower: false }), proxy) === "other");
+  expect("a call without loopback left out is neither", callRoute(via(1, ci, proxy, { noProxy: ".local" }), proxy) === "other");
+  expect("a call without NODE_USE_ENV_PROXY is neither", callRoute(via(1, ci, proxy, { useEnvProxy: "" }), proxy) === "other");
+  const recovered = [via(1, ci, ""), via(2, ci, proxy), via(4, ["install", "--no-fund"], proxy)];
+  const msThrough = [via(3, ["auth", "login"], proxy), via(5, ["app", "deploy"], proxy)];
+  const phase = { npmProxied: ["direct", "proxy", "proxy"], proxyStays: true };
+  expect("a retry through the proxy as the phase names it passes", npmProxyProblems({ npmCalls: recovered, msCalls: msThrough, phase, proxy }).length === 0);
+  expect("npm installs that went another way are red, naming both", /\[direct,direct,proxy\], not \[direct,proxy,proxy\]/.test(npmProxyProblems({ npmCalls: [recovered[0], via(2, ci, ""), recovered[2]], msCalls: [], phase: { npmProxied: phase.npmProxied }, proxy }).join()));
+  expect("a call after the retry off the proxy is red, naming it", /ms app deploy/.test(npmProxyProblems({ npmCalls: recovered, msCalls: [msThrough[0], via(5, ["app", "deploy"], "")], phase: { proxyStays: true }, proxy }).join()));
+  expect("no call through the proxy at all is red where it must stay", npmProxyProblems({ npmCalls: [recovered[0]], msCalls: [], phase: { proxyStays: true }, proxy }).length === 1);
+  // noCanary: a file named CANARY anywhere in the sandbox is red.
+  const sandboxDir = fs.mkdtempSync(path.join(scratch, "canary-"));
+  fs.mkdirSync(path.join(sandboxDir, "home", "Documents"), { recursive: true });
+  expect("no CANARY file passes", canaryProblems(sandboxDir).length === 0);
+  fs.writeFileSync(path.join(sandboxDir, "home", "Documents", "CANARY"), "");
+  expect("a CANARY file anywhere in the sandbox is red", canaryProblems(sandboxDir).length === 1);
+  // The proxy scenarios: the unknown-key guard knows their keys, and no phase sets a proxy in env.
+  expect("every scenario's phases pass the proxy guard", Object.values(SCENARIOS).every((def) => def.phases.every((p) => proxyPhaseProblem(p) === null)));
 }
 
 fs.rmSync(scratch, { recursive: true, force: true });

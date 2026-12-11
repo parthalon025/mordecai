@@ -20,6 +20,7 @@ import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
   downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, npmTrustProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
+  canaryProblems, envProxyProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
   UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, macUninstallLine, uninstallLineProblems, noNodeProblem, nodeStepHomeProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
@@ -57,6 +58,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
     const modeProblem = phaseModeProblem(ph);
     if (modeProblem) throw new Error(modeProblem);
     if (ph.npmLogs !== undefined && ph.npmLogs !== "sandbox") throw new Error(`Unknown npmLogs '${ph.npmLogs}' (sandbox).`);
+    const proxyProblem = proxyPhaseProblem(ph);
+    if (proxyProblem) throw new Error(proxyProblem);
   }
   const started = Date.now();
   let sandbox = null;
@@ -169,11 +172,19 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         more.npm_config_logs_dir = path.join(sandbox.dir, "npm-logs");
         fs.mkdirSync(more.npm_config_logs_dir, { recursive: true });
       }
+      // The computer's proxy as every installer of this phase reads it (#377, #379): a settings fixture (proxySettings, none by default)
+      // whose proxy is the stand-in Git host's port, and that proxy for the stand-in npm; runProxy the run's own (mac-harness.mjs proxyPhase).
+      const proxied = proxyPhase({ dir: sandbox.harness, phase: ph, index: i, port: new URL(sandbox.gitHost).port });
+      if (proxied.problem) throw new Error(proxied.problem);
+      Object.assign(more, proxied.extra);
       const extra = phaseExtra({ sandbox, phase: ph, zip, more });
       setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "");
       // gcm: the phase's Git Credential Manager (the launcher's folder on PATH and the sandbox's own Git settings, or neither).
       const gcm = ph.gcm ?? "set-up";
       const env = buildEnvironment({ sandbox, extra, pathFirst: [bin, ...prepareGcm(sandbox, gcm)], toolContract, noNode: ph.noNode === true });
+      // No proxy variable of the phase names anything but 127.0.0.1, in any letter case.
+      const offLoopback = envProxyProblems(env);
+      if (offLoopback.length) throw new Error(offLoopback[0]);
       if (ph.noNode) {
         const refusal = noNodeProblem(env);
         if (refusal) throw new Error(refusal);
@@ -274,6 +285,9 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...xcodeInstallCallProblems(ph.xcodeInstallCalls, records.xcodeSelect),
           // npmInstalls, trustStays, nodeOptionsKept, noTrust: the certificate retry, from the stand-in npm's and ms's logs.
           ...npmTrustProblems({ npmCalls, msCalls: calls, phase: ph }),
+          // npmProxied, proxyStays: the proxy retry, from the same logs (#379); noCanary: no value setup handed on ran as a command.
+          ...npmProxyProblems({ npmCalls, msCalls: calls, phase: ph, proxy: proxied.proxy }),
+          ...(ph.noCanary ? canaryProblems(sandbox.dir) : []),
           // globalUnchanged: the run changed no setting outside itself (the sandbox home's .npmrc, .gitconfig and shell profiles).
           ...(ph.globalUnchanged ? globalSettingProblems(settingsBefore, globalSettings(sandbox)) : []),
           // The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock.

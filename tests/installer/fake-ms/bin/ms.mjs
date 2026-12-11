@@ -91,7 +91,9 @@ const env = process.env;
 // HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY as this call had them, in any letter case (FAKE_MS_LOG's proxy, #377).
 const proxyVariables = () => {
   const of = (name) => String(env[Object.keys(env).find((k) => k.toUpperCase() === name) ?? name] ?? "");
-  return { https: of("HTTPS_PROXY"), http: of("HTTP_PROXY"), noProxy: of("NO_PROXY"), useEnvProxy: of("NODE_USE_ENV_PROXY") };
+  // exact: each upper- and lower-case spelling as it is, which a Mac keeps apart (fake-npm.mjs proxyOf's).
+  const exact = Object.fromEntries(["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"].map((name) => [name, String(env[name] ?? "")]));
+  return { https: of("HTTPS_PROXY"), http: of("HTTP_PROXY"), noProxy: of("NO_PROXY"), useEnvProxy: of("NODE_USE_ENV_PROXY"), exact };
 };
 const argv = process.argv.slice(2);
 const logFile = env.FAKE_MS_LOG || path.join(os.tmpdir(), "mordecai-fake-ms.log");

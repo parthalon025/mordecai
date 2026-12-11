@@ -1536,14 +1536,53 @@ export function parseWindowsProxy(text) {
 }
 
 // ProxyOverride's addresses to leave out of the proxy: plain hosts, IP addresses and .domain (*.domain written .domain); <local>,
-// any other wildcard and anything the safety rule refuses are dropped.
+// any other wildcard and anything the safety rule refuses are dropped. The Mac's ExceptionsList is read the same way (an array).
 function proxyOverride(value) {
   const kept = [];
-  for (const entry of String(value ?? "").split(";").map((e) => e.trim())) {
+  for (const entry of (Array.isArray(value) ? value : String(value ?? "").split(";")).map((e) => String(e).trim())) {
     const name = entry.startsWith("*.") ? entry.slice(1) : entry;
     if (name && !name.includes("*") && SAFE_HOST.test(name) && !kept.includes(name.toLowerCase())) kept.push(name.toLowerCase());
   }
   return kept;
+}
+
+/** The one program and argument the Mac's reader starts, by its full path (tests/lint/installer-network.mjs allows no other scutil). */
+export const SCUTIL_PROXY = "/usr/sbin/scutil --proxy";
+
+/**
+ * The Mac's proxy from what /usr/sbin/scutil --proxy prints (a dictionary of "<key> : <value>" lines, ExceptionsList an <array>), as
+ * parseWindowsProxy answers. kind "proxy": HTTPSEnable 1 with HTTPSProxy and HTTPSPort, else the same for HTTP (HTTPEnable,
+ * HTTPProxy, HTTPPort), the address as http://<host>:<port>, and ExceptionsList's addresses to leave out (as ProxyOverride's: *.domain
+ * written .domain, other wildcards and ranges dropped). kind "script": ProxyAutoConfigEnable 1 or ProxyAutoDiscoveryEnable 1 and no
+ * enabled HTTPS or HTTP proxy (setup can't read a proxy script or automatic discovery). kind "none": anything else, and any host or port
+ * the safety rule refuses (an underscore, an IPv6 address, a user name).
+ */
+export function parseMacProxy(text) {
+  const values = {};
+  let list = null;
+  for (const line of String(text ?? "").split(/\r?\n/)) {
+    const array = /^\s*(\w+) : <array> \{\s*$/.exec(line);
+    if (array) {
+      list = values[array[1]] = [];
+      continue;
+    }
+    if (list && /^\s*\}\s*$/.test(line)) {
+      list = null;
+      continue;
+    }
+    const m = /^\s*(\w+) : (.*?)\s*$/.exec(line);
+    if (!m) continue;
+    if (list) list.push(m[2]);
+    else if (!(m[1] in values)) values[m[1]] = m[2];
+  }
+  const on = (name) => values[name] === "1";
+  for (const scheme of ["HTTPS", "HTTP"]) {
+    if (on(`${scheme}Enable`) && values[`${scheme}Proxy`] && values[`${scheme}Port`]) {
+      const address = safeAddress(values[`${scheme}Proxy`], values[`${scheme}Port`]);
+      return address ? { kind: "proxy", address, leaveOut: proxyOverride(values.ExceptionsList ?? []) } : NO_PROXY_SETTING;
+    }
+  }
+  return on("ProxyAutoConfigEnable") || on("ProxyAutoDiscoveryEnable") ? { kind: "script", address: "", leaveOut: [] } : NO_PROXY_SETTING;
 }
 
 // Runs a program by its full path and returns what it printed; "" when it couldn't run or failed.
@@ -1553,10 +1592,11 @@ function execText(file, args) {
 }
 
 /**
- * The proxy this computer is set to use, as { kind, address, leaveOut } (parseWindowsProxy). It never throws: anything it can't
- * read is "none". With MORDECAI_PROXY_SETTINGS set (the harness's lever, never a Manager's), it reads that file, which holds what
- * reg.exe prints, and asks the computer nothing. Without it, on Windows, it starts reg.exe by its full path in the system folder
- * (`exec(file, args)` returns what the program printed). The Mac's reader comes with the Mac's retry (#379): until then a Mac reads none.
+ * The proxy this computer is set to use, as { kind, address, leaveOut } (parseWindowsProxy, parseMacProxy). It never throws: anything
+ * it can't read is "none". With MORDECAI_PROXY_SETTINGS set (the harness's lever, never a Manager's), it reads that file, which holds
+ * what reg.exe (Windows) or scutil (a Mac) prints, and asks the computer nothing. Without it, it starts reg.exe by its full path in the
+ * system folder on Windows, or /usr/sbin/scutil --proxy on a Mac (`exec(file, args)` returns what the program printed). Any other
+ * system reads none.
  */
 export function readProxy({ env = process.env, exec = execText, platform = process.platform } = {}) {
   try {
