@@ -1,7 +1,7 @@
 #!/bin/bash
 # Mac: removes Mordecai from this computer. Double-click Uninstall Mordecai on the desktop (the installer
 # puts it there and in its setup folder), or paste this line into Terminal:
-#   s="$(curl -fsSL https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh)" || s=""; case "$s" in '#!'*) /bin/bash -c "$s";; *) echo "Uninstall stopped: couldn't download Mordecai's uninstaller, so nothing was removed. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address)."; (exit 1);; esac
+#   for u in https://raw.githubusercontent.com/parthalon025/mordecai/main/scripts/install/uninstall-mac.sh https://github.com/parthalon025/mordecai/releases/download/installer/uninstall-mac.sh; do s="$(curl -fsSL "$u")" || s=""; case "$s" in '#!'*) break;; esac; done; case "$s" in '#!'*) /bin/bash -c "$s";; *) echo "Uninstall stopped: couldn't download Mordecai's uninstaller, so nothing was removed. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address)."; (exit 1);; esac
 # It asks once, then removes the weekly update check, the Update and Uninstall Mordecai icons, the app
 # folder and the setup folder. It never touches your data (the Team Strengths Tracker folder in your
 # OneDrive), and the app stays published in Microsoft 365. It removes only folders it can tell are
@@ -31,7 +31,7 @@ ICONS=("Update Mordecai.command" "Uninstall Mordecai.command")
 # gcm-version, and what a stopped download leaves, gcm-unpack and gcm-download.tar.gz) and its own Node.js count the same way (node, its
 # mark node-version, node-unpack and node-download.tar.gz): a folder holding only a mark is still Mordecai's. A folder named node is not a
 # mark, so the Manager's own folder of that name never makes a folder Mordecai's.
-SETUP_FILES=(app-dir installed-version repo branch gestalt check-updates "Update Mordecai.command" "Uninstall Mordecai.command" check-update.sh package.json package-lock.json ms-error.txt node_modules gcm-version gcm gcm-unpack gcm-download.tar.gz node-version node node-unpack node-download.tar.gz)
+SETUP_FILES=(app-dir installed-version repo branch gestalt check-updates share-later "Update Mordecai.command" "Uninstall Mordecai.command" check-update.sh package.json package-lock.json ms-error.txt node_modules gcm-version gcm gcm-unpack gcm-download.tar.gz node-version node node-unpack node-download.tar.gz)
 SETUP_MARKS=(app-dir installed-version "Update Mordecai.command" "Uninstall Mordecai.command" check-update.sh node_modules/@microsoft/cmr-cli node_modules/@microsoft/managed-apps-cli gcm-version gcm/git-credential-manager node-version)
 
 # Prints the full path of folder $1, or fails when it may not be removed: empty or not a full path, not

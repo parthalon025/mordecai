@@ -994,9 +994,27 @@ if [ -n "$UPDATES_WARNING" ]; then
   info "$UPDATES_WARNING"
 fi
 
+# share_words <module command> <fixed words>...: the setup Module's words (setup-check.mjs share-closing, ...) for what this run did about
+# sharing. Everything a Manager typed goes in on standard input as plain lines, never on the command line (an address may hold any
+# character), and only fixed words and digits are arguments. Prints what the Module says, and fails when it can't answer, so the caller says
+# only what is true without it. Runs under bash 3.2 by itself (the macOS job runs it with a hostile address).
+share_words() {
+  node "$SETUP_CHECK" "$@" 2>/dev/null
+}
+
 # ---- 8. Sharing ----
 
-if [ "$UPDATE" = no ]; then
+# Is sharing still open? The setup folder's 'share-later' setting, read the way 'gestalt' is: first line, trimmed at both ends, any letter
+# case; 'yes' only (the 'yes' and line break that INSTALL.md's echo writes work). A first install always asks; an update asks only then.
+# install-windows.ps1 and install-windows.mjs read it the same way.
+SHARE_LATER_FILE="$TOOLS/share-later"
+SHARE_LATER_ANSWER="$(head -1 "$SHARE_LATER_FILE" 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+ASKED_SHARE=no
+if [ "$UPDATE" = no ] || [ "$SHARE_LATER_ANSWER" = yes ]; then ASKED_SHARE=yes; fi
+SHARED_WITH=""
+LINK_MADE=no
+SHARE_FAILED=no
+if [ "$ASKED_SHARE" = yes ]; then
 WHO="$(choose "Mordecai is published. Who else should be able to open it?
 
 Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive." \
@@ -1010,17 +1028,29 @@ case "$WHO" in
     EMAILS="$(printf '%s' "$EMAILS" | tr -d '[:space:]')"
     if [ -n "$EMAILS" ]; then
       step "Sharing with $EMAILS"
-      ms_with_retry app share "$EMAILS" || info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email"
+      if ms_with_retry app share "$EMAILS"; then
+        SHARED_WITH="$EMAILS"
+      else
+        SHARE_FAILED=yes
+        info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email"
+      fi
     fi
     ;;
   Anyone*)
     step "Creating a link for your organization"
     OUT="$(ms_read app share link create)"; printf '%s\n' "$OUT"
     LINK="$(printf '%s' "$OUT" | first_url)"
-    [ -n "$LINK" ] && URL="$LINK"
+    if [ -n "$LINK" ]; then URL="$LINK"; LINK_MADE=yes; fi
     ;;
 esac
+# The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
+[ "$SHARE_FAILED" = yes ] || rm -f "$SHARE_LATER_FILE"
 fi
+# Who can open the link, in the Module's words: the state is what this run did.
+if [ "$LINK_MADE" = yes ]; then SHARE_STATE=link
+elif [ -n "$SHARED_WITH" ]; then if [ "$UPDATE" = yes ]; then SHARE_STATE=update-people; else SHARE_STATE=people; fi
+elif [ "$UPDATE" = yes ]; then SHARE_STATE=update
+else SHARE_STATE=just-me; fi
 
 # ---- 9. Done ----
 
@@ -1057,10 +1087,21 @@ fi
 updates_words closing
 CLOSING="$UPDATES_TEXT"
 [ -n "$CLOSING" ] || CLOSING="To update later, update the way you installed."
-if confirm "$DONE${URL:+
+# The sentence before the link and the paragraph after it come from the Module (share_words); if it can't run, only words that are true
+# without it.
+HAS_LINK=0
+[ -z "$URL" ] || HAS_LINK=1
+SHARE_BEFORE="$(printf '%s\n' "$SHARED_WITH" | share_words share-closing "$SHARE_STATE" "$HAS_LINK" before)" || SHARE_BEFORE="${URL:+Its link:}"
+SHARE_AFTER="$(printf '%s\n' "$SHARED_WITH" | share_words share-closing "$SHARE_STATE" "$HAS_LINK" after)" || SHARE_AFTER=""
+SHARE_TEXT=""
+[ -z "$URL" ] || SHARE_TEXT="
 
-Its link is copied, so you can paste it into an email or chat:
-$URL}
+$SHARE_BEFORE
+$URL"
+[ -z "$SHARE_AFTER" ] || SHARE_TEXT="$SHARE_TEXT
+
+$SHARE_AFTER"
+if confirm "$DONE$SHARE_TEXT
 
 The first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md.
 

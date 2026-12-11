@@ -1797,6 +1797,11 @@ export const PROXY_GUIDE_CLAUSES = [
 // Install-Mordecai.command; its update half is a link to "Without the icon" under Updating, never a copy of its steps (a freshly
 // unzipped folder run on its own becomes a second copy). #315 reuses this row and adds none.
 export const TERMINAL_LINE_ROW = 'On a Mac: the Terminal line stops with "Setup stopped: couldn\'t download Mordecai\'s setup program"';
+// #316: the row names the hosts a Mac needs (the first address is the raw host alone; the second, a release download on github.com, redirects
+// to the release-asset host) and says what a Mac that installed through the second address does to update. It never says the host count
+// went down: the second address swaps one host for another.
+export const MAC_HOSTS_SENTENCE = "The line asks `raw.githubusercontent.com` first and, only when that gives no script, a release download on `github.com`; this Mac needs `github.com`, `release-assets.githubusercontent.com` and `codeload.github.com` for the downloads, and `raw.githubusercontent.com` for the first address only.";
+export const MAC_SECOND_UPDATE_SENTENCE = "A Mac that installed through the second address updates by pasting the Terminal line again, until the **Update Mordecai** icon tries the second address too.";
 export const TERMINAL_LINE_HALVES = [
   "[Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip)",
   "`Install-Mordecai.command`",
@@ -1813,6 +1818,10 @@ export function terminalLineGuideProblems(guide) {
   if (!row.whole.includes("Yours first") || !/\bIT admin/.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say whose move it is ("Yours first", then your IT admin's).`);
   if (/copy everything into your app folder/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row copies the steps of "Without the icon": link to them instead.`);
   if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row says "team": the guide says "Manager".`);
+  for (const [name, sentence] of [["the hosts", MAC_HOSTS_SENTENCE], ["a Mac that installed through the second address", MAC_SECOND_UPDATE_SENTENCE]]) {
+    if (!squash(row.whole).includes(squash(sentence))) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say ${name}: "${sentence}"`);
+  }
+  if (/\b(?:fewer|less|one fewer)\b[^.|]{0,40}\bhosts?\b|\bhosts?\b[^.|]{0,40}\b(?:fewer|reduced|went down)\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row says the host count went down: the second address swaps one host for another.`);
   return problems;
 }
 
@@ -1853,7 +1862,7 @@ export function bangOutsideSingleQuotes(line) {
 // The lines of a text that ask curl for a script from the raw host, as { text, line }: a header comment's "#" and a README's backticks taken off.
 function macFetchingLines(text) {
   return text.replace(/\r\n/g, "\n").split("\n").map((raw, at) => ({ raw, line: at + 1 }))
-    .filter(({ raw }) => /curl -fsSL https:\/\/raw\.githubusercontent\.com\//.test(raw))
+    .filter(({ raw }) => /(?:curl -fsSL|for u in) https:\/\/raw\.githubusercontent\.com\//.test(raw))
     .map(({ raw, line }) => ({ line, text: raw.trim().replace(/^#\s*/, "").replace(/^`(.*)`$/, "$1").trim() }));
 }
 
@@ -1865,7 +1874,8 @@ export function macLinePlaceProblems({ rel, text, kinds, repo = MAC_LINE_REPO })
   for (const f of found) {
     if (Object.values(want).includes(f.text)) continue;
     const old = /^(?:MORDECAI_GESTALT=1 )?\/bin\/bash -c "\$\(curl /.test(f.text);
-    problems.push(`${rel}:${f.line}: the Mac line ${old ? 'is today\'s /bin/bash -c "$(curl ...)" form, which prints one curl line and ends with status 0 when the download fails' : "isn't the setup Module's"}: it must equal \`node scripts/install/setup-check.mjs mac-line ${repo} <${kinds.join("|")}>\`.`);
+    const oneAddress = /^s="\$\(curl -fsSL https:/.test(f.text);
+    problems.push(`${rel}:${f.line}: the Mac line ${old ? 'is today\'s /bin/bash -c "$(curl ...)" form, which prints one curl line and ends with status 0 when the download fails' : oneAddress ? "asks one address only: the release download on github.com is tried when the raw address gives no script" : "isn't the setup Module's"}: it must equal \`node scripts/install/setup-check.mjs mac-line ${repo} <${kinds.join("|")}>\`.`);
   }
   for (const [kind, line] of Object.entries(want)) {
     const n = found.filter((f) => f.text === line).length;
@@ -1894,17 +1904,49 @@ export function macLineGuideProblems(guide, repo = MAC_LINE_REPO) {
   return problems;
 }
 
-/** The generator's own rules on its output: no `!` outside single quotes, no `exit` of its own (it would close the Terminal window), the `|| s=""` guard. */
-export function macLineShapeProblems(repo = MAC_LINE_REPO) {
+/**
+ * The generator's own rules on its output: no `!` outside single quotes, no `exit` of its own (it would close the Terminal window), the `|| s=""`
+ * guard, and (#316) the two addresses in order: the raw address first, then the same file as a download of the "installer" release, the second
+ * asked only when the first gave no script (the loop breaks on the first answer that starts with `#!`). `lineOf` is the generator (a fixture's own).
+ */
+export function macLineShapeProblems(repo = MAC_LINE_REPO, lineOf = macLine) {
   const problems = [];
   for (const kind of MAC_LINE_KINDS) {
-    const line = macLine({ repo, kind });
+    const line = lineOf({ repo, kind });
+    const file = kind === "uninstall" ? "uninstall-mac.sh" : "get-mordecai.sh";
+    const addresses = `for u in https://raw.githubusercontent.com/${repo}/main/scripts/install/${file} https://github.com/${repo}/releases/download/installer/${file}; do `;
+    if (!line.startsWith(addresses)) problems.push(`macLine(${kind}) doesn't start with \`${addresses}\`: the raw address first, then the release download (#316).`);
+    if (!line.includes(`case "$s" in '#!'*) break;; esac; done; `)) problems.push(`macLine(${kind}) doesn't stop at the first answer that starts with #! (the second address is asked only when the first gives no script).`);
     const bang = bangOutsideSingleQuotes(line);
     if (bang >= 0) problems.push(`macLine(${kind}) holds a "!" outside single quotes at ${bang}: the shell a paste reaches expands history.`);
     if (/(^|[^(])\bexit\b(?! 1\))/.test(line)) problems.push(`macLine(${kind}) calls exit: it would close the Terminal window; use (exit 1).`);
     if (!line.includes('|| s=""')) problems.push(`macLine(${kind}) doesn't take curl's own exit status (|| s="") into account.`);
     if (!line.includes("'#!'*)")) problems.push(`macLine(${kind}) doesn't test that the download starts with #!.`);
     if (line.includes("\n")) problems.push(`macLine(${kind}) is more than one line.`);
+  }
+  return problems;
+}
+
+// ---- The installer release keeps the Mac scripts too (#316): they are the second address of the lines ----
+export const INSTALLER_WORKFLOW = ".github/workflows/installer.yml";
+export const MAC_RELEASE_SCRIPTS = ["scripts/install/get-mordecai.sh", "scripts/install/uninstall-mac.sh"];
+
+/**
+ * installer.yml publishes the files the lines' second address names, from the generator's own addresses: both Mac scripts are in its path
+ * filter (a change to either republishes), its upload line names both, and its release notes say what they are for.
+ */
+export function installerWorkflowProblems(text, repo = MAC_LINE_REPO, lineOf = macLine) {
+  const problems = [];
+  const paths = /^\s*paths:\s*\[([^\]]*)\]/m.exec(text)?.[1].split(",").map((p) => p.trim()) ?? [];
+  const upload = text.split("\n").filter((l) => /\bgh release upload installer\b/.test(l)).join(" ");
+  const notes = /NOTES="([^"]*)"/.exec(text)?.[1] ?? "";
+  for (const kind of ["install", "uninstall"]) {
+    const second = /https:\/\/github\.com\/[^\s;]+\/releases\/download\/installer\/([^\s;]+)/.exec(lineOf({ repo, kind }))?.[1];
+    const rel = MAC_RELEASE_SCRIPTS.find((r) => r.endsWith(`/${second}`));
+    if (!rel) { problems.push(`${INSTALLER_WORKFLOW}: the ${kind} line's second address names ${second ?? "no file"}, which isn't one of ${MAC_RELEASE_SCRIPTS.join(", ")}.`); continue; }
+    if (!paths.includes(rel)) problems.push(`${INSTALLER_WORKFLOW}: the path filter doesn't name ${rel}, so a change to it wouldn't republish the second address of the ${kind} line.`);
+    if (!upload.split(/\s+/).includes(rel)) problems.push(`${INSTALLER_WORKFLOW}: the \`gh release upload installer\` line doesn't name ${rel}, the file the ${kind} line's second address downloads.`);
+    if (!notes.includes(second ?? "?")) problems.push(`${INSTALLER_WORKFLOW}: the release notes don't say what ${second} is for (the second address of the Mac ${kind} line).`);
   }
   return problems;
 }
@@ -1953,7 +1995,7 @@ export function macLineProblems(files = {}) {
   const read = (rel) => files[rel] ?? fs.readFileSync(path.join(APP, rel), "utf8");
   const problems = [...macLineShapeProblems(), ...macLineGuideProblems(readGuide(read(GUIDE_REL)))];
   for (const [name, place] of Object.entries(MAC_LINE_PLACES)) if (name !== "guide") problems.push(...macLinePlaceProblems({ rel: place.rel, text: read(place.rel), kinds: place.kinds }));
-  problems.push(...macLineWorkflowProblems(read(MAC_LINE_WORKFLOW)));
+  problems.push(...macLineWorkflowProblems(read(MAC_LINE_WORKFLOW)), ...installerWorkflowProblems(read(INSTALLER_WORKFLOW)));
   return problems;
 }
 
@@ -4962,6 +5004,9 @@ function lint() {
     expectProblems("a row that doesn't say whose move it is", terminalLineGuideProblems(readGuide(real.replace(row, row.replace("Yours first", "Check")))), 1);
     expectProblems("a row that opens with today's words only (a curl: line)", terminalLineGuideProblems(readGuide(real.replace(TERMINAL_LINE_ROW, "On a Mac: the Terminal line stops with a `curl:` line"))), 1);
     expectProblems("the row's words are the generator's stop", [TERMINAL_LINE_ROW].filter((w) => !w.includes(MAC_STOP_LEADS.install)), 0);
+    expectProblems("a row without the hosts sentence", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_HOSTS_SENTENCE, "")))), 1);
+    expectProblems("a row without the second-address update sentence", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_SECOND_UPDATE_SENTENCE, "")))), 1);
+    expectProblems("a row that says the host count went down", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_HOSTS_SENTENCE, `${MAC_HOSTS_SENTENCE} That is one fewer host.`)))), 1);
     expectProblems("a row that says team", terminalLineGuideProblems(readGuide(real.replace(row, row.replace("|", "| team")))), 1);
     failures.push(...terminalLineGuideProblems(readGuide()));
     // The Mac's pasted lines (#315): each published copy equals the generator, and each rule is red on a fixture of today's text.
@@ -4974,7 +5019,7 @@ function lint() {
       const todays = (file, gest = "") => `${gest}/bin/bash -c "$(curl -fsSL ${addr(file)})"`;
       const sameLine = (rel) => fs.readFileSync(path.join(APP, rel), "utf8");
       // The line the ticket quotes as the product's published text, exactly.
-      expectProblems("the generator's install line is the line the ticket quotes", [install].filter((l) => l !== `s="$(curl -fsSL ${addr("get-mordecai.sh")})" || s=""; case "$s" in '#!'*) /bin/bash -c "$s";; *) echo "Setup stopped: couldn't download Mordecai's setup program. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address). Or download Mordecai.zip in your browser from https://github.com/${MAC_LINE_REPO}/releases/latest/download/Mordecai.zip and do what INSTALL.md says for this message (under If something goes wrong)."; (exit 1);; esac`), 0);
+      expectProblems("the generator's install line is the line the ticket quotes", [install].filter((l) => l !== `for u in ${addr("get-mordecai.sh")} https://github.com/${MAC_LINE_REPO}/releases/download/installer/get-mordecai.sh; do s="$(curl -fsSL "$u")" || s=""; case "$s" in '#!'*) break;; esac; done; case "$s" in '#!'*) /bin/bash -c "$s";; *) echo "Setup stopped: couldn't download Mordecai's setup program. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address). Or download Mordecai.zip in your browser from https://github.com/${MAC_LINE_REPO}/releases/latest/download/Mordecai.zip and do what INSTALL.md says for this message (under If something goes wrong)."; (exit 1);; esac`), 0);
       expectProblems("the generator's Gestalt line writes MORDECAI_GESTALT=1 before bash", [gestalt].filter((l) => l !== install.replace('/bin/bash -c "$s";;', 'MORDECAI_GESTALT=1 /bin/bash -c "$s";;')), 0);
       expectProblems("the generator's uninstall line has its own stop", [uninstall].filter((l) => !l.includes("Uninstall stopped: couldn't download Mordecai's uninstaller, so nothing was removed. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address).\"; (exit 1);;")), 0);
       expectProblems("the generator's lines pass their own shape rules", macLineShapeProblems(), 0);
@@ -5012,6 +5057,28 @@ function lint() {
       expectProblems("the workflow's notes with another repository than the one the line is made for", macLineWorkflowProblems(workflow, () => `- **Mac:** paste this into Terminal and press Return:\n  \`${macLine({ repo: "other/repo", kind: "install" })}\`\n`), 1);
       expectProblems("the workflow's notes that print no Mac line", macLineWorkflowProblems(workflow, () => "- **Windows:** nothing\n"), 1);
       expectProblems("the workflow's notes line rendered (bash) for a made-up repository", macLineWorkflowProblems(workflow, renderReleaseNotes), 0);
+      // The second address (#316): the shape, the guide, and the installer release's workflow, each red on #315's one-address text.
+      const oneAddressOf = ({ repo, kind }) => {
+        return macLine({ repo, kind }).replace(/^for u in (\S+) \S+; do s="\$\(curl -fsSL "\$u"\)" \|\| s=""; case "\$s" in '#!'\*\) break;; esac; done; /, `s="$(curl -fsSL $1)" || s=""; `);
+      };
+      expectProblems("the one-address line fixture is #315's text (the fixture holds)", [oneAddressOf({ repo: MAC_LINE_REPO, kind: "install" })].filter((l) => !l.startsWith(`s="$(curl -fsSL ${addr("get-mordecai.sh")})" || s=""; case "$s" in`)), 0);
+      expectProblems("the one-address form of each line against the shape rules", macLineShapeProblems(MAC_LINE_REPO, oneAddressOf), 6);
+      expectProblems("the guide's install line with one address only", macLineGuideProblems(readGuide(guideReal.replace(install, oneAddressOf({ repo: MAC_LINE_REPO, kind: "install" })))), 3);
+      expectProblems("the README's line with one address only", macLinePlaceProblems({ rel: "README.md", text: sameLine("README.md").replace(install, oneAddressOf({ repo: MAC_LINE_REPO, kind: "install" })), kinds: ["install"] }), 2);
+      expectProblems("the second address is the release download of the same file", [install, uninstall].filter((l, n) => !l.includes(` https://github.com/${MAC_LINE_REPO}/releases/download/installer/${["get-mordecai.sh", "uninstall-mac.sh"][n]}; do `)), 0);
+      const installerYml = sameLine(INSTALLER_WORKFLOW);
+      const notesOf = /NOTES="[^"]*"/.exec(installerYml)?.[0] ?? "";
+      expectProblems("the installer workflow, as it is", installerWorkflowProblems(installerYml), 0);
+      expectProblems("the installer workflow in today's form (Windows files only)", installerWorkflowProblems(installerYml
+        .replace(/paths: \[[^\]]*\]/, "paths: [Get-Mordecai.cmd, Uninstall-Mordecai.cmd, .github/workflows/installer.yml]")
+        .replace(/gh release upload installer [^\n]*/, "gh release upload installer Get-Mordecai.cmd Uninstall-Mordecai.cmd --clobber")
+        .replace(notesOf, 'NOTES="Windows: download Get-Mordecai.cmd and double-click it to install or update Mordecai. Mac and the full guide: see INSTALL.md."')), 6);
+      expectProblems("the path filter without the getter", installerWorkflowProblems(installerYml.replace(/(paths: \[[^\]]*?)scripts\/install\/get-mordecai\.sh,?\s*/, "$1")), 1);
+      expectProblems("the path filter without the uninstaller", installerWorkflowProblems(installerYml.replace(/(paths: \[[^\]]*?),?\s*scripts\/install\/uninstall-mac\.sh/, "$1")), 1);
+      expectProblems("the upload line without the uninstaller", installerWorkflowProblems(installerYml.replace(/(gh release upload installer [^\n]*?)\s*scripts\/install\/uninstall-mac\.sh/, "$1")), 1);
+      expectProblems("the upload line without the getter", installerWorkflowProblems(installerYml.replace(/(gh release upload installer [^\n]*?) scripts\/install\/get-mordecai\.sh/, "$1")), 1);
+      expectProblems("the release notes without the getter's name", installerWorkflowProblems(installerYml.replace(notesOf, notesOf.replaceAll("get-mordecai.sh", "the getter"))), 1);
+      expectProblems("a workflow with no path filter or upload line", installerWorkflowProblems("name: x\n"), 6);
       failures.push(...macLineProblems());
     }
   }
