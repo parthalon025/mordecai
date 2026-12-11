@@ -2138,12 +2138,12 @@ export function networkFailures(app, files, harness) {
     `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.\n\nnpm said: read ECONNRESET (ECONNRESET)`);
   same("npm-stop mac, E404 from a company source", npmStop("mac", "tool", { spec: "x@1.0.0", errors: npmErrorText(NPM_SAMPLES.E404), ask: () => "https://npm.fabrikam.example:8443/feed/" }),
     `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nRun the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.\n\nnpm said: E404`);
-  // The command: the kept text from the setup folder, the paragraphs joined by an empty line (the PowerShell route's installer makes it the dialog's break).
+  // The command: the kept text from the setup folder, the paragraphs joined as the route joins them (npmStopText).
   const folder = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-npm-stop-"));
   try {
     fs.writeFileSync(path.join(folder, NPM_ERRORS), certText);
     const stop = command(["npm-stop", "ps", "tool", folder, "@microsoft/cmr-cli@1.1.0"]);
-    same("setup-check.mjs npm-stop ps tool", [stop.status, stop.stdout], [0, `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)\n`]);
+    same("setup-check.mjs npm-stop ps tool", [stop.status, stop.stdout], [0, `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\r\n\r\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)\n`]);
     const mac = command(["npm-stop", "mac", "tool", folder, "@microsoft/cmr-cli@1.1.0"]);
     same("setup-check.mjs npm-stop mac tool", [mac.status, mac.stdout], [0, `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)\n`]);
   } finally {

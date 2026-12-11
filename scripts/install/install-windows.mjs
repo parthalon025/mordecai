@@ -37,7 +37,9 @@ import {
   prepareTool,
   publishAfterSkip,
   regExe,
+  REGISTER_FALLBACK,
   RETRY_NAMES,
+  rerunWords,
   retryEnv,
   setupFolderShown,
   SHARE_LATER,
@@ -46,6 +48,7 @@ import {
   shareLink,
   shareState,
   shareStop,
+  SIGN_IN_FALLBACK,
   signedOut,
   toolCause,
   toolStop,
@@ -62,6 +65,12 @@ process.chdir(appDir);
 
 const env = process.env;
 const tools = env.MORDECAI_SETUP_DIR || path.join(env.LOCALAPPDATA || appDir, "MordecaiSetup");
+// How to run setup again, in the way the Manager came in (MORDECAI_ENTRY, which Get-Mordecai.cmd sets; setup-check.mjs rerunWords holds
+// the words, with the Mordecai folder's path in double quotes). Install-Mordecai sets no entry: its words are "double-click
+// Install-Mordecai again", as before. Every stop's last sentence takes it.
+const again = rerunWords("windows", env.MORDECAI_ENTRY, appDir);
+// Whether the entry named a way in of its own: the Module's stop that ends "then run setup again" (the Git floor) takes the phrase then.
+const entryNamed = again !== rerunWords("windows", "", appDir);
 // Microsoft's setup tool, pinned: the one whose code generator writes for the SDK in package.json
 // (tests/lint/installer.mjs checks all three installers name the same one, and that it is the version
 // package.json lists, so the tool's own package.json edit during registering changes nothing).
@@ -202,25 +211,22 @@ const toolRun = () => ({ env });
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
 
-// The registration stop after a failed app init, with an environment ID or without one (spec #281): msStop reads what the failed call
-// printed on its error stream and gives the whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop
-// and the certificate and connection leads are its first readings). The shell holds only the fallback clause, used when the check throws.
-function registerStop(init, withId) {
+// The stop after a failed register or sign-in call (spec #281): msStop reads what the failed call printed on its error stream and gives the
+// whole stop, the sentence and its "Microsoft said:" paragraph (the Git Credential Manager stop and the certificate and connection leads
+// are its first readings). The shell holds only the fallback clause, used when the check throws.
+function moduleStop(step, failed, options) {
   try {
-    return msStopText(msStop("register", init.errors, { withId, platform: "windows", fallback: "Microsoft didn't register the app.", ...toolRun() }));
+    return msStopText(msStop(step, failed.errors, { platform: "windows", ...options, ...toolRun() }));
   } catch {
     return "";
   }
 }
 
-// The sign-in stop (spec #281, ticket #294): the same Module, the step sign-in. The shell holds only the fallback clause, used when the check throws.
-function signInStop(login) {
-  try {
-    return msStopText(msStop("sign-in", login.errors, { platform: "windows", fallback: "Sign-in didn't finish.", ...toolRun() }));
-  } catch {
-    return "";
-  }
-}
+// The registration stop after a failed app init, with an environment ID or without one.
+const registerStop = (init, withId) => moduleStop("register", init, { withId });
+
+// The sign-in stop (spec #281, ticket #294): the step has no path.
+const signInStop = (login) => moduleStop("sign-in", login);
 
 const git = (args, mode) => run("git", args, mode);
 const npm = (args, mode) => run("npm", args, mode);
@@ -324,7 +330,7 @@ function step(text) {
 function stopSetup(text, { freshStart = false, said = "" } = {}) {
   fs.rmSync(path.join(tools, NPM_ERRORS), { force: true }); // npm's error text an npm call kept for its stop (npmCall): the stop's words are made
   console.log(`\nSetup stopped: ${text}${said ? `\n\nMicrosoft said: ${said}` : ""}`);
-  if (!freshStart) console.log("Fix the problem and double-click Install-Mordecai again: it picks up where it stopped.");
+  if (!freshStart) console.log(`Fix the problem and ${again}: it picks up where it stopped.`);
   process.exit(1);
 }
 
@@ -364,8 +370,10 @@ function npmCall(kind, args) {
   try {
     const errors = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
     const folder = kind === "tool" ? tools : appDir;
-    return npmStopText("node", npmStop("node", kind, { spec: cliPackage, folder, errors, ask, env }));
-  } catch {
+    return npmStopText("node", npmStop("node", kind, { spec: cliPackage, folder, errors, entry: env.MORDECAI_ENTRY, ask, env }));
+  } catch (error) {
+    // The stop's words are all the person needs; the fault in making them shows in the window, so it isn't lost.
+    console.log(`(setup couldn't read npm's error: ${error.message})`);
     const what = kind === "tool" ? `Microsoft's setup tool (${cliPackage})` : "the parts the app is built from";
     return `Couldn't install ${what}. The lines starting with "npm error" in this window say what went wrong.`;
   }
@@ -423,7 +431,7 @@ try {
   toolReady = "broken";
 }
 if (toolReady === "stuck") {
-  stopSetup(`Couldn't replace Microsoft's setup tool in ${tools}. Close any other window that uses it, then double-click Install-Mordecai again.`);
+  stopSetup(`Couldn't replace Microsoft's setup tool in ${tools}. Close any other window that uses it, then ${again}.`);
 }
 if (toolReady === "broken") {
   stopSetup(
@@ -466,7 +474,7 @@ if (!authStatus.ok || signedOut(authStatus.out)) {
   if (!login.ok) {
     const stop = signInStop(login);
     if (stop) stopSetup(stop);
-    stopSetup("Sign-in didn't finish.", { said: login.said });
+    stopSetup(SIGN_IN_FALLBACK, { said: login.said });
   }
   authStatus = ms.read("auth", "status", "--json");
 }
@@ -482,9 +490,10 @@ if (!fs.existsSync(".git")) {
   step("Preparing this folder");
   if (!git(["init", "-q", "-b", "main"]).ok) {
     // A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (gitFloorStop). It already
-    // ends "then run setup again", so it takes no second re-run line (freshStart); the plain words keep theirs.
+    // ends "then run setup again", so it takes no second re-run line (freshStart): where the entry named a way in, that last
+    // sentence takes the entry's phrase; the plain words (Install-Mordecai, or no entry) keep theirs.
     const tooOld = gitFloorStop(git(["--version"], "capture").out);
-    if (tooOld) stopSetup(tooOld, { freshStart: true });
+    if (tooOld) stopSetup(entryNamed ? tooOld.replace(/run setup again\.$/, () => `${again}.`) : tooOld, { freshStart: true });
     stopSetup("Couldn't prepare this folder with Git.");
   }
 }
@@ -525,14 +534,14 @@ if (!fs.existsSync("ms.config.json")) {
     if (!init.ok) {
       const stop = registerStop(init, true);
       if (stop) stopSetup(stop);
-      stopSetup("Microsoft didn't register the app.", { said: init.said });
+      stopSetup(REGISTER_FALLBACK, { said: init.said });
     }
   } else {
     const init = ms("app", "init", "--display-name", name, "--repo", "native");
     if (!init.ok) {
       const stop = registerStop(init, false);
       if (stop) stopSetup(stop);
-      stopSetup("Microsoft didn't register the app.", { said: init.said });
+      stopSetup(REGISTER_FALLBACK, { said: init.said });
     }
   }
 }
@@ -635,7 +644,7 @@ step("Building the app (a few minutes)");
 const sdkReady = prepareSdk(appDir);
 if (sdkReady === "stuck") {
   stopSetup(
-    `Couldn't change the connector code in ${appDir}. Close any program that has files in the Mordecai folder open, then double-click Install-Mordecai again.`,
+    `Couldn't change the connector code in ${appDir}. Close any program that has files in the Mordecai folder open, then ${again}.`,
   );
 }
 if (sdkReady !== "fits") {
