@@ -252,6 +252,8 @@ export const SCENARIOS = {
         git: "old",
         expectStop: "Couldn't prepare this folder with Git\\. Mordecai needs Git 2\\.28 or newer, and this computer has Git 2\\.20\\.1\\.",
         lastSaw: ["Update Git \\(git-scm\\.com has the newest\\), or ask your IT admin to update it"],
+        // The stop already says to run setup again: no second re-run line after it.
+        notSaw: ["picks up where it stopped"],
         noMsCalls: ["app init", "app add data-source", "app deploy"],
       },
     ],
@@ -510,8 +512,8 @@ Object.assign(SCENARIOS, GCM_SCENARIOS);
 
 // ---- A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped" ----
 // The Windows twins are scenarios.ps1's Add-ConnectorActionScenario block (<name>-ps and <name>-node). FAKE_MS_SKIP (fake-ms/bin/ms.mjs)
-// does what a data policy does: an add for office365 leaves the listed method out of the connector's service file, prints the "Skipped"
-// line and exits 0, so setup finishes and publishes with nothing said. pristine: the stand-in can put a trimmed file back (later tickets).
+// does what a data policy does: an add for office365 leaves the listed method out of the connector's client file, prints the "Skipped"
+// line and exits 0. pristine: the stand-in can put a trimmed file back, for the #334 update scenarios.
 // connector-action-skipped is green since #336 (setup says which action is blocked, in the Terminal and in the closing message); the others stay green.
 const SKIPPED_LINE = words("Skipped 1 of");
 const BLOCKS_OUTLOOK_SEND = words("Your organization's data policy blocks Send an email (V2) on Office 365 Outlook, so sending email won't work.");
@@ -558,7 +560,7 @@ const STILL_BLOCKED_WORDS = { sawInWindow: [BLOCKS_OUTLOOK_SEND, ASK_IT_ALLOW], 
 const UPDATE_ALLOWED = { ...UPDATE_AGAIN, notSaw: [...UPDATE_AGAIN.notSaw, ...NO_DATA_POLICY_WORDS], lastNotSaw: NO_DATA_POLICY_WORDS };
 Object.assign(CONNECTOR_ACTION_SCENARIOS, {
   "connector-action-allowed-again": {
-    description: "A first install where the data policy leaves Send an email (V2) out (FAKE_MS_SKIP), then IT allows it and the update runs (no skip): office365 is connected exactly once more, the step line and the sentence show in the Terminal, setup does not stop, the service file holds SendEmailV2 again, and the registration holds one office365 reference.",
+    description: "A first install where the data policy leaves Send an email (V2) out (FAKE_MS_SKIP), then IT allows it and the update runs (no skip): office365 is connected exactly once more, the step line and the sentence show in the Terminal, setup does not stop, the client file holds SendEmailV2 again, and the registration holds one office365 reference.",
     expect: "green",
     pristine: true,
     phases: [
@@ -570,7 +572,7 @@ Object.assign(CONNECTOR_ACTION_SCENARIOS, {
     ],
   },
   "connector-action-still-blocked": {
-    description: "The same first install, then an update where the action is still blocked (FAKE_MS_SKIP still on): one second connection of office365, no loop, no stop, and the service file is still without the method.",
+    description: "The same first install, then an update where the action is still blocked (FAKE_MS_SKIP still on): one second connection of office365, no loop, no stop, and the client file is still without the method.",
     expect: "green",
     pristine: true,
     phases: [
@@ -594,7 +596,7 @@ Object.assign(CONNECTOR_ACTION_SCENARIOS, {
     ],
   },
   "connector-action-reconnect-failed": {
-    description: "An update where the second connection fails late (FAKE_MS_FAIL=data-source-late:office365: a half-written service file and registration, then the failure): the update finishes, says the tool could not connect office365 again, and the service file and ms.config.json equal their state before the update, byte for byte.",
+    description: "An update where the second connection fails late (FAKE_MS_FAIL=data-source-late:office365: a half-written client file and registration, then the failure): the update finishes, says the tool could not connect office365 again, and the client file and ms.config.json equal their state before the update, byte for byte.",
     expect: "green",
     pristine: true,
     phases: [
@@ -602,6 +604,19 @@ Object.assign(CONNECTOR_ACTION_SCENARIOS, {
       {
         ...UPDATE_AGAIN, env: { FAKE_MS_FAIL: "data-source-late:office365" }, sawInWindow: [CONNECTING_AGAIN, CONNECT_AGAIN_SENTENCE, CONNECT_AGAIN_FAILED], msCallCounts: { [ADD_OFFICE365]: 1 },
         keeps: [OUTLOOK_FILE, "ms.config.json"],
+      },
+    ],
+  },
+  "connector-action-reconnect-keeps-added": {
+    description: "The same first install, then an update that turns Ask Gestalt on (MORDECAI_GESTALT=1) and whose second connection of office365 fails late (FAKE_MS_FAIL=data-source-late:office365): the rollback puts back what the second connection changed, not the connector the update had just added, so ms.config.json still holds one Copilot Studio reference.",
+    expect: "green",
+    pristine: true,
+    phases: [
+      FIRST_SKIPPED,
+      {
+        ...UPDATE_AGAIN, env: { MORDECAI_GESTALT: "1", FAKE_MS_FAIL: "data-source-late:office365" }, sawInWindow: [CONNECTING_AGAIN, CONNECT_AGAIN_SENTENCE, CONNECT_AGAIN_FAILED], gestalt: "added",
+        msCallCounts: { [ADD_OFFICE365]: 1, "^app add data-source --connector shared_microsoftcopilotstudio ": 1 },
+        fileCounts: { "ms.config.json": { 'apis/shared_microsoftcopilotstudio"': 1 } },
       },
     ],
   },

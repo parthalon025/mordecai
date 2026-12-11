@@ -297,7 +297,7 @@ try {
       'echo Setup can download Node.js %PIN_VERSION% from nodejs.org into the setup folder and use it for Mordecai only. That',
       'echo needs no administrator and changes nothing else on this computer.', 'choice /c YN /n /m "Download it now? Press Y to download or N to cancel: "')) {
     Expect "install-windows.cmd still prints: $line" ($cmdText.Contains($line))
-    $words = ($line -replace '^echo ', '' -replace '^choice /c YN /n /m "|"$', '') -replace '%PIN_VERSION%', '24.24.0'
+    $words = ($line -replace '^echo ', '' -replace '^choice /c YN /n /m "|"$', '') -replace '%PIN_VERSION%', (Get-NodePin).Version
     Expect "Get-InstallPrompts holds the line install-windows.cmd prints: $words" (@($prompts | Where-Object { $_.Contains($words) }).Count -eq 1)
   }
   Expect 'Get-InstallPrompts: Node.js''s question ends with the admin note, then "Install it now?"' (@($prompts | Where-Object { $_ -match 'Mordecai needs Node\.js[\s\S]*another way\.\r\nInstall it now\?' }).Count -eq 1)
@@ -317,8 +317,11 @@ try {
   Expect 'Get-DownloadRisk: a yes without the folder is refused where it is typed' ($null -ne (Get-DownloadRisk 'Y' '' $sandboxDownloads))
   Expect 'Get-DownloadRisk: a yes with the folder is allowed where it is typed' ($null -eq (Get-DownloadRisk 'y' $sandboxDownloads $sandboxDownloads))
   Expect 'Get-DownloadRisk: a yes in a run that passes no sandbox folder is refused' ($null -ne (Get-DownloadRisk 'Y' $sandboxDownloads ''))
-  Expect 'Download in a dialog without the sandbox''s folder is refused' ($null -ne (Get-ClickRisk 'Download' $standInFirst $standIn 0 ''))
-  Expect 'Download in a dialog with the sandbox''s folder is allowed' ($null -eq (Get-ClickRisk 'Download' $standInFirst $standIn 0 $sandboxDownloads))
+  # Download in a dialog: the run's MORDECAI_DOWNLOAD_DIR against the sandbox's folder, both passed (a phase's Env can change the first).
+  Expect 'Download in a dialog without MORDECAI_DOWNLOAD_DIR is refused' ($null -ne (Get-ClickRisk 'Download' $standInFirst $standIn 0 '' $sandboxDownloads))
+  Expect 'Download in a dialog whose MORDECAI_DOWNLOAD_DIR is another folder is refused' ($null -ne (Get-ClickRisk 'Download' $standInFirst $standIn 0 (Join-Path $scratch 'elsewhere') $sandboxDownloads))
+  Expect 'Download in a dialog in a run that passes no sandbox folder is refused' ($null -ne (Get-ClickRisk 'Download' $standInFirst $standIn 0 $sandboxDownloads ''))
+  Expect 'Download in a dialog with the sandbox''s folder is allowed' ($null -eq (Get-ClickRisk 'Download' $standInFirst $standIn 0 $sandboxDownloads $sandboxDownloads))
   # Where the answer is typed, the same test runs on the run's real PATH.
   Expect 'Get-WingetRisk: a yes with the real winget first is refused' ($null -ne (Get-WingetRisk 'Y' $realFirst $standIn))
   Expect 'Get-WingetRisk: a yes with the stand-in first is allowed' ($null -eq (Get-WingetRisk 'y' $standInFirst $standIn))

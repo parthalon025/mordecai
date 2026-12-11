@@ -15,7 +15,10 @@ import {
   actionsCheck,
   actionsConnectors,
   activeAccount,
+  blockedToolStop,
   errorLine,
+  folderKind,
+  folderStop,
   gcmReading,
   gcmSaid,
   gcmStateAnswer,
@@ -30,6 +33,7 @@ import {
   readProxy,
   RETRY_NAMES,
   retryEnv,
+  setupFolderShown,
   signedOut,
   toolCause,
   toolStop,
@@ -109,7 +113,8 @@ function run(program, args, mode = "show") {
  * the call failed, said is the line a stop adds after "Microsoft said:" (errorLine in setup-check.mjs), or "" when the tool
  * said nothing a person can use. FORCE_COLOR=1 keeps the tool's errors red in the file, which is how that line is found.
  * ms.read(...) also returns what the tool printed, without colour codes (whether anyone is signed in, the app's link, a
- * share link). errors is what a failed call printed on its error stream, colour codes and all (registerStop reads it).
+ * share link). errors is what a failed call printed on its error stream, colour codes and all (registerStop reads it); blocked is the stop for a tool Windows
+ * refused to start (blockedToolStop), or "".
  * A call (not ms.read) that failed on a certificate Node.js doesn't trust (toolCause of said) gets one more try, as npmCall's does:
  * retryEnv says what to set for the rest of this run (NODE_OPTIONS with the trust option) and the lines to show, the sign-in line
  * too before a repeated auth login. Registering is tried again only while this copy has no ms.config.json. No retry applies to any
@@ -158,7 +163,16 @@ function msRun(read, args) {
     fs.rmSync(errorsFile, { force: true });
   }
   const ok = result.status === 0;
-  return { ok, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors), errors: ok ? "" : errors };
+  return { ok, out: withoutColour(result.stdout ?? ""), said: ok ? "" : errorLine(errors), errors: ok ? "" : errors, blocked: ok ? "" : blockedStop(errors) };
+}
+// The stop for a setup tool Windows refused to start (blockedToolStop), from what a failed call printed on its error stream: "" when it
+// wasn't that refusal, and when the check throws (the stop keeps its own words then).
+function blockedStop(errors) {
+  try {
+    return blockedToolStop(errors, setupFolderShown(env));
+  } catch {
+    return "";
+  }
 }
 const ms = (...args) => msCall(false, args);
 ms.read = (...args) => msCall(true, args);
@@ -298,6 +312,21 @@ function npmCall(kind, args) {
 
 // ---- 2. Microsoft's setup tool (Git and Node.js are ready: install-windows.cmd checked) ----
 
+// The app folder's path (setup-check.mjs folderKind and folderStop, the Module's; spec #304): where the build can't work (an &, a ^ or a ; in
+// the path, or a network share) or the setup tool can't start (those characters in the setup folder's path), setup stops here, before it
+// installs anything for the app and before every npm call, saying whose move it is and where to move the Mordecai folder. Nothing is shown
+// when the path is fine, and a check that throws goes on as today.
+{
+  let words = "";
+  try {
+    const kind = folderKind(appDir, tools);
+    words = kind === "fine" ? "" : folderStop(kind, appDir, tools, env.USERPROFILE, env.SystemDrive);
+  } catch {
+    words = "";
+  }
+  if (words) stopSetup(words, { freshStart: true });
+}
+
 // Git Credential Manager, checked the setup tool's way (gcmStateAnswer, read as every route reads it, gcmReading; spec #369): the tool
 // won't register the app without it, so a computer whose Git doesn't use it, or where Windows won't start it, stops here, before the
 // setup tool and the sign-in. Windows never downloads it and never sets a helper. Nothing is shown when it is ready, and a check that
@@ -352,7 +381,11 @@ if (toolReady === "install") {
   if (stop) stopSetup(stop);
 }
 const toolStarts = ms("--version");
-if (!toolStarts.ok) stopSetup(toolStop("Microsoft's setup tool didn't start.", "", toolStarts.said), { said: toolStarts.said });
+// Windows refusing to start the tool (an AppLocker rule on the setup folder) is Windows' words, for the IT admin: blockedToolStop's stop, no "Microsoft said:".
+if (!toolStarts.ok) {
+  if (toolStarts.blocked) stopSetup(toolStarts.blocked);
+  stopSetup(toolStop("Microsoft's setup tool didn't start.", "", toolStarts.said), { said: toolStarts.said });
+}
 // An explicit answer is remembered as soon as it is decided, so a run that stops later (sign-in, a blocked required connector,
 // a cancel) and is run again still tries Copilot Studio. The default answer is written once the connectors are done.
 if ((env.MORDECAI_GESTALT ?? "").trim()) {
@@ -388,8 +421,11 @@ if (readConfig().includes(originalAppId)) fs.rmSync("ms.config.json"); // regist
 if (!fs.existsSync(".git")) {
   step("Preparing this folder");
   if (!git(["init", "-q", "-b", "main"]).ok) {
-    // A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (gitFloorStop).
-    stopSetup(gitFloorStop(git(["--version"], "capture").out) || "Couldn't prepare this folder with Git.");
+    // A Git before 2.28 refuses -b: then the stop names the version found and the one Mordecai needs (gitFloorStop). It already
+    // ends "then run setup again", so it takes no second re-run line (freshStart); the plain words keep theirs.
+    const tooOld = gitFloorStop(git(["--version"], "capture").out);
+    if (tooOld) stopSetup(tooOld, { freshStart: true });
+    stopSetup("Couldn't prepare this folder with Git.");
   }
 }
 if (!git(["config", "user.email"], "capture").out.trim()) {
@@ -442,13 +478,31 @@ if (!fs.existsSync("ms.config.json")) {
 
 // ---- 5. Connectors ----
 
+/** Copies ms.config.json and generated into the setup folder: returns what puts them back as they are now, or null when the copy failed. */
+function copyConnections() {
+  const copy = path.join(tools, "before-again");
+  try {
+    fs.rmSync(copy, { recursive: true, force: true });
+    fs.mkdirSync(copy, { recursive: true });
+    fs.cpSync("ms.config.json", path.join(copy, "ms.config.json"));
+    fs.cpSync("generated", path.join(copy, "generated"), { recursive: true });
+  } catch {
+    return null;
+  }
+  return () => {
+    fs.rmSync("generated", { recursive: true, force: true });
+    fs.cpSync(path.join(copy, "generated"), "generated", { recursive: true });
+    fs.cpSync(path.join(copy, "ms.config.json"), "ms.config.json");
+  };
+}
+
 const config = readConfig();
 // The connectors this copy already holds when the run begins, by the loop's own test and read before it adds any: an update connects one
 // of them once more when an action Mordecai calls is still left out of it (below).
 const held = [...connectors, gestaltConnector].filter((c) => new RegExp(`"(shared_)?${c}"`).test(config));
-const toConnect = connectors.filter((c) => !new RegExp(`"(shared_)?${c}"`).test(config));
+const toConnect = connectors.filter((c) => !held.includes(c));
 // Last, so a refusal never holds back a required connector. A connection a copy already has is never removed.
-if (wantGestalt && !new RegExp(`"(shared_)?${gestaltConnector}"`).test(config)) toConnect.push(gestaltConnector);
+if (wantGestalt && !held.includes(gestaltConnector)) toConnect.push(gestaltConnector);
 let gestaltOff = false;
 let gestaltSaid = "";
 if (toConnect.length > 0) {
@@ -481,18 +535,21 @@ fs.writeFileSync(path.join(tools, "gestalt"), wantGestalt ? "yes" : "no");
 // An update connects a held connector once more when the connector code still lacks an action Mordecai calls (a data policy left it out),
 // in case IT has allowed it since (setup-check.mjs actionsConnectors names the connectors, actionsAgain and actionsAgainFailed say the
 // words). Once per connector per run, with the call the loop above uses; a first install, and one run again after it stopped, never get
-// here (isUpdate is false: the policy has not changed). A failed call puts the registration and the connector code back as the run began
-// (the "Mordecai as downloaded" commit) and goes on.
+// here (isUpdate is false: the policy has not changed). Before each call the registration and the connector code are copied into the setup
+// folder, so a failed call puts them back as they were before that call (not as downloaded: a connector this run just added stays) and
+// goes on.
 if (isUpdate && held.length > 0) {
   const { ids, status } = actionsConnectors(appDir, held);
   if (status === 1) {
     for (const again of ids) {
       step(`Connecting ${again} again`);
       console.log(actionsAgain(again));
+      const putBack = copyConnections();
       if (!ms("app", "add", "data-source", "--connector", `shared_${again}`, "--as", "action").ok) {
-        git(["checkout", "-q", "HEAD", "--", "ms.config.json", "generated"], "quiet");
+        putBack?.();
         console.log(actionsAgainFailed(again));
       }
+      fs.rmSync(path.join(tools, "before-again"), { recursive: true, force: true });
     }
   }
 }
@@ -500,12 +557,12 @@ if (isUpdate && held.length > 0) {
 // Does the connector code still hold every action Mordecai calls? A data policy can leave single actions out of it while the tool exits 0
 // (setup-check.mjs actionsCheck says the words; this shell holds none of them). They show here and again in the closing message. Exit 2
 // is one line for this window only; a missing action never stops setup.
-const actionsSaid = [];
+const shown = [];
 const actionsStatus = actionsCheck(appDir, (line) => {
   console.log(line);
-  actionsSaid.push(line);
+  shown.push(line);
 });
-if (actionsStatus !== 1) actionsSaid.length = 0;
+const actionsSaid = actionsStatus === 1 ? shown : [];
 
 // ---- 6. Build and publish ----
 
