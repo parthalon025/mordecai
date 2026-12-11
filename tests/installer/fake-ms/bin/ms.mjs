@@ -42,6 +42,17 @@
 //   Git Credential Manager: "app init --repo native" runs the pinned tool's own check before it writes anything
 //                       (gcm-check.mjs, a copy of the tool's rules that never imports the installers' code), and refuses as the
 //                       tool does: its sentence in red, a "Session ID" line, exit 1. The log records the refusal (gcm).
+//   FAKE_MS_SKIP        a comma list of <connector id>:<method> (office365:SendEmailV2): what a data policy does. An "app add data-source" for
+//                       a listed connector leaves each listed method (its comment and its body) out of that connector's service file in
+//                       generated/services, prints "Skipped <n> of <m> actions due to your organization's connector policy." (m is the
+//                       method count before) and exits 0, as the real tool does. It records each file it trimmed in its state folder
+//                       (fake-ms-trimmed.json). It refuses (a message on the error stream, exit 2, nothing changed) an entry that names a
+//                       connector with no service file or a method the file does not hold, so a typo cannot give a false green.
+//                       Unset, an add behaves as it always did.
+//   FAKE_MS_PRISTINE    a folder holding the unmodified generated folder (its services folder). A later add for a connector whose file this
+//                       tool itself trimmed restores that file from there first, so IT allowing the action shows as the method coming back. A
+//                       file this tool never trimmed is never touched, so a copy seeded from an older release stays byte for byte as it was.
+//                       The harness sets it from a scenario's Pristine (Windows) / pristine (Mac) field, to the working tree's generated folder.
 //   FAKE_MS_WINDOW      a folder the harness answers in (Invoke-Installer -WindowChecks). "auth login", "app init" and
 //                       "app add data-source" print a window check line on standard output and wait for the harness to
 //                       answer that it saw the line in the black window while the call was running. They record stdout:
@@ -282,6 +293,72 @@ function regenerate() {
   return changed;
 }
 
+// ---- The data policy (FAKE_MS_SKIP, FAKE_MS_PRISTINE): what an add leaves out of a connector's service file ----
+
+const TRIMMED_FILE = path.join(stateDir, "fake-ms-trimmed.json");
+const readTrimmed = () => (fs.existsSync(TRIMMED_FILE) ? JSON.parse(fs.readFileSync(TRIMMED_FILE, "utf8")) : []);
+// A method of a generated service class: a public static one, after its comment block (/** ... */) and up to the class's two-space closing brace.
+const METHOD = /^ {2}public static (?:async )?(\w+)\b/;
+const methodsOf = (lines) => lines.flatMap((line, i) => (METHOD.test(line) ? [{ name: METHOD.exec(line)[1], at: i }] : []));
+// The service file whose class holds this data source name, under generated/services (null: none).
+function serviceFileOf(connector) {
+  const dir = path.join("generated", "services");
+  if (!fs.existsSync(dir)) return null;
+  for (const name of fs.readdirSync(dir).filter((f) => f.endsWith(".ts")).sort()) {
+    if (fs.readFileSync(path.join(dir, name), "utf8").includes(`dataSourceName = '${connector}'`)) return path.join(dir, name).split(path.sep).join("/");
+  }
+  return null;
+}
+/** The entries of FAKE_MS_SKIP as { entry, connector, method }. */
+const skipEntries = () =>
+  (env.FAKE_MS_SKIP || "").split(",").map((e) => e.trim()).filter(Boolean).map((e) => ({ entry: e, connector: e.split(":")[0], method: e.split(":").slice(1).join(":") }));
+/** A sentence for an entry that names a connector with no service file or a method the connector being added does not hold; null when all fit. */
+function refuseSkip(entries, connector) {
+  for (const e of entries) {
+    const file = e.connector && serviceFileOf(e.connector);
+    if (!e.method || !file) return `FAKE_MS_SKIP entry '${e.entry}' names ${e.method ? `a connector with no service file (${e.connector})` : "no method"}.`;
+    if (e.connector === connector && !methodsOf(fs.readFileSync(file, "utf8").split("\n")).some((m) => m.name === e.method)) return `FAKE_MS_SKIP entry '${e.entry}' names a method that ${file} does not hold.`;
+  }
+  return null;
+}
+/** The text of a service file without these methods: each one's comment block, body and the blank line after it. */
+function withoutMethods(text, names) {
+  const lines = text.split("\n");
+  const drop = new Set();
+  for (const m of methodsOf(lines).filter((x) => names.includes(x.name))) {
+    let from = m.at;
+    while (from > 0 && lines[from - 1] !== "  /**" && /^ {3}\*|^ {2}\/\*\*/.test(lines[from - 1])) from--;
+    if (lines[from - 1] === "  /**") from--;
+    let to = m.at;
+    while (to < lines.length && lines[to] !== "  }") to++;
+    if (lines[to + 1] === "") to++;
+    for (let i = from; i <= to; i++) drop.add(i);
+  }
+  return lines.filter((_, i) => !drop.has(i)).join("\n");
+}
+/** What the policy does to one connector's add: puts back a file this tool trimmed (when the pristine folder is set), then trims the listed methods. Returns the Skipped line or null. */
+function applyPolicy(connector, entries) {
+  const trimmed = readTrimmed();
+  const file = serviceFileOf(connector);
+  if (file && trimmed.includes(file) && env.FAKE_MS_PRISTINE) {
+    const original = path.join(env.FAKE_MS_PRISTINE, "services", path.basename(file));
+    if (fs.existsSync(original)) {
+      fs.copyFileSync(original, file);
+      fs.writeFileSync(TRIMMED_FILE, `${JSON.stringify(trimmed.filter((f) => f !== file), null, 2)}\n`);
+      extra.restored = file;
+    }
+  }
+  const mine = entries.filter((e) => e.connector === connector).map((e) => e.method);
+  if (!mine.length) return null;
+  const text = fs.readFileSync(file, "utf8");
+  const before = methodsOf(text.split("\n")).length;
+  fs.writeFileSync(file, withoutMethods(text, mine));
+  fs.mkdirSync(stateDir, { recursive: true });
+  fs.writeFileSync(TRIMMED_FILE, `${JSON.stringify([...new Set([...readTrimmed(), file])], null, 2)}\n`);
+  extra.skipped = mine;
+  return `Skipped ${mine.length} of ${before} actions due to your organization's connector policy.`;
+}
+
 const verb = words.join(" ");
 
 if (flags.version === true || verb === "version") {
@@ -367,17 +444,27 @@ if (verb === "app add data-source") {
   if (fails.has("data-source") || fails.has(`data-source:${name}`)) {
     fail(`The API '${api}' is blocked by your organization's data loss prevention (DLP) policy (fake, FAKE_MS_FAIL=data-source).`);
   }
-  // The shape the repository's own ms.config.json has, which the installers' "already connected" check reads.
+  const entries = skipEntries();
+  const refusal = refuseSkip(entries, name);
+  if (refusal) {
+    extra.refused = refusal;
+    finish(2, refusal);
+  }
+  // The shape the repository's own ms.config.json has, which the installers' "already connected" check reads. A connector the
+  // registration already holds gets no second reference.
   config.connectionReferences ??= {};
-  config.connectionReferences[crypto.randomUUID()] = {
-    dataSets: {},
-    dataSources: [name],
-    displayName: name,
-    id: `/providers/Microsoft.PowerApps/apis/${api}`,
-  };
+  if (!Object.values(config.connectionReferences).some((r) => r.dataSources?.includes(name))) {
+    config.connectionReferences[crypto.randomUUID()] = {
+      dataSets: {},
+      dataSources: [name],
+      displayName: name,
+      id: `/providers/Microsoft.PowerApps/apis/${api}`,
+    };
+  }
   writeConfig(config);
+  const skippedLine = applyPolicy(name, entries);
   extra.regenerated = regenerate();
-  finish(0, `Added data source '${name}' (${flags.as || "action"}).`);
+  finish(0, ...(skippedLine ? [skippedLine] : []), `Added data source '${name}' (${flags.as || "action"}).`);
 }
 
 if (verb === "app deploy") {
