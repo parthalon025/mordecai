@@ -357,11 +357,11 @@ jobs:
     runs-on: macos-15
     # The harness's own limits add up to 110 minutes in the worst case for the eight (40 for fresh with the real build, 10 for each of the
     # other seven). The scenarios step carries that limit, so one that runs out counts as a failure and the logs are still uploaded; the
-    # upload, Node.js, Git Credential Manager, certificate, sign-in and register fault, connector action, Git, Git and Apple tool, npm and pin-check
+    # upload, Node.js, Git Credential Manager, certificate, sign-in and register fault, account question, connector action, Git, Git and Apple tool, npm and pin-check
     # steps have limits of their own (each scenario takes well under a minute with the fake build). The job's own limit is above their sum
-    # (325 minutes), so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too. A ticket that
+    # (340 minutes), so a cancelled job (which skips a plain failure() step) is the rare case, and the upload runs then too. A ticket that
     # adds a step or raises a step's limit raises this one with it.
-    timeout-minutes: 330
+    timeout-minutes: 345
     steps:
       - uses: actions/checkout@v7
 
@@ -768,6 +768,31 @@ jobs:
           run_one proxy-upload-refuse 0
           run_one proxy-upload-direct 0
           run_one proxy-upload-none 0
+          exit $status
+
+      # The question before registering (spec #354, ticket #358): another organization's account held and active, two accounts with none
+      # chosen, and a sign-out that fails, each with its Windows twin of the same name. Recorded red by #358 on the code before the fix (no
+      # question); each is green (exit 0) since.
+      - name: The account question scenarios (#358)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one signin-other-account 0
+          run_one signin-accounts-none-active 0
+          run_one signin-logout-fails 0
           exit $status
 
       # A data policy that leaves one action out of a connector (spec #317): the stand-in setup tool drops it and says "Skipped". All seven are
