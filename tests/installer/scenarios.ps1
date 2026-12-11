@@ -1094,9 +1094,9 @@ $Scenarios['caret-ps'] = @{
   Phases = @((New-FolderStopPhase 'ps' $StopCharacters @($StopCharacters, $ToUserFolder) @{ Folder = $Caret; Env = $Shim }))
 }
 $Scenarios['caret-node'] = @{
-  Description = 'caret-ps where PowerShell is blocked: Install-Mordecai.cmd hands over to install-windows.cmd with call "<full path>", which reads the path a second time and eats the ^. Stays red until the hand-over ticket.'
-  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
-  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Caret; Env = $Shim; Check = 'fresh' })
+  Description = 'caret-ps where PowerShell is blocked: Install-Mordecai.cmd enters a folder whose path has a ^ and starts install-windows.cmd by a relative name (call "<full path>" reads the path a second time and eats the ^), so setup reaches the same stop as caret-ps. (Before #310 the hand-over printed "The system cannot find the path specified.")'
+  Expect = 'green'
+  Phases = @((New-FolderStopPhase 'node' $StopCharacters @($StopCharacters, $ToUserFolder) @{ Folder = $Caret; Env = $Shim }))
 }
 $Scenarios['semicolon-ps'] = @{
   Description = 'amp-ps with a ; in the parent: the same stop (before #308 npm put <folder>\node_modules\.bin on the search path and the ; split it, so the build tool was never found).'
@@ -1109,13 +1109,13 @@ $Scenarios['percent-ps'] = @{
   Phases = @(@{ Entry = 'package'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['percent-node'] = @{
-  Description = 'percent-ps where PowerShell is blocked: the hand-over to install-windows.cmd reads the path a second time and eats the %.'
-  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
+  Description = 'percent-ps where PowerShell is blocked: Install-Mordecai.cmd enters a folder whose path has a % and starts install-windows.cmd by a relative name, so the hand-over no longer reads the path a second time and eats the %. (Before #310 it printed "The system cannot find the path specified.")'
+  Expect = 'green'
   Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['percent-get-node'] = @{
-  Description = 'Get-Mordecai.cmd where PowerShell is blocked, copying the app into a folder with a % in its path (MORDECAI_DIR), then handing over to install-windows.cmd.'
-  Expect = 'red: check failed: neither route started (the hand-over to install-windows.cmd printed "The system cannot find the path specified.")'
+  Description = 'Get-Mordecai.cmd where PowerShell is blocked, copying the app into a folder with a % in its path (MORDECAI_DIR), then handing over to install-windows.cmd by a relative name from inside that folder (#310).'
+  Expect = 'green'
   Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Folder = $Percent; Env = $Shim; Check = 'fresh' })
 }
 $Scenarios['bracket-ps'] = @{
