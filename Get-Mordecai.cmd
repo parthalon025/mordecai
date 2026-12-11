@@ -83,8 +83,10 @@ set "SRC="
 for /d %%d in ("%WORK%\x\*") do if not defined SRC set "SRC=%%d"
 if not defined SRC goto download_failed
 
+set "GET_FIRST_INSTALL="
 if exist "%DEST%\" goto update_copy
 echo Putting Mordecai in "%DEST%"
+set "GET_FIRST_INSTALL=1"
 robocopy "%SRC%" "%DEST%" /E /NFL /NDL /NJH /NJS /NP >nul
 goto copied
 :update_copy
@@ -100,8 +102,10 @@ if errorlevel 8 goto copy_failed
 if not exist "%DEST%\scripts\install\install-windows.cmd" goto copy_failed
 rd /s /q "%WORK%" 2>nul
 
+rem How this run started, for the stops that tell the Manager to run setup again (MORDECAI_ENTRY; the setup Module's table names the words). Kept when set already.
 set "MORDECAI_REPO=%REPO%"
 set "MORDECAI_BRANCH=%BRANCH%"
+if not defined MORDECAI_ENTRY if defined GET_FIRST_INSTALL (set "MORDECAI_ENTRY=get-mordecai") else (set "MORDECAI_ENTRY=get-mordecai-update")
 if not "%PS_OK%"=="ok" goto install_without_powershell
 rem The second question, asked with the real thing: execution policy doesn't govern a command, so PowerShell can answer the
 rem first and then refuse the script file. PowerShell runs probe-windows.ps1, beside install-windows.ps1 in the copy it is

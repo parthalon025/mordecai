@@ -17,6 +17,29 @@ rem win-arm64. install-windows.ps1 reads it the same way ($Chip).
 set "CHIP=%PROCESSOR_ARCHITECTURE%"
 if defined PROCESSOR_ARCHITEW6432 set "CHIP=%PROCESSOR_ARCHITEW6432%"
 
+rem The Mordecai folder, as the stops name it (install-windows.mjs shows the same folder), and how this run started: MORDECAI_ENTRY,
+rem which Get-Mordecai.cmd sets (get-mordecai for a first install, get-mordecai-update for an update) and Install-Mordecai.cmd doesn't.
+rem Trimmed at both ends and read without regard to case, as the setup Module reads it (setup-check.mjs rerunWords).
+for %%f in ("%~dp0..\..") do set "APP_FOLDER=%%~ff"
+set "ENTRY_ANSWER=%MORDECAI_ENTRY%"
+if defined ENTRY_ANSWER for /f "tokens=*" %%a in ("%ENTRY_ANSWER%") do set "ENTRY_ANSWER=%%a"
+:entry_trim
+if not defined ENTRY_ANSWER goto entry_trimmed
+if not "%ENTRY_ANSWER:~-1%"==" " goto entry_trimmed
+set "ENTRY_ANSWER=%ENTRY_ANSWER:~0,-1%"
+goto entry_trim
+:entry_trimmed
+rem The words that tell the Manager how to run setup again, by entry: a copy of the setup Module's table (setup-check.mjs RERUN_TABLE),
+rem which this file can't call before Node.js works. The installer lint holds each phrase equal to the table's (the folder's variable
+rem is its {folder}). The folder sits in double quotes, and a stop that shows a phrase is outside any parenthesized block, so a folder
+rem name with ( ) or & can't end the line early. AGAIN_CAPITAL starts a sentence.
+rem rerun-words-begin
+set AGAIN=double-click Install-Mordecai again
+if /i "%ENTRY_ANSWER%"=="get-mordecai" set AGAIN=double-click Get-Mordecai again, or Install-Mordecai in your Mordecai folder ("%APP_FOLDER%")
+if /i "%ENTRY_ANSWER%"=="get-mordecai-update" set AGAIN=double-click Get-Mordecai (or Update Mordecai) again, or Install-Mordecai in your Mordecai folder ("%APP_FOLDER%")
+set AGAIN_CAPITAL=D%AGAIN:~1%
+rem rerun-words-end
+
 rem An update: registered as this person's own app and published once (installed-version, in the
 rem setup folder, is written after the first publish). Decided the same way as install-windows.mjs.
 set "TOOLS=%LOCALAPPDATA%\MordecaiSetup"
@@ -205,14 +228,14 @@ goto finished
 :restart_needed
 echo.
 echo Setup stopped: the new program was installed, but this window can't find it yet.
-echo Close this window and double-click Install-Mordecai again. If it stops here again, install
+echo Close this window and %AGAIN%. If it stops here again, install
 echo it with its normal installer from its download page.
 goto finished
 
 :git_failed
 echo.
 echo Setup stopped: Windows couldn't install Git (winget ended with code 0x%WINGET_HEX%). Install Git for
-echo Windows yourself from git-scm.com, or ask your IT admin to install it, then double-click Install-Mordecai again.
+echo Windows yourself from git-scm.com, or ask your IT admin to install it, then %AGAIN%.
 goto finished
 
 rem ---- The Node.js download's stops: each removes what this run left (the download and the unpack folder) ----
@@ -246,8 +269,8 @@ if defined HTTPS_PROXY goto node_proxy_stop
 if defined ALL_PROXY goto node_proxy_stop
 if "%PROXY_KIND%"=="script" goto node_script_stop
 :node_download_stop_today
-echo Setup stopped: Couldn't download Node.js from nodejs.org. Check your internet connection and double-click
-echo Install-Mordecai again. If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install
+echo Setup stopped: Couldn't download Node.js from nodejs.org. Check your internet connection and %AGAIN%.
+echo If it stops here again, ask your IT admin whether nodejs.org is blocked, or ask them to install
 echo Node.js %NODE_FLOOR% or newer (an LTS version) on this computer.
 goto finished
 :node_proxy_stop
@@ -329,7 +352,7 @@ goto node_downloaded
 :node_mismatch
 call :node_stop
 echo Setup stopped: The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without
-echo running it. Double-click Install-Mordecai again to download it once more. If it stops here again, something on your
+echo running it. %AGAIN_CAPITAL% to download it once more. If it stops here again, something on your
 echo network changes downloads: ask your IT admin to install Node.js %NODE_FLOOR% or newer (an LTS version) on this computer.
 goto finished
 
@@ -337,27 +360,27 @@ goto finished
 call :node_stop
 echo Setup stopped: Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing
 echo and ran nothing. Ask your IT admin to install Node.js %NODE_FLOOR% or newer (an LTS version) on this computer, then
-echo double-click Install-Mordecai again.
+echo %AGAIN%.
 goto finished
 
 :node_unpack_failed
 call :node_stop
 echo Setup stopped: Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then
-echo double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js %NODE_FLOOR% or newer
+echo %AGAIN%. If it stops here again, ask your IT admin to install Node.js %NODE_FLOOR% or newer
 echo (an LTS version) on this computer.
 goto finished
 
 :node_no_tools
 call :node_stop
 echo Setup stopped: This version of Windows has no built-in curl and tar, which setup downloads Node.js with. Ask your IT
-echo admin to install Node.js %NODE_FLOOR% or newer (an LTS version) on this computer, then double-click Install-Mordecai again.
+echo admin to install Node.js %NODE_FLOOR% or newer (an LTS version) on this computer, then %AGAIN%.
 goto finished
 
 :node_wont_run
 call :node_stop
 echo Setup stopped: Node.js was downloaded, but Windows wouldn't run it from your user folder. Installing Node.js for
 echo everyone on this computer needs an administrator: ask your IT admin to install Node.js %NODE_FLOOR% or newer (an LTS
-echo version), then double-click Install-Mordecai again.
+echo version), then %AGAIN%.
 goto finished
 
 :windows_32bit
@@ -571,6 +594,6 @@ exit /b 0
 :install_by_hand
 echo.
 echo Mordecai needs %~1. Its download page opens now: install it with the normal installer,
-echo then double-click Install-Mordecai again.
+echo then %AGAIN%.
 start "" "%~3"
 exit /b 1

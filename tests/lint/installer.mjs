@@ -224,7 +224,7 @@ import { wrap80 } from "../installer/fake-git.mjs";
 import { proxyOf } from "../installer/fake-npm.mjs";
 import { FALLBACK_SHELLS, GCM_SETUP_NAMES, bashFunctionRanges, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
 import { npmFailures } from "./installer-npm.mjs";
-import { rerunFailures } from "./installer-rerun.mjs";
+import { rerunFailures, rerunShellFailures } from "./installer-rerun.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
@@ -516,6 +516,8 @@ export const FROZEN_ENV = {
   MORDECAI_CLI_PACKAGE: ["scripts/install/install-mac.sh", "scripts/install/install-windows.mjs", "scripts/install/install-windows.ps1"],
   // The pinned downloads' levers (#326, docs/adr/0021): another downloads list, and a local folder standing in for the publisher. The
   // Mac installer reads both since its own Git Credential Manager (#375).
+  // How this run of setup started (#312, docs/adr/0016): Get-Mordecai sets it, and the black-window route's batch file and Node.js script read it.
+  MORDECAI_ENTRY: ["Get-Mordecai.cmd", "scripts/install/install-windows.cmd", "scripts/install/install-windows.mjs"],
   MORDECAI_DOWNLOADS: ["scripts/install/install-mac.sh", "scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
   MORDECAI_DOWNLOAD_DIR: ["scripts/install/install-mac.sh", "scripts/install/install-windows.cmd", "scripts/install/install-windows.ps1"],
   // The proxy reader's lever (#377): a file holding what reg.exe (Windows) or scutil --proxy (a Mac) prints, read instead of the
@@ -5719,6 +5721,8 @@ function lint() {
   failures.push(...npmFailures());
   // The re-run words and the Module half of the re-run rule (spec #305, ticket #311): the table's fixtures, in tests/lint/installer-rerun.mjs.
   failures.push(...rerunFailures());
+  // The shells' half of the re-run rule on the black-window route (spec #305, ticket #312): Get-Mordecai's marker, the batch file's copy of the phrases, the Node.js script's reading.
+  failures.push(...rerunShellFailures({ codeLines, read: (rel) => fs.readFileSync(path.join(APP, rel), "utf8") }));
   // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----
   let notOnHostedList = [];
   {
@@ -5876,7 +5880,7 @@ function lint() {
     console.error(failures.join("\n"));
     process.exit(1);
   }
-  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${npmFailures.fixtures} npm-reader fixtures, ${rerunFailures.fixtures} re-run words fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
+  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, ${npmFailures.fixtures} npm-reader fixtures, ${rerunFailures.fixtures + rerunShellFailures.fixtures} re-run words fixtures, ${macParityFixtures} Mac sentence-parity fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
 // node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route
