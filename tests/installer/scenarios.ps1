@@ -1630,7 +1630,7 @@ $NpmNetworkWords = 'Check your internet connection, or ask your IT admin whether
 $CertRetried = "$CertRetryLine[\s\S]*added \d+ packages?"
 # The skip of setup's own check of the app (#387): its words, which the npm scenarios below and the skip scenarios read.
 $SkipFirst = Get-WordsPattern "Setup couldn't download the parts the app is built from, so it skips its own check of the app and goes on. Microsoft builds the app itself when setup publishes it. You don't need to do anything."
-$SkipWords = @('skips\s+its\s+own\s+check\s+of\s+the\s+app')
+$SkipWords = @($SkipWordsPattern)   # harness.psm1's one copy of the Module's SKIP_PHRASES.skip
 $SkipSaid = "$SkipFirst\s+$(Get-WordsPattern 'npm said: read ECONNRESET (ECONNRESET)')"
 $Cert = @{}
 Add-RouteScenario $Cert 'cert-tool' 'A network that checks secure connections (FAKE_NPM_FAIL=cert): the setup tool''s npm ci fails on the certificate, setup says it tries once more with the certificates this computer trusts, and from then on every npm and ms call carries the trust option; it publishes, and no setting outside the run changed.' @(
@@ -1812,8 +1812,8 @@ Add-RouteScenario $NpmStops 'npm-files' 'Antivirus holds a file while npm instal
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:EBUSY' }; NpmLogs = 'sandbox'; SawInWindow = @($NpmRerunLine, 'npm error code EBUSY', "$SkipFirst\s+$(Get-WordsPattern "npm said: EBUSY: resource busy or locked, rename '<path>' -> '<path>' (EBUSY)")")
     NotSaw = @('Setup stopped', $FilesFirst); NpmInstalls = @('plain', 'plain', 'plain'); NpmBuilds = 0; LockKept = $true; SetupLacks = @('npm-error.txt'); Check = 'fresh' })
 # A program application control stopped: esbuild.exe is named, and the app folder, and it is IT's move.
-Add-RouteScenario $NpmStops 'npm-app-control' 'Application control stops the build''s program (install:ESBUILD_UNKNOWN: a nested spawn of esbuild.exe that failed with UNKNOWN, the public source): setup skips its own check of the app (#387), its "npm said" line after npm''s own lines that name esbuild.exe, no npm run build, and it publishes.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:ESBUILD_UNKNOWN' }; NpmLogs = 'sandbox'; SawInWindow = @($NpmRerunLine, 'npm error code 1', "esbuild\.exe[\s\S]*$SkipFirst\s+$(Get-WordsPattern 'npm said: spawnSync <path> UNKNOWN')")
+Add-RouteScenario $NpmStops 'npm-app-control' 'Application control stops the build''s program (install:ESBUILD_UNKNOWN: a nested spawn of esbuild.exe that failed with UNKNOWN, the public source): setup skips its own check of the app (#387), its "npm said" line naming the program app control refused (esbuild.exe), no npm run build, and it publishes.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:ESBUILD_UNKNOWN' }; NpmLogs = 'sandbox'; SawInWindow = @($NpmRerunLine, 'npm error code 1', "$SkipFirst\s+$(Get-WordsPattern 'npm said: spawnSync <path> UNKNOWN (esbuild.exe)')")
     NotSaw = @('Setup stopped', $BlockedFirst); NpmInstalls = @('plain', 'plain', 'plain'); NpmBuilds = 0; LockKept = $true; SetupLacks = @('npm-error.txt'); Check = 'fresh' })
 # A lock that clears: the first run fails, the second passes, setup finishes, no stop.
 Add-RouteScenario $NpmStops 'npm-transient' 'The first install of the app''s parts fails and the second run passes (install:EBUSY:once): the window shows the rerun line, setup finishes, no stop, and no npm-error.txt is left.' @(

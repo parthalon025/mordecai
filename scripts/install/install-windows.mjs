@@ -357,9 +357,12 @@ const firstUrl = (text) => /https:\/\/[^\s"'<>]+/.exec(text)?.[0] ?? null;
  * Never a third run. Nothing is set outside this run. npm-error.txt stays until the stop's exit (stopSetup) removes it: neither
  * this helper nor the relay deletes it on a failure.
  */
+// What npm's own settings say for `key` (npm config get), as npmCall's reader and the skip's registry ask it.
+const npmConfig = (key) => npm(["config", "get", key], "capture").out.trim();
+
 function npmCall(kind, args) {
   const errorsFile = path.join(tools, NPM_ERRORS);
-  const ask = (key) => npm(["config", "get", key], "capture").out.trim();
+  const ask = npmConfig;
   const relay = () =>
     spawnSync(process.execPath, [path.join(here, "setup-check.mjs"), "tee-errors", errorsFile, "npm", ...args], { stdio: "inherit" }).status === 0;
   const since = Date.now();
@@ -696,16 +699,22 @@ if (sdkReady !== "fits") {
 // When the app's install still fails after every retry, setup may skip its own check of the app (spec #385): nothing built here is
 // published, as Microsoft builds the uploaded commit. The lock goes back as it is in setup's last commit (a failure is ignored: the
 // check reads what is there), then appSkip decides from npm's kept error text, npm's registry and that lock: skip (its paragraphs on
-// one line, and no npm run build), the lock stop, or fix 9's stop (appStop). Nothing about the skip is written to disk.
+// one line, and no npm run build), the lock stop, or fix 9's stop (appStop). Nothing about the skip is written to disk. If reading or
+// deciding throws, fix 9's stop, as the PowerShell and Mac routes fall back to it when app-skip can't answer.
 let skipped = false;
 const appStop = npmCall("app", ["install", "--no-fund", "--no-audit"]);
 if (appStop) {
   git(["checkout", "-q", "HEAD", "--", "package-lock.json"], "quiet");
   const errorsFile = path.join(tools, NPM_ERRORS);
-  const npmText = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
-  const registry = npm(["config", "get", "registry"], "capture").out.trim();
-  const lock = fs.existsSync("package-lock.json") ? fs.readFileSync("package-lock.json", "utf8") : "";
-  const answer = appSkip({ npmText, registry, lock, window: "node" });
+  let answer;
+  try {
+    const npmText = fs.existsSync(errorsFile) ? fs.readFileSync(errorsFile, "utf8") : "";
+    const lock = fs.existsSync("package-lock.json") ? fs.readFileSync("package-lock.json", "utf8") : "";
+    answer = appSkip({ npmText, registry: npmConfig("registry"), lock, window: "node" });
+  } catch (error) {
+    console.log(`(setup couldn't read npm's error: ${error.message})`);
+    answer = { act: "npm-stop" };
+  }
   if (answer.act === "lock-stop") stopSetup(npmStopText("node", answer.words));
   if (answer.act !== "skip") stopSetup(appStop);
   console.log(answer.words.join(" "));

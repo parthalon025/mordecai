@@ -1781,8 +1781,10 @@ function Set-FakeMsAccounts($Sandbox, [string[]]$Accounts, [string]$Active = '')
 # from Git's event trace) and no 'ms app deploy' ran after it. A phase with no app install has nothing to hold. The skip's half (#387): if
 # it failed and the black window (-Window) shows the skip's words, setup skipped its own check, so no npm run build ran after it and the
 # uploaded commit (-AppDir's Git) carries the release's package-lock.json (-Release, Test-LockKept), a publish that failed after the skip
-# included; the stop half is then not asked. Returns the problems.
-$script:SkipWordsPattern = 'skips\s+its\s+own\s+check\s+of\s+the\s+app'
+# included; the stop half is then not asked. A good install never shows the skip's words and never calls 'ms app build-status' (#387).
+# Returns the problems. $SkipWordsPattern is the Module's SKIP_PHRASES.skip, any run of spaces between words: its one copy here, exported
+# for scenarios.ps1 ($SkipWords), and held to the Module's phrase by selftest.ps1.
+$SkipWordsPattern = 'skips\s+its\s+own\s+check\s+of\s+the\s+app'
 function Test-AppBuild([object[]]$NpmCalls, [object[]]$MsCalls, [int]$Pushes, [switch]$Stopped, [string]$Window = '', [string]$AppDir = '', [string]$Release = '') {
   $calls = @($NpmCalls | Where-Object { $_ })
   $at = -1
@@ -1794,6 +1796,8 @@ function Test-AppBuild([object[]]$NpmCalls, [object[]]$MsCalls, [int]$Pushes, [s
   if ($last.exit -eq 0) {
     $builds = @($calls | Select-Object -Skip ($at + 1) | Where-Object { $_.argv -and $_.argv[0] -eq 'run' -and $_.argv[1] -eq 'build' }).Count
     if ($builds -ne 1) { "the app's install worked, but $builds npm run build followed it, not one" }
+    if ($Window -match $script:SkipWordsPattern) { "the app's install worked, but the window shows the skip's words" }
+    if (@($MsCalls | Where-Object { $_ -and (Get-MsVerb $_) -eq 'app build-status' }).Count) { "the app's install worked, but 'ms app build-status' was called" }
     return
   }
   if ($Window -match $script:SkipWordsPattern) {
@@ -2117,4 +2121,4 @@ function Test-NoNpmCalls([object[]]$NpmCalls) {
   return @(@($NpmCalls) | Where-Object { $_ } | ForEach-Object { "npm was called (npm $(@($_.argv) -join ' ')), which this run must never reach" })
 }
 
-Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId, ToolLockPath, RouteCheckArguments, WingetWentIn
+Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId, ToolLockPath, RouteCheckArguments, WingetWentIn, SkipWordsPattern

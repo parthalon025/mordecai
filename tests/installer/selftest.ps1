@@ -1016,6 +1016,14 @@ Expect 'guard: a failed install that ended in a stop with no push or deploy pass
 Expect 'guard: a failed install that ended in a stop, then a push, is red' ((@(Test-AppBuild -NpmCalls @($badInstall) -MsCalls @() -Pushes 1 -Stopped) -join ' ') -match 'upload')
 Expect 'guard: a failed install that ended in a stop, then a deploy, is red' ((@(Test-AppBuild -NpmCalls @($badInstall) -MsCalls @((& $deployAt 1 5)) -Pushes 0 -Stopped) -join ' ') -match 'app deploy')
 Expect 'guard: a phase with no app install has nothing to hold' (@(Test-AppBuild -NpmCalls @($toolCi) -MsCalls @() -Pushes 0 -Stopped).Count -eq 0)
+# A good install never shows the skip's words and never asks for Microsoft's build report (#387): both red on any phase.
+$skipLine = "Setup couldn't download the parts the app is built from, so it skips its own check of the app and goes on."
+$buildStatus = [pscustomobject]@{ argv = @('app', 'build-status', '--show-log'); exit = 0; at = '2026-12-11T10:00:08.000Z' }
+Expect 'guard: a good install whose window shows the skip''s words is red' ((@(Test-AppBuild -NpmCalls @($goodInstall, (& $buildAt 3)) -MsCalls @() -Pushes 1 -Window $skipLine) -join ' ') -match "skip's words")
+Expect 'guard: a good install, then ms app build-status, is red' ((@(Test-AppBuild -NpmCalls @($goodInstall, (& $buildAt 3)) -MsCalls @($buildStatus, (& $deployAt 0 9)) -Pushes 1) -join ' ') -match 'build-status')
+# The guard's skip pattern is the Module's own phrase (SKIP_PHRASES.skip): a change of wording there turns this red, not the guard blind.
+$skipPhrase = "$(& node --input-type=module -e "import { SKIP_PHRASES } from '$(([Uri](Join-Path $RepoRoot 'scripts\install\setup-check.mjs')).AbsoluteUri)'; console.log(SKIP_PHRASES.skip)")".Trim()
+Expect "guard: the skip pattern matches the Module's skip phrase ($skipPhrase)" ($skipPhrase -and $skipPhrase -match "^$SkipWordsPattern$")
 $lockDir = Join-Path ([IO.Path]::GetTempPath()) "mordecai-lockkept-$PID"
 try {
   New-Item -ItemType Directory -Force -Path $lockDir | Out-Null
