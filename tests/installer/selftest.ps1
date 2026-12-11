@@ -313,8 +313,11 @@ try {
   Expect 'Get-DownloadRisk: a yes without the folder is refused where it is typed' ($null -ne (Get-DownloadRisk 'Y' '' $sandboxDownloads))
   Expect 'Get-DownloadRisk: a yes with the folder is allowed where it is typed' ($null -eq (Get-DownloadRisk 'y' $sandboxDownloads $sandboxDownloads))
   Expect 'Get-DownloadRisk: a yes in a run that passes no sandbox folder is refused' ($null -ne (Get-DownloadRisk 'Y' $sandboxDownloads ''))
-  Expect 'Download in a dialog without the sandbox''s folder is refused' ($null -ne (Get-ClickRisk 'Download' $standInFirst $standIn 0 ''))
-  Expect 'Download in a dialog with the sandbox''s folder is allowed' ($null -eq (Get-ClickRisk 'Download' $standInFirst $standIn 0 $sandboxDownloads))
+  # Download in a dialog: the run's MORDECAI_DOWNLOAD_DIR against the sandbox's folder, both passed (a phase's Env can change the first).
+  Expect 'Download in a dialog without MORDECAI_DOWNLOAD_DIR is refused' ($null -ne (Get-ClickRisk 'Download' $standInFirst $standIn 0 '' $sandboxDownloads))
+  Expect 'Download in a dialog whose MORDECAI_DOWNLOAD_DIR is another folder is refused' ($null -ne (Get-ClickRisk 'Download' $standInFirst $standIn 0 (Join-Path $scratch 'elsewhere') $sandboxDownloads))
+  Expect 'Download in a dialog in a run that passes no sandbox folder is refused' ($null -ne (Get-ClickRisk 'Download' $standInFirst $standIn 0 $sandboxDownloads ''))
+  Expect 'Download in a dialog with the sandbox''s folder is allowed' ($null -eq (Get-ClickRisk 'Download' $standInFirst $standIn 0 $sandboxDownloads $sandboxDownloads))
   # Where the answer is typed, the same test runs on the run's real PATH.
   Expect 'Get-WingetRisk: a yes with the real winget first is refused' ($null -ne (Get-WingetRisk 'Y' $realFirst $standIn))
   Expect 'Get-WingetRisk: a yes with the stand-in first is allowed' ($null -eq (Get-WingetRisk 'y' $standInFirst $standIn))

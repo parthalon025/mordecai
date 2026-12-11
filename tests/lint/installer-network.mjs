@@ -1046,6 +1046,9 @@ export function networkFailures(app, files, harness) {
   const orderPs = (what, text, count) => expect(`fallback shell, PowerShell: ${what}`, fallbackShellProblems("x.ps1", text), count);
   orderPs("the shell as the rule reads it (a message naming tar is no tar run by name)", shellPs, 0);
   expect("pinned download, PowerShell: the call as the rule reads it", pinnedCurlProblems("x.ps1", shellPs), 0);
+  // The PowerShell branch of the rule can fail too: a certificate variable kept, and curl reading a personal settings file.
+  expect("pinned download, PowerShell: CURL_CA_BUNDLE kept", pinnedCurlProblems("x.ps1", shellPs.replace(/^.*\$env:CURL_CA_BUNDLE = \$null.*\r\n/m, "")), 1);
+  expect("pinned download, PowerShell: no -q", pinnedCurlProblems("x.ps1", shellPs.replace(goodCurlPs, goodCurlPs.replace(" -q", ""))), 1);
   orderPs("a Get-FileHash compare without the format check", shellPs.replace(/^.*-cnotmatch.*\r\n/m, ""), 1);
   orderPs("the format check after the compare", shellPs.replace(/^(.*-cnotmatch.*)\r\n(.*-cne .*)\r\n/m, "$2\r\n$1\r\n"), 1);
   orderPs("a format check that ignores case", shellPs.replace("-cnotmatch", "-notmatch"), 1);

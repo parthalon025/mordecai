@@ -834,9 +834,9 @@ $script:InstallerWingetIds = @('Git.Git', 'OpenJS.NodeJS.LTS')
 # Why the driver must not click $Button in a setup dialog, or $null. Never: the buttons in NeverClick. Install (the PowerShell
 # route's "Install it now?") runs winget: allowed only while the stand-in in $StandInDir is the first winget on the run's $Path
 # and has had no call yet in this run ($WingetCalls, from its log); a second Install dialog in one run is refused, so the run
-# ends red. Download (the Node.js download question) only when $DownloadDir, the run's MORDECAI_DOWNLOAD_DIR, is the
-# sandbox's folder (the caller passes it only then).
-function Get-ClickRisk([string]$Button, [string]$Path, [string]$StandInDir, [int]$WingetCalls, [string]$DownloadDir) {
+# ends red. Download (the Node.js download question) only when $RunDownloadDir, the run's own MORDECAI_DOWNLOAD_DIR, is
+# $SandboxDownloadDir, the sandbox's folder (Get-DownloadRisk decides, as where a yes is typed).
+function Get-ClickRisk([string]$Button, [string]$Path, [string]$StandInDir, [int]$WingetCalls, [string]$RunDownloadDir, [string]$SandboxDownloadDir) {
   if ($Button -in $script:NeverClick) { return "the plan may not click '$Button'" }
   if ($Button -eq 'Install') {
     $found = Resolve-OnPath 'winget' $Path
@@ -846,7 +846,10 @@ function Get-ClickRisk([string]$Button, [string]$Path, [string]$StandInDir, [int
     }
     if ($WingetCalls -gt 0) { return "the plan may not click 'Install' a second time in one run: the stand-in winget already had $WingetCalls call(s)" }
   }
-  if ($Button -eq 'Download' -and -not $DownloadDir) { return "the plan may not click 'Download': MORDECAI_DOWNLOAD_DIR isn't the sandbox's folder, so setup would download for real" }
+  if ($Button -eq 'Download' -and (Get-DownloadRisk 'Y' $RunDownloadDir $SandboxDownloadDir)) {
+    $what = if ($RunDownloadDir) { "MORDECAI_DOWNLOAD_DIR is $RunDownloadDir" } else { 'MORDECAI_DOWNLOAD_DIR is not set' }
+    return "the plan may not click 'Download': $what, not the sandbox's folder ${SandboxDownloadDir}, so setup would download for real"
+  }
   return $null
 }
 
@@ -1150,11 +1153,11 @@ function Invoke-Control($Element, $Pattern) {
   }
 }
 
-# $Guard: what Get-ClickRisk weighs for this run (@{ Path; StandInDir; WingetCalls; DownloadDir }); without one, Install and
-# Download are refused like the NeverClick buttons.
+# $Guard: what Get-ClickRisk weighs for this run (@{ Path; StandInDir; WingetCalls; DownloadDir; SandboxDownloadDir }); without
+# one, Install and Download are refused like the NeverClick buttons.
 function Invoke-DialogRule($Dialog, $Rule, $Guard = @{}) {
   $click = $Rule.Click
-  $risk = Get-ClickRisk $click "$($Guard.Path)" "$($Guard.StandInDir)" ([int]$Guard.WingetCalls) "$($Guard.DownloadDir)"
+  $risk = Get-ClickRisk $click "$($Guard.Path)" "$($Guard.StandInDir)" ([int]$Guard.WingetCalls) "$($Guard.DownloadDir)" "$($Guard.SandboxDownloadDir)"
   if ($risk) { throw "Refused: $risk." }
   if ($Rule.ContainsKey('Fill')) {
     if (-not $Dialog.Edits.Count) { throw "No text box to fill in: $($Dialog.Text)" }
@@ -1185,8 +1188,8 @@ function Invoke-DialogRule($Dialog, $Rule, $Guard = @{}) {
 # is anything else (the run ends with that as its symptom): the real winget would start. A dialog button is clicked only when
 # Get-ClickRisk allows it on the run's PATH, the stand-in's calls in this run (its log) and $DownloadDir; a refused click
 # ends the run red with the refusal as its symptom (the dialog's Cancel is clicked instead, so setup stops there). $DownloadDir is
-# the sandbox's download folder, passed only when it is the run's MORDECAI_DOWNLOAD_DIR: a yes to "Download it now?" is typed only
-# then (Get-DownloadRisk), and Download is clicked only then.
+# the sandbox's download folder: a yes to "Download it now?" is typed, and Download clicked, only while the run's own
+# MORDECAI_DOWNLOAD_DIR ($Environment, after a phase's Env) is that folder (Get-DownloadRisk).
 function Invoke-Installer {
   param(
     [string]$File,
@@ -1206,7 +1209,7 @@ function Invoke-Installer {
   $wingetLog = if ($WingetStandIn) { Join-Path $WingetStandIn 'winget-calls.jsonl' } else { '' }
   $wingetBefore = if ($wingetLog) { @(Read-JsonLines $wingetLog).Count } else { 0 }
   # What Get-ClickRisk weighs for a click now: the stand-in's calls are this run's, read from its log at the click.
-  $guard = { @{ Path = $Environment['Path']; StandInDir = $WingetStandIn; DownloadDir = $DownloadDir
+  $guard = { @{ Path = $Environment['Path']; StandInDir = $WingetStandIn; DownloadDir = "$($Environment['MORDECAI_DOWNLOAD_DIR'])"; SandboxDownloadDir = $DownloadDir
       WingetCalls = $(if ($wingetLog) { @(Read-JsonLines $wingetLog).Count - $wingetBefore } else { 0 }) } }
   # -Wow64: a 32-bit window on 64-bit Windows (SysWOW64's cmd). Windows itself gives that window and every 32-bit program it starts
   # PROCESSOR_ARCHITECTURE=x86 and PROCESSOR_ARCHITEW6432=AMD64; setting the two for a 64-bit cmd can't show it, because Windows
@@ -1296,7 +1299,7 @@ function Invoke-Installer {
           continue
         }
         $g = & $guard
-        $refused = Get-ClickRisk "$($rule.Click)" $g.Path $g.StandInDir $g.WingetCalls $g.DownloadDir
+        $refused = Get-ClickRisk "$($rule.Click)" $g.Path $g.StandInDir $g.WingetCalls $g.DownloadDir $g.SandboxDownloadDir
         if ($refused) {
           & $note "dialog: $flat"
           & $note "  -> refused ($refused)"
