@@ -836,6 +836,8 @@ const ANNOUNCED = words("Setup is using the downloads list named by MORDECAI_DOW
 // The announced line exactly once in the Terminal (the downloads-list reader says it once per run, whichever fetch reads first).
 const ANNOUNCED_ONCE = `^(?![\\s\\S]*${ANNOUNCED}[\\s\\S]*${ANNOUNCED})[\\s\\S]*${ANNOUNCED}`;
 const NODE_QUESTION = "^(Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own\\.\\s+)?Mordecai needs Node\\.js";
+// The question as the stand-in flattens it for the run's last message (lines joined by " | "), with or without the announced line leading it.
+const NODE_QUESTION_SHOWN = "(^|\\| )Mordecai needs Node\\.js, version 24 or newer\\. \\| (This computer has|Setup can download Node\\.js)";
 const NODE_CHOICE = "Download Node\\.js for Mordecai only";
 const NODE_VERSION = "\\d+\\.\\d+\\.\\d+";
 const NODE_DOWNLOADING = `==== Downloading Node\\.js ${NODE_VERSION} from nodejs\\.org`;
@@ -915,7 +917,7 @@ export const NODE_SCENARIOS = {
     "The Manager cancels the question: today's quiet exit, nothing opened, nothing downloaded or written in the setup folder. The question offers the download choice beside it.",
     [nodePhase({
       dialogs: [{ match: NODE_QUESTION, click: "Cancel", symptom: true }],
-      expectStop: NODE_QUESTION,
+      expectStop: NODE_QUESTION_SHOWN,
       saw: [NODE_CHOICE],
       opened: [],
       ...NODE_LEFT_NOTHING,
@@ -925,7 +927,7 @@ export const NODE_SCENARIOS = {
     "The Manager chooses the download page: today's action (the page is opened, nothing else) and exit, nothing downloaded or written in the setup folder. The question offers the download choice beside it.",
     [nodePhase({
       dialogs: [{ match: NODE_QUESTION, choose: "Open the download page", click: "OK", symptom: true }],
-      expectStop: NODE_QUESTION,
+      expectStop: NODE_QUESTION_SHOWN,
       saw: [NODE_CHOICE],
       opened: ["https://nodejs.org/en/download"],
       ...NODE_LEFT_NOTHING,
