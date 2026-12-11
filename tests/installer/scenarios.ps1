@@ -67,6 +67,18 @@
 #   GcmWindows  how many times the stand-in Git Credential Manager (fake-git.mjs) opened its sign-in window in this run
 #   NoPrivateText  $true: the last message shows no address of the Git host, no GUID-shaped id and no user folder
 #   Upstream    the remote the copy's branch must track afterwards ('origin')
+#   NoIcons     the icon folders ('Desktop', 'Programs') the install check expects to hold no icons (a refused folder); the other
+#               folder is still required, and an unknown name is refused (harness.psm1: Assert-IconFolders)
+#   A Before that calls Set-IconFolderDenied $Sandbox @('Desktop') denies the current user the right to create files in that sandbox
+#               icon folder (harness.psm1; it refuses any other folder, and Remove-Sandbox resets the rule before it deletes)
+
+#   NpmLogs     sandbox: npm's debug logs go to a folder of the run's own (npm_config_logs_dir), as a certificate scenario needs
+#   NpmInstalls 'plain' or 'trust' for each npm install and npm ci of the run, in order (trust: NODE_OPTIONS held --use-system-ca)
+#   TrustStays  $true: every npm and ms call from the first one with the trust option on carries it too (the rest of the run)
+#   NodeOptionsKept  text every call with the trust option still has in NODE_OPTIONS (the Manager's own options)
+#   NoTrust     $true: no npm or ms call carries the trust option
+#   GlobalUnchanged  $true: the run changed no setting outside itself (NODE_OPTIONS for the user or the computer, read only; the
+#               sandbox home's .npmrc and .gitconfig)
 #   Gcm         this computer's Git Credential Manager in the phase (harness.psm1 Set-GcmPhase): set-up (default) the stand-in's
 #               launcher (gcm-standin.cs) on PATH and the sandbox's own Git settings set to use it; not-set-up the launcher on PATH
 #               and no helper setting; wont-run a git-credential-manager.exe and a -core.exe on PATH, ahead of Git's own folder,
@@ -928,26 +940,27 @@ $SecondRemoteSortsFirst = {
 $ResumeAfterUploadStop = @{ Entry = 'package'; Check = 'resume' }
 
 # One scenario on both Windows routes: <name>-ps and <name>-node, the phases the same but for the route and its words (a key
-# ending in -ps or -node adds to that key on that route only). $Expect and $ExpectSymptom as a scenario's.
-function Add-RouteScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '') {
+# ending in -ps or -node adds to that key on that route only). $Expect and $ExpectSymptom as a scenario's. With -BarePs the
+# PowerShell route's is just <name>.
+function Add-RouteScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '', [switch]$BarePs) {
   foreach ($route in 'ps', 'node') {
     # Not $phases: PowerShell names are case-blind, so that would overwrite $Phases for the next route.
     $expanded = foreach ($ph in $Phases) {
       $copy = @{}
       foreach ($k in $ph.Keys) { $copy[$k] = $ph[$k] }
       if ($route -eq 'node') { $copy['PowerShell'] = 'blocked' }
-      foreach ($k in 'Saw', 'NotSaw', 'SawInWindow') {
+      foreach ($k in 'Saw', 'NotSaw', 'SawInWindow', 'LastSaw') {
         if ($copy.ContainsKey("$k-$route")) { $copy[$k] = @($copy[$k] | Where-Object { $_ }) + @($copy["$k-$route"]) }
       }
       foreach ($k in @($copy.Keys | Where-Object { $_ -match '-(ps|node)$' })) { $copy.Remove($k) }
       $copy
     }
-    $To["$Name-$route"] = @{
+    $To[$(if ($BarePs -and $route -eq 'ps') { $Name } else { "$Name-$route" })] = @{
       Description = "$Description$(if ($route -eq 'node') { ' PowerShell blocked (install-windows.mjs).' } else { ' PowerShell dialogs.' })"
       Expect = $Expect
       Phases = @($expanded)
     }
-    if ($ExpectSymptom) { $To["$Name-$route"].ExpectSymptom = $ExpectSymptom }
+    if ($ExpectSymptom) { $To[$(if ($BarePs -and $route -eq 'ps') { $Name } else { "$Name-$route" })].ExpectSymptom = $ExpectSymptom }
   }
 }
 
@@ -1006,6 +1019,34 @@ Add-UploadScenario $Upload 'upload-tracked-remote' 'An update where the copy als
   @{ Entry = 'package'; Before = $SecondRemoteSortsFirst; Upstream = 'origin'; Check = 'update' })
 foreach ($k in $Upload.Keys) { $Scenarios[$k] = $Upload[$k] }
 
+# A refused icon folder (spec #280): the Desktop, the Start menu (Programs) or both are denied the right to create files, as Defender's
+# Controlled folder access or an offline redirected Desktop does. The folders are the sandbox's own (MORDECAI_SHORTCUT_DIR); the rule is reset
+# when the sandbox is removed. The install check expects no icons in a refused folder and both icons in the other. Red today: one refused
+# write loses everything after it, and the closing words still name a place that was not made.
+$DenyDesktop = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Desktop') }
+$DenyPrograms = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Programs') }
+$DenyBoth = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Desktop', 'Programs') }
+$IconsRefusedPs = "red: Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
+$IconsRefusedNode = "red: check failed (the Update or Uninstall Mordecai icon couldn't be set up, and the closing lines never came)"
+# What the last message must hold once the fix is in: the update line still comes, and no place that was not made is named.
+$ClosingUpdateLine = 'To update later, double-click Update Mordecai'
+$WeeklyQuestion = 'Check for new versions of Mordecai each week'
+foreach ($case in @(
+    @{ Name = 'icons-desktop-denied'; What = 'the Desktop'; Before = $DenyDesktop; NoIcons = @('Desktop'); Never = @('on your desktop') },
+    @{ Name = 'icons-programs-denied'; What = 'the Start menu (Programs)'; Before = $DenyPrograms; NoIcons = @('Programs'); Never = @('in the Start menu') },
+    @{ Name = 'icons-both-denied'; What = 'the Desktop and the Start menu (Programs)'; Before = $DenyBoth; NoIcons = @('Desktop', 'Programs'); Never = @('on your desktop', 'in the Start menu') })) {
+  $Scenarios["$($case.Name)-ps"] = @{
+    Description = "fresh-ps where Windows refuses new files in $($case.What). Red today (spec #280): the dialog 'Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up', no weekly question, a closing dialog that names a place that was not made."
+    Expect = $IconsRefusedPs
+    Phases = @(@{ Entry = 'package'; Before = $case.Before; NoIcons = $case.NoIcons; Saw = @($WeeklyQuestion); LastSaw = @($ClosingUpdateLine); LastNotSaw = $case.Never; Check = 'fresh' })
+  }
+  $Scenarios["$($case.Name)-node"] = @{
+    Description = "$($case.Name)-ps where PowerShell is blocked (install-windows.mjs). Red today (spec #280): the warning 'Mordecai is published, but the Update or Uninstall Mordecai icon couldn't be set up.', no closing lines, and no Start menu copies when the Desktop is refused."
+    Expect = $IconsRefusedNode
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $case.Before; NoIcons = $case.NoIcons; LastSaw = @($ClosingUpdateLine); LastNotSaw = $case.Never; Check = 'fresh' })
+  }
+}
+
 # Each code that means the program is there, as winget answers Git.Git: today's path and today's restart words, on today's code
 # and after (#321). The route without PowerShell only: on the PowerShell route a code that went in rebuilds PATH from this
 # computer's saved PATH, which the PATH rebuild guard refuses.
@@ -1042,6 +1083,42 @@ Add-GcmScenario $Gcm 'gcm-said-missing' 'The default computer, where the tool st
 Add-GcmScenario $Gcm 'gcm-said-start' 'The default computer, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): today the stop names Copilot Managed Runtime, not Git Credential Manager.' @(
   @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-gcm-start' }; Check = 'fresh' })
 foreach ($k in $Gcm.Keys) { $Scenarios[$k] = $Gcm[$k] }
+
+# ---- A network that checks secure connections (#339) ----
+# The stand-in npm fails every install with npm 11's certificate failure (FAKE_NPM_FAIL=cert) until Node.js trusts the computer's
+# certificates (the trust option in NODE_OPTIONS), or even then (cert-always). Setup tries once more with that option, keeps it
+# for the rest of the run, and changes nothing outside the run. Each runs with npm's logs in the sandbox (NpmLogs) and npm's
+# normal cache. The words as the spec says them, any run of spaces between words (a window may wrap them).
+function Get-WordsPattern([string]$Text) { return ([regex]::Escape($Text)) -replace '\\ ', '\s+' }
+$CertRetryLine = Get-WordsPattern "The network showed a certificate that Node.js doesn't trust. Company networks that check secure connections do this. Setup tries once more, and for the rest of this run it trusts the certificates this computer already trusts, as your browser does."
+$CertNpmWords = Get-WordsPattern "Node.js doesn't trust the certificate the network showed, even with the certificates this computer trusts. On a company network, this is for your IT admin: show them the line below. They can give Node.js your company's root certificate (the NODE_EXTRA_CA_CERTS setting). On any other network, stop: don't set up Mordecai over it."
+$CertNpmSaid = [regex]::Escape('npm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)')
+$CertToolStop = "Couldn't download Microsoft's setup tool \(@microsoft/cmr-cli@1\.1\.0\)\. $CertNpmWords"
+# The whole stop, npm's line after an empty line. The PowerShell route's dialog breaks the paragraph with CRLF CRLF, which the
+# harness reads as two line breaks (Read-Dialog folds CRLF); the bytes themselves are proven on npm-stop by tests/lint/installer-network.mjs.
+$CertToolStopWhole = @{ LastSaw = @("$CertToolStop\r?\n\r?\n$CertNpmSaid") }
+$NpmNetworkWords = 'Check your internet connection, or ask your IT admin whether a proxy is in the way\.'
+$CertRetried = "$CertRetryLine[\s\S]*added \d+ packages?"
+$Cert = @{}
+Add-RouteScenario $Cert 'cert-tool' 'A network that checks secure connections (FAKE_NPM_FAIL=cert): the setup tool''s npm ci fails on the certificate, setup says it tries once more with the certificates this computer trusts, and from then on every npm and ms call carries the trust option; it publishes, and no setting outside the run changed.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); TrustStays = $true; GlobalUnchanged = $true
+    SawInWindow = @($CertRetried); NotSaw = @($NpmNetworkWords); Check = 'fresh' }) -BarePs
+Add-RouteScenario $Cert 'cert-every-run' 'The trust option lasts one run: a first install on such a network retries the setup tool''s install; the update after it starts without the option again, retries the app''s install with it, and publishes. No setting outside either run changed.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); TrustStays = $true; GlobalUnchanged = $true; SawInWindow = @($CertRetried); Check = 'fresh' },
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust'); TrustStays = $true; GlobalUnchanged = $true; SawInWindow = @($CertRetried); Check = 'update' }) -BarePs
+Add-RouteScenario $Cert 'cert-always' 'A certificate this computer doesn''t trust either (cert-always), with a made-up company package source as npm''s registry: one retry, then the certificate stop with npm''s line, never the package source''s words, and no call to the setup tool.' @(
+  (@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert-always'; npm_config_registry = 'https://packages.contoso.invalid/npm/' }; NpmLogs = 'sandbox'; ExpectStop = $CertToolStop
+    LastNotSaw = @("didn't have a part", 'contoso\.invalid', '--use-system-ca'); NpmInstalls = @('plain', 'trust'); SawInWindow = @($CertRetryLine); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $CertToolStopWhole)) -BarePs
+Add-RouteScenario $Cert 'cert-keeps-node-options' 'The Manager''s own NODE_OPTIONS (--max-old-space-size=4096) on such a network: the retry adds the trust option after it, and every later call carries both.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert'; NODE_OPTIONS = '--max-old-space-size=4096' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); TrustStays = $true
+    NodeOptionsKept = '--max-old-space-size=4096'; SawInWindow = @($CertRetried); Check = 'fresh' }) -BarePs
+Add-RouteScenario $Cert 'cert-already-trusted' 'A computer whose NODE_OPTIONS already trusts its certificates (--use-system-ca), on a network whose certificate it doesn''t trust (cert-always): no retry and no retry line, one install of the setup tool, and the certificate stop with npm''s line (read from npm''s debug log).' @(
+  (@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert-always'; NODE_OPTIONS = '--use-system-ca' }; NpmLogs = 'sandbox'; ExpectStop = $CertToolStop; NotSaw = @($CertRetryLine)
+    NpmInstalls = @('trust'); NoMsCalls = $EveryMsVerb } + $CertToolStopWhole)) -BarePs
+Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry, no certificate words, no call with the trust option, and today''s stop.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\. $NpmNetworkWords"; NotSaw = @($CertRetryLine, 'NODE_EXTRA_CA_CERTS')
+    NoTrust = $true; NpmInstalls = @('plain', 'plain'); NoMsCalls = @('app deploy') }) -BarePs
+foreach ($k in $Cert.Keys) { $Scenarios[$k] = $Cert[$k] }
 
 # Git installed for one user (#322), route without PowerShell only: Git for Windows installs into the per-user Git folder for a
 # standard user, where install-windows.cmd doesn't look today, so it stops once with the restart words right after the Git step.
