@@ -189,6 +189,8 @@ import {
   iconWhere,
   IT_ADMIN_HEAD,
   joinSentences,
+  MAC_LINE_KINDS,
+  macLine,
   microsoftImports,
   parseSpec,
   prepareSdk,
@@ -1799,7 +1801,7 @@ export const PROXY_GUIDE_CLAUSES = [
 // The row's first cell opens with TERMINAL_LINE_ROW. Its first-install half sends the Manager to Mordecai.zip in the browser and
 // Install-Mordecai.command; its update half is a link to "Without the icon" under Updating, never a copy of its steps (a freshly
 // unzipped folder run on its own becomes a second copy). #315 reuses this row and adds none.
-export const TERMINAL_LINE_ROW = "On a Mac: the Terminal line stops with a `curl:` line";
+export const TERMINAL_LINE_ROW = 'On a Mac: the Terminal line stops with "Setup stopped: couldn\'t download Mordecai\'s setup program"';
 export const TERMINAL_LINE_HALVES = [
   "[Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip)",
   "`Install-Mordecai.command`",
@@ -1810,8 +1812,153 @@ export function terminalLineGuideProblems(guide) {
   if (rows.length !== 1) return [`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${TERMINAL_LINE_ROW}", expected one (#379).`];
   const [row] = rows;
   const problems = TERMINAL_LINE_HALVES.filter((half) => !row.whole.includes(half)).map((half) => `${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say ${half}.`);
+  // #315: the row holds the stop's own words (its first cell opens with them), the proxy clause, and whose move it is (the Manager's first, else IT's).
+  if (!row.first.includes(MAC_STOP_LEADS.install)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row doesn't open with the stop's words "${MAC_STOP_LEADS.install}".`);
+  for (const clause of MAC_STOP_CLAUSES) if (!row.whole.includes(clause)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say "${clause}".`);
+  if (!row.whole.includes("Yours first") || !/\bIT admin/.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say whose move it is ("Yours first", then your IT admin's).`);
   if (/copy everything into your app folder/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row copies the steps of "Without the icon": link to them instead.`);
   if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row says "team": the guide says "Manager".`);
+  return problems;
+}
+
+// ---- The Mac's pasted lines (#315): every published copy is the setup Module's generator's text ----
+// scripts/install/setup-check.mjs macLine({ repo, kind }) writes the three lines (install, gestalt, uninstall); the guide (all three, the
+// install line first, each after a sentence that says what its stop looks like), the README, and the header comments of the Mac getter and
+// uninstaller hold copies, and the release notes get theirs from the release workflow's call to `mac-line`, printed as a `%s` argument.
+export const MAC_LINE_REPO = "parthalon025/mordecai";
+export const MAC_LINE_PLACES = {
+  guide: { rel: GUIDE_REL, kinds: ["install", "gestalt", "uninstall"] },
+  readme: { rel: "README.md", kinds: ["install"] },
+  getter: { rel: "scripts/install/get-mordecai.sh", kinds: ["install"] },
+  uninstaller: { rel: "scripts/install/uninstall-mac.sh", kinds: ["uninstall"] },
+};
+export const MAC_LINE_WORKFLOW = ".github/workflows/release.yml";
+export const MAC_LINE_NOTES_CALL = 'node scripts/install/setup-check.mjs mac-line "$GITHUB_REPOSITORY" install';
+// The Terminal line's stop, as the generator writes it: its first sentence, and the clauses its row in the guide must repeat.
+const macStopOf = (kind) => /echo "([^"]*)"/.exec(macLine({ repo: MAC_LINE_REPO, kind }))[1];
+export const MAC_STOP_LEADS = { install: macStopOf("install").split(/[.,] /)[0], uninstall: macStopOf("uninstall").split(/[.,] /)[0] };
+export const MAC_STOP_CLAUSES = ["may be blocking GitHub", "may need a proxy"];
+
+/** The index of the first `!` that is not inside single quotes (double quotes do not protect it from history expansion), or -1. */
+export function bangOutsideSingleQuotes(line) {
+  let quote = "";
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote === "'") quote = ch === "'" ? "" : quote;
+    else if (quote === '"') {
+      if (ch === "\\") i++;
+      else if (ch === '"') quote = "";
+      else if (ch === "!") return i;
+    } else if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === "!") return i;
+  }
+  return -1;
+}
+
+// The lines of a text that ask curl for a script from the raw host, as { text, line }: a header comment's "#" and a README's backticks taken off.
+function macFetchingLines(text) {
+  return text.replace(/\r\n/g, "\n").split("\n").map((raw, at) => ({ raw, line: at + 1 }))
+    .filter(({ raw }) => /curl -fsSL https:\/\/raw\.githubusercontent\.com\//.test(raw))
+    .map(({ raw, line }) => ({ line, text: raw.trim().replace(/^#\s*/, "").replace(/^`(.*)`$/, "$1").trim() }));
+}
+
+/** One published place's problems: each Mac line in `text` equals the generator's line of one of the place's kinds, each kind exactly once. */
+export function macLinePlaceProblems({ rel, text, kinds, repo = MAC_LINE_REPO }) {
+  const want = Object.fromEntries(kinds.map((k) => [k, macLine({ repo, kind: k })]));
+  const found = macFetchingLines(text);
+  const problems = [];
+  for (const f of found) {
+    if (Object.values(want).includes(f.text)) continue;
+    const old = /^(?:MORDECAI_GESTALT=1 )?\/bin\/bash -c "\$\(curl /.test(f.text);
+    problems.push(`${rel}:${f.line}: the Mac line ${old ? 'is today\'s /bin/bash -c "$(curl ...)" form, which prints one curl line and ends with status 0 when the download fails' : "isn't the setup Module's"}: it must equal \`node scripts/install/setup-check.mjs mac-line ${repo} <${kinds.join("|")}>\`.`);
+  }
+  for (const [kind, line] of Object.entries(want)) {
+    const n = found.filter((f) => f.text === line).length;
+    if (n !== 1) problems.push(`${rel}: holds the ${kind} line ${n} times, expected once (node scripts/install/setup-check.mjs mac-line ${repo} ${kind}).`);
+  }
+  return problems;
+}
+
+/** The guide's three lines: the install line comes first, and each follows words that say what its stop looks like. */
+export function macLineGuideProblems(guide, repo = MAC_LINE_REPO) {
+  const problems = macLinePlaceProblems({ rel: GUIDE_REL, text: guide.text, kinds: MAC_LINE_PLACES.guide.kinds, repo });
+  const found = macFetchingLines(guide.text);
+  if (found.length && found[0].text !== macLine({ repo, kind: "install" })) problems.push(`${GUIDE_REL}:${found[0].line}: the first Mac line of the guide (under "The quickest way") isn't the install line.`);
+  const lines = guide.text.replace(/\r\n/g, "\n").split("\n");
+  for (const [kind, lead] of [["install", MAC_STOP_LEADS.install], ["gestalt", MAC_STOP_LEADS.install], ["uninstall", MAC_STOP_LEADS.uninstall]]) {
+    const at = found.find((f) => f.text === macLine({ repo, kind }));
+    if (!at) continue;
+    // The words just above the line: up to eight lines, stopping at a heading or the end of an earlier code block.
+    const above = [];
+    for (let i = at.line - 2; i >= 0 && above.length < 8; i--) {
+      if (/^\s*#{1,6}\s/.test(lines[i]) || (above.length && /^\s*```\s*$/.test(lines[i]))) break;
+      above.unshift(lines[i]);
+    }
+    if (!squash(above.join(" ")).includes(lead)) problems.push(`${GUIDE_REL}:${at.line}: the words before the ${kind} line don't say what its stop looks like ("${lead}").`);
+  }
+  return problems;
+}
+
+/** The generator's own rules on its output: no `!` outside single quotes, no `exit` of its own (it would close the Terminal window), the `|| s=""` guard. */
+export function macLineShapeProblems(repo = MAC_LINE_REPO) {
+  const problems = [];
+  for (const kind of MAC_LINE_KINDS) {
+    const line = macLine({ repo, kind });
+    const bang = bangOutsideSingleQuotes(line);
+    if (bang >= 0) problems.push(`macLine(${kind}) holds a "!" outside single quotes at ${bang}: the shell a paste reaches expands history.`);
+    if (/(^|[^(])\bexit\b(?! 1\))/.test(line)) problems.push(`macLine(${kind}) calls exit: it would close the Terminal window; use (exit 1).`);
+    if (!line.includes('|| s=""')) problems.push(`macLine(${kind}) doesn't take curl's own exit status (|| s="") into account.`);
+    if (!line.includes("'#!'*)")) problems.push(`macLine(${kind}) doesn't test that the download starts with #!.`);
+    if (line.includes("\n")) problems.push(`macLine(${kind}) is more than one line.`);
+  }
+  return problems;
+}
+
+/**
+ * The release workflow's side: it calls `mac-line` for the install line and prints it as a `%s` argument (the line holds single quotes, so it
+ * is never part of a printf format), holds no copy of the line, and the notes it renders for a made-up repository carry the generator's line.
+ * `render(text, repo)` runs the notes block and returns what it prints (bash).
+ */
+export function macLineWorkflowProblems(text, render = renderReleaseNotes) {
+  const problems = [];
+  const call = /printf\s+(?:--\s+)?'([^']*)'\s*(?:\\\n\s*)?"\$\(node scripts\/install\/setup-check\.mjs mac-line "\$GITHUB_REPOSITORY" install\)"/.exec(text);
+  if (!call) problems.push(`${MAC_LINE_WORKFLOW}: doesn't print \`${MAC_LINE_NOTES_CALL}\` as a %s argument of printf (the line holds single quotes: never inside a printf format).`);
+  else if (!call[1].includes("%s")) problems.push(`${MAC_LINE_WORKFLOW}: the printf that prints the Mac line has no %s in its format.`);
+  if (/curl -fsSL/.test(text)) problems.push(`${MAC_LINE_WORKFLOW}: holds a copy of the Mac line (a curl -fsSL): print the generator's instead.`);
+  if (call) {
+    const repo = "example-owner/example-repo";
+    let notes;
+    try {
+      notes = render(text, repo);
+    } catch (error) {
+      problems.push(`${MAC_LINE_WORKFLOW}: the notes block didn't render: ${error.message}`);
+    }
+    if (notes !== undefined) {
+      const printed = /\*\*Mac:\*\*[^\n]*\n\s*`([^`\n]*)`/.exec(notes)?.[1];
+      const want = macLine({ repo, kind: "install" });
+      if (printed !== want) problems.push(`${MAC_LINE_WORKFLOW}: the release notes' Mac line for ${repo} is ${printed === undefined ? "missing" : JSON.stringify(printed)}, not the generator's.`);
+    }
+  }
+  return problems;
+}
+
+/** The workflow's notes block (the `{ ... } >> "$NOTES"` of its "Cut the release" step), run in bash for `repo`: what it prints. */
+export function renderReleaseNotes(text, repo) {
+  const block = /^( *)\{\n([\s\S]*?)\n\1\} >> "\$NOTES"$/m.exec(text);
+  if (!block) throw new Error('no { ... } >> "$NOTES" block');
+  const script = `{\n${block[2].split("\n").map((l) => l.slice(block[1].length)).join("\n")}\n}`;
+  const run = spawnSync("bash", ["-c", script], { cwd: APP, encoding: "utf8", env: { ...process.env, GITHUB_REPOSITORY: repo, VERSION: "9.9.9" } });
+  if (run.error) throw run.error;
+  if (run.status !== 0) throw new Error(`bash ended with ${run.status}: ${run.stderr.trim().split("\n").pop()}`);
+  return run.stdout;
+}
+
+/** Every place at once, read from the repository (`files` replaces one or more by path, for a fixture). */
+export function macLineProblems(files = {}) {
+  const read = (rel) => files[rel] ?? fs.readFileSync(path.join(APP, rel), "utf8");
+  const problems = [...macLineShapeProblems(), ...macLineGuideProblems(readGuide(read(GUIDE_REL)))];
+  for (const [name, place] of Object.entries(MAC_LINE_PLACES)) if (name !== "guide") problems.push(...macLinePlaceProblems({ rel: place.rel, text: read(place.rel), kinds: place.kinds }));
+  problems.push(...macLineWorkflowProblems(read(MAC_LINE_WORKFLOW)));
   return problems;
 }
 
@@ -4791,8 +4938,63 @@ function lint() {
     expectProblems("two Terminal line rows", terminalLineGuideProblems(readGuide(real.replace(row, `${row}\n${row}`))), 1);
     expectProblems("an update half that copies the steps", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(TERMINAL_LINE_HALVES[2], "download the newest Mordecai.zip, unzip it, copy everything into your app folder except ms.config.json")))), 2);
     expectProblems("a row without Install-Mordecai.command", terminalLineGuideProblems(readGuide(real.replace(row, row.replaceAll(TERMINAL_LINE_HALVES[1], "the installer")))), 1);
+    expectProblems("a row without the proxy clause", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_STOP_CLAUSES[1], "may need something")))), 1);
+    expectProblems("a row without the stop's blocking clause", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(MAC_STOP_CLAUSES[0], "may be in the way")))), 1);
+    expectProblems("a row that doesn't say whose move it is", terminalLineGuideProblems(readGuide(real.replace(row, row.replace("Yours first", "Check")))), 1);
+    expectProblems("a row that opens with today's words only (a curl: line)", terminalLineGuideProblems(readGuide(real.replace(TERMINAL_LINE_ROW, "On a Mac: the Terminal line stops with a `curl:` line"))), 1);
+    expectProblems("the row's words are the generator's stop", [TERMINAL_LINE_ROW].filter((w) => !w.includes(MAC_STOP_LEADS.install)), 0);
     expectProblems("a row that says team", terminalLineGuideProblems(readGuide(real.replace(row, row.replace("|", "| team")))), 1);
     failures.push(...terminalLineGuideProblems(readGuide()));
+    // The Mac's pasted lines (#315): each published copy equals the generator, and each rule is red on a fixture of today's text.
+    {
+      const guideReal = readGuide().text;
+      const install = macLine({ repo: MAC_LINE_REPO, kind: "install" });
+      const gestalt = macLine({ repo: MAC_LINE_REPO, kind: "gestalt" });
+      const uninstall = macLine({ repo: MAC_LINE_REPO, kind: "uninstall" });
+      const addr = (file) => `https://raw.githubusercontent.com/${MAC_LINE_REPO}/main/scripts/install/${file}`;
+      const todays = (file, gest = "") => `${gest}/bin/bash -c "$(curl -fsSL ${addr(file)})"`;
+      const sameLine = (rel) => fs.readFileSync(path.join(APP, rel), "utf8");
+      // The line the ticket quotes as the product's published text, exactly.
+      expectProblems("the generator's install line is the line the ticket quotes", [install].filter((l) => l !== `s="$(curl -fsSL ${addr("get-mordecai.sh")})" || s=""; case "$s" in '#!'*) /bin/bash -c "$s";; *) echo "Setup stopped: couldn't download Mordecai's setup program. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address). Or download Mordecai.zip in your browser from https://github.com/${MAC_LINE_REPO}/releases/latest/download/Mordecai.zip and do what INSTALL.md says for this message (under If something goes wrong)."; (exit 1);; esac`), 0);
+      expectProblems("the generator's Gestalt line writes MORDECAI_GESTALT=1 before bash", [gestalt].filter((l) => l !== install.replace('/bin/bash -c "$s";;', 'MORDECAI_GESTALT=1 /bin/bash -c "$s";;')), 0);
+      expectProblems("the generator's uninstall line has its own stop", [uninstall].filter((l) => !l.includes("Uninstall stopped: couldn't download Mordecai's uninstaller, so nothing was removed. Check that this Mac is online and try again. If it is, your company network may be blocking GitHub, or this Mac may need a proxy: ask your IT admin (the curl line above, if there is one, names the address).\"; (exit 1);;")), 0);
+      expectProblems("the generator's lines pass their own shape rules", macLineShapeProblems(), 0);
+      expectProblems("the generator refuses a repository or a kind it doesn't know", [["x", "install"], ["a/b", "sideways"]].filter(([repo, kind]) => { try { macLine({ repo, kind }); return true; } catch { return false; } }), 0);
+      // The "!" rule.
+      expectProblems("a ! inside single quotes ('#!')", ["echo '#!'"].filter((l) => bangOutsideSingleQuotes(l) >= 0), 0);
+      expectProblems("a ! in double quotes", ['echo "Setup stopped!"'].filter((l) => bangOutsideSingleQuotes(l) < 0), 0);
+      expectProblems("a ! bare", ["echo hi!"].filter((l) => bangOutsideSingleQuotes(l) < 0), 0);
+      expectProblems("a ' inside double quotes doesn't start a quote", ['echo "couldn\'t" !'].filter((l) => bangOutsideSingleQuotes(l) < 0), 0);
+      // Each place, as it is, and then today's form in each.
+      expectProblems("the guide's three lines, as they are", macLineGuideProblems(readGuide()), 0);
+      expectProblems("the README's line, as it is", macLinePlaceProblems({ rel: "README.md", text: sameLine("README.md"), kinds: ["install"] }), 0);
+      expectProblems("the getter's header, as it is", macLinePlaceProblems({ rel: "get-mordecai.sh", text: sameLine("scripts/install/get-mordecai.sh"), kinds: ["install"] }), 0);
+      expectProblems("the uninstaller's header, as it is", macLinePlaceProblems({ rel: "uninstall-mac.sh", text: sameLine("scripts/install/uninstall-mac.sh"), kinds: ["uninstall"] }), 0);
+      expectProblems("the workflow, as it is", macLineWorkflowProblems(sameLine(MAC_LINE_WORKFLOW)), 0);
+      expectProblems("the guide's install line in today's form", macLineGuideProblems(readGuide(guideReal.replace(install, todays("get-mordecai.sh")))), 3);
+      expectProblems("the guide's Gestalt line in today's form", macLineGuideProblems(readGuide(guideReal.replace(gestalt, todays("get-mordecai.sh", "MORDECAI_GESTALT=1 ")))), 2);
+      expectProblems("the guide's uninstall line in today's form", macLineGuideProblems(readGuide(guideReal.replace(uninstall, todays("uninstall-mac.sh")))), 2);
+      expectProblems("the guide's install line changed by one word", macLineGuideProblems(readGuide(guideReal.replace("Check that this Mac is online", "Check that this computer is online"))), 3);
+      expectProblems("the README's line in today's form", macLinePlaceProblems({ rel: "README.md", text: sameLine("README.md").replace(install, todays("get-mordecai.sh")), kinds: ["install"] }), 2);
+      expectProblems("the README with no line", macLinePlaceProblems({ rel: "README.md", text: "Nothing.", kinds: ["install"] }), 1);
+      expectProblems("the getter's header in today's form", macLinePlaceProblems({ rel: "get-mordecai.sh", text: sameLine("scripts/install/get-mordecai.sh").replace(install, todays("get-mordecai.sh")), kinds: ["install"] }), 2);
+      expectProblems("the uninstaller's header in today's form", macLinePlaceProblems({ rel: "uninstall-mac.sh", text: sameLine("scripts/install/uninstall-mac.sh").replace(uninstall, todays("uninstall-mac.sh")), kinds: ["uninstall"] }), 2);
+      expectProblems("the guide's install line twice", macLineGuideProblems(readGuide(guideReal.replace(install, `${install}\n${install}`))), 1);
+      expectProblems("the guide's install line without words before it that name its stop", macLineGuideProblems(readGuide(guideReal.replace(/it stops with "Setup stopped: couldn't download\s+Mordecai's setup program" and/, "it stops and"))), 1);
+      expectProblems("the guide's uninstall line without words before it that name its stop", macLineGuideProblems(readGuide(guideReal.replace(/it stops with "Uninstall\s+stopped: couldn't download Mordecai's uninstaller" and/, "it stops and"))), 1);
+      expectProblems("the guide's Gestalt line without words before it that name its stop", macLineGuideProblems(readGuide(guideReal.replace(/it stops with the same "Setup stopped: couldn't\s+download Mordecai's setup program" words/, "it stops"))), 1);
+      // The release workflow.
+      const workflow = sameLine(MAC_LINE_WORKFLOW);
+      const oldNotes = `printf -- '- **Mac:** paste this into Terminal and press Return:\\n  \`/bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/%s/main/scripts/install/get-mordecai.sh)"\`\\n' \\\n              "$GITHUB_REPOSITORY"`;
+      const callPrinted = /printf -- '- \*\*Mac:\*\*[^\n]*\n\s*"\$\(node scripts\/install\/setup-check\.mjs mac-line "\$GITHUB_REPOSITORY" install\)"/.exec(workflow)?.[0];
+      expectProblems("the workflow's notes line in today's form (a curl copy and no call)", macLineWorkflowProblems(callPrinted ? workflow.replace(callPrinted, oldNotes) : workflow), 2);
+      expectProblems("the workflow's line printed inside the printf format", macLineWorkflowProblems(workflow.replace(/printf -- '- \*\*Mac:\*\*[^']*'\s*\\\n\s*"\$\(node scripts\/install\/setup-check\.mjs mac-line "\$GITHUB_REPOSITORY" install\)"/, "printf \"- **Mac:** paste this into Terminal and press Return:\\n  `$(node scripts/install/setup-check.mjs mac-line \"$GITHUB_REPOSITORY\" install)`\\n\"")), 1);
+      expectProblems("the workflow's call for another kind", macLineWorkflowProblems(workflow.replace('mac-line "$GITHUB_REPOSITORY" install', 'mac-line "$GITHUB_REPOSITORY" gestalt')), 1);
+      expectProblems("the workflow's notes with another repository than the one the line is made for", macLineWorkflowProblems(workflow, () => `- **Mac:** paste this into Terminal and press Return:\n  \`${macLine({ repo: "other/repo", kind: "install" })}\`\n`), 1);
+      expectProblems("the workflow's notes that print no Mac line", macLineWorkflowProblems(workflow, () => "- **Windows:** nothing\n"), 1);
+      expectProblems("the workflow's notes line rendered (bash) for a made-up repository", macLineWorkflowProblems(workflow, renderReleaseNotes), 0);
+      failures.push(...macLineProblems());
+    }
   }
 
   // ---- The AppLocker start-places rule: the guide's IT paragraph names every place the installers start something from ----
