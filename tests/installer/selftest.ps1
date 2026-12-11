@@ -113,8 +113,12 @@ $noStop = "==== Registering`nSomething crashed.`nPress any key to continue . . .
 $crash = Get-StopSymptom ([pscustomobject]@{ Transcript = $noStop }) -Node
 Expect "node path: no stop message keeps 'ended without finishing' (got: $crash)" ($crash -eq 'the installer ended without finishing; its last line: Something crashed.')
 Expect 'a symptom a dialog or console rule set wins on the node path' ((Get-StopSymptom ([pscustomobject]@{ Transcript = $npmStop; Symptom = 'Setup stopped. (a dialog)' }) -Node) -eq 'Setup stopped. (a dialog)')
-$ps = Get-StopSymptom ([pscustomobject]@{ Transcript = $npmStop })
-Expect "PowerShell path: a stop line in the window is not read as the verdict (got: $ps)" ($ps -like 'the installer ended without finishing; its last line:*')
+$ps = Get-StopSymptom ([pscustomobject]@{ Transcript = $npmStop; LastDialog = 'This sets up your own copy of Mordecai' })
+Expect "PowerShell path: a stop line in the window after the route's dialogs is not read as the verdict (got: $ps)" ($ps -like 'the installer ended without finishing; its last line:*')
+# Get-Mordecai.cmd's own stop, on the PowerShell path (#204): no dialog showed, so its lines are the verdict, up to the blank line.
+$getterStop = "Downloading the latest Mordecai...`r`ncurl: (35) Recv failure: Connection was reset`r`n`r`nSetup stopped: couldn't download Mordecai.`r`nCheck your internet connection and try again.`r`n`r`nPress any key to continue . . . "
+$ps = Get-StopSymptom ([pscustomobject]@{ Transcript = $getterStop })
+Expect "PowerShell path: the getter's own stop is the verdict, read as that stop (got: $ps)" ($ps -eq "Setup stopped: couldn't download Mordecai. Check your internet connection and try again.")
 
 # ---- The route a setup run took, against the one its phase declares ----
 
@@ -708,6 +712,35 @@ $runEnv = New-ChildEnvironment $envSandbox @{} @() 'C:\h\cache'
 foreach ($name in $certificateVariables) { Expect "a run's environment carries no $name (got: $($runEnv[$name]))" (-not $runEnv.ContainsKey($name)) }
 $withOptions = New-ChildEnvironment $envSandbox @{ NODE_OPTIONS = '--max-old-space-size=4096' } @() 'C:\h\cache'
 Expect "a phase's Env still sets NODE_OPTIONS for its run" ($withOptions['NODE_OPTIONS'] -eq '--max-old-space-size=4096')
+
+# Nor do the computer's proxy variables or CURL_HOME, in any case (#343): no curl call of a run goes through a real proxy.
+$proxyVariables = @{ HTTP_PROXY = 'http://proxy.example:8080'; https_proxy = 'http://proxy.example:8080'; All_Proxy = 'socks5://proxy.example'; no_proxy = '*'; CURL_HOME = 'C:\curl'; ComSpec = 'C:\Windows\system32\cmd.exe' }
+$kept = Select-RunVariables $proxyVariables
+foreach ($name in $proxyVariables.Keys | Where-Object { $_ -ne 'ComSpec' }) { Expect "the run's variables drop $name, in any case" (-not $kept.Contains($name)) }
+
+# The stand-in proxy's guard (#343): a getter phase with no archive runs only when HTTPS_PROXY and https_proxy are the stand-in host's
+# 127.0.0.1 address and NO_PROXY, no_proxy, ALL_PROXY, all_proxy and CURL_HOME are absent; the same guard lets the Node.js download be
+# answered yes with no download folder.
+$proxyAt = 'http://127.0.0.1:50123'
+$guardEnv = { param($more) $e = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::OrdinalIgnoreCase); foreach ($k in $more.Keys) { $e[$k] = $more[$k] }; $e }
+$guarded = & $guardEnv @{ HTTPS_PROXY = $proxyAt }
+Expect 'a getter phase with no archive and the stand-in proxy is allowed' ($null -eq (Get-GetterArchiveRisk 'get-mordecai' $guarded $proxyAt))
+$risk = Get-GetterArchiveRisk 'get-mordecai' (& $guardEnv @{}) $proxyAt
+Expect "a getter phase with no archive and no stand-in proxy is refused (got: $risk)" ($risk -match 'downloads for real')
+Expect 'an update-icon phase with no archive and no stand-in proxy is refused' ($null -ne (Get-GetterArchiveRisk 'update-icon' (& $guardEnv @{}) $proxyAt))
+$risk = Get-GetterArchiveRisk 'get-mordecai' (& $guardEnv @{ HTTPS_PROXY = $proxyAt; NO_PROXY = '*' }) $proxyAt
+Expect "a getter phase with no archive and NO_PROXY=* is refused (got: $risk)" ($risk -match 'NO_PROXY')
+$risk = Get-GetterArchiveRisk 'get-mordecai' (& $guardEnv @{ HTTPS_PROXY = $proxyAt; CURL_HOME = 'C:\curl' }) $proxyAt
+Expect "a getter phase with no archive and CURL_HOME set is refused (got: $risk)" ($risk -match 'CURL_HOME')
+Expect 'a getter phase with no archive and ALL_PROXY set is refused' ($null -ne (Get-GetterArchiveRisk 'app-getter' (& $guardEnv @{ HTTPS_PROXY = $proxyAt; all_proxy = 'http://proxy.example' }) $proxyAt))
+Expect 'a getter phase with no archive and a proxy elsewhere is refused' ($null -ne (Get-GetterArchiveRisk 'get-mordecai' (& $guardEnv @{ HTTPS_PROXY = 'http://proxy.example:8080' }) $proxyAt))
+Expect 'a getter phase with no archive and a stand-in that is not on 127.0.0.1 is refused' ($null -ne (Get-GetterArchiveRisk 'get-mordecai' (& $guardEnv @{ HTTPS_PROXY = 'http://10.0.0.5:8080' }) 'http://10.0.0.5:8080'))
+Expect 'a getter phase with an archive is allowed with no proxy' ($null -eq (Get-GetterArchiveRisk 'get-mordecai' (& $guardEnv @{ MORDECAI_ARCHIVE = 'C:\h\Mordecai.zip' }) ''))
+Expect 'a package phase is never refused here' ($null -eq (Get-GetterArchiveRisk 'package' (& $guardEnv @{}) ''))
+$downloadYes = @(@{ Prompt = 'Download it now\? Press Y to download or N to cancel: '; Send = 'Y' })
+Expect 'a yes to the download with no folder is allowed under the proxy guard' ($null -eq (Get-UnsafeDownloadAnswer $downloadYes '' 'C:\h\x\downloads' -ProxyGuarded))
+Expect 'a yes to the download with another folder stays refused under the proxy guard' ($null -ne (Get-DownloadRisk 'Y' 'C:\elsewhere' 'C:\h\x\downloads' -ProxyGuarded))
+Expect 'Download in a dialog with no folder is allowed under the proxy guard' ($null -eq (Get-ClickRisk 'Download' '' '' 0 '' -ProxyGuarded))
 
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }
 Write-Host 'Harness self-test: ok'
