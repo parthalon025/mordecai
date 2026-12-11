@@ -1029,6 +1029,14 @@ try {
   Expect 'LockKept: the uploaded commit''s lock is the release''s' (@(Test-LockKept -AppDir $lockDir -MsCalls @($uploaded) -Release $release).Count -eq 0)
   Expect 'LockKept: a lock that differs from the release''s is red' ((@(Test-LockKept -AppDir $lockDir -MsCalls @($uploaded) -Release "$release ") -join ' ') -match 'package-lock\.json')
   Expect 'LockKept: no uploaded commit is red' ((@(Test-LockKept -AppDir $lockDir -MsCalls @() -Release $release) -join ' ') -match 'no commit')
+  # The skip's half (#387): a failed install and the skip's words in the window; no build after it, and the release's lock uploaded, a
+  # publish that failed after the skip included (its push and deploy are not the stop half's).
+  $skipWindow = "npm said: read ECONNRESET`r`nSetup couldn't download the parts the app is built from, so it skips its own check of the app and goes on."
+  $failedDeploy = [pscustomobject]@{ argv = @('app', 'deploy'); exit = 1; pushed = $true; head = $head; at = '2026-12-11T10:00:09.000Z' }
+  Expect 'guard: a skip with no build and the release''s lock uploaded passes' (@(Test-AppBuild -NpmCalls @($toolCi, $badInstall) -MsCalls @($uploaded) -Pushes 0 -Window $skipWindow -AppDir $lockDir -Release $release).Count -eq 0)
+  Expect 'guard: a skip that failed to publish, pushed and deployed, passes' (@(Test-AppBuild -NpmCalls @($badInstall) -MsCalls @($failedDeploy) -Pushes 1 -Stopped -Window $skipWindow -AppDir $lockDir -Release $release).Count -eq 0)
+  Expect 'guard: a skip with a build after it is red' ((@(Test-AppBuild -NpmCalls @($badInstall, (& $buildAt 3)) -MsCalls @($uploaded) -Pushes 0 -Window $skipWindow -AppDir $lockDir -Release $release) -join ' ') -match 'skipped its own check, but 1 npm run build')
+  Expect 'guard: a skip that uploaded another lock is red' ((@(Test-AppBuild -NpmCalls @($badInstall) -MsCalls @($uploaded) -Pushes 0 -Window $skipWindow -AppDir $lockDir -Release "$release ") -join ' ') -match 'package-lock\.json')
 } finally { Remove-Item -LiteralPath $lockDir -Recurse -Force -ErrorAction SilentlyContinue }
 
 if ($failures.Count) { $failures | ForEach-Object { Write-Host "FAIL $_" }; exit 1 }

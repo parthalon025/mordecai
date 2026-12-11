@@ -1740,9 +1740,12 @@ function Test-MsCallCounts([object[]]$Calls, [hashtable]$Counts) {
 # The guard by a phase's last app install (#386; the Mac harness's appBuildProblems), which the stand-in setup tool's local-build refusal
 # was until a Git-backed deploy stopped needing a build folder: if that install (npm install, i or ci without --prefix) exited 0,
 # exactly one npm run build followed it; if it failed and a stop ended the phase (-Stopped), no git push (-Pushes, this phase's count
-# from Git's event trace) and no 'ms app deploy' ran after it. A phase with no app install has nothing to hold. The skip's half (a
-# failed install, the skip words, no build) arrives with the installer tickets. Returns the problems.
-function Test-AppBuild([object[]]$NpmCalls, [object[]]$MsCalls, [int]$Pushes, [switch]$Stopped) {
+# from Git's event trace) and no 'ms app deploy' ran after it. A phase with no app install has nothing to hold. The skip's half (#387): if
+# it failed and the black window (-Window) shows the skip's words, setup skipped its own check, so no npm run build ran after it and the
+# uploaded commit (-AppDir's Git) carries the release's package-lock.json (-Release, Test-LockKept), a publish that failed after the skip
+# included; the stop half is then not asked. Returns the problems.
+$script:SkipWordsPattern = 'skips\s+its\s+own\s+check\s+of\s+the\s+app'
+function Test-AppBuild([object[]]$NpmCalls, [object[]]$MsCalls, [int]$Pushes, [switch]$Stopped, [string]$Window = '', [string]$AppDir = '', [string]$Release = '') {
   $calls = @($NpmCalls | Where-Object { $_ })
   $at = -1
   for ($i = 0; $i -lt $calls.Count; $i++) {
@@ -1753,6 +1756,12 @@ function Test-AppBuild([object[]]$NpmCalls, [object[]]$MsCalls, [int]$Pushes, [s
   if ($last.exit -eq 0) {
     $builds = @($calls | Select-Object -Skip ($at + 1) | Where-Object { $_.argv -and $_.argv[0] -eq 'run' -and $_.argv[1] -eq 'build' }).Count
     if ($builds -ne 1) { "the app's install worked, but $builds npm run build followed it, not one" }
+    return
+  }
+  if ($Window -match $script:SkipWordsPattern) {
+    $builds = @($calls | Select-Object -Skip ($at + 1) | Where-Object { $_.argv -and $_.argv[0] -eq 'run' -and $_.argv[1] -eq 'build' }).Count
+    if ($builds) { "the app's install failed and setup skipped its own check, but $builds npm run build followed it" }
+    if ($AppDir) { Test-LockKept -AppDir $AppDir -MsCalls $MsCalls -Release $Release }
     return
   }
   if (-not $Stopped) { return }

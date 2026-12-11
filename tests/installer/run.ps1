@@ -455,9 +455,15 @@ try {
     # The guard by the phase's last app install (#386): one npm run build after a good one; no upload (git push, from Git's event
     # trace, read only for a phase that stopped) and no publish after a failed one that ended in a stop.
     $pushCount = if ($stopped) { @(Get-PushRoutes $sandbox.GitTrace2 $fixtureProxy $sandbox.GitHost -Skip $pushesBefore).Count } else { 0 }
-    $seen = @($seen) + @(Test-AppBuild -NpmCalls $npmCalls -MsCalls $calls -Pushes $pushCount -Stopped:$stopped)
+    $releaseLock = [IO.File]::ReadAllText((Join-Path $RepoRoot 'package-lock.json'))
+    $seen = @($seen) + @(Test-AppBuild -NpmCalls $npmCalls -MsCalls $calls -Pushes $pushCount -Stopped:$stopped -Window "$($r.Transcript)" -AppDir $appDir -Release $releaseLock)
+    # NpmBuilds: the exact number of npm run build calls (0 after a skip of setup's own check, #387).
+    if ($null -ne $ph.NpmBuilds) {
+      $builds = @($npmCalls | Where-Object { $_.argv -and $_.argv[0] -eq 'run' -and $_.argv[1] -eq 'build' }).Count
+      if ($builds -ne $ph.NpmBuilds) { $seen = @($seen) + @("npm run build ran $builds time(s) in this run, not $($ph.NpmBuilds)") }
+    }
     # LockKept: the uploaded commit carries the release's package-lock.json.
-    if ($ph.LockKept) { $seen = @($seen) + @(Test-LockKept -AppDir $appDir -MsCalls $calls -Release ([IO.File]::ReadAllText((Join-Path $RepoRoot 'package-lock.json')))) }
+    if ($ph.LockKept) { $seen = @($seen) + @(Test-LockKept -AppDir $appDir -MsCalls $calls -Release $releaseLock) }
     # LastSaw / LastNotSaw: what the installer's last message (the stop, or the closing message) must (not) show, apart from
     # what the setup tool itself printed in the black window above it.
     $seen = @($seen) + @(@($ph.LastSaw | Where-Object { $_ } | Where-Object { $last -notmatch $_ } | ForEach-Object { "the last message never showed: $_" }) +

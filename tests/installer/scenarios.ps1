@@ -97,7 +97,9 @@
 #   LockKept    $true: the uploaded commit (the last app deploy that found its commit pushed) carries the release's package-lock.json
 #               (#386: a lock an earlier run changed never reaches Microsoft's build). Every phase is also held to the guard by its last
 #               app install: one npm run build after it when it worked, and no git push or app deploy after it when it failed and a
-#               stop ended the phase (harness.psm1 Test-AppBuild)
+#               stop ended the phase (harness.psm1 Test-AppBuild); when it failed and the window shows the skip words (#387), no npm run
+#               build after it and the uploaded lock is the release's
+#   NpmBuilds   the exact number of npm run build calls this run must make (0: setup skipped its own check, or stopped before it)
 #   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
 #   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up with 1.13.2
@@ -473,12 +475,12 @@ $Scenarios = @{
   'fault-deploy' = @{
     Description = 'fresh-ps where publishing fails (FAKE_MS_FAIL=deploy): setup stops in plain words, adds what Microsoft said with its details on one line and never the session ID, and goes no further.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'deploy' }; ExpectStop = "Publishing didn't finish\."; LastSaw = @($SaidDeploy); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app play', 'app share', 'app share link create') })
+    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'deploy' }; ExpectStop = "Publishing didn't finish\."; MsCallCounts = @{ '^app build-status' = 0 }; LastSaw = @("Publishing didn't finish\.\r?\n\r?\n$SaidDeploy"); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app play', 'app share', 'app share link create') })
   }
   'fault-deploy-node' = @{
     Description = 'fault-deploy where PowerShell is blocked (install-windows.mjs).'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'deploy' }; ExpectStop = "Publishing didn't finish\."; LastSaw = @($SaidDeploy); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app play', 'app share', 'app share link create') })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ FAKE_MS_FAIL = 'deploy' }; ExpectStop = "Publishing didn't finish\."; MsCallCounts = @{ '^app build-status' = 0 }; LastSaw = @("Publishing didn't finish\.\r?\n\r?\n$SaidDeploy"); LastNotSaw = $NoSessionId; Saw = $WindowShowsSessionId; NoMsCalls = @('app play', 'app share', 'app share link create') })
   }
   'fault-connector' = @{
     Description = 'fresh-ps where a required connector is blocked by policy (FAKE_MS_FAIL=data-source:office365): setup stops naming it, adds what Microsoft said, and publishes nothing.'
@@ -1468,6 +1470,62 @@ $CertToolStop = "Couldn't download Microsoft's setup tool \(@microsoft/cmr-cli@1
 $CertToolStopWhole = @{ LastSaw = @("$CertToolStop\r?\n\r?\n$CertNpmSaid") }
 $NpmNetworkWords = 'Check your internet connection, or ask your IT admin whether a proxy is in the way\.'
 $CertRetried = "$CertRetryLine[\s\S]*added \d+ packages?"
+# The skip of setup's own check of the app (#387): its words, which the npm scenarios below and the skip scenarios read.
+$SkipFirst = Get-WordsPattern "Setup couldn't download the parts the app is built from, so it skips its own check of the app and goes on. Microsoft builds the app itself when setup publishes it. You don't need to do anything."
+$SkipWords = @('skips\s+its\s+own\s+check\s+of\s+the\s+app')
+$SkipSaid = "$SkipFirst\s+$(Get-WordsPattern 'npm said: read ECONNRESET (ECONNRESET)')"
+$CompanyFeed = 'https://packages.contoso.invalid/npm/'
+$FeedHost = 'packages\.contoso\.invalid'
+$AppParts = 'the parts the app is built from'
+$NoWeek = @('(?i)\bweek\b')
+$NoInternetWords = @('Check your internet connection', 'ask your IT admin whether a proxy')
+$NoForce = @('(?i)\bforc(e|ing)\b')
+$HeldBackFirst = Get-WordsPattern "Couldn't download $AppParts. Your organization's package source (packages.contoso.invalid) didn't have a part this version needs. Such sources often hold new versions back for about a week."
+$NetworkFirst = Get-WordsPattern "Couldn't download $AppParts. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with ""npm error"" in"
+$SignInFirst = Get-WordsPattern "Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0). Your organization's package source (packages.contoso.invalid) refused this computer's sign-in, so waiting won't help."
+$SignInSecond = Get-WordsPattern "This is for your IT admin: ask them to refresh your npm sign-in for packages.contoso.invalid. They can read the lines starting with ""npm error"" in"
+$FilesFirst = Get-WordsPattern "Couldn't install $AppParts`: a program on this computer is holding a file npm needs to change. Antivirus or other security software is the usual cause."
+$FilesSecond = Get-WordsPattern "Wait a minute and close any program that has files in"
+$FilesThird = Get-WordsPattern "open. If it stops here again, ask your IT admin to let your antivirus skip that folder."
+$BlockedFirst = Get-WordsPattern "Couldn't install $AppParts. Your organization's app control, or its security software, stopped a program the build needs from starting (esbuild.exe)."
+$BlockedSecond = Get-WordsPattern "This is for your IT admin: ask them to allow programs to run from"
+$NpmStops = @{}
+# Held back by a company source: today's two sentences with each route's own join, then npm's code.
+Add-UploadScenario $NpmStops 'npm-held-back' 'The company package source has no such version yet (install:E404, a made-up company source), at the app''s step: today''s held-back words word for word, each route''s own join (a blank line in the dialog, the next line in the black window), then "npm said: E404", the rerun line first, npm''s own line in the window, no npm-error.txt left.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:E404'; npm_config_registry = $CompanyFeed }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download $AppParts\."
+    LastSaw = @($HeldBackFirst, 'npm said: E404'); 'LastSaw-ps' = @('about\s+a\s+week\.\r?\n\r?\nDownload\s+the\s+newest\s+Get-Mordecai\.cmd\s+and\s+run\s+it\s+again,\s+or\s+show\s+your\s+IT\s+admin\s+the\s+lines\s+starting\s+with\s+"npm\s+error"\s+in\s+the\s+black\s+window\.\r?\n\r?\nnpm said: E404')
+    'LastSaw-node' = @('about\s+a\s+week\.\r?\nDownload\s+the\s+newest\s+Get-Mordecai\.cmd\s+and\s+run\s+it\s+again,\s+or\s+show\s+your\s+IT\s+admin\s+the\s+lines\s+starting\s+with\s+"npm\s+error"\s+in\s+this\s+window\.\r?\n\r?\nnpm said: E404')
+    LastNotSaw = $NoInternetWords; NotSaw = $SkipWords; SawInWindow = @($NpmRerunLine, 'npm error code E404'); NpmInstalls = @('plain', 'plain', 'plain'); NpmBuilds = 0; SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload })
+# A connection that dropped on the public source: today's words, then npm's own line, cleaned.
+Add-UploadScenario $NpmStops 'npm-network' 'The connection drops while npm gets the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET, the public source): setup skips its own check of the app (#387), one line with the skip''s words and "npm said: read ECONNRESET (ECONNRESET)", no npm run build, and it publishes.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; NpmLogs = 'sandbox'; SawInWindow = @($NpmRerunLine, 'npm error code ECONNRESET', $SkipSaid)
+    NotSaw = @('Setup stopped', $NetworkFirst); NpmInstalls = @('plain', 'plain', 'plain'); NpmBuilds = 0; LockKept = $true; SetupLacks = @('npm-error.txt'); Check = 'fresh' })
+# A sign-in the company source refused, at the setup tool's own step (the lock's npm ci).
+Add-UploadScenario $NpmStops 'npm-sign-in-tool' 'The company package source refuses the sign-in at the setup tool''s npm ci (tool:E401, a made-up company source): the sign-in sentence (waiting won''t help, the IT admin refreshes it) and "npm said: Unable to authenticate, ... (E401)", never "Check your internet" or "a week".' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'tool:E401'; npm_config_registry = $CompanyFeed }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download Microsoft's setup tool"
+    LastSaw = @($SignInFirst, $SignInSecond, 'npm said: Unable to authenticate, your authentication token seems to be invalid\. \(E401\)'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce
+    SawInWindow = @($NpmRerunLine, 'npm error code E401'); NpmInstalls = @('plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $EveryMsVerb })
+# A file another program holds: the folder is named; with the fault gone the second run of setup finishes with one registration.
+Add-UploadScenario $NpmStops 'npm-files' 'Antivirus holds a file while npm installs the app''s parts (install:EBUSY, the public source): setup skips its own check of the app (#387) with npm''s own line, no npm run build, and finishes in one run.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:EBUSY' }; NpmLogs = 'sandbox'; SawInWindow = @($NpmRerunLine, 'npm error code EBUSY', "$SkipFirst\s+$(Get-WordsPattern "npm said: EBUSY: resource busy or locked, rename '<path>' -> '<path>' (EBUSY)")")
+    NotSaw = @('Setup stopped', $FilesFirst); NpmInstalls = @('plain', 'plain', 'plain'); NpmBuilds = 0; LockKept = $true; SetupLacks = @('npm-error.txt'); Check = 'fresh' })
+# A program application control stopped: esbuild.exe is named, and the app folder, and it is IT's move.
+Add-UploadScenario $NpmStops 'npm-app-control' 'Application control stops the build''s program (install:ESBUILD_UNKNOWN: a nested spawn of esbuild.exe that failed with UNKNOWN, the public source): setup skips its own check of the app (#387), its "npm said" line after npm''s own lines that name esbuild.exe, no npm run build, and it publishes.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:ESBUILD_UNKNOWN' }; NpmLogs = 'sandbox'; SawInWindow = @($NpmRerunLine, 'npm error code 1', "esbuild\.exe[\s\S]*$SkipFirst\s+$(Get-WordsPattern 'npm said: spawnSync <path> UNKNOWN')")
+    NotSaw = @('Setup stopped', $BlockedFirst); NpmInstalls = @('plain', 'plain', 'plain'); NpmBuilds = 0; LockKept = $true; SetupLacks = @('npm-error.txt'); Check = 'fresh' })
+# A lock that clears: the first run fails, the second passes, setup finishes, no stop.
+Add-UploadScenario $NpmStops 'npm-transient' 'The first install of the app''s parts fails and the second run passes (install:EBUSY:once): the window shows the rerun line, setup finishes, no stop, and no npm-error.txt is left.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:EBUSY:once' }; NpmLogs = 'sandbox'; SawInWindow = @($NpmRerunLine, 'npm error code EBUSY'); NotSaw = @("Setup stopped") + $SkipWords; NpmInstalls = @('plain', 'plain', 'plain'); NpmBuilds = 1
+    SetupLacks = @('npm-error.txt'); Check = 'fresh' })
+foreach ($k in $NpmStops.Keys) { $Scenarios[$k] = $NpmStops[$k] }
+
+# ---- Setup skips its own check of the app (spec #385, ticket #387) ----
+# Microsoft builds the uploaded commit, so when the app's npm install still fails after every retry, on npm's public package source and
+# for a cause that is no policy or security answer, setup puts the lock back from its last commit, asks the Module (app-skip / appSkip),
+# says so on one line, skips npm run build and publishes. A company source, or a lock an earlier run changed, still stops. A publish
+# that fails after a skip shows Microsoft's report (app build-status --show-log --non-interactive) and stops with the Module's words.
+# Each was recorded red on today's code first (the app's npm stop), but for app-parts-company-source-stops, green there: it holds the
+# stop the skip must never route around. The Mac twins are the Mac ticket's.
 $Cert = @{}
 Add-RouteScenario $Cert 'cert-tool' 'A network that checks secure connections (FAKE_NPM_FAIL=cert): the setup tool''s npm ci fails on the certificate, setup says it tries once more with the certificates this computer trusts, and from then on every npm and ms call carries the trust option; it publishes, and no setting outside the run changed.' @(
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); TrustStays = $true; GlobalUnchanged = $true
@@ -1485,9 +1543,9 @@ Add-RouteScenario $Cert 'cert-already-trusted' 'A computer whose NODE_OPTIONS al
   (@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert-always'; NODE_OPTIONS = '--use-system-ca' }; NpmLogs = 'sandbox'; ExpectStop = $CertToolStop; NotSaw = @($CertRetryLine)
     NpmInstalls = @('trust', 'trust'); SawInWindow = @("$NpmRerunLine[\s\S]*Setup stopped"); NoMsCalls = $EveryMsVerb } + $CertToolStopWhole)) -BarePs
 # Only its purpose (the #340 cross-spec check), as the Mac twin: the stop's wording and the npm calls are other tickets' (#331, #378).
-Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry line, no certificate words, and no call with the trust option.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\."; NotSaw = @($CertRetryLine, $CertNpmWords, 'NODE_EXTRA_CA_CERTS')
-    NoTrust = $true }) -BarePs
+Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry line, no certificate words, and no call with the trust option; setup then skips its own check of the app (#387) and finishes.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; SawInWindow = $SkipWords; NotSaw = @($CertRetryLine, $CertNpmWords, 'NODE_EXTRA_CA_CERTS')
+    NoTrust = $true; Check = 'fresh' }) -BarePs
 # Microsoft's setup tool on such a network (#342), with the pinned tool's own sentences (FAKE_MS_FAIL cert-login, cert-init-always,
 # cert-init-presented, offline-init): sign-in recovers with the trust option; registering that still fails names certificates or the
 # network, never Copilot Managed Runtime, and keeps "Microsoft said:". Exact counts of the tool's calls (MsCallCounts) and which ran with
@@ -1610,56 +1668,47 @@ foreach ($k in $ProxyNet.Keys) { $Scenarios[$k] = $ProxyNet[$k] }
 # harness gives each phase its own FAKE_NPM_STATE). Each run shows the failed call, the rerun line (#331) and the second run, which
 # keeps npm's text for the stop: the Module's words, then npm's own paragraph. Each scenario names one step and one cause; the
 # causes are proven in the gate (tests/lint/installer-npm.mjs). The company-source ones set npm_config_registry as company-feed
-# does, to a made-up source; none is RealBuild (the stand-in fakes the app's install only when it is off). #387 turns npm-network,
-# npm-files and npm-app-control (the app's step on the public source) into skip scenarios later.
-$CompanyFeed = 'https://packages.contoso.invalid/npm/'
-$FeedHost = 'packages\.contoso\.invalid'
-$AppParts = 'the parts the app is built from'
-$NoWeek = @('(?i)\bweek\b')
-$NoInternetWords = @('Check your internet connection', 'ask your IT admin whether a proxy')
-$NoForce = @('(?i)\bforc(e|ing)\b')
-$HeldBackFirst = Get-WordsPattern "Couldn't download $AppParts. Your organization's package source (packages.contoso.invalid) didn't have a part this version needs. Such sources often hold new versions back for about a week."
-$NetworkFirst = Get-WordsPattern "Couldn't download $AppParts. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with ""npm error"" in"
-$SignInFirst = Get-WordsPattern "Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0). Your organization's package source (packages.contoso.invalid) refused this computer's sign-in, so waiting won't help."
-$SignInSecond = Get-WordsPattern "This is for your IT admin: ask them to refresh your npm sign-in for packages.contoso.invalid. They can read the lines starting with ""npm error"" in"
-$FilesFirst = Get-WordsPattern "Couldn't install $AppParts`: a program on this computer is holding a file npm needs to change. Antivirus or other security software is the usual cause."
-$FilesSecond = Get-WordsPattern "Wait a minute and close any program that has files in"
-$FilesThird = Get-WordsPattern "open. If it stops here again, ask your IT admin to let your antivirus skip that folder."
-$BlockedFirst = Get-WordsPattern "Couldn't install $AppParts. Your organization's app control, or its security software, stopped a program the build needs from starting (esbuild.exe)."
-$BlockedSecond = Get-WordsPattern "This is for your IT admin: ask them to allow programs to run from"
-$NpmStops = @{}
-# Held back by a company source: today's two sentences with each route's own join, then npm's code.
-Add-UploadScenario $NpmStops 'npm-held-back' 'The company package source has no such version yet (install:E404, a made-up company source), at the app''s step: today''s held-back words word for word, each route''s own join (a blank line in the dialog, the next line in the black window), then "npm said: E404", the rerun line first, npm''s own line in the window, no npm-error.txt left.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:E404'; npm_config_registry = $CompanyFeed }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download $AppParts\."
-    LastSaw = @($HeldBackFirst, 'npm said: E404'); 'LastSaw-ps' = @('about\s+a\s+week\.\r?\n\r?\nDownload\s+the\s+newest\s+Get-Mordecai\.cmd\s+and\s+run\s+it\s+again,\s+or\s+show\s+your\s+IT\s+admin\s+the\s+lines\s+starting\s+with\s+"npm\s+error"\s+in\s+the\s+black\s+window\.\r?\n\r?\nnpm said: E404')
-    'LastSaw-node' = @('about\s+a\s+week\.\r?\nDownload\s+the\s+newest\s+Get-Mordecai\.cmd\s+and\s+run\s+it\s+again,\s+or\s+show\s+your\s+IT\s+admin\s+the\s+lines\s+starting\s+with\s+"npm\s+error"\s+in\s+this\s+window\.\r?\n\r?\nnpm said: E404')
-    LastNotSaw = $NoInternetWords; SawInWindow = @($NpmRerunLine, 'npm error code E404'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload })
-# A connection that dropped on the public source: today's words, then npm's own line, cleaned.
-Add-UploadScenario $NpmStops 'npm-network' 'The connection drops while npm gets the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET, the public source): today''s connection words word for word, each route''s window, then "npm said: read ECONNRESET (ECONNRESET)".' @(
-  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download $AppParts\."
-    LastSaw = @($NetworkFirst, 'say\s+what\s+went\s+wrong\.\r?\n\r?\nnpm said: read ECONNRESET \(ECONNRESET\)'); LastNotSaw = $NoWeek
-    SawInWindow = @($NpmRerunLine, 'npm error code ECONNRESET'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload })
-# A sign-in the company source refused, at the setup tool's own step (the lock's npm ci).
-Add-UploadScenario $NpmStops 'npm-sign-in-tool' 'The company package source refuses the sign-in at the setup tool''s npm ci (tool:E401, a made-up company source): the sign-in sentence (waiting won''t help, the IT admin refreshes it) and "npm said: Unable to authenticate, ... (E401)", never "Check your internet" or "a week".' @(
-  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'tool:E401'; npm_config_registry = $CompanyFeed }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download Microsoft's setup tool"
-    LastSaw = @($SignInFirst, $SignInSecond, 'npm said: Unable to authenticate, your authentication token seems to be invalid\. \(E401\)'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce
-    SawInWindow = @($NpmRerunLine, 'npm error code E401'); NpmInstalls = @('plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $EveryMsVerb })
-# A file another program holds: the folder is named; with the fault gone the second run of setup finishes with one registration.
-Add-UploadScenario $NpmStops 'npm-files' 'Antivirus holds a file while npm installs the app''s parts (install:EBUSY, the public source): the stop says a program is holding a file, names the app folder and what to do, then npm''s own line; run again with the fault gone, setup finishes and registers once.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:EBUSY' }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't install $AppParts`:"
-    LastSaw = @($FilesFirst, "$FilesSecond\s+[A-Za-z]:\\[^\r\n]+?\s+$FilesThird", 'npm said: EBUSY: resource busy or locked, rename ''<path>'' -> ''<path>'' \(EBUSY\)'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce + @('(?i)run setup again')
-    SawInWindow = @($NpmRerunLine, 'npm error code EBUSY'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload },
-  $ResumeAfterUploadStop)
-# A program application control stopped: esbuild.exe is named, and the app folder, and it is IT's move.
-Add-UploadScenario $NpmStops 'npm-app-control' 'Application control stops the build''s program (install:ESBUILD_UNKNOWN: a nested spawn of esbuild.exe that failed with UNKNOWN, the public source): the stop names esbuild.exe and the app folder and says it is the IT admin''s move, then npm''s own line.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:ESBUILD_UNKNOWN' }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't install $AppParts\."
-    LastSaw = @($BlockedFirst, "$BlockedSecond\s+[A-Za-z]:\\[^\r\n]+?\.", 'npm said: spawnSync <path> UNKNOWN'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce
-    SawInWindow = @($NpmRerunLine, 'npm error code 1'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload })
-# A lock that clears: the first run fails, the second passes, setup finishes, no stop.
-Add-UploadScenario $NpmStops 'npm-transient' 'The first install of the app''s parts fails and the second run passes (install:EBUSY:once): the window shows the rerun line, setup finishes, no stop, and no npm-error.txt is left.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:EBUSY:once' }; NpmLogs = 'sandbox'; SawInWindow = @($NpmRerunLine, 'npm error code EBUSY'); NotSaw = @("Setup stopped"); NpmInstalls = @('plain', 'plain', 'plain')
-    SetupLacks = @('npm-error.txt'); Check = 'fresh' })
-foreach ($k in $NpmStops.Keys) { $Scenarios[$k] = $NpmStops[$k] }
+# does, to a made-up source; none is RealBuild (the stand-in fakes the app's install only when it is off). On npm's public source the
+# app's step no longer stops (#387): npm-network, npm-files and npm-app-control end in the skip of setup's own check of the app.
+$LockStopFirst = Get-WordsPattern "Setup couldn't download the parts the app is built from. It could publish without them, but the list of those parts in this folder (package-lock.json) was changed on this computer, so setup won't publish it."
+$LockStopSecond = Get-WordsPattern "This is for your IT admin: show them the lines starting with ""npm error"" in"
+$ReportLine = Get-WordsPattern "Publishing stopped. Setup is asking Microsoft for its report on the app's build."
+$PublishReported = Get-WordsPattern "Publishing didn't finish. Setup skipped its own check of the app on this computer, so Microsoft's build while publishing was the first build of this version. Microsoft's report on that build is in"
+$PublishReportedSecond = Get-WordsPattern "If the report says the build failed, please open an issue on Mordecai's GitHub page with the lines of the report that say why, and leave out any ids, web addresses and names: that one is for Mordecai's makers. If it says the build worked, show your IT admin the line after ""Microsoft said:"": it says why publishing stopped."
+$PublishUnreported = Get-WordsPattern "Publishing didn't finish. Setup skipped its own check of the app on this computer, and Microsoft had no report on a build of this version to show."
+$PublishUnreportedSecond = Get-WordsPattern "Show your IT admin the line after ""Microsoft said:"": it says why publishing stopped."
+$SaidBuildFailed = 'Microsoft said: Build failed: npm run build exited with code 1 \(fake, FAKE_MS_FAIL=deploy-build\)\.'
+$BuildStatusLog = '\[build-status\] Fake build log'
+$NoBuildStatus = @{ '^app build-status' = 0 }
+$AppSkip = @{}
+Add-RouteScenario $AppSkip 'app-parts-skipped' 'The app''s parts can''t be downloaded from npm''s public source (FAKE_NPM_FAIL=install, ECONNRESET): one line with the skip''s words and "npm said: read ECONNRESET (ECONNRESET)", no npm run build, a pushed commit published, the closing message and no stop; the uploaded package-lock.json is the release''s.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; NpmLogs = 'sandbox'; SawInWindow = @($SkipSaid); NotSaw = @('Setup stopped'); NpmBuilds = 0; LockKept = $true
+    MsCallCounts = @{ '^app deploy$' = 1; '^app build-status' = 0 }; SetupLacks = @('npm-error.txt'); LastSaw = $ClosingJustMe; Check = 'fresh' })
+Add-RouteScenario $AppSkip 'app-parts-skipped-lock' 'The app''s failed install also rewrote package-lock.json without its download addresses (FAKE_NPM_FAIL=install-lock): setup puts the lock back from its last commit, skips its own check and publishes the release''s lock, byte for byte.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install-lock' }; NpmLogs = 'sandbox'; SawInWindow = @($SkipSaid); NotSaw = @('Setup stopped'); NpmBuilds = 0; LockKept = $true
+    MsCallCounts = @{ '^app deploy$' = 1 }; LastSaw = $ClosingJustMe; Check = 'fresh' })
+Add-RouteScenario $AppSkip 'app-parts-skipped-update' 'A first install, then an update whose app install fails (FAKE_NPM_FAIL=install): the update finishes as an update, with the skip''s words and no npm run build.' @(
+  @{ Entry = 'package'; Check = 'fresh' },
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; NpmLogs = 'sandbox'; SawInWindow = @($SkipSaid); 'Saw-ps' = $UpdateWordsPs; 'Saw-node' = $UpdateWordsNode; NotSaw = @('Setup stopped'); NpmBuilds = 0
+    LockKept = $true; MsCallCounts = @{ '^app deploy$' = 1 }; LastSaw = @($ClosingUpdate); Check = 'update' })
+Add-RouteScenario $AppSkip 'app-parts-skipped-resume-lock' 'A first install whose app install rewrote the lock and whose build failed (rewrite-lock, build), run again with the app''s parts out of reach (install): the folder''s lock is not the release''s, so setup stops with the lock stop, uploads nothing and publishes nothing.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'rewrite-lock,build' }; ExpectStop = $BuildStop },
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; NpmLogs = 'sandbox'; ExpectStop = $LockStopFirst; LastSaw = @($LockStopFirst, $LockStopSecond); LastNotSaw = $SkipWords + @('Microsoft builds the app')
+    NpmBuilds = 0; NoMsCalls = $NothingAfterUpload; SetupLacks = @('npm-error.txt') })
+Add-RouteScenario $AppSkip 'app-parts-company-source-stops' 'The app''s parts can''t be downloaded from the organization''s own package source (install, a made-up company source as company-feed sets one): fix 9''s stop, no skip words, no npm run build, no upload and no publish.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install'; npm_config_registry = $CompanyFeed }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download $AppParts\."
+    LastSaw = @("your organization's package source \(packages\.contoso\.invalid\)", 'npm said: read ECONNRESET \(ECONNRESET\)'); NotSaw = $SkipWords; NpmBuilds = 0; NoMsCalls = $NothingAfterUpload; SetupLacks = @('npm-error.txt') })
+Add-RouteScenario $AppSkip 'app-parts-skipped-publish-fails' 'Setup skipped its own check (install), then Microsoft''s build fails while publishing (FAKE_MS_FAIL=deploy-build): the report line, one app build-status --show-log --non-interactive after the failed deploy, the report''s log in the window, then the reported publish-after-skip stop ending with what Microsoft said; no app play.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install'; FAKE_MS_FAIL = 'deploy-build' }; NpmLogs = 'sandbox'; ExpectStop = "Publishing didn't finish\. Setup skipped its own check"
+    SawInWindow = @("$SkipSaid[\s\S]*Build queued[\s\S]*$ReportLine[\s\S]*Build status: Failed[\s\S]*$BuildStatusLog"); NpmBuilds = 0
+    LastSaw = @($PublishReported, $SaidBuildFailed); LastNotSaw = $NoSessionId
+    'LastSaw-ps' = @("just\s+above\.\r?\n\r?\n$PublishReportedSecond\r?\n\r?\n$SaidBuildFailed"); 'LastSaw-node' = @("just\s+above\.\r?\n$PublishReportedSecond\r?\n$SaidBuildFailed")
+    MsCallCounts = @{ '^app deploy$' = 1; '^app build-status --show-log --non-interactive$' = 1; '^app build-status' = 1 }; NoMsCalls = @('app play', 'app share', 'app share link create') })
+Add-RouteScenario $AppSkip 'app-parts-skipped-publish-unreported' 'Setup skipped its own check (install), publishing fails and Microsoft has no report on the build (FAKE_MS_FAIL=deploy,build-status): the unreported publish-after-skip stop with what Microsoft said about the deploy.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install'; FAKE_MS_FAIL = 'deploy,build-status' }; NpmLogs = 'sandbox'; ExpectStop = "Publishing didn't finish\. Setup skipped its own check"
+    SawInWindow = @("$SkipSaid[\s\S]*$ReportLine"); NpmBuilds = 0; LastSaw = @($PublishUnreported, $PublishUnreportedSecond, 'Microsoft said: Deployment failed: the service returned 500 Internal Server Error'); LastNotSaw = @('report on that build is in') + $NoSessionId
+    MsCallCounts = @{ '^app deploy$' = 1; '^app build-status --show-log --non-interactive$' = 1 }; NoMsCalls = @('app play', 'app share', 'app share link create') })
+foreach ($k in $AppSkip.Keys) { $Scenarios[$k] = $AppSkip[$k] }
 
 # ---- A network that needs a proxy: setup's upload (#377, #382) ----
 # The stand-in setup tool links the copy to an https:// address on a .invalid host (FAKE_MS_FAIL=init-remote-proxy), so the push goes
