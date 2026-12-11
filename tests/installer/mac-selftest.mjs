@@ -1378,7 +1378,7 @@ expect("the getter file the update icon is served is in the repository", fs.exis
     const top = pin.file.replace(/\.tar\.gz$/, "");
     expect(`${chip}: the archive is in Node.js's layout, a top folder with bin/node and bin/npm, both programs`, entries.map((e) => e.name).sort().join() === `${top}/bin/node,${top}/bin/npm` && entries.every((e) => (e.mode & 0o111) !== 0));
     const node = entries.find((e) => e.name.endsWith("/bin/node")).body.toString("utf8");
-    expect(`${chip}: its node prints the listed version for the version switch, notes its other calls and runs the runner's Node.js`, node.includes(`--version | -v) echo v${pin.version}; exit 0`) && /own-node\.jsonl/.test(node) && /exec '\/n\/bin\/node' "\$@"/.test(node));
+    expect(`${chip}: its node prints the listed version for the version switch, notes its other calls and runs the runner's Node.js`, node.includes(`--version | -v) echo 'v${pin.version}'; exit 0`) && /own-node\.jsonl/.test(node) && /exec '\/n\/bin\/node' "\$@"/.test(node));
     expect(`${chip}: its npm runs the stand-in npm`, entries.find((e) => e.name.endsWith("/bin/npm")).body.toString("utf8").includes(`exec '/sb/harness/bin/npm' "$@"`));
     expect(`${chip}: the list line is in the downloads list's format with the archive's real hash`, good.lines.find((l) => l.chip === chip).hash === sha256(fs.readFileSync(path.join(dl, "good", pin.file))) && /^node \d+\.\d+\.\d+ darwin-(arm64|x64) [0-9a-f]{64} node-v\d+\.\d+\.\d+-darwin-(arm64|x64)\.tar\.gz$/m.test(fs.readFileSync(path.join(dl, "good.txt"), "utf8")));
     for (const variant of DOWNLOAD_VARIANTS.filter((v) => v !== "good")) {
@@ -1393,7 +1393,7 @@ expect("the getter file the update icon is served is in the repository", fs.exis
         "short-hash": () => mine.hash.length === 63 && Boolean(there),
         "bad-archive": () => Boolean(there) && program === null && mine.hash === sha256(there),
         "not-a-program": () => Boolean(program) && (program.mode & 0o111) === 0 && mine.hash === sha256(there),
-        "other-version": () => Boolean(program) && (program.mode & 0o111) !== 0 && !program.body.toString("utf8").includes(`echo v${pin.version};`) && /echo v\d+\.\d+\.\d+;/.test(program.body.toString("utf8")) && mine.hash === sha256(there),
+        "other-version": () => Boolean(program) && (program.mode & 0o111) !== 0 && !program.body.toString("utf8").includes(`echo 'v${pin.version}';`) && /echo 'v\d+\.\d+\.\d+';/.test(program.body.toString("utf8")) && mine.hash === sha256(there),
       }[variant]();
       expect(`${chip}: the ${variant} variant of the Node.js download differs from the good one only in what it names`, ok === true);
     }
@@ -1474,10 +1474,10 @@ function echoedStop(line) {
   expect("every Node.js scenario phase names only modes, keys and entries this runner knows", names.every((n) => SCENARIOS[n].phases.every((p) => phaseModeProblem(p) === null && unknownPhaseKeys(p).length === 0 && ENTRIES.includes(p.entry) && (p.before === undefined || BEFORES.includes(p.before)))));
   expect("no Node.js phase names a git mode (the noNode wrapper is the one stand-in git)", names.every((n) => SCENARIOS[n].phases.every((p) => p.git === undefined)));
   expect("a fallback scenario's phases keep the Terminal's words in their saw lists (the announced line, the choice, the download, the ready line)", ["downloads list named by MORDECAI_DOWNLOADS", "Download Node.js for Mordecai only", "Downloading Node.js", "is ready in the setup folder"].every((w) => SCENARIOS["node-fallback"].phases[0].saw.join("\n").replace(/\\s\+/g, " ").replace(/\\(.)/g, "$1").includes(w)));
-  // The new question's rule is first among those about Node.js, as the spec says, and the refused-button list no longer names "Open download page" (the page choice is a list item).
+  // The new question's rule is first among those about Node.js, as the spec says, and the refused-button list keeps "Open download page" (the page choice is a list item answered with OK).
   const question = "Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.\n\nMordecai needs Node.js, version 24 or newer.";
   const rule = SETUP_DIALOGS.find((r) => new RegExp(r.match).test(question));
-  expect("the question's rule is before today's rule, with or without the announced line, and answers with the download choice", rule?.choose === "Download Node.js for Mordecai only" && SETUP_DIALOGS.indexOf(rule) < SETUP_DIALOGS.findIndex((r) => r.match === "^Mordecai needs ") && new RegExp(rule.match).test("Mordecai needs Node.js, version 24 or newer.") && !NEVER_CLICK.includes("Open download page"));
+  expect("the question's rule is before today's rule, with or without the announced line, and answers with the download choice", rule?.choose === "Download Node.js for Mordecai only" && SETUP_DIALOGS.indexOf(rule) < SETUP_DIALOGS.findIndex((r) => r.match === "^Mordecai needs ") && new RegExp(rule.match).test("Mordecai needs Node.js, version 24 or newer.") && NEVER_CLICK.includes("Open download page"));
   const list = dialog("choose", question, ["Cancel", "OK"], ["Download Node.js for Mordecai only", "Open the download page"]);
   const good = { leverDir: "/sb/downloads", sandboxDir: "/sb/downloads" };
   expect("the Download choice is answered when MORDECAI_DOWNLOAD_DIR names the sandbox's folder, printed as the real osascript prints it", answerDialog(SETUP_DIALOGS, list, good).problem === null && answerDialog(SETUP_DIALOGS, list, good).stdout === "Download Node.js for Mordecai only\n");

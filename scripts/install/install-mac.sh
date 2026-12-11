@@ -261,6 +261,15 @@ register_stop() {
   ms_stop "$1" "$2"
 }
 
+# register_stop_no_id: the stop after a failed app init with no environment ID (spec #281): setup-check.mjs ms-stop reads ms-error.txt and
+# gives the whole stop, the sentence and its "Microsoft said:" paragraph. The shell holds only the fallback clause, used when the Module
+# cannot run (the "Microsoft said:" line follows it, as for any stop).
+register_stop_no_id() {
+  local words
+  if words="$(node "$SETUP_CHECK" ms-stop register no-id mac "Microsoft didn't register the app." 2>/dev/null < "$MS_ERRORS")" && [ -n "$words" ]; then stop "$words"; fi
+  stop "Microsoft didn't register the app.$(ms_said)"
+}
+
 # gcm_state: what setup-check.mjs gcm-state says, read the way every route reads it (gcmReading). GCM_KIND is ready, missing, wont-start or
 # not-set-up (GCM_HELPER then holds the helper value for the program it found), only on exit 0 with a known word; else GCM_KIND is
 # empty, which means go on as today (the check couldn't run; the setup tool's own check still stands behind it).
@@ -313,12 +322,13 @@ mac_chip() {
 # read_pin <program>: the one reader of the downloads list. This chip's line for the program goes into PIN_VERSION, PIN_HASH and
 # PIN_FILE only when the list has exactly one such line, of five fields, whose version is three dot-separated numbers, whose SHA-256
 # is exactly 64 lowercase hex characters and whose file name is the publisher's for that version and chip; else it fails and nothing
-# is fetched. The first time it reads a list MORDECAI_DOWNLOADS names, one Terminal line says so (once per run).
+# is fetched; the chip it read stays in PIN_CHIP (empty when it can't be told). The first time it reads a list MORDECAI_DOWNLOADS names, one Terminal line says so (once per run).
 read_pin() {
   local chip found want p v c h f extra
-  PIN_VERSION="" PIN_HASH="" PIN_FILE=""
+  PIN_VERSION="" PIN_HASH="" PIN_FILE="" PIN_CHIP=""
   [ -n "${MORDECAI_DOWNLOADS:-}" ] && [ -z "$DOWNLOADS_ANNOUNCED" ] && DOWNLOADS_LINE="Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own." && printf '\n%s\n' "$DOWNLOADS_LINE" && DOWNLOADS_ANNOUNCED=yes
   chip="$(mac_chip)"
+  PIN_CHIP="$chip"
   [ -n "$chip" ] && [ -f "$DOWNLOADS" ] || return 1
   found="$(awk -v p="$1" -v c="$chip" '$1 !~ /^#/ && $1 == p && $3 == c' "$DOWNLOADS" 2>/dev/null)" || return 1
   [ -n "$found" ] && [ "$(printf '%s\n' "$found" | wc -l | tr -d ' ')" = 1 ] || return 1
@@ -453,9 +463,15 @@ node_stop() {
     mismatch) words="The Node.js download didn't match the checksum nodejs.org published, so setup deleted it without running it. Double-click Install-Mordecai again to download it once more. If it stops here again, something on your network changes downloads: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
     unchecked) words="Setup couldn't check the Node.js download against the checksum nodejs.org published, so it kept nothing and ran nothing. Ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer, then double-click Install-Mordecai again." ;;
     unpack) words="Couldn't unpack Node.js into the setup folder. Close any other window that uses Mordecai setup, then double-click Install-Mordecai again. If it stops here again, ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer." ;;
-    *) words="Node.js was downloaded, but this Mac wouldn't run it from your home folder. Installing Node.js for everyone on this computer needs an administrator: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version), then double-click Install-Mordecai again." ;;
+    wont-run | *) words="Node.js was downloaded, but this Mac wouldn't run it from your home folder. Installing Node.js for everyone on this computer needs an administrator: ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version), then double-click Install-Mordecai again." ;;
   esac
   stop "$words" fresh
+}
+
+# node_use_own: setup's own Node.js, its bin folder first on PATH for this run only.
+node_use_own() {
+  PATH="$TOOLS/node/bin:$PATH"
+  export PATH
 }
 
 # node_own: this Mac has no Node.js at or above the floor on PATH (NODE_MAJOR holds the older major, or nothing). In order: setup's own
@@ -470,14 +486,13 @@ node_own() {
     said="$("$own" --version 2>/dev/null | head -1 | tr -d '[:space:]')"
     if [[ "$said" =~ ^v([0-9]+)\.[0-9]+\.[0-9]+$ ]] && [ "${BASH_REMATCH[1]}" -ge "$NODE_FLOOR" ]; then
       printf '\n%s\n' "Using Node.js ${said#v} from the setup folder, where setup put it earlier."
-      PATH="$TOOLS/node/bin:$PATH"
-      export PATH
+      node_use_own
       return 0
     fi
   fi
   page="https://nodejs.org/en/download"
   if ! read_pin node; then
-    if [ -z "$(mac_chip)" ]; then chip_line="Setup couldn't tell which Node.js build fits this computer, so it can't offer to download Node.js."
+    if [ -z "$PIN_CHIP" ]; then chip_line="Setup couldn't tell which Node.js build fits this computer, so it can't offer to download Node.js."
     else chip_line="Setup couldn't check which Node.js build to download (its list of downloads is missing or damaged), so it can't offer to download Node.js."; fi
     printf '\n%s\n%s\n' "$chip_line" "If the download page's installer asks for an administrator's name and password and you don't have them, ask your IT admin to install Node.js $NODE_FLOOR or newer (an LTS version) on this computer."
     if confirm "Mordecai needs Node.js, version $NODE_FLOOR or newer.
@@ -510,8 +525,7 @@ $words"
   fi
   fetch_pinned node node-unpack --version "Node.js" node-version node node-download.tar.gz nodejs.org 0 || node_stop "$FETCH_STOP"
   printf '\n%s\n' "Node.js $version is ready in the setup folder. Setup uses it for Mordecai only."
-  PATH="$TOOLS/node/bin:$PATH"
-  export PATH
+  node_use_own
 }
 
 # Every npm install and npm ci goes through npm_call (tests/lint/installer-network.mjs holds the installer to it): npm_call <tool|app>
@@ -718,7 +732,7 @@ If not, leave this empty: Mordecai goes in your own developer environment." "")"
   if [ -n "$ENV_ID" ]; then
     ms_with_retry app init --display-name "$NAME" --repo native --environment-id "$ENV_ID" || register_stop "Microsoft didn't register the app." "Check the environment ID, or ask your IT admin whether Copilot Managed Runtime is turned on for that environment."
   else
-    ms_with_retry app init --display-name "$NAME" --repo native || register_stop "Microsoft didn't register the app." "Ask your IT admin whether Copilot Managed Runtime is turned on for you."
+    ms_with_retry app init --display-name "$NAME" --repo native || register_stop_no_id
   fi
 fi
 

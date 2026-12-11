@@ -595,14 +595,7 @@ export const NODE_TOP = (file) => file.replace(/\.tar\.gz$/, "");
 export function nodeArchive({ runs = true, version, file, npm, realNode = process.execPath }) {
   const top = NODE_TOP(file);
   const q = (t) => `'${t.replaceAll("'", "'\\''")}'`;
-  const node = [
-    "#!/bin/bash",
-    "# The stand-in Node.js (tests/installer, mac-harness.mjs nodeArchive).",
-    `case "\${1:-}" in --version | -v) echo v${version}; exit 0 ;; esac`,
-    "[ -z \"${MAC_HARNESS_DIR:-}\" ] || printf '{\"argv0\":\"%s\"}\\n' \"$(printf '%s' \"${1:-}\" | tr -d '\"\\\\' | cut -c1-80)\" >> \"$MAC_HARNESS_DIR/own-node.jsonl\"",
-    `exec ${q(realNode)} "$@"`,
-    "",
-  ].join("\n");
+  const node = `#!/bin/bash\n# The stand-in Node.js (tests/installer, mac-harness.mjs nodeArchive).\n${nodeStandinLines(`v${version}`, realNode, { note: true })}\n`;
   const npmText = ["#!/bin/bash", "# The stand-in npm of the stand-in Node.js (tests/installer, mac-harness.mjs nodeArchive).", `exec ${q(npm)} "$@"`, ""].join("\n");
   return tarGz([
     { name: `${top}/bin/node`, mode: runs ? 0o755 : 0o644, body: runs ? node : "This is not a program (the Mac installer harness's not-a-program variant).\n" },
@@ -885,8 +878,15 @@ export const OLD_MODULE_TEXT = '// An older setup Module: it knows retry-env (#3
 /** The stand-in node's modes (a phase's `node`): the version it reports. */
 export const NODE_MODES = { v22: "v22.14.0" };
 
-/** A `node` wrapper's text after its first line: `--version` answers `version`, every other call runs `realNode`. */
-export const nodeStandinLines = (version, realNode) => `case "\${1:-}" in --version | -v) echo '${version}'; exit 0 ;; esac\nexec '${realNode}' "$@"`;
+/**
+ * A `node` wrapper's text after its first line: `--version` answers `version`, every other call runs `realNode`. With `note`, each
+ * such call is first noted in the harness folder's own-node.jsonl (so a run shows setup used its own Node.js).
+ */
+export const nodeStandinLines = (version, realNode, { note = false } = {}) => {
+  const q = (t) => `'${t.replaceAll("'", "'\\''")}'`;
+  const noteLine = '[ -z "${MAC_HARNESS_DIR:-}" ] || printf \'{"argv0":"%s"}\\n\' "$(printf \'%s\' "${1:-}" | tr -d \'"\\\\\' | cut -c1-80)" >> "$MAC_HARNESS_DIR/own-node.jsonl"';
+  return [`case "\${1:-}" in --version | -v) echo ${q(version)}; exit 0 ;; esac`, ...(note ? [noteLine] : []), `exec ${q(realNode)} "$@"`].join("\n");
+};
 
 /**
  * The programs first on the installer's PATH: osascript, pbcopy, open, launchctl, curl and xcode-select (mac-standin.mjs), and npm
