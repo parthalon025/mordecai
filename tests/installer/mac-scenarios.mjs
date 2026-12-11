@@ -159,7 +159,7 @@
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN } from "./fake-git.mjs";
 
 // Dialog answers (install-mac.sh, window title "Mordecai setup"): the first rule whose match fits the dialog's text. `match` is a
-// regex source; the osascript stand-in reads them from the phase's rules file. Never "Open Mordecai" or
+// regex source; the osascript stand-in reads them from the phase's rules file. Never "Open Mordecai", "Open download page" or
 // "Check weekly": the stand-in refuses them. These are the Windows harness's rules (scenarios.ps1 $SetupDialogs) for the same words.
 export const SETUP_DIALOGS = [
   { match: "^Setup stopped\\.", click: "OK", symptom: true },
@@ -527,7 +527,9 @@ Object.assign(SCENARIOS, UPLOAD_SCENARIOS);
 // registration runs. The check before the sign-in (#374) moved gcm-none, gcm-not-set-up and gcm-wont-run on, and the Mac's own copy (#375)
 // moves gcm-none on again.
 // The sentences are written out as the spec has them: the harness never imports the installers' Module.
-const words = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");
+// The one regex-escape for every pattern in this file.
+const escapeWords = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const words = (text) => escapeWords(text).replace(/ /g, "\\s+");
 const GCM_NEEDS = "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and";
 const GCM_STOP_MISSING = words(
   `${GCM_NEEDS} this Mac doesn't have it. To go on, install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.`,
@@ -848,7 +850,6 @@ for (const name of ["fresh", "update", "update-icon-older", "gestalt-added"]) {
 // install them should be open now" (exit 0) even when Git refused over Xcode's licence and when Apple's request failed. The fix (#363)
 // keeps what they said and stops with it, so each is green. tools-install-window is the working path: today's two sentences and the one
 // the fix adds, exit 0, one request.
-const reEscape = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const TOOLS_DIALOG_TODAY = "^Your Mac needs Apple's command line tools";
 const FALSE_WINDOW_DIALOG = "A window to install them should be open now";
 const LICENCE_STOP = "Git won't run because Xcode's licence on this computer hasn't been accepted\\. Accepting it needs an administrator: if you are one, open Xcode once and click Agree; if not, ask your IT admin to accept it\\. Then double-click Install-Mordecai again\\. Git said: ";
@@ -857,7 +858,7 @@ const APPLE_REFUSAL = 'xcode-select: error: command line tools are already insta
 const APPLE_REFUSAL_HOME = "xcode-select: error: invalid developer directory '~/Applications/Xcode.app/Contents/Developer' (stand-in)";
 const LICENCE_HOME_LINE = "You have not agreed to the Xcode license agreements. They are in ~/Applications/Xcode.app/Contents/Resources/English.lproj/License.rtf (stand-in)";
 // The sandbox's home folder is <root>/<scenario>-<n>/home (newSandbox): a run that names the scenario shows it in a path with this tail.
-const sandboxHome = (scenario) => `${reEscape(scenario)}-\\d+/home`;
+const sandboxHome = (scenario) => `${escapeWords(scenario)}-\\d+/home`;
 const gitStop = (scenario, git, xcodeSelect, stop, calls, more = {}) => ({
   entry: "package",
   git,
@@ -874,23 +875,23 @@ const toolsStop = (description, phase) => ({ description, expect: "green", phase
 export const TOOLS_SCENARIOS = {
   "git-licence-window": toolsStop(
     "Git refuses because Xcode's licence was never accepted (git licence: exit 69) and Apple's request would open a window (opens-window): setup stops with the licence words and Git's line, and never asks Apple (xcodeInstallCalls 0).",
-    gitStop("git-licence-window", "licence", "opens-window", `${LICENCE_STOP}${reEscape(APPLE_LICENCE)}`, 0),
+    gitStop("git-licence-window", "licence", "opens-window", `${LICENCE_STOP}${escapeWords(APPLE_LICENCE)}`, 0),
   ),
   "git-licence-no-window": toolsStop(
     "Git refuses with Apple's second licence text (licence-admin: accepting needs an administrator) and Apple's request would refuse (refuses): the same stop with that Git line, and no request.",
-    gitStop("git-licence-no-window", "licence-admin", "refuses", `${LICENCE_STOP}${reEscape(APPLE_LICENCE_ADMIN)}`, 0),
+    gitStop("git-licence-no-window", "licence-admin", "refuses", `${LICENCE_STOP}${escapeWords(APPLE_LICENCE_ADMIN)}`, 0),
   ),
   "git-licence-home": toolsStop(
     "Git's licence line holds the home folder (licence-home): the stop quotes it with ~ and neither the stop nor the Terminal shows the home folder; no request.",
-    gitStop("git-licence-home", "licence-home", "opens-window", `${LICENCE_STOP}${reEscape(LICENCE_HOME_LINE)}`, 0, { home: true }),
+    gitStop("git-licence-home", "licence-home", "opens-window", `${LICENCE_STOP}${escapeWords(LICENCE_HOME_LINE)}`, 0, { home: true }),
   ),
   "tools-refused": toolsStop(
     "Git says no developer tools are installed (no-tools) and Apple's request is refused as already installed (refuses): setup stops with Apple's sentence and Apple's line, one request.",
-    gitStop("tools-refused", "no-tools", "refuses", `${APPLE_STOP}${reEscape(APPLE_REFUSAL)}`, 1),
+    gitStop("tools-refused", "no-tools", "refuses", `${APPLE_STOP}${escapeWords(APPLE_REFUSAL)}`, 1),
   ),
   "tools-refused-home": toolsStop(
     "No developer tools (no-tools) and Apple's refusal holds the home folder (refuses-home): the stop quotes it with ~ and neither the stop nor the Terminal shows the home folder.",
-    gitStop("tools-refused-home", "no-tools", "refuses-home", `${APPLE_STOP}${reEscape(APPLE_REFUSAL_HOME)}`, 1, { home: true }),
+    gitStop("tools-refused-home", "no-tools", "refuses-home", `${APPLE_STOP}${escapeWords(APPLE_REFUSAL_HOME)}`, 1, { home: true }),
   ),
   "tools-install-window": {
     description: "No developer tools (no-tools) and Apple's request opens its window (opens-window), the working path: the dialog says a window is open, click Install, double-click Install-Mordecai again, and (added by the fix) to ask the IT admin if Apple's window says it can't install them; exit 0, no stop, one request. ",
@@ -957,7 +958,7 @@ const nodeStop = (variant, stop, more = {}) => nodePhase({
   nodeDownload: variant,
   expectStop: words(stop),
   lastSaw: [words(stop)],
-  stopDialog: [`^Setup stopped\\.\\n\\n${reEscape(stop)}\\n\\nThe Terminal window shows the details\\.$`],
+  stopDialog: [`^Setup stopped\\.\\n\\n${escapeWords(stop)}\\n\\nThe Terminal window shows the details\\.$`],
   setupHas: ["node-version"],
   setupLacks: ["node", "node-unpack", "node-download.tar.gz"],
   noPrivateText: true,
@@ -1090,7 +1091,6 @@ Object.assign(SCENARIOS, NODE_SCENARIOS);
 // until Node.js trusts the computer's certificates (the trust option in NODE_OPTIONS), or even then (cert-always). Setup tries once more
 // with that option, keeps it for the rest of the run, and changes nothing outside the run. Each runs with npm's logs in the sandbox
 // (npmLogs) and npm's normal cache. The words as the spec says them, any run of white space between words in the Terminal.
-const escapeWords = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const wordsPattern = (text) => escapeWords(text).replace(/ /g, "\\s+");
 const CERT_RETRY_TEXT =
   "The network showed a certificate that Node.js doesn't trust. Company networks that check secure connections do this. Setup tries once more, and for the rest of this run it trusts the certificates this computer already trusts, as your browser does.";

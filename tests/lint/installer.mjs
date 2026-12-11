@@ -218,7 +218,7 @@ import {
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
 import { proxyOf } from "../installer/fake-npm.mjs";
-import { FALLBACK_SHELLS, GCM_SETUP_NAMES, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
+import { FALLBACK_SHELLS, GCM_SETUP_NAMES, bashFunctionRanges, harnessFiles, MAC_INSTALLER, NODE_SETUP_NAMES, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
 import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
@@ -1222,14 +1222,13 @@ export function bashStrings(code) {
   return strings;
 }
 
-/** The text of each bash function in `names` (from `name() {` to the `}` that stands alone), joined; "" for one that isn't there. */
+/** The text of each bash function in `names` (found by installer-network.mjs's bashFunctionRanges, the one reader), joined; "" for one that isn't there. */
 function bashFunctionBodies(text, names) {
   const lines = String(text).split(/\r?\n/);
   const found = [];
   for (const name of names) {
-    const start = lines.findIndex((l) => new RegExp(String.raw`^${name}\(\)\s*\{\s*$`).test(l));
-    const end = start < 0 ? -1 : lines.findIndex((l, i) => i > start && l === "}");
-    if (end > 0) found.push(lines.slice(start + 1, end).join("\n"));
+    const [range] = bashFunctionRanges(lines, name);
+    if (range && range.end < lines.length) found.push(lines.slice(range.start + 1, range.end).join("\n"));
   }
   return found.join("\n");
 }
