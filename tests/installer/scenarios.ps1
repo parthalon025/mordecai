@@ -26,7 +26,7 @@
 #   LeaveOut    repository paths the release zip this phase installs from leaves out (get-mordecai-no-probe: a release cut
 #               before scripts/install/probe-windows.ps1 existed). On the package entry it counts where the phase unzips first.
 #   ToolReplaced  $true: an update from such a release, whose setup folder isn't the lock's, replaces the tool, once, with npm ci.
-#   Bare        a list of package ids: this phase runs on a bare computer, with no Git and no Node.js on PATH, a Program Files
+#   Bare        a list of package ids (@() for a run that must ask winget for nothing): this phase runs on a bare computer, with no Git and no Node.js on PATH, a Program Files
 #               folder of the run's own and a stand-in winget (tests/installer/winget-standin.cs) that records the request and
 #               installs nothing. The run must have asked winget for exactly those ids, one `install --id <id>` request each, and
 #               the Program Files folder must be as it was. The harness refuses a console answer of yes to "Install it now?" in a
@@ -38,7 +38,10 @@
 #   KeepGit     $true: the bare computer keeps Git on PATH, so only Node.js is missing.
 #   Git         a stand-in git first on PATH (fake-git.mjs path-git, harness.psm1 New-Shims -Git): old = Git 2.20.1, which refuses
 #               `git init -b`. Every call its mode doesn't answer runs this computer's Git. Not with Bare (no Git there at all).
-#   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, ...)
+#   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, ...; a name set to $null is removed)
+#   Window      wow64: the installer starts in a 32-bit window on 64-bit Windows (SysWOW64's cmd), where Windows itself sets
+#               PROCESSOR_ARCHITECTURE=x86 and PROCESSOR_ARCHITEW6432=AMD64. Env can't show that: Windows gives a 64-bit program
+#               AMD64 and drops PROCESSOR_ARCHITEW6432 whenever its environment holds it. Env = $X86 alone is 32-bit Windows.
 #   Check       fresh | update | resume | uninstalled: what must be true afterwards (harness.psm1: Test-Install,
 #               Test-Uninstalled). resume: a first install run again after it stopped, which registers and connects nothing
 #               again (Test-Install -Update's checks). resume-connect: the same for a run that stopped while connecting, so
@@ -337,6 +340,11 @@ $WingetWentInAnswers = [ordered]@{
   '0x8A150109' = 'Restart your PC to finish installation.'
   '0x8A15010D' = 'Another version of this application is already installed.'
 }
+# 32-bit Windows (#325): the chip the installer reads is the processor architecture (x86), unless Windows names a 64-bit one for a
+# 32-bit window (PROCESSOR_ARCHITEW6432, which Windows sets in a Window = 'wow64' phase). Node.js comes only for 64-bit Windows, so
+# setup stops there before any winget request.
+$X86 = @{ PROCESSOR_ARCHITECTURE = 'x86'; PROCESSOR_ARCHITEW6432 = $null }
+$Stop32Bit = "Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node\.js 24, which Mordecai needs, comes only for 64-bit Windows\. Set Mordecai up on a 64-bit Windows computer or a Mac\."
 
 $Scenarios = @{
   'fresh-ps' = @{
@@ -827,6 +835,42 @@ $Scenarios = @{
         ExpectStop = ("Setup stopped: $NodeStop0x8A15010C" -replace ' ', '\s+')
         LastSaw = @($NodeStop0x8A15010C)
         NotSaw = @('was not found')
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'windows-32bit-node' = @{
+    Description = 'A bare computer running 32-bit Windows (x86), PowerShell blocked: Node.js has no build for it, so after the welcome setup stops with the 32-bit stop before the Git step, asks winget for nothing and installs nothing.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; PowerShell = 'blocked'; Bare = @(); Env = $X86
+        # Today's code would ask for Git: the yes lets that run reach its stop instead of waiting.
+        Console = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+        ExpectStop = ("Setup stopped: $Stop32Bit" -replace ' ', '\s+')
+        NotSaw = @('==== Checking for Git', 'Mordecai needs Git', "can't find it yet")
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'windows-32bit' = @{
+    Description = 'windows-32bit-node on the PowerShell route, every package id answering a code that didn''t go in: the same 32-bit stop in the stop dialog, and no winget request.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; Bare = @(); Env = $X86; Winget = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetBlocked }
+        ExpectStop = ("Setup stopped: $Stop32Bit" -replace ' ', '\s+')
+        LastSaw = @($Stop32Bit)
+        LastNotSaw = @('picks up where it stopped')
+        NotSaw = @('==== Checking for Git', 'Mordecai needs Git')
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'windows-wow64-node' = @{
+    Description = 'winget-node-refused-node in a 32-bit window on 64-bit Windows (Window = wow64: x86, with PROCESSOR_ARCHITEW6432 = AMD64, as Windows sets them): the computer is 64-bit, so there is no 32-bit stop; the Node.js stop as today.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; PowerShell = 'blocked'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Window = 'wow64'; Winget = @{ 'OpenJS.NodeJS.LTS' = $WingetCancelled }
+        Console = @(@{ Prompt = 'Mordecai needs Node\.js[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+        ExpectStop = ("Setup stopped: $NodeStop0x8A15010C" -replace ' ', '\s+')
+        Saw = @('==== Checking for Git[\s\S]*==== Installing Node\.js[\s\S]*You cancelled the installation')
+        NotSaw = @('32-bit', "can't find it yet")
         NoMsCalls = $EveryMsVerb
       })
   }

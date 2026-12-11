@@ -103,8 +103,10 @@ try {
     # own setup checks, and a run that takes the other one is red.
     $route = if ($ph.Route) { "$($ph.Route)" } elseif ($blocked) { 'node' } else { 'ps' }
     if ($route -notin 'ps', 'node', 'none') { throw "Unknown route '$route' (ps, node or none)." }
-    # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else.
-    $bare = if ($ph.Bare) { New-BareComputer $sandbox } else { $null }
+    if ($ph.Window -and $ph.Window -ne 'wow64') { throw "Unknown window '$($ph.Window)' (wow64)." }
+    # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else. Bare = @() is a
+    # bare computer whose run must ask winget for nothing (a stop before any winget request).
+    $bare = if ($null -ne $ph.Bare) { New-BareComputer $sandbox } else { $null }
     if (($ph.Winget -or $ph.KeepGit) -and -not $bare) { throw 'Winget and KeepGit are for a bare computer (Bare = <package ids>).' }
     $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare) -Git "$($ph.Git)"
     # Gcm: this phase's Git Credential Manager (harness.psm1 Set-GcmPhase), its folder ahead of the computer's own Git.
@@ -250,7 +252,7 @@ try {
     try {
       $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) `
         -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
-        -Say { param($line) Write-Host "   $line" }
+        -Say { param($line) Write-Host "   $line" } -Wow64:($ph.Window -eq 'wow64')
     } finally { Exit-ClipboardTurn $turn }
     $calls = @(Read-JsonLines $sandbox.MsLog | Select-Object -Skip $msBefore)
     $npmCalls = @(Read-JsonLines $sandbox.NpmLog | Select-Object -Skip $npmBefore)

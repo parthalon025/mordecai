@@ -580,8 +580,9 @@ export function routeChecksDiffer(texts) {
 
 // The two Windows shells that ask winget for Git and Node.js before Node.js exists (docs/adr/0016).
 export const WINGET_SHELLS = { cmd: "scripts/install/install-windows.cmd", ps: "scripts/install/install-windows.ps1" };
-// The start of each message the winget step can show, the same sentences on both routes. Later steps add theirs here.
-export const WINGET_STEP_SENTENCES = ["Windows couldn't install Git", "Windows couldn't install Node.js"];
+// The start of each message the winget step can show, the same sentences on both routes. Later steps add theirs here: the 32-bit
+// stop before the Git step (#325).
+export const WINGET_STEP_SENTENCES = ["Windows couldn't install Git", "Windows couldn't install Node.js", "Mordecai can't be set up on this computer"];
 // The re-run phrase a sentence ends with ("double-click Install-Mordecai again", "double-click Get-Mordecai (or ...) again"; the
 // ban pattern #311's table is held to), and a shell's phrase variable or function: one placeholder before sentences are compared.
 const RERUN_PHRASE = /double-click(ing)?\b[^.\n]{0,80}\bagain/gi;
@@ -675,6 +676,45 @@ export function wingetCodeProblems(text) {
     else if (read < 0 || i <= read) problems.push(`${at(i)}: calls Update-Path before winget's code is read. A code that didn't go in must not load the saved PATH.`);
     else if (!/^\s*if \([^{]*\$WingetWentIn\b[^{]*\)\s*\{[^}]*\bUpdate-Path\b/.test(line)) problems.push(`${at(i)}: calls Update-Path outside the branch for a code that went in (an if on $WingetWentIn, on the same line).`);
   });
+  return problems;
+}
+
+// The 32-bit stop (#325): Node.js comes only for 64-bit Windows, so on 32-bit Windows setup stops before any winget request.
+export const STOP_32BIT = WINGET_STEP_SENTENCES[2];
+const GIT_STEP = { cmd: /^\s*echo ==== Checking for Git\s*$/i, ps: /^\s*Write-Step 'Checking for Git'/ };
+const SHELL_COMMENT = { cmd: /^\s*(rem\b|::)/i, ps: /^\s*#/ };
+
+/** The 32-bit check comes before the Git step in each Windows shell (`texts`: { cmd, ps }), and each reads the chip once
+ * (PROCESSOR_ARCHITEW6432 when it is set, else PROCESSOR_ARCHITECTURE) before it. The check is the line that stops: on the
+ * PowerShell route the line holding the stop sentence, in cmd every goto to the label that prints it. */
+export function chipCheckProblems(texts) {
+  const problems = [];
+  for (const shell of ["cmd", "ps"]) {
+    const rel = WINGET_SHELLS[shell];
+    const lines = texts[shell].split(/\r?\n/);
+    const code = (i) => !SHELL_COMMENT[shell].test(lines[i]);
+    const git = lines.findIndex((l) => GIT_STEP[shell].test(l));
+    if (git < 0) {
+      problems.push(`${rel}: has no "Checking for Git" step.`);
+      continue;
+    }
+    let checks = [];
+    if (shell === "ps") checks = lines.flatMap((l, i) => (code(i) && l.includes(STOP_32BIT) ? [i] : []));
+    else {
+      const label = lines.findIndex((l) => /^\s*echo /i.test(l) && l.includes(STOP_32BIT));
+      let at = label;
+      while (at > 0 && !/^:\w/.test(lines[at])) at--;
+      const name = at >= 0 && /^:(\w+)/.exec(lines[at])?.[1];
+      if (name) checks = lines.flatMap((l, i) => (code(i) && new RegExp(`\\bgoto\\s+:?${name}\\b`, "i").test(l) ? [i] : []));
+    }
+    if (!checks.length) {
+      problems.push(`${rel}: has no 32-bit check before the Git step. On 32-bit Windows setup stops with "${STOP_32BIT}: ..." before any winget request.`);
+      continue;
+    }
+    for (const i of checks.filter((i) => i > git)) problems.push(`${rel}:${i + 1}: the 32-bit check comes after the Git step (line ${git + 1}); it comes before it, so 32-bit Windows asks winget for nothing.`);
+    const reads = lines.flatMap((l, i) => (code(i) && /PROCESSOR_ARCHITEW6432/.test(l) ? [i] : []));
+    if (reads.length !== 1 || reads[0] > Math.min(...checks)) problems.push(`${rel}: reads PROCESSOR_ARCHITEW6432 ${reads.length} time(s)${reads.length === 1 ? ", after the 32-bit check" : ""}; it reads the chip once, before the check (PROCESSOR_ARCHITEW6432 when it is set, else PROCESSOR_ARCHITECTURE).`);
+  }
   return problems;
 }
 
@@ -2716,8 +2756,18 @@ function lint() {
       "echo Setup stopped: Windows couldn't install Node.js (winget ended with code 0x%WINGET_HEX%). Ask your IT admin to install Node.js 24 or newer (an LTS version) on this computer, then double-click Install-Mordecai again.",
       "goto finished",
     ];
+    // The 32-bit check (#325): the chip read once, the check before the Git step, its stop at a label of its own.
+    const chipCmd = ['set "CHIP=%PROCESSOR_ARCHITECTURE%"', 'if defined PROCESSOR_ARCHITEW6432 set "CHIP=%PROCESSOR_ARCHITEW6432%"'];
+    const checkCmd = 'if %NODE_MAJOR% LSS %NODE_FLOOR% if /i "%CHIP%"=="x86" goto windows_32bit';
+    const gitStepCmd = ["echo ==== Checking for Git", "where git >nul 2>&1"];
+    const stop32Cmd = [
+      ":windows_32bit",
+      "echo Setup stopped: Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node.js %NODE_FLOOR%, which",
+      "echo Mordecai needs, comes only for 64-bit Windows. Set Mordecai up on a 64-bit Windows computer or a Mac.",
+      "goto finished",
+    ];
     const cmdList = 'set "WINGET_WENT_IN=0x8A15002B 0x8A150061 0x8A150109 0x8A15010D"';
-    const cmd = [cmdList, ...gitCmd, ...nodeCmd, ""].join("\r\n");
+    const cmd = [cmdList, ...chipCmd, checkCmd, ...gitStepCmd, ...gitCmd, ...nodeCmd, ...stop32Cmd, ""].join("\r\n");
     const todayInstall = [
       "function Install-Program([string]$name, [string]$wingetId, [string]$page) {",
       "  if (Test-Command 'winget') {",
@@ -2735,7 +2785,11 @@ function lint() {
     const psList = "$WingetWentIn = @(0x8A15002B, 0x8A150061, 0x8A150109, 0x8A15010D)";
     const gitPs = `  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Git (winget ended with code 0x$WingetHex). Install Git for Windows yourself from git-scm.com, or ask your IT admin to install it, then double-click Install-Mordecai again." }`;
     const nodePs = `  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Node.js (winget ended with code 0x$WingetHex). Ask your IT admin to install Node.js 24 or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }`;
-    const ps = (install, more = []) => ["function Update-Path {", "}", psList, ...install, gitPs, nodePs, ...more, ""].join("\r\n");
+    const chipPs = "$Chip = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }";
+    const checkPs = `if ($Chip -eq 'x86' -and (Get-NodeMajor) -lt $NodeFloor) { Stop-Setup -FreshStart "Mordecai can't be set up on this computer: it runs 32-bit Windows, and Node.js $NodeFloor, which Mordecai needs, comes only for 64-bit Windows. Set Mordecai up on a 64-bit Windows computer or a Mac." }`;
+    const gitStepPs = "Write-Step 'Checking for Git'";
+    const ps = (install, more = [], step = [chipPs, checkPs, gitStepPs]) =>
+      ["function Update-Path {", "}", psList, ...install, ...step, gitPs, nodePs, ...more, ""].join("\r\n");
     expectProblems("Install-Program that reads winget's code, then rebuilds PATH only for a code that went in", wingetCodeProblems(ps(fixedInstall)), 0);
     // Today's shape: winget's code never read (one problem), and Update-Path before it is (another).
     expectProblems("today's Install-Program: Update-Path with winget's code never read", wingetCodeProblems(ps(todayInstall)), 2);
@@ -2753,8 +2807,18 @@ function lint() {
     expectProblems("a cmd sentence with an escape caret reads as printed", wingetSentenceProblems({ ...texts, cmd: cmd.replace("(an LTS version)", "^(an LTS version^)") }), 0);
     expectProblems("a re-run phrase from a phrase variable reads as the phrase", wingetSentenceProblems({ ...texts, ps: texts.ps.replace("then double-click Install-Mordecai again.\" }\r\n  if", "then $(Get-RerunPhrase).\" }\r\n  if") }), 0);
     expectProblems("a sentence missing from a shell", wingetSentenceProblems({ ...texts, ps: texts.ps.replace(nodePs, "") }), 1);
+    expectProblems("the 32-bit stop differing by one word between the shells", wingetSentenceProblems({ ...texts, cmd: cmd.replace("or a Mac.", "or a Mac computer.") }), 1);
+    expectProblems("the 32-bit stop with the floor written out as 24 in one shell, not built from it", wingetSentenceProblems({ ...texts, cmd: cmd.replace("Node.js %NODE_FLOOR%, which", "Node.js 24, which") }), 1);
+    // The 32-bit check before the Git step: today's installers have none (the PowerShell route's red, #325).
+    expectProblems("the 32-bit check before the Git step in both shells, the chip read once", chipCheckProblems(texts), 0);
+    expectProblems("install-windows.ps1 with no 32-bit check, as today", chipCheckProblems({ ...texts, ps: ps(fixedInstall, [], [gitStepPs]) }), 1);
+    expectProblems("install-windows.cmd with no 32-bit check, as today", chipCheckProblems({ ...texts, cmd: cmd.replace(`${checkCmd}\r\n`, "") }), 1);
+    expectProblems("install-windows.ps1's 32-bit check after the Git step", chipCheckProblems({ ...texts, ps: ps(fixedInstall, [], [chipPs, gitStepPs, checkPs]) }), 1);
+    expectProblems("install-windows.cmd's 32-bit check after the Git step", chipCheckProblems({ ...texts, cmd: cmd.replace(`${checkCmd}\r\n${gitStepCmd[0]}`, `${gitStepCmd[0]}\r\n${checkCmd}`) }), 1);
+    expectProblems("a check that reads the chip without PROCESSOR_ARCHITEW6432", chipCheckProblems({ ...texts, ps: ps(fixedInstall, [], [checkPs, gitStepPs]) }), 1);
+    expectProblems("a shell with no Git step", chipCheckProblems({ ...texts, cmd: cmd.replace(`${gitStepCmd[0]}\r\n`, "") }), 1);
     const real = { cmd: readApp(WINGET_SHELLS.cmd), ps: readApp(WINGET_SHELLS.ps) };
-    failures.push(...wingetCodeProblems(real.ps), ...wentInListProblems(real), ...wingetSentenceProblems(real));
+    failures.push(...wingetCodeProblems(real.ps), ...wentInListProblems(real), ...wingetSentenceProblems(real), ...chipCheckProblems(real));
   }
 
   // ---- Fifteenth rule: the released getters that ran where they were double-clicked land in Get-Mordecai.cmd's colons ----
