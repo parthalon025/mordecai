@@ -305,6 +305,9 @@ $GitTooOldStop = "Couldn't prepare this folder with Git\. Mordecai needs Git 2\.
 $GitTooOldMove = @('Update Git \(git-scm\.com has the newest\), or ask your IT admin to update it')
 # The sentence a stop adds when running again would get further. A stop that says to start over must not carry it.
 $PicksUpWhereItStopped = @('picks up where it stopped')
+# The line setup shows before it runs a failed npm call once more to read what npm says (setup-check.mjs NPM_RERUN_LINE, #331), any run of
+# spaces between words. A successful install never shows it, and never leaves npm-error.txt in the setup folder.
+$NpmRerunLine = ([regex]::Escape("npm stopped. Setup is running it once more to read what it says.")) -replace '\\ ', '\s+'
 # A copy whose setup tool lock (scripts\install\cli\package-lock.json) is gone, or no longer pins the tool the installers
 # need. Setup must stop before installing anything: without the lock npm would pick the newest parts of the day, which a
 # company package feed may not have yet.
@@ -449,7 +452,7 @@ $Scenarios = @{
   'fresh-ps' = @{
     Description = 'First install from the unzipped release (Install-Mordecai.cmd), PowerShell dialogs, fake build.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords + $NoRouteLines + @($NpmRerunLine); SetupLacks = @('npm-error.txt'); LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'fault-deploy' = @{
     Description = 'fresh-ps where publishing fails (FAKE_MS_FAIL=deploy): setup stops in plain words, adds what Microsoft said with its details on one line and never the session ID, and goes no further.'
@@ -578,7 +581,7 @@ $Scenarios = @{
   'fresh-node' = @{
     Description = 'First install where PowerShell is blocked by a file Windows refuses to start (the others record every start instead): Install-Mordecai.cmd takes install-windows.cmd + .mjs.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked-file'; NotSaw = $NoCopilotStudioWords + $NoRouteLines; LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked-file'; NotSaw = $NoCopilotStudioWords + $NoRouteLines + @($NpmRerunLine); SetupLacks = @('npm-error.txt'); LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'update-node' = @{
     Description = 'A first install where PowerShell is blocked, then Install-Mordecai.cmd again with PowerShell still blocked.'
@@ -1048,7 +1051,8 @@ function Add-RouteScenario([hashtable]$To, [string]$Name, [string]$Description, 
 }
 
 # One upload scenario on both routes (mac-scenarios.mjs has each one's Mac twin, under the same name).
-function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) { Add-RouteScenario $To $Name $Description $Phases }
+# $Expect and $ExpectSymptom as a scenario's (default green), so a scenario can be written red first (#331).
+function Add-UploadScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases, [string]$Expect = 'green', [string]$ExpectSymptom = '') { Add-RouteScenario $To $Name $Description $Phases $Expect $ExpectSymptom }
 
 $Upload = @{}
 Add-UploadScenario $Upload 'upload-told-first' 'A first install: before the upload, setup says Git may ask for a sign-in in a window named Git Credential Manager (which button, which account, not to close it), in the black window before the window opens.' @(
@@ -1445,9 +1449,9 @@ Add-RouteScenario $Cert 'cert-always' 'A certificate this computer doesn''t trus
 Add-RouteScenario $Cert 'cert-keeps-node-options' 'The Manager''s own NODE_OPTIONS (--max-old-space-size=4096) on such a network: the retry adds the trust option after it, and every later call carries both.' @(
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert'; NODE_OPTIONS = '--max-old-space-size=4096' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); TrustStays = $true
     NodeOptionsKept = '--max-old-space-size=4096'; SawInWindow = @($CertRetried); Check = 'fresh' }) -BarePs
-Add-RouteScenario $Cert 'cert-already-trusted' 'A computer whose NODE_OPTIONS already trusts its certificates (--use-system-ca), on a network whose certificate it doesn''t trust (cert-always): no retry and no retry line, one install of the setup tool, and the certificate stop with npm''s line (read from npm''s debug log).' @(
+Add-RouteScenario $Cert 'cert-already-trusted' 'A computer whose NODE_OPTIONS already trusts its certificates (--use-system-ca), on a network whose certificate it doesn''t trust (cert-always): no retry and no retry line, but the rerun line (#331) and the setup tool''s install once more (two installs, both with the option), then the certificate stop with npm''s line.' @(
   (@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'cert-always'; NODE_OPTIONS = '--use-system-ca' }; NpmLogs = 'sandbox'; ExpectStop = $CertToolStop; NotSaw = @($CertRetryLine)
-    NpmInstalls = @('trust'); NoMsCalls = $EveryMsVerb } + $CertToolStopWhole)) -BarePs
+    NpmInstalls = @('trust', 'trust'); SawInWindow = @("$NpmRerunLine[\s\S]*Setup stopped"); NoMsCalls = $EveryMsVerb } + $CertToolStopWhole)) -BarePs
 # Only its purpose (the #340 cross-spec check), as the Mac twin: the stop's wording and the npm calls are other tickets' (#331, #378).
 Add-RouteScenario $Cert 'npm-network-unchanged' 'A dropped connection while npm installs the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET): no retry line, no certificate words, and no call with the trust option.' @(
   @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; ExpectStop = "Couldn't download the parts the app is built from\."; NotSaw = @($CertRetryLine, $CertNpmWords, 'NODE_EXTRA_CA_CERTS')
@@ -1503,6 +1507,13 @@ $NpmScriptWords = Get-WordsPattern "This computer finds its proxy through a prox
 $ToolCouldnt = "Couldn't download Microsoft's setup tool \(@microsoft/cmr-cli@1\.1\.0\)\."
 # The route's own window word after the sentence (ROUTE_WORDS).
 $NpmWindowWords = @{ 'LastSaw-ps' = @('in\s+the\s+black\s+window\.'); 'LastSaw-node' = @('in\s+this\s+window\.') }
+# The same, then npm's own paragraph after an empty line (#331): what a connection that couldn't find its package source reads like.
+$NpmSaidNotFound = 'npm said: getaddrinfo ENOTFOUND <address> \(ENOTFOUND\)'
+$NpmSaid407 = 'npm said: E407'
+# Today's connection words end "... in <window> say what went wrong."; then npm's paragraph.
+$NpmNetworkWindowSaid = @{ 'LastSaw-ps' = @("in\s+the\s+black\s+window\s+say\s+what\s+went\s+wrong\.\r?\n\r?\n$NpmSaidNotFound"); 'LastSaw-node' = @("in\s+this\s+window\s+say\s+what\s+went\s+wrong\.\r?\n\r?\n$NpmSaidNotFound") }
+$NpmWindowWordsSaid407 = @{ 'LastSaw-ps' = @("in\s+the\s+black\s+window\.\r?\n\r?\n$NpmSaid407"); 'LastSaw-node' = @("in\s+this\s+window\.\r?\n\r?\n$NpmSaid407") }
+$NpmWindowWordsSaid = @{ 'LastSaw-ps' = @("in\s+the\s+black\s+window\.\r?\n\r?\n$NpmSaidNotFound"); 'LastSaw-node' = @("in\s+this\s+window\.\r?\n\r?\n$NpmSaidNotFound") }
 $ProxyRetried = "$ProxyRetryLine\s*$TrustAddOn"
 $ProxyRecovers = @{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'offline' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'trust', 'trust'); NpmProxied = @('direct', 'proxy', 'proxy')
   ProxyStays = $true; TrustStays = $true; GlobalUnchanged = $true; SawInWindow = @($ProxyRetried); MsCallCounts = @{ '^app init' = 1; '^app deploy$' = 1 }; Check = 'fresh' }
@@ -1515,16 +1526,16 @@ Add-RouteScenario $ProxyNet 'proxy-npm-again' 'Nothing is remembered: a first in
     SawInWindow = @($ProxyRetried); Check = 'update' }) -BarePs
 Add-RouteScenario $ProxyNet 'proxy-npm-fails' 'The proxy this computer is set to use doesn''t get through either (offline-always): one retry through it, then "Couldn''t download Microsoft''s setup tool (...)." and the proxy sentence with npm''s package source and the route''s window; exactly two npm calls and nothing after.' @(
   (@{ Entry = 'package'; ProxySettings = 'manual'; Env = @{ FAKE_NPM_FAIL = 'offline-always' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmProxyWords"; SawInWindow = @($ProxyRetried)
-    NpmInstalls = @('plain', 'trust'); NpmProxied = @('direct', 'proxy'); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmWindowWords)) -BarePs
+    NpmInstalls = @('plain', 'trust'); NpmProxied = @('direct', 'proxy'); NoMsCalls = $EveryMsVerb; NotSaw = @($NpmRerunLine); GlobalUnchanged = $true } + $NpmWindowWordsSaid)) -BarePs
 Add-RouteScenario $ProxyNet 'proxy-npm-407' 'The run already goes through the computer''s proxy (its HTTPS_PROXY is the settings'' proxy), which asks for a sign-in (proxy-407): no retry, and the proxy sentence.' @(
   (@{ Entry = 'package'; ProxySettings = 'manual'; RunProxy = 'fixture'; Env = @{ FAKE_NPM_FAIL = 'proxy-407' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmProxyWords"
-    NotSaw = @($ProxyRetryLine, $LeaveOutLine); NpmInstalls = @('plain'); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmWindowWords)) -BarePs
-Add-RouteScenario $ProxyNet 'proxy-npm-script' 'The computer finds its proxy through a proxy script (ProxySettings script), and npm can''t connect directly: no retry line, and the script sentence; one npm call.' @(
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine); NpmInstalls = @('plain', 'plain'); SawInWindow = @($NpmRerunLine); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmWindowWordsSaid407)) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-script' 'The computer finds its proxy through a proxy script (ProxySettings script), and npm can''t connect directly: no retry line, and the script sentence; two npm calls (the second reads npm''s words, #331), the rerun line, then the script sentence and npm''s own paragraph.' @(
   (@{ Entry = 'package'; ProxySettings = 'script'; Env = @{ FAKE_NPM_FAIL = 'offline-always' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmScriptWords"
-    NotSaw = @($ProxyRetryLine, $LeaveOutLine); NpmInstalls = @('plain'); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmWindowWords)) -BarePs
-Add-RouteScenario $ProxyNet 'proxy-npm-none' 'No proxy setting at all (the default fixture), and npm can''t connect (offline-always): no retry, today''s words byte for byte, one npm call. It holds today''s path.' @(
-  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'offline-always' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmNetworkWords"
-    NotSaw = @($ProxyRetryLine, $NpmProxyWords, $NpmScriptWords); NpmInstalls = @('plain'); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true }) -BarePs
+    NotSaw = @($ProxyRetryLine, $LeaveOutLine); NpmInstalls = @('plain', 'plain'); SawInWindow = @($NpmRerunLine); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmWindowWordsSaid)) -BarePs
+Add-RouteScenario $ProxyNet 'proxy-npm-none' 'No proxy setting at all (the default fixture), and npm can''t connect (offline-always): no retry, today''s words byte for byte, then npm''s own paragraph (#331), and two npm calls (the rerun line, then the second run that reads npm''s words).' @(
+  (@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'offline-always' }; NpmLogs = 'sandbox'; ExpectStop = "$ToolCouldnt $NpmNetworkWords"
+    NotSaw = @($ProxyRetryLine, $NpmProxyWords, $NpmScriptWords); NpmInstalls = @('plain', 'plain'); SawInWindow = @($NpmRerunLine); NoMsCalls = $EveryMsVerb; GlobalUnchanged = $true } + $NpmNetworkWindowSaid)) -BarePs
 Add-RouteScenario $ProxyNet 'proxy-handoff' 'The run starts with what the getter hands on after its retry through the proxy (HTTPS_PROXY, HTTP_PROXY, NO_PROXY with loopback, NODE_USE_ENV_PROXY=1) on a network that only works through it (offline): no retry line, every call passes the first time through the proxy, and it publishes. It holds the hand-on.' @(
   @{ Entry = 'package'; ProxySettings = 'manual'; HandOn = $true; Env = @{ FAKE_NPM_FAIL = 'offline' }; NpmLogs = 'sandbox'; NpmInstalls = @('plain', 'plain'); NpmProxied = @('proxy', 'proxy'); ProxyStays = $true
     NotSaw = @($ProxyRetryLine, $LeaveOutLine); GlobalUnchanged = $true; Check = 'fresh' }) -BarePs
@@ -1560,6 +1571,63 @@ Add-RouteScenario $ProxyNet 'proxy-init-fails' 'Registering fails even through t
     LastNotSaw = $NoCmr + @('secret', 'proxy\.fake-ms\.invalid', '10\.0\.0\.5'); SawInWindow = @($ProxyRetried); MsCallCounts = @{ '^app init' = 2; '^app add data-source' = 0 }
     MsProxied = @{ '^app init' = @('direct', 'proxy') }; NoMsCalls = $NothingAfterRegister; GlobalUnchanged = $true }) -BarePs
 foreach ($k in $ProxyNet.Keys) { $Scenarios[$k] = $ProxyNet[$k] }
+
+# ---- What npm said (#329, #331): one stop for what npm reported, and one more run that reads it ----
+# The stand-in npm fails the app's install (install:<sample>) or the setup tool's npm ci from its lock (tool:<sample>) with the npm 11
+# error a sample of tests/installer/npm-samples.mjs holds, and writes npm's debug log too (:once fails the first call only; the
+# harness gives each phase its own FAKE_NPM_STATE). Each run shows the failed call, the rerun line (#331) and the second run, which
+# keeps npm's text for the stop: the Module's words, then npm's own paragraph. Each scenario names one step and one cause; the
+# causes are proven in the gate (tests/lint/installer-npm.mjs). The company-source ones set npm_config_registry as company-feed
+# does, to a made-up source; none is RealBuild (the stand-in fakes the app's install only when it is off). #387 turns npm-network,
+# npm-files and npm-app-control (the app's step on the public source) into skip scenarios later.
+$CompanyFeed = 'https://packages.contoso.invalid/npm/'
+$FeedHost = 'packages\.contoso\.invalid'
+$AppParts = 'the parts the app is built from'
+$NoWeek = @('(?i)\bweek\b')
+$NoInternetWords = @('Check your internet connection', 'ask your IT admin whether a proxy')
+$NoForce = @('(?i)\bforc(e|ing)\b')
+$HeldBackFirst = Get-WordsPattern "Couldn't download $AppParts. Your organization's package source (packages.contoso.invalid) didn't have a part this version needs. Such sources often hold new versions back for about a week."
+$NetworkFirst = Get-WordsPattern "Couldn't download $AppParts. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with ""npm error"" in"
+$SignInFirst = Get-WordsPattern "Couldn't download Microsoft's setup tool (@microsoft/cmr-cli@1.1.0). Your organization's package source (packages.contoso.invalid) refused this computer's sign-in, so waiting won't help."
+$SignInSecond = Get-WordsPattern "This is for your IT admin: ask them to refresh your npm sign-in for packages.contoso.invalid. They can read the lines starting with ""npm error"" in"
+$FilesFirst = Get-WordsPattern "Couldn't install $AppParts`: a program on this computer is holding a file npm needs to change. Antivirus or other security software is the usual cause."
+$FilesSecond = Get-WordsPattern "Wait a minute and close any program that has files in"
+$FilesThird = Get-WordsPattern "open. If it stops here again, ask your IT admin to let your antivirus skip that folder."
+$BlockedFirst = Get-WordsPattern "Couldn't install $AppParts. Your organization's app control, or its security software, stopped a program the build needs from starting (esbuild.exe)."
+$BlockedSecond = Get-WordsPattern "This is for your IT admin: ask them to allow programs to run from"
+$NpmStops = @{}
+# Held back by a company source: today's two sentences with each route's own join, then npm's code.
+Add-UploadScenario $NpmStops 'npm-held-back' 'The company package source has no such version yet (install:E404, a made-up company source), at the app''s step: today''s held-back words word for word, each route''s own join (a blank line in the dialog, the next line in the black window), then "npm said: E404", the rerun line first, npm''s own line in the window, no npm-error.txt left.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:E404'; npm_config_registry = $CompanyFeed }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download $AppParts\."
+    LastSaw = @($HeldBackFirst, 'npm said: E404'); 'LastSaw-ps' = @('about\s+a\s+week\.\r?\n\r?\nDownload\s+the\s+newest\s+Get-Mordecai\.cmd\s+and\s+run\s+it\s+again,\s+or\s+show\s+your\s+IT\s+admin\s+the\s+lines\s+starting\s+with\s+"npm\s+error"\s+in\s+the\s+black\s+window\.\r?\n\r?\nnpm said: E404')
+    'LastSaw-node' = @('about\s+a\s+week\.\r?\nDownload\s+the\s+newest\s+Get-Mordecai\.cmd\s+and\s+run\s+it\s+again,\s+or\s+show\s+your\s+IT\s+admin\s+the\s+lines\s+starting\s+with\s+"npm\s+error"\s+in\s+this\s+window\.\r?\n\r?\nnpm said: E404')
+    LastNotSaw = $NoInternetWords; SawInWindow = @($NpmRerunLine, 'npm error code E404'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload })
+# A connection that dropped on the public source: today's words, then npm's own line, cleaned.
+Add-UploadScenario $NpmStops 'npm-network' 'The connection drops while npm gets the app''s parts (FAKE_NPM_FAIL=install, ECONNRESET, the public source): today''s connection words word for word, each route''s window, then "npm said: read ECONNRESET (ECONNRESET)".' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install' }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download $AppParts\."
+    LastSaw = @($NetworkFirst, 'say\s+what\s+went\s+wrong\.\r?\n\r?\nnpm said: read ECONNRESET \(ECONNRESET\)'); LastNotSaw = $NoWeek
+    SawInWindow = @($NpmRerunLine, 'npm error code ECONNRESET'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload })
+# A sign-in the company source refused, at the setup tool's own step (the lock's npm ci).
+Add-UploadScenario $NpmStops 'npm-sign-in-tool' 'The company package source refuses the sign-in at the setup tool''s npm ci (tool:E401, a made-up company source): the sign-in sentence (waiting won''t help, the IT admin refreshes it) and "npm said: Unable to authenticate, ... (E401)", never "Check your internet" or "a week".' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'tool:E401'; npm_config_registry = $CompanyFeed }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't download Microsoft's setup tool"
+    LastSaw = @($SignInFirst, $SignInSecond, 'npm said: Unable to authenticate, your authentication token seems to be invalid\. \(E401\)'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce
+    SawInWindow = @($NpmRerunLine, 'npm error code E401'); NpmInstalls = @('plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $EveryMsVerb })
+# A file another program holds: the folder is named; with the fault gone the second run of setup finishes with one registration.
+Add-UploadScenario $NpmStops 'npm-files' 'Antivirus holds a file while npm installs the app''s parts (install:EBUSY, the public source): the stop says a program is holding a file, names the app folder and what to do, then npm''s own line; run again with the fault gone, setup finishes and registers once.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:EBUSY' }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't install $AppParts`:"
+    LastSaw = @($FilesFirst, "$FilesSecond\s+[A-Za-z]:\\[^\r\n]+?\s+$FilesThird", 'npm said: EBUSY: resource busy or locked, rename ''<path>'' -> ''<path>'' \(EBUSY\)'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce + @('(?i)run setup again')
+    SawInWindow = @($NpmRerunLine, 'npm error code EBUSY'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload },
+  $ResumeAfterUploadStop)
+# A program application control stopped: esbuild.exe is named, and the app folder, and it is IT's move.
+Add-UploadScenario $NpmStops 'npm-app-control' 'Application control stops the build''s program (install:ESBUILD_UNKNOWN: a nested spawn of esbuild.exe that failed with UNKNOWN, the public source): the stop names esbuild.exe and the app folder and says it is the IT admin''s move, then npm''s own line.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:ESBUILD_UNKNOWN' }; NpmLogs = 'sandbox'; ExpectStop = "Couldn't install $AppParts\."
+    LastSaw = @($BlockedFirst, "$BlockedSecond\s+[A-Za-z]:\\[^\r\n]+?\.", 'npm said: spawnSync <path> UNKNOWN'); LastNotSaw = $NoInternetWords + $NoWeek + $NoForce
+    SawInWindow = @($NpmRerunLine, 'npm error code 1'); NpmInstalls = @('plain', 'plain', 'plain'); SetupLacks = @('npm-error.txt'); NoMsCalls = $NothingAfterUpload })
+# A lock that clears: the first run fails, the second passes, setup finishes, no stop.
+Add-UploadScenario $NpmStops 'npm-transient' 'The first install of the app''s parts fails and the second run passes (install:EBUSY:once): the window shows the rerun line, setup finishes, no stop, and no npm-error.txt is left.' @(
+  @{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'install:EBUSY:once' }; NpmLogs = 'sandbox'; SawInWindow = @($NpmRerunLine, 'npm error code EBUSY'); NotSaw = @("Setup stopped"); NpmInstalls = @('plain', 'plain', 'plain')
+    SetupLacks = @('npm-error.txt'); Check = 'fresh' })
+foreach ($k in $NpmStops.Keys) { $Scenarios[$k] = $NpmStops[$k] }
 
 # ---- A network that needs a proxy: setup's upload (#377, #382) ----
 # The stand-in setup tool links the copy to an https:// address on a .invalid host (FAKE_MS_FAIL=init-remote-proxy), so the push goes

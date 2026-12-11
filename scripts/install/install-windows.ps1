@@ -192,6 +192,8 @@ function Set-ShareLater { Write-Setting 'share-later' 'yes' }
 # that running again picks up where it stopped. -Said: what Microsoft's setup tool said when the call before the stop failed ($MsSaid), added
 # after the plain words. Nothing is added when it said nothing a person can use.
 function Stop-Setup([string]$text, [switch]$FreshStart, [string]$Said = '') {
+  # The one failure exit: npm's error text an npm call kept for its stop (Invoke-Npm) goes now, the stop's words being made.
+  if ($NpmErrors) { Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue }
   if ($Said) { $text += "`r`n`r`nMicrosoft said: $Said" }
   Write-Host ''
   Write-Host "Setup stopped: $text" -ForegroundColor Yellow
@@ -470,38 +472,43 @@ function Get-ShareStop([string]$Kind, [string]$Emails, [string]$Said) {
 
 # Every npm install and npm ci goes through Invoke-Npm (tests/lint/installer.mjs holds the installer to it): -Kind tool (Microsoft's
 # setup tool, $CliPackage) or app (the parts the app is built from), then npm's arguments. Call it as a statement of its own, so
-# npm's output stays on the black window. When npm fails, setup-check.mjs npm-log reads npm's debug log of the call for the cause.
-# A certificate Node.js doesn't trust (a company network that checks secure connections), a connection that failed, or a proxy that
-# refused gets one more try when retry-env npm <cause> says one applies: it says what to set for the rest of this run (the proxy this
-# computer is set to use, the addresses to leave out of it, NODE_USE_ENV_PROXY, NODE_OPTIONS with the trust option; only names in
-# $RetryNames are set) and the lines to show, and the call runs again through the relay, which keeps npm's error text in
-# npm-error.txt. Nothing is set outside this run. When the call still fails, $NpmStop is the stop's whole words (npm-stop: the
-# certificate stop, the proxy or script sentence, or today's words), else ''.
+# npm's output stays on the black window. Each call runs first exactly as it always did. When it fails, setup-check.mjs npm-log reads
+# npm's debug log of the call for the cause. A certificate Node.js doesn't trust (a company network that checks secure connections), a
+# connection that failed, or a proxy that refused gets one more try when retry-env npm <cause> says one applies: it says what to set
+# for the rest of this run (the proxy this computer is set to use, the addresses to leave out of it, NODE_USE_ENV_PROXY, NODE_OPTIONS
+# with the trust option; only names in $RetryNames are set) and the lines to show, and the call runs again through the relay, which
+# keeps npm's error text in npm-error.txt. When no such retry ran for the failure, setup says so (npm-rerun-line) and runs the same call
+# once more through the relay, to read what npm says (#331). Never a third run. Nothing is set outside this run. When the call still
+# fails, $NpmStop is the stop's whole words (npm-stop: what npm reported, in the dialog's line breaks); the stop's exit (Stop-Setup, at
+# the call) deletes npm-error.txt, so neither this helper nor the relay does on a failure.
 $NpmErrors = Join-Path $Tools 'npm-error.txt'
 $NpmStop = ''
 function Invoke-Npm([string]$Kind) {
   $npmArgs = @($args)
   $script:NpmStop = ''
+  Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue
   $since = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   & npm @npmArgs
   $code = $LASTEXITCODE
-  $cause = if ($code -ne 0) { Read-SetupCheck npm-log "$since" $npmArgs[0] $Tools } else { '' }
-  if ($cause -cin 'certificate', 'network', 'proxy-refused') {
-    $retry = Read-SetupCheck retry-env npm $cause
-    if ($LASTEXITCODE -eq 0) {
-      Set-RunVariables $retry
-      & node $SetupCheck tee-errors $NpmErrors npm @npmArgs
-      $code = $LASTEXITCODE
-    }
-  }
   if ($code -ne 0) {
-    $script:NpmStop = Read-SetupCheck npm-stop ps $Kind $Tools $CliPackage
-    if (-not $script:NpmStop) {
-      $what = if ($Kind -eq 'tool') { "Microsoft's setup tool ($CliPackage)" } else { 'the parts the app is built from' }
-      $script:NpmStop = "Couldn't download $what. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with ""npm error"" in the black window say what went wrong."
+    $cause = Read-SetupCheck npm-log "$since" $npmArgs[0] $Tools
+    $retry = $null
+    if ($cause -cin 'certificate', 'network', 'proxy-refused') {
+      $retry = Read-SetupCheck retry-env npm $cause
+      if ($LASTEXITCODE -ne 0) { $retry = $null }
     }
+    if ($retry) { Set-RunVariables $retry } else { Write-Host (Read-SetupCheck npm-rerun-line) }
+    & node $SetupCheck tee-errors $NpmErrors npm @npmArgs
+    $code = $LASTEXITCODE
   }
-  Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue
+  if ($code -eq 0) {
+    Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue
+  } else {
+    $folder = if ($Kind -eq 'tool') { $Tools } else { $AppDir }
+    $said = Read-SetupCheck npm-stop ps $Kind $Tools $CliPackage $folder
+    $what = if ($Kind -eq 'tool') { "Microsoft's setup tool ($CliPackage)" } else { 'the parts the app is built from' }
+    $script:NpmStop = if ($LASTEXITCODE -eq 0 -and $said) { $said -replace '\r?\n', "`r`n" } else { "Couldn't install $what. The lines starting with ""npm error"" in the black window say what went wrong." }
+  }
   $global:LASTEXITCODE = $code
 }
 
