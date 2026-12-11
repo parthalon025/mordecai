@@ -4689,6 +4689,7 @@ function lint() {
     [JS, `${JS_HELPER}ms("--version");\nmsCall(false, ["app", "deploy"]);`, [""], 1], // the helper's inside, with a list
     [JS, `${JS_HELPER}ms("--version");\nspawnSync("ms", ["app", "deploy"]);`, [""], 1],
     [SH, `${SH_HELPER}ms_with_retry --version || stop "x"\nA="$(ms_read auth status --json)" || B=yes\nms_with_retry app init --display-name "$NAME" --repo native || stop "y"\nif ! ms_with_retry app add data-source --connector "shared_$c" --as action; then\n  info "later: ms app share their@email"\nfi`, ["", "app add data-source", "app init", "auth status"], 0],
+    [SH, `${SH_HELPER}if ! ms_with_retry auth logout; then\n  printf 'x\\n'\nfi\nms_with_retry auth login || stop "y"`, ["auth login", "auth logout"], 0], // the sign-out before a new sign-in (#358)
     [SH, `${SH_HELPER}ms_with_retry --version\nms_with_retry "$@"`, [""], 1], // every argument of the caller, unseen
     [SH, `${SH_HELPER}ms_with_retry --version\nms_with_retry app share $EMAILS`, [""], 1], // unquoted
     [SH, `${SH_HELPER}ms_with_retry --version\nms_with_retry app share "\${PEOPLE[@]}"`, [""], 1], // an array

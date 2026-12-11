@@ -46,6 +46,8 @@
 //               permission), or that reports another version than the downloads list pins
 //               old-module: the app folder's setup Module is an older one that knows retry-env (#379) but has no "curl-stop", as an
 //               app folder from before #383 holds; were the Update icon to ask it anyway, its answer would show "OLD MODULE ANSWERED"
+//               other-account: the stand-in setup tool holds one made-up account of another organization, active; accounts-none-active:
+//               it holds two made-up accounts and none is active (#358; mac-harness.mjs holdFakeMsAccounts, the Windows Set-FakeMsAccounts)
 //   check       fresh | update | update-connect | resume | uninstalled: what must be true afterwards (mac-harness.mjs: testInstall, testUninstalled);
 //               update-connect is an update that may connect a connector once more (testInstall's addsAllowed);
 //               resume is a first install run again after it stopped, so it registers and connects nothing again. A phase with
@@ -64,6 +66,8 @@
 //   upstream    the remote the copy's branch tracks afterwards
 //   keeps       files and folders of the app folder this phase must leave as they were, and its Git history
 //   noMsCalls   setup-tool verbs this run must never have reached
+//   msOrder     (#358) call patterns, matched as msCalls, whose first calls this run made in that order (["^auth logout$", "^auth login$"]:
+//               the sign-out before the new sign-in; the Windows harness's MsOrder). Each must have been made
 //   gcm         the Mac's Git Credential Manager in this phase (mac-harness.mjs prepareGcm): set-up (default) the stand-in's launcher
 //               on PATH and the sandbox's own Git settings set to use it; not-set-up the launcher on PATH, in a folder whose name has a
 //               space, and no helper setting; wont-run a launcher on PATH without execute permission; none no launcher and no setting
@@ -186,6 +190,10 @@ export const SETUP_DIALOGS = [
   { match: "^Microsoft's setup tool needs Git Credential Manager", click: "Download" },
   { match: "^Your Mac needs Apple's command line tools", click: "OK", symptom: true },
   { match: "^Next, a browser opens", click: "OK" },
+  // The question before registering (#358): the first option (the list's default), as a Manager whose account is right answers it; several
+  // accounts with none chosen: sign them out and sign in again.
+  { match: "^Microsoft's setup tool on this computer is (signed in as|already signed in)", click: "OK" },
+  { match: "^More than one account is signed in to Microsoft's setup tool", click: "Sign in again" },
   { match: "^Next, setup uploads your copy to Microsoft", click: "OK" },
   { match: "^What should the app be called", fill: "Mordecai", click: "OK" },
   { match: "^Did your IT admin give you an environment ID", fill: "", click: "OK" },
@@ -209,12 +217,12 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "line"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated", "old-module"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated", "old-module", "other-account", "accounts-none-active"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
-  "keeps", "noMsCalls", "msCalls", "msCallCounts", "lockKept", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
+  "keeps", "noMsCalls", "msCalls", "msCallCounts", "msOrder", "lockKept", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
   "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "childrenEnded", "notLogged", "curlMode", "curlProxied", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
   "kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder",
@@ -255,22 +263,26 @@ const NO_PASTE_WORDS = ["paste it into an email"];
 // white space between words in the Terminal. A successful install never shows it, and never leaves npm-error.txt in the setup folder.
 const NPM_RERUN_LINE = "npm\\s+stopped\\.\\s+Setup\\s+is\\s+running\\s+it\\s+once\\s+more\\s+to\\s+read\\s+what\\s+it\\s+says\\.";
 
+// The question before registering (spec #354, ticket #358; the Windows scenarios' $AccountQuestionNotSaw): never shown on a first install where
+// nobody is signed in, nor on an update.
+export const ACCOUNT_QUESTION_NOT_SAW = ["Microsoft's setup tool on this computer is (signed in as|already signed in)", "More than one account is signed in to Microsoft's setup tool"];
+
 export const SCENARIOS = {
   fresh: {
     description: "First install with the Terminal line (get-mordecai.sh to bash -c), the release zip of this working tree, the real npm install and build on this Mac.",
     expect: "green",
     realBuild: true,
-    phases: [{ entry: "get-mordecai", notSaw: [...NO_COPILOT_STUDIO_WORDS, ...NO_GCM_WORDS, NPM_RERUN_LINE], setupLacks: ["npm-error.txt"], lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, check: "fresh" }],
+    phases: [{ entry: "get-mordecai", notSaw: [...NO_COPILOT_STUDIO_WORDS, ...NO_GCM_WORDS, NPM_RERUN_LINE, ...ACCOUNT_QUESTION_NOT_SAW], setupLacks: ["npm-error.txt"], lastSaw: CLOSING_JUST_ME, lastNotSaw: NO_PASTE_WORDS, check: "fresh" }],
   },
   update: {
     description: "fresh with the fake build, then the Update Mordecai icon (Update Mordecai.command, which fetches the getter through the curl stand-in): an update that keeps the registered app.",
     expect: "green",
     phases: [
-      { entry: "get-mordecai", notSaw: NO_GCM_WORDS, check: "fresh" },
+      { entry: "get-mordecai", notSaw: [...NO_GCM_WORDS, ...ACCOUNT_QUESTION_NOT_SAW], check: "fresh" },
       {
         entry: "update-icon",
         saw: UPDATE_WORDS,
-        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, ...NO_GCM_WORDS],
+        notSaw: [...NO_FIRST_INSTALL_WORDS, ...NO_WEEKLY_QUESTION, ...NO_GCM_WORDS, ...ACCOUNT_QUESTION_NOT_SAW],
         keeps: ["ms.config.json", "gestalt.config.json", "generated", ".git"],
         noMsCalls: ["app init", "app add data-source"],
         msCallCounts: { "^app deploy$": 1 },
@@ -1732,6 +1744,45 @@ export const FAULT_SCENARIOS = {
 };
 Object.assign(SCENARIOS, FAULT_SCENARIOS);
 
+// ---- Before registering: "Continue as <account>?" and a way to use a different account (spec #354, ticket #358) ----
+// The Windows harness's account scenarios (scenarios.ps1, Add-RouteScenario $Accounts), on the Mac: the same names and phases. Asked only when
+// the setup tool already holds an account, this run didn't sign in, and this copy isn't registered as the Manager's own: the choose-from-list
+// dialog (the first option the default), and for several accounts with none chosen the confirm dialog with "Sign in again". "Use a different
+// account" (and Sign in again) signs every account out before the new sign-in. The accounts are made up, seeded by the before words. Recorded
+// red on the installer before #358 (it asked nothing and stopped at registering); green since.
+const ASKED_OTHER_ACCOUNT = "Microsoft's setup tool on this computer is signed in as other\\.person@fabrikam\\.example\\. Setup registers Mordecai with this account\\.";
+const ASKED_SEVERAL = "More than one account is signed in to Microsoft's setup tool on this computer, and none is chosen\\.";
+const SIGNING_OUT_STEP = "==== Signing every account out of Microsoft's setup tool";
+const LOGOUT_FAILED_LINE = "Microsoft's setup tool couldn't sign out\\. The account you sign in with next is the one setup uses\\.";
+const USE_OTHER_DIALOGS = [{ match: "^Microsoft's setup tool on this computer is signed in as", choose: "Use a different account", click: "OK" }];
+const SIGN_OUT_FIRST = ["^auth logout$", "^auth login$"];
+const ONE_SIGN_OUT_ONE_SIGN_IN = { "^auth logout$": 1, "^auth login$": 1 };
+export const ACCOUNT_SCENARIOS = {
+  "signin-other-account": {
+    description: "Microsoft's setup tool holds another organization's account, active, and registering refuses it (FAKE_MS_FAIL=init-other-account): setup asks \"Continue as <that account>?\", the first option goes on and stops at registering, with no sign-out and no sign-in. Run again and choose \"Use a different account\": the tool is signed out before the new sign-in, and the run finishes with one registration.",
+    expect: "green",
+    phases: [
+      { entry: "package", before: "other-account", env: { FAKE_MS_FAIL: "init-other-account" }, saw: [ASKED_OTHER_ACCOUNT], expectStop: "Microsoft didn't register the app", noMsCalls: ["auth logout", "auth login", "app add data-source", "app deploy"] },
+      { entry: "package", env: { FAKE_MS_FAIL: "init-other-account" }, dialogs: USE_OTHER_DIALOGS, saw: [ASKED_OTHER_ACCOUNT], sawInWindow: [SIGNING_OUT_STEP], msOrder: SIGN_OUT_FIRST, msCallCounts: ONE_SIGN_OUT_ONE_SIGN_IN, check: "fresh" },
+    ],
+  },
+  "signin-accounts-none-active": {
+    description: "Microsoft's setup tool holds two accounts and none is chosen (registering then fails, FAKE_MS_FAIL=init-other-account): setup says so, signs them out, signs in and finishes with one registration.",
+    expect: "green",
+    phases: [
+      { entry: "package", before: "accounts-none-active", env: { FAKE_MS_FAIL: "init-other-account" }, saw: [ASKED_SEVERAL], sawInWindow: [SIGNING_OUT_STEP], msOrder: SIGN_OUT_FIRST, msCallCounts: ONE_SIGN_OUT_ONE_SIGN_IN, check: "fresh" },
+    ],
+  },
+  "signin-logout-fails": {
+    description: "signin-other-account's second run where the sign-out fails (FAKE_MS_FAIL=logout): the Terminal says the tool couldn't sign out and the next sign-in is the one setup uses, and the run finishes with one registration.",
+    expect: "green",
+    phases: [
+      { entry: "package", before: "other-account", env: { FAKE_MS_FAIL: "init-other-account,logout" }, dialogs: USE_OTHER_DIALOGS, saw: [ASKED_OTHER_ACCOUNT], sawInWindow: [LOGOUT_FAILED_LINE], msOrder: SIGN_OUT_FIRST, msCallCounts: ONE_SIGN_OUT_ONE_SIGN_IN, check: "fresh" },
+    ],
+  },
+};
+Object.assign(SCENARIOS, ACCOUNT_SCENARIOS);
+
 // ---- Sharing (spec #295, #301): who can open the link, and the question an update asks only when sharing is open ----
 // The Windows harness's sharing scenarios (scenarios.ps1, Add-ShareScenario), on the Mac: the same names and phases, with "Terminal window"
 // where the Mac differs. The names are fixed so the tickets and CI agree. The sharing question and the addresses it asks for are answered by
@@ -2176,4 +2227,5 @@ export const CI_GROUPS = [
   { step: "The Mac line scenarios (#315, #316)", scenarios: ciCodes(Object.keys(LINE_SCENARIOS)), windows: null },
   { step: "The entry words scenarios (#314)", scenarios: ciCodes(Object.keys(ENTRY_SCENARIOS)), windows: null },
   { step: "The proxy upload scenarios (#382)", scenarios: ciCodes(Object.keys(PROXY_UPLOAD_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$ProxyUpload", macOnly: [] } },
+  { step: "The account question scenarios (#358)", scenarios: ciCodes(Object.keys(ACCOUNT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Accounts", macOnly: [] } },
 ];
