@@ -92,7 +92,8 @@ export function machineNumbers(machines = MACHINES) {
   return Array.from({ length: machines }, (_, i) => i + 1);
 }
 
-function notOnHostedLines(entries) {
+/** The not-on-hosted list as printed: one line per entry with its reason, or a line saying it is empty. */
+export function notOnHostedLines(entries) {
   if (entries.length === 0) return ["The not-on-hosted list is empty: CI runs every listed Windows scenario."];
   return [
     `Not on hosted machines (${entries.length}; the landing runs these locally):`,
