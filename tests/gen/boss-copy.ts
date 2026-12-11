@@ -256,6 +256,33 @@ ok(
   "1.15.4 names the window, asks to leave it open, says whose move a stop is, that a screenshot is safe to send and that setup picks up where it stopped",
 );
 ok(!!v1154 && !v1154.items.some((i) => /\bteams?\b|Microsoft|\bforc(e|ing)\b/i.test(i.title + i.text)) && !/\bteams?\b|Microsoft|\bforc(e|ing)\b/i.test(v1154.name + v1154.summary), "1.15.4 wording");
+// 1.15.5: the installer fixes from the failure hunt (#274) that are in, grouped by what a Manager notices: Node.js and Git without an
+// administrator, Git Credential Manager before sign-in, company networks (certificates and proxies), the stops' words, the icons and
+// the weekly check, and sharing. The note never names the product, Microsoft or a policy's name, and never tells anyone to turn a
+// security check off.
+const v1155 = RELEASES.find((r) => r.version === "1.15.5")!;
+ok(!!v1155 && RELEASES[RELEASES.indexOf(v1155) + 1] === v1154, `release 1.15.5 follows 1.15.4 (got ${RELEASES[RELEASES.indexOf(v1155) + 1]?.version})`);
+ok(
+  v1155?.items.map((i) => `${i.title} ${i.to}`).join("; ") ===
+    "Get Node.js and Git without an administrator /handbook; Sign in with Git Credential Manager ready /handbook; Set up on company networks /handbook; Stops say why, in plain words /handbook; Icons and the weekly check, each on its own /handbook; Sharing says who can open it /handbook",
+  `1.15.5 items (got ${v1155?.items.map((i) => `${i.title} ${i.to}`).join("; ")})`,
+);
+ok(/without an administrator/.test(v1155?.summary ?? "") && /whose move it is/.test(v1155?.summary ?? ""), "1.15.5's summary says setup needs no administrator and that a stop says whose move it is");
+ok(
+  /nodejs\.org/.test(v1155?.items[0]?.text ?? "") && /before it runs anything/.test(v1155?.items[0]?.text ?? "") && /Uninstall removes that copy/.test(v1155?.items[0]?.text ?? ""),
+  "1.15.5 says where Node.js comes from, that it is checked before it runs, and that Uninstall removes it",
+);
+ok(/before you sign in/.test(v1155?.items[1]?.text ?? "") && /macOS 14/.test(v1155?.items[1]?.text ?? ""), "1.15.5 says Git Credential Manager is checked before sign-in, and names the Mac's floor");
+ok(/certificates/.test(v1155?.items[2]?.text ?? "") && /proxy/.test(v1155?.items[2]?.text ?? "") && /never turns off a security check/.test(v1155?.items[2]?.text ?? ""), "1.15.5 names certificates and the proxy, and says no security check is turned off");
+ok(/no Run anyway button/.test(v1155?.items[3]?.text ?? "") && /data policy block/.test(v1155?.items[3]?.text ?? "") && /user folder, not Documents/.test(v1155?.items[3]?.text ?? ""), "1.15.5's stops item covers the blocked double-click, the data policy block and the zip steps' folder");
+ok(/each on its own/.test(v1155?.items[4]?.text ?? "") && /download mark/.test(v1155?.items[4]?.text ?? ""), "1.15.5's icons item says each part is made on its own and the download mark is gone");
+ok(/who can open the link/.test(v1155?.items[5]?.text ?? ""), "1.15.5 says the closing words say who can open the link");
+ok(
+  !!v1155 &&
+    !v1155.items.some((i) => /\bteams?\b|Microsoft|Smart App Control|AppLocker|Copilot|\b(turn|switch)(ing)? (it |them )?off\b|\bdisabl/i.test(i.title + i.text)) &&
+    !/\bteams?\b|Microsoft|Copilot/i.test(v1155.name + v1155.summary),
+  "1.15.5 wording",
+);
 // Whatever the newest release is: it is the app's version, versions strictly descend, and its wording is clean.
 // A new release needs no edit here; it adds its own content block above (see the header of src/lib/versions.ts).
 ok(APP_VERSION === RELEASES[0]!.version, `the app's version is the newest release's (got ${APP_VERSION}, ${RELEASES[0]!.version})`);

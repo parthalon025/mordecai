@@ -341,9 +341,9 @@ jobs:
   # The Mac installer, run end to end on a real Mac (spec #145). The entries a Manager runs (the Terminal line, Install-Mordecai.command in the
   # unzipped release, the Update and Uninstall Mordecai icons) run unchanged under a pseudo-terminal, with the programs they call by bare name
   # (osascript, pbcopy, open, launchctl, curl) swapped for stand-ins and Microsoft's setup tool swapped for tests/installer/fake-ms, so nothing
-  # signs in, opens a browser, shows a dialog or schedules anything. Seven scenarios, one after another (a red one never hides the rest): fresh
+  # signs in, opens a browser, shows a dialog or schedules anything. Eight scenarios, one after another (a red one never hides the rest): fresh
   # (with the real darwin npm install and build), update, update-icon-older (an older Update icon that setup rewrites while it runs, #338),
-  # gestalt-added, uninstall, and fault-build, which must come out red with "The app didn't build" (exit 1; any other verdict exits 3), and desktop-unwritable (a Mac whose Desktop cannot be written, spec #280: setup warns, opens the setup folder and names it in both dialogs; green, exit 0). Then setup's upload scenarios (spec #214), each the Mac twin of a Windows one: the stand-in
+  # gestalt-added, uninstall, and fault-build, which must come out red with "The app didn't build" (exit 1; any other verdict exits 3), and desktop-unwritable (a Mac whose Desktop cannot be written, spec #280: setup warns, opens the setup folder and names it in both dialogs; green, exit 0), and uninstall-icon-quarantine (Apple's download mark on the Uninstall Mordecai icon, spec #280: setup clears it; green). Then setup's upload scenarios (spec #214), each the Mac twin of a Windows one: the stand-in
   # Git host and Git Credential Manager (tests/installer/fake-git.mjs, on 127.0.0.1) fail the upload the ways the platform does, and each must
   # come out green. Then the Git scenarios (spec #320): a stand-in git first on PATH (fake-git.mjs path-git) plays a Git the Mac may have,
   # and each must come out green. Then the Apple Git and command line tools scenarios (spec #361), recorded red until their fix ticket lands, in a step of their own. Then the Git Credential Manager scenarios (spec #369), each green. Then the
@@ -828,7 +828,7 @@ jobs:
           exit $status
 
       # Apple's Git that won't run and Apple's request to install the command line tools (spec #361; a stand-in git and xcode-select). A step of
-      # its own, so a red here never hides the five above. Recorded red by #362 on the code before the fix (the false "a window to install
+      # its own, so a red here never hides the steps above. Recorded red by #362 on the code before the fix (the false "a window to install
       # them should be open now" dialog); #363's fix made each green (exit 0), here and in mac-scenarios.mjs.
       - name: The Git and Apple tool scenarios (#362)
         if: ${{ !cancelled() }}
@@ -931,8 +931,9 @@ jobs:
             for bin in "$dir/unpacked/git-credential-manager" "$dir/unpacked/"*.dylib; do
               name=${bin##*/}
               if ! /usr/bin/codesign --verify --strict "$bin"; then fail "$chip $name: codesign --verify --strict failed."; status=1; continue; fi
-              info=$(/usr/bin/codesign -dv "$bin" 2>&1)
-              printf '%s\n' "$info" | grep -Fxq "Authority=$authority" || { fail "$chip $name: not signed by $authority."; status=1; continue; }
+              # The Authority lines show from verbosity 2 (-dvv); -dv prints TeamIdentifier but no Authority.
+              info=$(/usr/bin/codesign -dvv "$bin" 2>&1)
+              printf '%s\n' "$info" | grep -Fxq "Authority=$authority" || { fail "$chip $name: not signed by $authority (codesign -dvv shows: $(printf '%s\n' "$info" | grep -E '^(Authority|TeamIdentifier|Signature)=' | tr '\n' ';'))."; status=1; continue; }
               printf '%s\n' "$info" | grep -Fxq "TeamIdentifier=$team" || { fail "$chip $name: team identifier isn't $team."; status=1; continue; }
               echo "$chip $name: valid (codesign --verify --strict); Authority=$authority; TeamIdentifier=$team"
             done

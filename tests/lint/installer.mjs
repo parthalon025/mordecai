@@ -858,7 +858,8 @@ export function macUninstallNameProblems(rel, text, want = MAC_UNINSTALL_NAMES) 
   return problems;
 }
 
-// The folder rules (the thirty-second rule, spec #304, ticket #308): setup reads the app folder's path before it installs anything// for the app and stops, in plain words, where the build can't work (an &, a ^ or a ; in it, or a network share). The Module decides
+// The folder rules (the thirty-second rule, spec #304, ticket #308): setup reads the app folder's path before it installs anything
+// for the app and stops, in plain words, where the build can't work (an &, a ^ or a ; in it, or a network share). The Module decides
 // and says it (setup-check.mjs folderKind, folderStop, the command folder-stop), so no shell holds the characters or the sentences.
 // Each route's markers, as regexes on code lines: where the Node.js check is (the route without PowerShell has it in
 // install-windows.cmd, which starts install-windows.mjs only after it, so its file starts there), the folder check's call, the
