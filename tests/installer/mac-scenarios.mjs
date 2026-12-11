@@ -1359,7 +1359,7 @@ export const PROXY_SCENARIOS = {
 const ICON_TODAY = "Couldn't download the Mordecai updater. Check your internet connection and try again.";
 const ICON_RETRY_LINE = wordsPattern("The Mac couldn't connect to GitHub directly. This Mac is set to use a proxy, as your browser does, so the update tries once more through it.");
 const ICON_PROXY_TEXT =
-  "Couldn't download the Mordecai updater. This Mac is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub. Show them the curl line above.";
+  "Couldn't download the Mordecai updater. This Mac is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub. Show them the curl line above.";
 const ICON_SCRIPT_TEXT =
   "Couldn't download the Mordecai updater. This Mac finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account.";
 // A line of the Terminal exactly as the icon printed it (the pseudo-terminal ends each line with CR LF).

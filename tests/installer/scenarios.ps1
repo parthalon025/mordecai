@@ -1907,7 +1907,7 @@ $Scenarios['get-mordecai-broken-archive'] = @{
 # twin where PowerShell is blocked (-node). Nothing is copied or installed, and nothing outside the run changes.
 $GetterStopHead = "Setup stopped: couldn't download Mordecai\."
 $GetterProxyRetry = [regex]::Escape("Windows couldn't connect to GitHub directly. This computer is set to use a proxy, as your browser does, so setup tries once more through it.")
-$GetterProxyStop = [regex]::Escape("This computer is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.")
+$GetterProxyStop = [regex]::Escape("This computer is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub.")
 $GetterScriptStop = [regex]::Escape("This computer finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your Windows account.")
 $GetterConnectionStop = [regex]::Escape("Check your internet connection and try again.") + '\r?\n' +
   [regex]::Escape("If websites open in your browser but this still stops, a company proxy or filter may be in the way. This is for your IT admin: tell them curl ended with code ")

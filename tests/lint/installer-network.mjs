@@ -51,7 +51,10 @@
 //     The getter (#380, getterProxyProblems): no cmd file %-expands HTTPS_PROXY, HTTP_PROXY, ALL_PROXY or NO_PROXY; every curl.exe
 //     call with -x is in a retry label and goes through the reader's address; its lists of curl's connection codes are the Module's CURL_NETWORK_CODES;
 //     the retry is reached from 35 or 60, or from a connection code with a found proxy; the hand-on comes only after a retry through
-//     the proxy worked, sets exactly HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY and keeps the run's own NO_PROXY; its
+//     the proxy worked, sets exactly HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY and keeps the run's own NO_PROXY
+//     (with loopback only: a narrower rule than retryEnv's on purpose, since the computer's leave-out list comes from a later
+//     LEAVE_OUT_LINE retry); after a retry through the proxy, the codes that give the proxy stop are the Module's
+//     CURL_PROXY_STOP_CODES in the getter and the Node.js download on both routes (proxyStopCodeProblems); its
 //     words are the Module's GETTER_PROXY_WORDS; and "set <name> | findstr" never has a space before the pipe (cmd keeps it, and the
 //     set then lists nothing). The Node.js download (#384, nodeDownloadProxyProblems, sharedReaderProblems): the shared reader
 //     scripts/install/proxy-reader.cmd holds the getter's reader subroutine byte for byte and both routes call it from its folder as
@@ -68,7 +71,9 @@ import path from "node:path";
 import {
   CERTIFICATE_CODES,
   CURL_NETWORK_CODES,
+  CURL_PROXY_STOP_CODES,
   curlCause,
+  curlStopCause,
   errorLine,
   gcmDownloadStop,
   gcmStop,
@@ -593,7 +598,8 @@ const CMD_NETWORK_GOTO = new RegExp(String.raw`\bif\s+defined\s+PROXY_DIFFERS\s+
 /**
  * The problems of the one more try in one Windows installer file (`rel` .cmd or .ps1, `text`), the curl rule of #343:
  *   - a retry is a label (cmd) or a function (PowerShell) whose name holds "retry"; only a retry carries --ssl-revoke-best-effort
- *     (bestEffortProblems);
+ *     (bestEffortProblems); a PowerShell function is held to the call rule below only when it also calls curl.exe with
+ *     --ssl-revoke-best-effort or -x, so a helper whose name holds "retry" for what it sets isn't taken for a curl retry;
  *   - every jump into a retry from outside one (cmd goto or call, a PowerShell call) is on a line that tests the saved exit code for
  *     35 or 60, the one rule CERTIFICATE_RETRY_CODES builds;
  *   - every first-try curl.exe download (-o to a file) has a retry: a call with --ssl-revoke-best-effort in a retry, saving to the same file;
@@ -619,7 +625,7 @@ export function curlRetryProblems(rel, text) {
     const lookup = args.some((a) => /^-[A-Za-z]*I[A-Za-z]*$/.test(a) || a === "--head");
     // What it fetches: the first address or variable that isn't an option's value (the proxy after -x, a wait, a file).
     const url = args.find((a, j) => !OPTION_WITH_VALUE.test(args[j - 1] ?? "") && (/^https?:\/\//i.test(a) || /^%\w+%$/.test(a) || /^\$\w+$/.test(a))) ?? "";
-    calls.push({ n, out, lookup, url, download: !lookup && out !== "" && !/^nul$/i.test(out), best: BEST_EFFORT.test(line), retry: inRetry(n) });
+    calls.push({ n, out, lookup, url, download: !lookup && out !== "" && !/^nul$/i.test(out), best: BEST_EFFORT.test(line), proxy: args.includes("-x") || args.includes("--proxy"), retry: inRetry(n) });
   }
   const retries = calls.filter((c) => c.retry && c.best);
   for (const c of calls.filter((c) => !c.retry)) {
@@ -643,7 +649,10 @@ export function curlRetryProblems(rel, text) {
       }
     }
   } else {
-    const names = [...String(text).matchAll(/^function\s+([\w-]*retry[\w-]*)/gim)].map((m) => m[1]);
+    // A retry function by what it holds, not by its name alone: a function whose name holds "retry" and that calls curl.exe with
+    // --ssl-revoke-best-effort or -x (a helper named for what it sets, such as the run's variables, is not a curl retry).
+    const curlRetry = new Set(calls.filter((c) => c.retry && (c.best || c.proxy)).map((c) => blockOf(rel, lines, c.n - 1).name.toLowerCase()));
+    const names = [...String(text).matchAll(/^function\s+([\w-]*retry[\w-]*)/gim)].map((m) => m[1]).filter((name) => curlRetry.has(name.toLowerCase()));
     for (const { line, n } of code) {
       if (inRetry(n)) continue;
       for (const name of names) {
@@ -874,6 +883,34 @@ export function nodeDownloadProxyProblems(key, text, codes = CURL_NETWORK_CODES)
   if (JSON.stringify(retryNames) !== JSON.stringify([...HAND_ON_NAMES].sort())) say(0, `${shape.retry}'s hand-on sets ${retryNames.join(", ") || "nothing"}, not exactly ${HAND_ON_NAMES.join(", ")}`);
   const keeps = String.raw`$env:NO_PROXY = if ($env:NO_PROXY) { "$($env:NO_PROXY),localhost,127.0.0.1,::1" } else { 'localhost,127.0.0.1,::1' }`;
   if (!handOn.some(({ line }) => line.trim() === keeps)) say(0, `${shape.retry}'s hand-on doesn't keep the run's own NO_PROXY: ${keeps}`);
+  return problems;
+}
+
+/**
+ * After a retry through the computer's proxy, the proxy stop (#377): the three Windows shells that download before Node.js exists
+ * (the getter's retry, the Node.js download's on both routes) each list curl's codes that give it, and each list is the setup Module's
+ * CURL_PROXY_STOP_CODES, in its order. A list of them is one on a line that goes to the proxy stop, tested against a saved code:
+ * cmd's `for %%c in (...) do if "%<...>CODE%"=="%%c" goto <...>proxy_stop<...>`, PowerShell's `$code -in ... { Stop-NodeDownload 'proxy' }`.
+ * Each shell has at least one.
+ */
+export const PROXY_STOP_SHELLS = Object.freeze([GETTER_PROXY.rel, WINDOWS_SHELLS.cmd, WINDOWS_SHELLS.ps]);
+export function proxyStopCodeProblems(rel, text, codes = CURL_PROXY_STOP_CODES) {
+  const problems = [];
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the thirty-first rule, #377).`);
+  const isCmd = /\.cmd$/i.test(rel);
+  let lists = 0;
+  const toStop = isCmd ? /\bgoto\s+:?\w*proxy_stop\w*\s*$/i : /\bStop-NodeDownload\s+['"]?proxy['"]?/i;
+  for (const { line, n } of codeLinesOf(rel, text)) {
+    if (!toStop.test(line)) continue;
+    const found = isCmd
+      ? [...line.matchAll(/\bfor\s+%%(\w)\s+in\s+\(([\d\s]+)\)/gi)].filter((m) => new RegExp(String.raw`"%\w*CODE%"=="%%${m[1]}"`, "i").test(line)).map((m) => m[2].trim().split(/\s+/))
+      : [...line.matchAll(PS_CODE_LIST)].map((m) => m[3].split(/\s*,\s*/));
+    for (const listed of found) {
+      lists++;
+      if (JSON.stringify(listed) !== JSON.stringify([...codes])) say(n, `lists the codes that give the proxy stop after a retry through the proxy as ${listed.join(" ")}, not the setup Module's CURL_PROXY_STOP_CODES (${codes.join(" ")})`);
+    }
+  }
+  if (!lists) say(0, `has no list of the codes that give the proxy stop after its retry through the proxy: the setup Module's CURL_PROXY_STOP_CODES (${codes.join(" ")})`);
   return problems;
 }
 
@@ -1669,6 +1706,12 @@ function proxyFailures(app, same) {
   for (const [code, want] of [["5", "network"], ["6", "network"], ["7", "network"], ["28", "network"], ["56", "network"], ["22", ""], ["35", ""], ["60", ""], ["0", ""], ["", ""], ["7x", ""], [" 7 ", "network"]]) {
     same(`curlCause(${JSON.stringify(code)})`, curlCause(code), want);
   }
+  // Through a proxy, curl 8 with --fail ends a proxy's refusal of the tunnel (403, 407) with 22, and an inspecting proxy's broken
+  // handshake or empty answer with 35 or 52: each is the proxy stop, as the three Windows shells say it after their retry.
+  same("CURL_PROXY_STOP_CODES", [...CURL_PROXY_STOP_CODES], ["5", "6", "7", "22", "28", "35", "52", "56"]);
+  for (const [code, proxy, want] of [["22", PROXY, "network"], ["35", PROXY, "network"], ["52", PROXY, "network"], ["7", PROXY, "network"], ["60", PROXY, ""], ["0", PROXY, ""], ["22", "", ""], ["7", "", "network"], [" 22 ", PROXY, "network"]]) {
+    same(`curlStopCause(${JSON.stringify(code)}, ${proxy ? "through a proxy" : "no proxy"})`, curlStopCause(code, runProxy(proxy)), want);
+  }
   same("retry-env curl for the Mac Update icon: its own line, then the trust add-on", retryEnv("curl", {}, { cause: "network", reading: R, platform: "darwin", updateIcon: true }),
     { vars: { ...macProxyVars, NODE_OPTIONS: TRUST_OPTION }, says: [UPDATE_ICON_WORDS.retry, TRUST_ADD_ON] });
   same("retry-env curl for the Mac's Git Credential Manager download: the installer's line", retryEnv("curl", {}, { cause: "network", reading: R, platform: "darwin" }),
@@ -1681,7 +1724,7 @@ function proxyFailures(app, same) {
     retry: "The Mac couldn't connect to GitHub directly. This Mac is set to use a proxy, as your browser does, so the update tries once more through it.",
     first: "Couldn't download the Mordecai updater.",
     connection: "Check your internet connection and try again.",
-    proxy: "This Mac is set to use a proxy, and the download through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub. Show them the curl line above.",
+    proxy: "This Mac is set to use a proxy, and the connection through it failed. This is for your IT admin: the proxy may ask for a sign-in, which setup can't give, or it may block GitHub. Show them the curl line above.",
     script: "This Mac finds its proxy through a proxy script, which setup can't read. This is for your IT admin: ask them to put the proxy's address in the HTTPS_PROXY setting for your account.",
   };
   same("UPDATE_ICON_WORDS", { ...UPDATE_ICON_WORDS }, ICON_WORDS);
@@ -1694,7 +1737,9 @@ function proxyFailures(app, same) {
     ["through the Mac's proxy, after the retry", "7", MAC_RUN_PROXY, R, `${ICON_WORDS.first} ${ICON_WORDS.proxy}`],
     ["the run's own lower-case proxy, a broken connection", "56", { https_proxy: PROXY }, NO_PROXY_READING, `${ICON_WORDS.first} ${ICON_WORDS.proxy}`],
     ["the run's ALL_PROXY (curl uses it)", "28", { ALL_PROXY: PROXY }, NO_PROXY_READING, `${ICON_WORDS.first} ${ICON_WORDS.proxy}`],
-    ["not a connection code, through a proxy", "22", MAC_RUN_PROXY, R, TODAY_ICON],
+    ["a proxy that refused the tunnel (22), through the Mac's proxy", "22", MAC_RUN_PROXY, R, `${ICON_WORDS.first} ${ICON_WORDS.proxy}`],
+    ["a certificate code, through a proxy", "60", MAC_RUN_PROXY, R, TODAY_ICON],
+    ["an HTTP failure (22), no proxy, a proxy script", "22", {}, SCRIPT, TODAY_ICON],
     ["not a connection code, a proxy script", "35", {}, SCRIPT, TODAY_ICON],
     ["no code", "", {}, SCRIPT, TODAY_ICON],
   ]) same(`updateIconStop: ${what}`, updateIconStop(code, { env, reading: read }), want);
@@ -1704,7 +1749,8 @@ function proxyFailures(app, same) {
     ["no proxy setting: today's download stop", "7", {}, NO_PROXY_READING, gcmStop("mac", "download")],
     ["a proxy script", "6", {}, SCRIPT, `${GCM_FIRST} ${scriptSentence(GCM_DETAIL)}`],
     ["through the Mac's proxy, after the retry", "7", MAC_RUN_PROXY, R, `${GCM_FIRST} ${proxySentence("GitHub", GCM_DETAIL)}`],
-    ["not a connection code, through a proxy", "22", MAC_RUN_PROXY, R, gcmStop("mac", "download")],
+    ["a proxy that refused the tunnel (22), through the Mac's proxy", "22", MAC_RUN_PROXY, R, `${GCM_FIRST} ${proxySentence("GitHub", GCM_DETAIL)}`],
+    ["a certificate code, through a proxy", "60", MAC_RUN_PROXY, R, gcmStop("mac", "download")],
     ["no code, a proxy script", "", {}, SCRIPT, gcmStop("mac", "download")],
   ]) same(`gcmDownloadStop: ${what}`, gcmDownloadStop(code, { env, reading: read }), want);
   same("the Mac download stop today starts with the proxy stops' first sentence", gcmStop("mac", "download").startsWith(`${GCM_FIRST} `), true);
@@ -1810,8 +1856,9 @@ function proxyFailures(app, same) {
     ["couldn't connect, no proxy setting: today's words", GIT_UNREACHABLE, {}, NO_PROXY_READING, `${UPLOAD_STOPPED} ${UPLOAD_TODAY} ${RERUN} ${SAID_UNREACHABLE}`],
     ["couldn't connect, a user name in HTTPS_PROXY", GIT_UNREACHABLE, { HTTPS_PROXY: CREDENTIALS }, noScriptRead, `${UPLOAD_STOPPED} ${UPLOAD_PROXY} ${RERUN} ${SAID_UNREACHABLE}`],
   ]) same(`uploadStop: ${what}`, uploadStop(text, "", { env, reading: read }), want);
-  // Without a run environment (the lint's other fixtures), the stop is today's.
-  same("uploadStop: no run environment", uploadStop(GIT_UNREACHABLE), `${UPLOAD_STOPPED} ${UPLOAD_TODAY} ${RERUN} ${SAID_UNREACHABLE}`);
+  // Without a run environment and with no proxy setting (the lint's other fixtures), the stop is today's. Every fixture names its
+  // reading: the default reads the real computer's proxy.
+  same("uploadStop: no run environment", uploadStop(GIT_UNREACHABLE, "", { reading: NO_PROXY_READING }), `${UPLOAD_STOPPED} ${UPLOAD_TODAY} ${RERUN} ${SAID_UNREACHABLE}`);
   same("the names a shell applies", [...RETRY_NAMES], ["HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_OPTIONS"]);
   // The command: the cause as a word, the lever's settings.
   const leverDir = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-retry-"));
@@ -1985,7 +2032,7 @@ export function networkFailures(app, files, harness) {
     `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\r\n\r\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)`);
   same("npm-stop node, certificate", npmStop("node", "app", { errors: certText }),
     `Couldn't download the parts the app is built from. ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)`);
-  same("npm-stop ps, a dropped connection", npmStop("ps", "app", { errors: npmErrorText(NPM_SAMPLES.ECONNRESET) }),
+  same("npm-stop ps, a dropped connection", npmStop("ps", "app", { errors: npmErrorText(NPM_SAMPLES.ECONNRESET), reading: NO_PROXY_READING }),
     `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the black window say what went wrong.`);
   same("npm-stop node, no kept text, company source with a port", npmStop("node", "tool", { spec: "x@1.0.0", ask: () => "https://npm.fabrikam.example:8443/feed/" }),
     `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example:8443) didn't have a part this version needs. Such sources often hold new versions back for about a week.\nDownload the newest Get-Mordecai.cmd and run it again, or show your IT admin the lines starting with "npm error" in this window.`);
@@ -1997,7 +2044,7 @@ export function networkFailures(app, files, harness) {
   // the host without the port, as its sed did.
   same("npm-stop mac, certificate, company source", npmStop("mac", "tool", { spec: "@microsoft/cmr-cli@1.1.0", errors: certText, ask: feed }),
     `Couldn't download ${tool}. ${NPM_CERTIFICATE_WORDS}\n\nnpm said: self-signed certificate in certificate chain (SELF_SIGNED_CERT_IN_CHAIN)`);
-  same("npm-stop mac, a dropped connection", npmStop("mac", "app", { errors: npmErrorText(NPM_SAMPLES.ECONNRESET), ask: () => "https://registry.npmjs.org/" }),
+  same("npm-stop mac, a dropped connection", npmStop("mac", "app", { errors: npmErrorText(NPM_SAMPLES.ECONNRESET), ask: () => "https://registry.npmjs.org/", reading: NO_PROXY_READING }),
     `Couldn't download the parts the app is built from. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with "npm error" in the Terminal window say what went wrong.`);
   same("npm-stop mac, E404 from a company source", npmStop("mac", "tool", { spec: "x@1.0.0", errors: npmErrorText(NPM_SAMPLES.E404), ask: () => "https://npm.fabrikam.example:8443/feed/" }),
     `Couldn't download Microsoft's setup tool (x@1.0.0). Your organization's package source (npm.fabrikam.example) didn't have a part this version needs. Such sources often hold new versions back for about a week.\n\nRun the Terminal line in INSTALL.md (The quickest way) again to get the newest Mordecai, or show your IT admin the lines starting with "npm error" in the Terminal window.`);
@@ -2047,11 +2094,11 @@ export function networkFailures(app, files, harness) {
     if (!/^[\x20-\x7e]*$/.test(words)) failures.push(`self-test: ${what} must be plain ASCII (the Windows scripts show them)`);
   }
   same("toolLead of a certificate line", toolLead(TOOL_SENTENCES.certificate[1]), TOOL_CERTIFICATE_LEAD);
-  same("toolLead of an unreachable line", toolLead(TOOL_SENTENCES.unreachable[0]), TOOL_UNREACHABLE_LEAD);
+  same("toolLead of an unreachable line", toolLead(TOOL_SENTENCES.unreachable[0], { reading: NO_PROXY_READING }), TOOL_UNREACHABLE_LEAD);
   // A stop: its first sentence, then the lead in place of its advice; any other line keeps the first sentence and the advice.
   const signIn = ["Sign-in didn't finish.", "If your account was refused, ask your IT admin whether Copilot Managed Runtime is turned on for you."];
   same("toolStop, certificate", toolStop(...signIn, TOOL_SENTENCES.certificate[0]), `Sign-in didn't finish. ${TOOL_CERTIFICATE_LEAD}`);
-  same("toolStop, unreachable, no advice", toolStop("Publishing didn't finish.", "", TOOL_SENTENCES.unreachable[2]), `Publishing didn't finish. ${TOOL_UNREACHABLE_LEAD}`);
+  same("toolStop, unreachable, no advice", toolStop("Publishing didn't finish.", "", TOOL_SENTENCES.unreachable[2], { reading: NO_PROXY_READING }), `Publishing didn't finish. ${TOOL_UNREACHABLE_LEAD}`);
   same("toolStop, another line", toolStop(...signIn, "AADSTS50020: User account from identity provider does not exist in tenant."), signIn.join(" "));
   same("toolStop, no line, no advice", toolStop("Microsoft's setup tool didn't start.", "", ""), "Microsoft's setup tool didn't start.");
   // retry-env tool before a repeated sign-in: the retry line, then the sign-in line; nothing when the run already trusts.
@@ -2059,7 +2106,9 @@ export function networkFailures(app, files, harness) {
   same("retry-env tool before a sign-in, already trusting", retryEnv("tool", { NODE_OPTIONS: TRUST_OPTION }, { signIn: true, reading: NO_PROXY_READING }), null);
   const signInRun = command(["retry-env", "tool", "sign-in"], { NODE_OPTIONS: "" });
   same("setup-check.mjs retry-env tool sign-in", [signInRun.status, signInRun.stdout], [0, `NODE_OPTIONS=${TRUST_OPTION}\n${RETRY_LINE}\n${SIGN_IN_AGAIN_LINE}\n`]);
-  const piped = (args, input) => spawnSync(process.execPath, [path.join(app, "scripts/install/setup-check.mjs"), ...args], { encoding: "utf8", input });
+  // The lever names no file, so the command reads no proxy setting and never the real computer's.
+  const piped = (args, input) =>
+    spawnSync(process.execPath, [path.join(app, "scripts/install/setup-check.mjs"), ...args], { encoding: "utf8", input, env: { ...process.env, MORDECAI_PROXY_SETTINGS: path.join(app, "no-such-settings-file") } });
   for (const [line, cause, lead] of [
     [TOOL_SENTENCES.certificate[2], "certificate", TOOL_CERTIFICATE_LEAD],
     [TOOL_SENTENCES.unreachable[1], "unreachable", TOOL_UNREACHABLE_LEAD],
@@ -2473,7 +2522,18 @@ export function networkFailures(app, files, harness) {
   retryCase("PowerShell: the retry function called on the 35/60 line", psRetry("if ($code -in 35, 60) { $fetched = Invoke-NodeDownloadRetry $pin $code }"), 0, "x.ps1");
   retryCase("PowerShell: the retry function called after any failure", psRetry("if ($code -ne 0) { $fetched = Invoke-NodeDownloadRetry $pin $code }"), 1, "x.ps1");
   retryCase("PowerShell: the retry function called on a wider list", psRetry("if ($code -in 35, 60, 7) { $fetched = Invoke-NodeDownloadRetry $pin $code }"), 1, "x.ps1");
+  retryCase("PowerShell: a function whose name holds retry but that calls no curl.exe isn't a curl retry", psRetry("if ($code -in 35, 60) { $fetched = Invoke-NodeDownloadRetry $pin $code }") + "function Set-RetryVariables([string]$Retry) {\n  $env:X = $Retry\n}\nSet-RetryVariables 'x'\n", 0, "x.ps1");
   retryCase("PowerShell: a download with no retry", psRetry("$fetched = $false").replace(/function Invoke-NodeDownloadRetry \{[\s\S]*?\n\}\n/, ""), 1, "x.ps1");
+  // The proxy stop after a retry through the proxy (#377): each Windows shell's list is CURL_PROXY_STOP_CODES, in its order.
+  const stopList = (codes) => `for %%c in (${codes}) do if "%RETRY_CODE%"=="%%c" goto proxy_stop_retried`;
+  const psStopList = (codes) => `  if ($ProxyAddress -and $code -in ${codes}) { Stop-NodeDownload 'proxy' }`;
+  expect("the proxy stop codes: the getter's list as the Module's", proxyStopCodeProblems("x.cmd", stopList("5 6 7 22 28 35 52 56")), 0);
+  expect("the proxy stop codes: PowerShell's list as the Module's", proxyStopCodeProblems("x.ps1", psStopList("5, 6, 7, 22, 28, 35, 52, 56")), 0);
+  expect("the proxy stop codes: a cmd list without 22", proxyStopCodeProblems("x.cmd", stopList("5 6 7 28 35 52 56")), 1);
+  expect("the proxy stop codes: a PowerShell list with another code", proxyStopCodeProblems("x.ps1", psStopList("5, 6, 7, 22, 28, 35, 52, 56, 60")), 1);
+  expect("the proxy stop codes: in another order", proxyStopCodeProblems("x.cmd", stopList("7 5 6 22 28 35 52 56")), 1);
+  expect("the proxy stop codes: no list at all", proxyStopCodeProblems("x.cmd", 'for %%c in (35 60 5 6 7 28 56) do if "%RETRY_CODE%"=="%%c" goto retry'), 1);
+  expect("the proxy stop codes: a list in a comment isn't one", proxyStopCodeProblems("x.ps1", `# ${psStopList("5, 6, 7, 35")}`), 1);
   // The certificate stop after the retry: the same codes and names in every shell (CERTIFICATE_STOP_CODES, CERTIFICATE_STOP_NAMES).
   const findNames = (names = CERTIFICATE_STOP_NAMES) => names.map((name) => `/c:"${name}"`).join(" ");
   const cmdStop = (o = {}) =>
@@ -2900,6 +2960,10 @@ export function networkFailures(app, files, harness) {
   if (files.includes(SHARED_READER.rel)) failures.push(...sharedReaderProblems(read(SHARED_READER.getter), read(SHARED_READER.rel)));
   else failures.push(`${SHARED_READER.rel}: the thirty-first rule reads the shared proxy reader, and it is not among the installer files.`);
   for (const key of Object.keys(NODE_DOWNLOAD_PROXY)) failures.push(...nodeDownloadProxyProblems(key, read(NODE_DOWNLOAD_PROXY[key].rel)));
+  for (const rel of PROXY_STOP_SHELLS) {
+    if (files.includes(rel)) failures.push(...proxyStopCodeProblems(rel, read(rel)));
+    else failures.push(`${rel}: the thirty-first rule reads its proxy stop codes, and it is not among the installer files.`);
+  }
   for (const [rel, helper] of Object.entries(NPM_HELPERS)) {
     const text = read(rel);
     failures.push(...npmHelperProblems(rel, text, helper), ...npmStopProblems(rel, text));

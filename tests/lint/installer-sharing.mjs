@@ -52,7 +52,7 @@ const ASCII = { test: (text) => [...text].every((c) => c === "\n" || (c >= " " &
 // A route key's details sentence: the window phrase as ROUTE_WORDS has it, its first letter a capital, then "shows the details.".
 const detailsFor = (route) => (route === "node" ? "" : `\n\nThe ${ROUTE_WORDS[route].replace(/^the /, "")} shows the details.`);
 
-export function sharingFailures() {
+export function sharingFailures({ codeLines, readGuide, read, files }) {
   const failures = [];
   let fixtures = 0;
   const same = (what, got, want) => {
@@ -182,6 +182,219 @@ export function sharingFailures() {
   same("share-closing with an unknown part is usage, exit 2", run(["share-closing", "link", "1", "middle"], "\n").status, 2);
   same("share-closing with an unknown has-link is usage, exit 2", run(["share-closing", "link", "maybe", "before"], "\n").status, 2);
 
+  // ---- The rules of ticket #303: each is red on its fixture, and green on the real tree ----
+  const problemsCount = (what, problems, want) => same(what, problems.length, want);
+  const PS = "scripts/install/install-windows.ps1";
+  const MJS = "scripts/install/install-windows.mjs";
+  const MAC = "scripts/install/install-mac.sh";
+  const CMD = "Uninstall-Mordecai.cmd";
+  const toolWords = (rel, text) => toolWordsProblems(rel, text, codeLines);
+  // No installer file's words name the setup tool's command line.
+  problemsCount("the old advice in a PowerShell string", toolWords(PS, `Show-Message "you can share later with: ms app share their@email"\r\n`), 1);
+  problemsCount("the old advice in a Node.js template", toolWords(MJS, "say(`you can share later with: ms app share ${emails}`);\n"), 1);
+  problemsCount("the old advice in a bash echo", toolWords(MAC, 'echo "you can share later with: ms app share their@email"\n'), 1);
+  problemsCount("the old advice in a Command Prompt echo", toolWords(CMD, "echo you can share later with: ms app share their@email\r\n"), 1);
+  problemsCount("the old advice with two spaces", toolWords(PS, `$m = "run ms  app share x"\r\n`), 1);
+  problemsCount("a PowerShell tool call", toolWords(PS, 'Invoke-Ms app share "$emails"\r\n'), 0);
+  problemsCount("a Node.js tool call", toolWords(MJS, 'const r = ms("app", "share", emails);\n'), 0);
+  problemsCount("a Node.js tool read", toolWords(MJS, 'const r = ms.read("app", "share", emails);\n'), 0);
+  problemsCount("a Mac tool call", toolWords(MAC, 'ms_call app share "$EMAILS"\n'), 0);
+  problemsCount("a Mac tool call with a retry", toolWords(MAC, 'ms_with_retry app share "$EMAILS"\n'), 0);
+  problemsCount("a PowerShell comment that names a command", toolWords(PS, "# you can share later with: ms app share their@email\r\n"), 0);
+  problemsCount("a Node.js comment that names a command", toolWords(MJS, "// the old advice was ms app share their@email\n"), 0);
+  problemsCount("a bash comment that names a command", toolWords(MAC, "# the old advice was ms app share their@email\n"), 0);
+  problemsCount("a Command Prompt comment that names a command", toolWords(CMD, "rem the old advice was ms app share their@email\r\n"), 0);
+  problemsCount("a real call and the old advice on two lines", toolWords(PS, `Invoke-Ms app share "$emails"\r\nShow-Message "try ms app share $emails"\r\n`), 1);
+
+  // The sentence "Its link is copied" is in the Module and in no installer.
+  const linkOf = (files) => linkSentenceProblems(files, codeLines);
+  const MODULE_WITH = `const S = "${LINK_SENTENCE}. It opens for you";\n`;
+  problemsCount("an installer holding the link sentence (PowerShell)", linkOf({ [MODULE_REL]: MODULE_WITH, [PS]: `Show-Message "Its link is copied, so you can paste it"\r\n` }), 1);
+  problemsCount("an installer holding the link sentence (Node.js)", linkOf({ [MODULE_REL]: MODULE_WITH, [MJS]: 'say("Its link is copied.");\n' }), 1);
+  problemsCount("an installer holding the link sentence (Mac)", linkOf({ [MODULE_REL]: MODULE_WITH, [MAC]: 'echo "Its link is copied."\n' }), 1);
+  problemsCount("an installer's comment that names the sentence", linkOf({ [MODULE_REL]: MODULE_WITH, [PS]: "# Its link is copied is the Module's\r\n" }), 0);
+  problemsCount("the Module holding the sentence, installers without it", linkOf({ [MODULE_REL]: MODULE_WITH, [PS]: "$x = 1\r\n", [MJS]: "const x = 1;\n", [MAC]: "x=1\n" }), 0);
+  problemsCount("a Module that lost the sentence", linkOf({ [MODULE_REL]: "const S = 1;\n", [PS]: "$x = 1\r\n" }), 1);
+
+  // The setting name is in all three installers, both uninstallers' lists and INSTALL.md, whose heading the closing words point to.
+  const installers = { [PS]: "$ShareLaterFile = Join-Path $Tools 'share-later'\r\n", [MJS]: "const shareLaterFile = path.join(tools, SHARE_LATER);\n", [MAC]: 'SHARE_LATER_FILE="$TOOLS/share-later"\n' };
+  const uninstallerText = (over = {}) => ({
+    windows: 'set SETUP_FILES="app-dir" "gestalt" "share-later" "Update Mordecai.cmd"\r\nset SETUP_FOLDERS="node_modules"\r\n',
+    mac: 'SETUP_FILES=(app-dir gestalt share-later "Update Mordecai.command" node_modules)\n',
+    ...over,
+  });
+  const guideText = (over = {}) => ["# Guide", "", "## The quickest way", "", "Double-click it.", "", "## The easy way: double-click the installer", "", "Follow the dialogs.", "", "## Share it later", "", "Write `yes` into the `share-later` setting.", "", "## Step 8: Share it", "", "```bash", "ms app share a@b.c", "```", "", ...(over.tail ?? [])].join("\n");
+  const later = (over = {}) => shareLaterProblems({ installers, uninstallers: uninstallerText(), guide: readGuide(guideText()), codeLines, ...over });
+  problemsCount("the setting named everywhere", later(), 0);
+  problemsCount("the setting missing from the PowerShell installer", later({ installers: { ...installers, [PS]: "$x = 1\r\n" } }), 1);
+  problemsCount("the setting missing from the Node.js installer", later({ installers: { ...installers, [MJS]: "const x = 1;\n" } }), 1);
+  problemsCount("the setting missing from the Mac installer", later({ installers: { ...installers, [MAC]: "x=1\n" } }), 1);
+  problemsCount("the setting only in a comment of an installer", later({ installers: { ...installers, [PS]: "# share-later\r\n" } }), 1);
+  problemsCount("the setting missing from the Windows uninstaller's list", later({ uninstallers: uninstallerText({ windows: 'set SETUP_FILES="app-dir" "gestalt"\r\n' }) }), 1);
+  problemsCount("the setting missing from the Mac uninstaller's list", later({ uninstallers: uninstallerText({ mac: "SETUP_FILES=(app-dir gestalt)\n" }) }), 1);
+  problemsCount("the setting missing from the guide's section", later({ guide: readGuide(guideText().replace("`share-later` setting", "setting")) }), 1);
+  problemsCount("no 'Share it later' heading", later({ guide: readGuide(guideText().replace("## Share it later", "## Share it afterwards")) }), 1);
+  problemsCount("the heading only mentioned, not a heading", later({ guide: readGuide(guideText().replace("## Share it later", "Share it later")) }), 1);
+
+  // The guide's quick-way text tells no Manager to type a bare tool command; Step 8's by-hand commands are the guide's.
+  problemsCount("a guide whose by-hand step holds the command", guideCommandProblems(readGuide(guideText())), 0);
+  problemsCount("a command in the quickest way", guideCommandProblems(readGuide(guideText().replace("Double-click it.", "Then type ms app share a@b.c"))), 1);
+  problemsCount("a command in the Share it later section", guideCommandProblems(readGuide(guideText().replace("Write `yes`", "Type `ms app share a@b.c` or write `yes`"))), 1);
+  problemsCount("a guide missing a quick-way section", guideCommandProblems(readGuide(guideText().replace("## The quickest way", "## Another way"))), 1);
+
+  // Every name of the table of settings is in the list of each uninstaller of its platforms.
+  const TABLE = [{ name: "gestalt", platform: "both" }, { name: "Update Mordecai.cmd", platform: "windows" }, { name: "Update Mordecai.command", platform: "mac" }];
+  const lists = (over = {}) => ({ windows: 'set SETUP_FILES="gestalt" "Update Mordecai.cmd"\r\n', mac: 'SETUP_FILES=(gestalt "Update Mordecai.command")\n', ...over });
+  problemsCount("a table with every name in its platforms' lists", settingsUninstallProblems(lists(), TABLE), 0);
+  problemsCount("a Windows-only name absent from the Mac list", settingsUninstallProblems(lists(), TABLE), 0);
+  problemsCount("a Mac-only name absent from the Windows list", settingsUninstallProblems(lists(), TABLE), 0);
+  problemsCount("a both name missing from the Windows list", settingsUninstallProblems(lists({ windows: 'set SETUP_FILES="Update Mordecai.cmd"\r\n' }), TABLE), 1);
+  problemsCount("a both name missing from the Mac list", settingsUninstallProblems(lists({ mac: 'SETUP_FILES=("Update Mordecai.command")\n' }), TABLE), 1);
+  problemsCount("a Windows-only name missing from the Windows list", settingsUninstallProblems(lists({ windows: 'set SETUP_FILES="gestalt"\r\n' }), TABLE), 1);
+  problemsCount("a Mac-only name missing from the Mac list", settingsUninstallProblems(lists({ mac: "SETUP_FILES=(gestalt)\n" }), TABLE), 1);
+  problemsCount("a Windows name in SETUP_FOLDERS", settingsUninstallProblems(lists({ windows: 'set SETUP_FILES="gestalt"\r\nset SETUP_FOLDERS="Update Mordecai.cmd"\r\n' }), TABLE), 0);
+  problemsCount("a new setting added to the table but to no list", settingsUninstallProblems(lists(), [...TABLE, { name: "newest", platform: "both" }]), 2);
+  holds("the table names share-later for both platforms", SETUP_SETTINGS.some((entry) => entry.name === SHARE_LATER && entry.platform === "both"));
+  holds("every platform of the table is windows, mac or both", SETUP_SETTINGS.every((entry) => ["windows", "mac", "both"].includes(entry.platform)));
+
+  // The rules on the real tree.
+  const realProblems = sharingRuleProblems({ read, files, codeLines, guide: readGuide(read("INSTALL.md")) });
+  for (const problem of realProblems) failures.push(problem);
+
   sharingFailures.fixtures = fixtures;
   return failures;
+}
+
+// ---- The rules that keep the sharing fix fixed (spec #295, ticket #303) ----
+// What the three routes say about sharing lives in the Module. These rules read the real tree (the installers, the two uninstallers and
+// INSTALL.md); each is shown red on a fixture first (sharingFailures above): no installer's words for a Manager name the setup tool's
+// command line, the link sentence is the Module's alone, the `share-later` setting is named everywhere it must be, and every name of the
+// table of setup-folder settings is in the list of each uninstaller of its platforms.
+export const MODULE_REL = "scripts/install/setup-check.mjs";
+export const INSTALLER_RELS = ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"];
+export const UNINSTALLER_RELS = { windows: "Uninstall-Mordecai.cmd", mac: "scripts/install/uninstall-mac.sh" };
+export const SHARE_LATER_HEADING = "Share it later";
+// The guide's quick-way text: the sections a Manager follows without a command line tool (Step 8's by-hand commands are the guide's).
+export const QUICK_WAY_HEADINGS = ["The quickest way", "The easy way: double-click the installer", SHARE_LATER_HEADING];
+export const LINK_SENTENCE = "Its link is copied";
+
+// The table of setup-folder settings: every name the installers write into the setup folder that the uninstallers' lists carry, with the
+// platforms that write it (windows, mac or both). Each name must be in the list of every uninstaller of its platforms, so the next
+// setting cannot strand an uninstall (docs/adr/0016's amendment). A new name joins this table in the change that first writes it.
+export const SETUP_SETTINGS = [
+  { name: "app-dir", platform: "both" },
+  { name: "installed-version", platform: "both" },
+  { name: "repo", platform: "both" },
+  { name: "branch", platform: "both" },
+  { name: "gestalt", platform: "both" },
+  { name: "check-updates", platform: "both" },
+  { name: SHARE_LATER, platform: "both" },
+  { name: "package.json", platform: "both" },
+  { name: "package-lock.json", platform: "both" },
+  { name: "ms-error.txt", platform: "both" },
+  { name: "Update Mordecai.cmd", platform: "windows" },
+  { name: "Uninstall Mordecai.cmd", platform: "windows" },
+  { name: "check-update.ps1", platform: "windows" },
+  { name: "npm-error.txt", platform: "windows" },
+  { name: "git-error.txt", platform: "windows" },
+  { name: "Update Mordecai.command", platform: "mac" },
+  { name: "Uninstall Mordecai.command", platform: "mac" },
+  { name: "check-update.sh", platform: "mac" },
+];
+
+const quoted = (list) => (list.match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"(.*)"$/, "$1"));
+/** The names an uninstaller removes from the setup folder: the Windows one's `set SETUP_FILES=` and `set SETUP_FOLDERS=` lines, the Mac one's `SETUP_FILES=(...)`. */
+export function uninstallerNames(platform, text) {
+  const body = String(text).replace(/\r\n/g, "\n");
+  if (platform === "windows") return [...body.matchAll(/^set SETUP_(?:FILES|FOLDERS)=(.*)$/gim)].flatMap((m) => quoted(m[1]));
+  return quoted(/^SETUP_FILES=\(([^)]*)\)/m.exec(body)?.[1] ?? "");
+}
+
+/** The names of the table that an uninstaller of their platform lacks in its list, as one problem each. `uninstallers` is { windows: text, mac: text }. */
+export function settingsUninstallProblems(uninstallers, table = SETUP_SETTINGS, rels = UNINSTALLER_RELS) {
+  const problems = [];
+  for (const platform of ["windows", "mac"]) {
+    const have = uninstallerNames(platform, uninstallers[platform] ?? "");
+    for (const { name } of table.filter((entry) => entry.platform === "both" || entry.platform === platform)) {
+      if (!have.includes(name)) problems.push(`${rels[platform]}: its list of setup-folder files lacks ${name}; the uninstaller would leave it behind (SETUP_SETTINGS in tests/lint/installer-sharing.mjs, docs/adr/0016).`);
+    }
+  }
+  return problems;
+}
+
+// The setup tool's command line as a Manager would be told to type it. Case matters: the real calls are Invoke-Ms, ms(...), ms.read(...),
+// ms_call, ms_with_retry and ms_read, none of which is a lowercase `ms` word followed by a space and app.
+const BARE_TOOL_COMMAND = /(?<![\w.-])ms\s+app\b/;
+/** The code lines of an installer file whose words name the setup tool's command line (`ms app ...`). Comments and the real tool calls are not words for a Manager. */
+export function toolWordsProblems(rel, text, codeLines) {
+  return codeLines(rel, text)
+    .filter(({ line }) => BARE_TOOL_COMMAND.test(line))
+    .map(({ n }) => `${rel}:${n}: a word for a Manager names the setup tool's command line (ms app ...); setup installs the tool in its own folder, so a Manager who types it gets "not recognized". Say what to do in words, or point to INSTALL.md.`);
+}
+
+/** The sentence "Its link is copied" is the Module's alone: no code line of an installer holds it, and the Module holds it. `files` is { rel: text }. */
+export function linkSentenceProblems(files, codeLines, module = MODULE_REL) {
+  const problems = [];
+  for (const [rel, text] of Object.entries(files)) {
+    const holders = codeLines(rel, text).filter(({ line }) => line.includes(LINK_SENTENCE));
+    if (rel === module) {
+      if (!holders.length) problems.push(`${rel}: the Module holds no "${LINK_SENTENCE}" sentence; every route's closing words come from it.`);
+    } else for (const { n } of holders) problems.push(`${rel}:${n}: holds "${LINK_SENTENCE}"; that sentence lives in the Module (${module}), which says it for every route.`);
+  }
+  return problems;
+}
+
+/** The blocks of INSTALL.md under a heading (the heading's own block and those after it, up to the next heading), from the guide reader's blocks; null when there is no such heading. */
+export function guideSection(guide, heading) {
+  const isHeading = (block) => /^#{1,6}\s/.test(block.text);
+  const at = guide.blocks.findIndex((block) => isHeading(block) && block.text.split("\n")[0].replace(/^#{1,6}\s+/, "").trim() === heading);
+  if (at < 0) return null;
+  const rest = guide.blocks.slice(at + 1);
+  const end = rest.findIndex(isHeading);
+  return [guide.blocks[at], ...(end < 0 ? rest : rest.slice(0, end))];
+}
+
+/** The quick-way text of the guide tells a Manager to type no bare tool command: no `ms app ...` in those sections. */
+export function guideCommandProblems(guide, headings = QUICK_WAY_HEADINGS) {
+  const problems = [];
+  for (const heading of headings) {
+    const section = guideSection(guide, heading);
+    if (!section) problems.push(`INSTALL.md: has no section headed "${heading}".`);
+    else for (const block of section) if (BARE_TOOL_COMMAND.test(block.text)) problems.push(`INSTALL.md:${block.line}: the section "${heading}" tells a Manager to type a bare tool command (ms app ...); the quickest way installs no such command (Step 8's are for the by-hand guide).`);
+  }
+  return problems;
+}
+
+/**
+ * The `share-later` setting is named in all three installers (a code line holds the name, or the Module's SHARE_LATER constant), in both
+ * uninstallers' lists, and in INSTALL.md under a heading "Share it later", which the closing words point to.
+ * `installers` is { rel: text }, `uninstallers` { windows: text, mac: text }, `guide` what readGuide returned.
+ */
+export function shareLaterProblems({ installers, uninstallers, guide, codeLines, rels = UNINSTALLER_RELS }) {
+  const problems = [];
+  for (const [rel, text] of Object.entries(installers)) {
+    if (!codeLines(rel, text).some(({ line }) => line.includes(SHARE_LATER) || /\bSHARE_LATER\b/.test(line))) problems.push(`${rel}: never names the setting ${SHARE_LATER}; each route reads and writes it (spec #295).`);
+  }
+  for (const platform of ["windows", "mac"]) {
+    if (!uninstallerNames(platform, uninstallers[platform] ?? "").includes(SHARE_LATER)) problems.push(`${rels[platform]}: its list of setup-folder files lacks ${SHARE_LATER}; uninstalling after a refused share would leave the folder.`);
+  }
+  const section = guideSection(guide, SHARE_LATER_HEADING);
+  if (!section) problems.push(`INSTALL.md: has no section headed "${SHARE_LATER_HEADING}"; the closing words point to it.`);
+  else if (!section.some((block) => block.text.includes(SHARE_LATER))) problems.push(`INSTALL.md:${section[0].line}: the section "${SHARE_LATER_HEADING}" never names the setting ${SHARE_LATER}.`);
+  const pointed = /see "([^"]+)" in INSTALL\.md/.exec(shareClosing("just-me", "", true).after)?.[1];
+  if (pointed !== SHARE_LATER_HEADING) problems.push(`the closing words (setup-check.mjs shareClosing just-me) point to ${JSON.stringify(pointed)}, not to the heading "${SHARE_LATER_HEADING}" of INSTALL.md.`);
+  return problems;
+}
+
+/** Every rule of this ticket on the real tree: `read(rel)` returns a file's text, `files` is the installer lint's list of installer files, `guide` what readGuide returned for INSTALL.md. */
+export function sharingRuleProblems({ read, files, codeLines, guide }) {
+  const problems = [];
+  const texts = Object.fromEntries(files.map((rel) => [rel, read(rel)]));
+  for (const rel of files) problems.push(...toolWordsProblems(rel, texts[rel], codeLines));
+  problems.push(...linkSentenceProblems(texts, codeLines));
+  const uninstallers = { windows: read(UNINSTALLER_RELS.windows), mac: read(UNINSTALLER_RELS.mac) };
+  problems.push(...shareLaterProblems({ installers: Object.fromEntries(INSTALLER_RELS.map((rel) => [rel, texts[rel] ?? read(rel)])), uninstallers, guide, codeLines }));
+  problems.push(...settingsUninstallProblems(uninstallers));
+  problems.push(...guideCommandProblems(guide));
+  return problems;
 }
