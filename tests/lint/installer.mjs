@@ -223,8 +223,10 @@ import {
   NPM_PHRASES,
   REGISTER_NOTHING,
   REGISTER_TABLE,
+  SIGN_IN_LIMIT_SECONDS,
   SIGN_IN_NOTHING,
   SIGN_IN_TABLE,
+  limitWords,
 } from "../../scripts/install/setup-check.mjs";
 // Git Credential Manager 3's 80-column wrap, as the harness's stand-in helper plays it (gcm-blocked-wrapped): one copy, so the
 // fixtures below and the harness scenarios read the same wrap.
@@ -2336,6 +2338,17 @@ export const SIGN_IN_NEXT_WORDS = `Next, a browser opens. Sign in with your Micr
 export const SIGN_IN_GUIDE_HEAD = "For your IT admin: setup signs in twice.";
 export const SIGN_IN_GUIDE_CLAUSES = ["compliant or joined device", "first sign-in", "default browser", "Microsoft Edge signed in to the work profile", "Chrome with the Microsoft Single Sign On extension"];
 export const SIGN_IN_STAYS_CLAUSES = ["setup tool's own sign-in", "shows that account", '"Use a different account"'];
+// The time-limit row's guide key (SIGN_IN_TABLE's time-limit row). That row and the IT paragraph name the limit in force, which comes from
+// one constant (SIGN_IN_LIMIT_SECONDS, worded by limitWords): every duration either names is that one, so a new limit can't leave the
+// guide behind.
+const SIGN_IN_LIMIT_KEY = SIGN_IN_TABLE.find((row) => row.cause === "time-limit").key;
+const DURATION = /\b\d+\s+(?:second|minute|hour)s?\b/g;
+function limitProblems(text, where) {
+  const want = limitWords(SIGN_IN_LIMIT_SECONDS);
+  const found = squash(text).match(DURATION) ?? [];
+  if (!found.length) return [`${where} names no time limit: it says the limit, ${want} (SIGN_IN_LIMIT_SECONDS, #355).`];
+  return found.filter((words) => words !== want).map((words) => `${where} says "${words}": the sign-in's limit is ${want} (SIGN_IN_LIMIT_SECONDS, #355).`);
+}
 const SIGN_IN_ROUTES = ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"];
 const readSignInRoutes = () => Object.fromEntries(SIGN_IN_ROUTES.map((rel) => [rel, fs.readFileSync(path.join(APP, rel), "utf8")]));
 export function signInGuideProblems(guide, routes = readSignInRoutes()) {
@@ -2359,7 +2372,13 @@ export function signInGuideProblems(guide, routes = readSignInRoutes()) {
   else if (!guide.items.some((item) => within(step2, item) && squash(item.text).includes(SIGN_IN_TAB_CLAUSE))) problems.push(`${GUIDE_REL}:${step2[0]}: Step 2 doesn't say to ${SIGN_IN_TAB_CLAUSE} (#360).`);
   const paragraphs = findGuideRow(guide, { paragraphStart: SIGN_IN_GUIDE_HEAD });
   if (paragraphs.length !== 1) problems.push(`${GUIDE_REL}: ${paragraphs.length} paragraphs start with "${SIGN_IN_GUIDE_HEAD}", expected one, under "Before you start".`);
-  else for (const clause of SIGN_IN_GUIDE_CLAUSES) if (!squash(paragraphs[0].text).includes(clause)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${SIGN_IN_GUIDE_HEAD}" doesn't say "${clause}" (#360).`);
+  else {
+    for (const clause of SIGN_IN_GUIDE_CLAUSES) if (!squash(paragraphs[0].text).includes(clause)) problems.push(`${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${SIGN_IN_GUIDE_HEAD}" doesn't say "${clause}" (#360).`);
+    problems.push(...limitProblems(paragraphs[0].text, `${GUIDE_REL}:${paragraphs[0].line}: the paragraph "${SIGN_IN_GUIDE_HEAD}"`));
+  }
+  const limitRows = guide.rows.filter((row) => row.first.includes(SIGN_IN_LIMIT_KEY));
+  if (limitRows.length !== 1) problems.push(`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${limitRows.length} rows keyed "${SIGN_IN_LIMIT_KEY}", expected one (#355).`);
+  else problems.push(...limitProblems(limitRows[0].whole, `${GUIDE_REL}:${limitRows[0].line}: the row keyed "${SIGN_IN_LIMIT_KEY}"`));
   const uninstall = section("Uninstalling Mordecai");
   const staysAt = uninstall ? guide.items.find((item) => within(uninstall, item) && item.text.trim() === "What stays:") : null;
   if (!staysAt) problems.push(`${GUIDE_REL}: no "What stays:" list under "## Uninstalling Mordecai" (#360).`);
@@ -3635,6 +3654,9 @@ function lint() {
     ["signed out", statusOf([], null), { state: "signed-out", account: "" }, 1, ""],
     ["a name that isn't a plain account name", statusOf(['x" & del %TEMP%'], 'x" & del %TEMP%'), { state: "unnamed", account: "" }, 1, ""],
     ["signed in, no account listed", '{"success":true,"signedIn":true,"activeAccount":null,"accounts":[]}', { state: "unnamed", account: "" }, 1, ""],
+    // One account held but none marked active: no account is named (spec #354: named is the active account's plain name), so the account
+    // command, the upload words and the stops name the same account on all three routes (none here).
+    ["one account held, none active", statusOf(["ana@contoso.example"], null), { state: "unnamed", account: "" }, 1, ""],
     ["nothing", "", { state: "signed-out", account: "" }, 1, ""],
   ];
   for (const [what, text, want, exit, stdout] of STATE_TESTS) {
@@ -3642,6 +3664,16 @@ function lint() {
     if (JSON.stringify(got) !== JSON.stringify(want)) failures.push(`self-test: accountState (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
     const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "account"], { input: text, encoding: "utf8" });
     if (run.status !== exit || run.stdout !== stdout) failures.push(`self-test: setup-check.mjs account (${what}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}, expected ${exit} and ${JSON.stringify(stdout)}`);
+  }
+  // One account reading for every route: activeAccount (#214's name) is accountState's account for every status above, and the
+  // no-PowerShell route reads the account it names in the upload words and the stops only through accountState, as the account command
+  // the PowerShell and Mac routes call does.
+  for (const text of [...ACCOUNT_TESTS.map(([t]) => t), ...STATE_TESTS.map(([, t]) => t)]) {
+    if (activeAccount(text) !== accountState(text).account) failures.push(`self-test: activeAccount gave ${JSON.stringify(activeAccount(text))} but accountState named ${JSON.stringify(accountState(text).account)}, for: ${JSON.stringify(text)}`);
+  }
+  {
+    const route = fs.readFileSync(path.join(APP, "scripts/install/install-windows.mjs"), "utf8");
+    if (/\bactiveAccount\(/.test(route)) failures.push("scripts/install/install-windows.mjs: read the account with accountState(...).account, as the account command does, not activeAccount");
   }
   // The question's words (accountWords, account-words): the paragraphs, then the options; the command prints the paragraphs one a line,
   // an empty line, then the options one a line. A named question with no plain name gives the unnamed words; an unknown kind exits 2.
@@ -5896,6 +5928,9 @@ function lint() {
     expectProblems("Step 2 without the tab clause", signInGuideProblems(readGuide(real.replace(step2, step2.replace(loose(SIGN_IN_TAB_CLAUSE), "come back here"))), routes), 1);
     expectProblems("the tab clause wrapped over two lines in Step 2 still counts", signInGuideProblems(readGuide(real.replace(step2, step2.replace(loose(SIGN_IN_TAB_CLAUSE), SIGN_IN_TAB_CLAUSE.replace("browser tab", "browser\n  tab")))), routes), 0);
     expectProblems("the tab clause only outside Step 2", signInGuideProblems(readGuide(real.replace(step2, step2.replace(loose(SIGN_IN_TAB_CLAUSE), "come back here")).replace("## Step 2: Sign in", `Also ${SIGN_IN_TAB_CLAUSE}.\n\n## Step 2: Sign in`)), routes), 1);
+    expectProblems("an IT paragraph that names another limit", signInGuideProblems(readGuide(real.replace(/after\s+10\s+minutes/, "after 5 minutes")), routes), 1);
+    expectProblems("a time-limit row that names another limit", signInGuideProblems(readGuide(real.replace("waited 10 minutes", "waited 5 minutes")), routes), 1);
+    expectProblems("a time-limit row that names no limit", signInGuideProblems(readGuide(real.replace("waited 10 minutes", "waited")), routes), 1);
     expectProblems("an IT paragraph without the Edge clause", signInGuideProblems(readGuide(real.replace(loose(SIGN_IN_GUIDE_CLAUSES[3]), "a browser")), routes), 1);
     expectProblems("no IT sign-in paragraph", signInGuideProblems(readGuide(real.replace(`**${SIGN_IN_GUIDE_HEAD}**`, "**For IT.**")), routes), 1);
     expectProblems("What stays without the sign-in item", signInGuideProblems(readGuide(real.replace(stays, stays.replace(loose('"Use a different account"'), "another way"))), routes), 1);

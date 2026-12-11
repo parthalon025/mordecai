@@ -51,7 +51,7 @@
 //     0  the line a stop adds after "Microsoft said:" is printed (errorLine below)
 //     1  the text holds no such line: nothing is printed, and the stop says only its own words
 //   <ms auth status --json> | node scripts/install/setup-check.mjs account
-//     0  the account the tool says is signed in is printed (activeAccount below), for the words before the upload
+//     0  the account accountState names (the active one) is printed, for the words before the upload and the stops' account sentences
 //     1  it names none: the words say "the same work or school account you used at the start"
 //     3  more than one account is held and none is chosen (accountState below: several)
 //   node scripts/install/setup-check.mjs account-words <named|unnamed|several|logout-failed> [<account>]
@@ -59,7 +59,8 @@
 //        a line (none for several and logout-failed); 2  usage (an unknown kind)
 //   node scripts/install/setup-check.mjs account-tail connect [<account>]
 //     0  the connector stop's account sentence is printed (accountTail below), for after the shell's connector sentence; 2  usage
-//        (an unknown step, or none). ms-stop takes --account <account> for the register and sign-in stops' account sentences.
+//        (an unknown step, or none). ms-stop takes --account <account> for the register stop's account sentence (the sign-in stop's names
+//     no account).
 //   <what git push printed on its error stream> | node scripts/install/setup-check.mjs git-retry [<kinds already tried>]
 //     0  setup uploads once more (uploadRetry below): "<kind> <seconds to wait> <line to show>" is printed, the kind "sign-in"
 //        (the host refused a sign-in and no sign-in window was closed) or "check-timeout" (a check on Microsoft's side timed
@@ -877,35 +878,12 @@ function errorReason(text) {
   return red ?? lines.find((line) => /^error:/i.test(line) || /\b[A-Za-z]*Error: \S/.test(line)) ?? lines[lines.length - 1] ?? "";
 }
 
-/**
- * The account `ms auth status --json` reports as active: activeAccount.username, else the username of the account marked
- * isActive. "" when nobody is signed in, the text isn't that JSON, or the name isn't an account name (a work or school
- * account is name@domain; anything else could hold characters a shell or cmd.exe would read).
- */
-export function activeAccount(text) {
-  const all = String(text ?? "");
-  const tries = all.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.startsWith("{"));
-  if (all.includes("{")) tries.push(all.slice(all.indexOf("{"), all.lastIndexOf("}") + 1));
-  for (const json of tries) {
-    let status;
-    try {
-      status = JSON.parse(json);
-    } catch {
-      continue;
-    }
-    if (!status || typeof status !== "object" || status.signedIn === false) return "";
-    const name = status.activeAccount?.username ?? (Array.isArray(status.accounts) ? status.accounts.find((a) => a?.isActive)?.username : undefined);
-    return accountName(name);
-  }
-  return "";
-}
-
 const accountName = (name) => (typeof name === "string" && /^[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}$/.test(name) ? name : "");
 
 /**
  * Which accounts `ms auth status --json` says the setup tool holds (spec #354): { state, account }, the state one of
  *   signed-out  it says nobody is signed in, or the text isn't that JSON
- *   named       an account is active (or the only one held), and `account` is its plain name (accountName)
+ *   named       an account is active, and `account` is its plain name (accountName)
  *   unnamed     signed in, but with no name setup can use (a name a shell or cmd.exe could read, or none listed)
  *   several     more than one account is held and none is active: every call that needs a token fails then
  * The routes ask before registering only after the tool said someone is signed in, and ask the unnamed question for anything but
@@ -924,9 +902,11 @@ export function accountState(text) {
     }
     if (!status || typeof status !== "object" || status.signedIn === false) break;
     const held = Array.isArray(status.accounts) ? status.accounts.filter((a) => a && typeof a === "object") : [];
-    const active = status.activeAccount ?? held.find((a) => a.isActive) ?? (held.length === 1 ? held[0] : null);
-    if (active) {
-      const account = accountName(active.username);
+    // The active account: activeAccount, else the account marked isActive. One account held but none marked is not named (the tool
+    // hasn't said it is the one it uses).
+    const marked = held.find((a) => a.isActive);
+    if (status.activeAccount || marked) {
+      const account = accountName(status.activeAccount?.username ?? marked?.username);
       return { state: account ? "named" : "unnamed", account };
     }
     if (held.length > 1) return { state: "several", account: "" };
@@ -934,6 +914,13 @@ export function accountState(text) {
   }
   return { state: "signed-out", account: "" };
 }
+
+/**
+ * The account `ms auth status --json` reports as active, for #214's words before the upload: accountState's account, so every route
+ * names the same one. "" when nobody is signed in, the text isn't that JSON, or the name isn't an account name (a work or school
+ * account is name@domain; anything else could hold characters a shell or cmd.exe would read).
+ */
+export const activeAccount = (text) => accountState(text).account;
 
 /** The kinds of words accountWords gives (the account-words command's first word). */
 export const ACCOUNT_WORD_KINDS = ["named", "unnamed", "several", "logout-failed"];
@@ -1168,7 +1155,7 @@ function signInClause(account) {
  * The words setup shows before its upload, where Git Credential Manager may ask for a sign-in of its own, one paragraph an item:
  * on a first install ("first") the lead line and the advice (the window shows them as one line, a dialog as two paragraphs),
  * on an update ("update") one line. `window` names the window setup runs in, as the advice says it ("the black window", "the
- * Terminal window", "this window"); `account` is the account setup signed in with (activeAccount). With no account name, the
+ * Terminal window", "this window"); `account` is the account the `account` command printed (accountState). With no account name, the
  * words say to use the same work or school account as at the start.
  */
 export function uploadWords(kind, window, account = "") {
@@ -1999,7 +1986,7 @@ function programsUnder(pid, pgrep = (id) => spawnSync(PGREP, ["-P", String(id)],
 }
 
 /** Whether a process id still runs (signal 0 asks without signalling; EPERM: it runs, as someone else). */
-function stillRuns(pid) {
+export function stillRuns(pid) {
   try {
     process.kill(pid, 0);
     return true;
@@ -2010,13 +1997,22 @@ function stillRuns(pid) {
 
 /**
  * Ends a call and every program it started, and resolves when that is done: on Windows %SystemRoot%\System32\taskkill.exe /T /F /PID <pid>
- * (it collects the tree, then ends it); elsewhere every program under the call is collected first (pgrep -P, followed down), then each and
+ * (it collects the tree, then ends it; when taskkill can't run or fails, the call itself is ended); elsewhere every program under the call is collected first (pgrep -P, followed down), then each and
  * the call get a polite signal and, when any still runs after KILL_GRACE_SECONDS, a forced one, through Node.js's own process.kill, never a
  * kill command. It resolves once all are gone or the forced signal went, so a program that ignores the polite one never outlives setup (#357).
  */
 function endTree(pid, { platform = process.platform, env = process.env } = {}) {
   if (platform === "win32") {
-    spawnSync(taskkillExe(env), ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
+    const ended = spawnSync(taskkillExe(env), ["/T", "/F", "/PID", String(pid)], { stdio: "ignore", windowsHide: true });
+    // taskkill that couldn't run (an application control policy, a SystemRoot that names another folder) or didn't end the call: end at
+    // least the call the runner waits on, so its exit comes and setup never hangs (#355).
+    if (ended.error || ended.status !== 0) {
+      try {
+        process.kill(pid, "SIGKILL");
+      } catch {
+        /* already gone */
+      }
+    }
     return Promise.resolve();
   }
   const all = [...programsUnder(pid), pid];
@@ -2046,7 +2042,7 @@ function endTree(pid, { platform = process.platform, env = process.env } = {}) {
 
 /**
  * A time-limited call (spec #354): spawns `file` with `args` and spawn's `options` (the caller's standard streams; `capture` pipes standard
- * output and returns it as `stdout`), and when `seconds` pass before the call ends, ends it and every program it started (endTree), calls
+ * output and returns it as `stdout`), and when `seconds` pass before the call ends, ends it and every program it started (endTree), then calls
  * `marker(SIGN_IN_MARKER + "\n")` when the caller gave one (tee-errors writes it to the errors file; a caller with none gets no marker line),
  * and answers code SIGN_IN_TIMED_OUT. It ends nothing when the call has already exited. The call stays in this process's group, so Ctrl+C and
  * closing the window end it as they end setup. `started(child)` sees the call as it starts (tee-errors reads its error stream there).
@@ -2068,8 +2064,8 @@ export function runWithLimit(file, args, { seconds = signInSeconds(), options = 
     const timer = setTimeout(() => {
       if (exited || child.exitCode !== null || child.signalCode !== null) return;
       timedOut = true;
-      ended = endTree(child.pid, { platform, env });
-      if (marker) marker(`${SIGN_IN_MARKER}\n`);
+      // The marker once the tree is ended, so it is the errors file's last line on every system (a tool may say something as it ends).
+      ended = endTree(child.pid, { platform, env }).then(() => marker?.(`${SIGN_IN_MARKER}\n`));
     }, seconds * 1000);
     child.on("error", (error) => {
       clearTimeout(timer);
@@ -3738,7 +3734,8 @@ function main([command, ...args]) {
     // ms-stop register with-id|no-id [windows|mac [<fallback clause>]], the tool's error text on standard input. An unknown step or path is
     // usage, exit 2. Any other error is exit 1 with nothing printed: the shell keeps its fallback clause and the "Microsoft said:" line.
     // ms-stop sign-in [windows|mac [<fallback clause>]]: the sign-in step has no path word. --account <account> (#359), anywhere among the
-    // words: the account accountState read, which the account sentence names ("" or none: the unnamed form).
+    // words, is for the register stop's account sentence: the account accountState read ("" or none: the unnamed form). The sign-in
+    // stop's account sentence names no account, so the sign-in step ignores it.
     const at = args.indexOf("--account");
     if (at >= 0 && at + 1 >= args.length) {
       console.log("Usage: --account needs the account after it (\"\" for none)");
