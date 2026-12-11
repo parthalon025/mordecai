@@ -91,6 +91,15 @@ Expect "two deploys where one is wanted are reported, naming the count (got: $tw
 $none = @(Test-MsCallCounts @($play) @{ '^app deploy$' = 1 })
 Expect "no deploy where one is wanted is reported (got: $none)" ($none.Count -eq 1 -and $none[0] -match '0 time')
 Expect 'no counts asked for: no problem' (@(Test-MsCallCounts @($deploy, $deploy) $null).Count -eq 0)
+# Every phase that runs the Update icon to the end publishes once and holds the shared not-shown lines (spec #330, story 17), as the
+# Mac self-test holds its update-icon phases: a scenario added without them would let an icon that ran the update twice pass.
+$Scenarios = . (Join-Path $PSScriptRoot 'scenarios.ps1')
+foreach ($name in $Scenarios.Keys) {
+  foreach ($ph in @($Scenarios[$name].Phases | Where-Object { $_.Entry -eq 'update-icon' -and -not $_.ExpectStop })) {
+    $missing = @($UpdateIconNotShown | Where-Object { $_ -notin @($ph.NotSaw) })
+    Expect "$name holds one app deploy and the shared not-shown lines (`$OneDeploy, `$UpdateIconNotShown) in its update-icon phase" ($ph.MsCallCounts -and $ph.MsCallCounts['^app deploy$'] -eq 1 -and -not $missing.Count)
+  }
+}
 
 # ---- The verdict of a run that didn't finish ----
 
@@ -144,6 +153,9 @@ foreach ($declared in 'ps', 'node') {
   $none = & $route $neither $declared
   Expect "a run where neither route started is reported on a $declared phase (got: $none)" ($none.Count -eq 1 -and $none[0] -match 'neither route started')
 }
+# A hand-over cmd couldn't read (a ^ in the path): the verdict carries the black window's last line, which says why.
+$cantFind = & $route ([pscustomobject]@{ LastDialog = $null; Transcript = "The system cannot find the path specified.`r`n`r`nPress any key to continue . . . `r`n" }) 'node'
+Expect "a run that ended on cmd's own message names it (got: $cantFind)" ($cantFind.Count -eq 1 -and $cantFind[0] -match "the black window's last line: The system cannot find the path specified\.$")
 # A phase that must stop before either route (Install-Mordecai.cmd with nothing of Mordecai beside it): neither is right, and
 # either route's start is reported.
 $unzipFirst = [pscustomobject]@{ LastDialog = $null; Transcript = "Mordecai isn't unzipped yet.`r`n`r`nPress any key to continue . . . `r`n" }
@@ -453,6 +465,181 @@ Expect 'a stop with every private detail hidden passes' (@(Test-NoPrivateText $c
 foreach ($leak in @("fatal: Authentication failed for 'http://127.0.0.1:61234/a.git/'", 'the repository 5a1c7e6b-2f3d-4c8a-9b1e-0d2c3b4a5f6e',
     "could not open 'C:\Temp\mordecai-harness\upload-blocked-ps-1\home\Documents'", "could not open 'C:/Temp/mordecai-harness/upload-blocked-ps-1/home/Documents'")) {
   Expect "a stop showing '$leak' is red" (@(Test-NoPrivateText "$cleanStop $leak" $privateSandbox).Count -eq 1)
+}
+
+# ---- Where the app folder goes (Folder), and the checks beside it: the network form, the Windows folder, npm ----
+
+$folderScratch = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-folder-$PID"
+New-Item -ItemType Directory -Force -Path $folderScratch | Out-Null
+try {
+  # A made-up release zip (Mordecai-9.9.9/ with the two files the entries start) and a made-up sandbox.
+  $release = Join-Path $folderScratch 'release\Mordecai-9.9.9'
+  New-Item -ItemType Directory -Force -Path $release | Out-Null
+  [IO.File]::WriteAllText((Join-Path $release 'Install-Mordecai.cmd'), "@echo off`r`n")
+  [IO.File]::WriteAllText((Join-Path $release 'Get-Mordecai.cmd'), "@echo off`r`n")
+  $zip = Join-Path $folderScratch 'Mordecai.zip'
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $folderScratch 'release'), $zip, [IO.Compression.CompressionLevel]::Fastest, $false)
+  $fixture = [pscustomobject]@{ Dir = Join-Path $folderScratch 'sandbox'; Home = Join-Path $folderScratch 'sandbox\home'; Harness = Join-Path $folderScratch 'sandbox\harness' }
+  foreach ($d in 'home\Documents', 'home\Downloads', 'harness') { New-Item -ItemType Directory -Force -Path (Join-Path $fixture.Dir $d) | Out-Null }
+
+  # Folder: the app folder relative to the sandbox, unzipped only when missing, the file the harness starts inside it; the user
+  # folder stays as it was. A name with an &, a ^, a ; or a [ ] is a name, not a pattern.
+  foreach ($name in 'OneDrive - Smith & Jones\Documents\Mordecai', 'a^b;c\Mordecai', 'Smith [Jones]\Documents\Mordecai') {
+    $entry = Get-PackageEntry $fixture ([pscustomobject]@{ Folder = $name }) $zip '9.9.9'
+    $want = [IO.Path]::GetFullPath((Join-Path $fixture.Dir $name))
+    Expect "Folder '$name': the started file is Install-Mordecai.cmd in that folder (got: $($entry.File))" ($entry.File -eq (Join-Path $want 'Install-Mordecai.cmd') -and $entry.AppDir -eq $want -and (Test-Path -LiteralPath $entry.File))
+    [IO.File]::WriteAllText((Join-Path $want 'kept.txt'), 'x')
+    $again = Get-PackageEntry $fixture ([pscustomobject]@{ Folder = $name }) $zip '9.9.9'
+    Expect "Folder '$name': a folder that is there is not unzipped again" ($again.AppDir -eq $want -and (Test-Path -LiteralPath (Join-Path $want 'kept.txt')))
+    $getter = Get-GetterEntry $fixture ([pscustomobject]@{ Folder = $name }) $zip '9.9.9'
+    Expect "Folder '$name': get-mordecai starts the getter in Downloads, with that folder as the app folder (got: $($getter.AppDir))" ($getter.AppDir -eq $want -and $getter.File -eq (Join-Path $fixture.Home 'Downloads\Get-Mordecai.cmd') -and (Test-Path -LiteralPath $getter.File))
+  }
+  $madeFor = Get-GetterEntry $fixture ([pscustomobject]@{ Folder = 'a & b\Fresh\Mordecai' }) $zip '9.9.9'
+  Expect "Folder: get-mordecai makes the folder when it is missing, so the getter honours MORDECAI_DIR (got: $($madeFor.AppDir))" ((Test-Path -LiteralPath $madeFor.AppDir -PathType Container) -and @(Get-ChildItem -LiteralPath $madeFor.AppDir -Force).Count -eq 0)
+  Expect 'Folder: the user folder, setup folder and temporary folder stay clean (Documents holds nothing)' (@(Get-ChildItem -LiteralPath (Join-Path $fixture.Home 'Documents') -Force).Count -eq 0)
+  $plain = Get-PackageEntry $fixture ([pscustomobject]@{}) $zip '9.9.9'
+  Expect "no Folder: the package entry is as it was, Documents\Mordecai-<version> in the user folder (got: $($plain.AppDir))" ($plain.AppDir -eq (Join-Path $fixture.Home 'Documents\Mordecai-9.9.9') -and (Test-Path -LiteralPath $plain.File))
+  Expect 'no Folder: the getter entry is as it was, Mordecai in the user folder' ((Get-GetterEntry $fixture ([pscustomobject]@{}) $zip '9.9.9').AppDir -eq (Join-Path $fixture.Home 'Mordecai'))
+  foreach ($bad in 'C:\Mordecai', '..\Mordecai', 'a\..\..\b') {
+    $refused = try { Resolve-AppFolder $fixture $bad; 'no error' } catch { $_.Exception.Message }
+    Expect "Folder '$bad' is refused (got: $refused)" ($refused -match 'inside the sandbox')
+  }
+
+  # Network: the folder's network form, and why a run from it can't go ahead (harness failure, exit code 2, never green or red).
+  Expect "the network form of a path on E: is \\<this computer>\E$\... (got: $(Get-NetworkForm 'e:\a b\c'))" ((Get-NetworkForm 'e:\a b\c') -eq "\\$env:COMPUTERNAME\E`$\a b\c")
+  Expect 'the host is a parameter (a file server stands in for it by name)' ((Get-NetworkForm 'e:\a' 'fileserver') -eq '\\fileserver\E$\a')
+  Expect 'no problem on a computer that opens its share, not elevated' ($null -eq (Get-NetworkRunProblem 'E:\x\y' $false { param($share) $true }))
+  $noShare = Get-NetworkRunProblem 'E:\x\y' $false { param($share) $false }
+  Expect "a computer that can't open the share is a problem that names the share (got: $noShare)" ($noShare -match [regex]::Escape("\\$env:COMPUTERNAME\E`$") -and $noShare -match "can't open")
+  $elevated = Get-NetworkRunProblem 'E:\x\y' $true { param($share) $true }
+  Expect "an elevated run is a problem that says why (got: $elevated)" ($elevated -match 'elevated' -and $elevated -match 'Windows folder')
+  $elevatedOnly = Get-ElevatedRunProblem $true 'x'
+  Expect "an elevated run is refused for a WindowsFolder phase too, and a normal one is not (got: $elevatedOnly)" ($elevatedOnly -match 'elevated' -and $null -eq (Get-ElevatedRunProblem $false 'x'))
+  Expect 'the fallback folders are the Windows folder and Windows PowerShell''s own' ((Get-FallbackFolders).Count -eq 2 -and (Get-FallbackFolders)[1] -like '*\WindowsPowerShell\v1.0')
+  # A whole run on a computer that is elevated, or can't open its share, ends with exit code 2 and the reason: never green or red.
+  foreach ($case in @(@{ Fixture = 'elevated'; Says = 'this run is elevated' }, @{ Fixture = 'no-share'; Says = "can't open the administrative share" })) {
+    $env:MORDECAI_HARNESS_FIXTURE = $case.Fixture
+    try { $ran = (& pwsh -NoProfile -File (Join-Path $PSScriptRoot 'run.ps1') -Scenario 'unc-ps' 2>&1) -join "`n"; $ranExit = $LASTEXITCODE } finally { Remove-Item Env:MORDECAI_HARNESS_FIXTURE -ErrorAction SilentlyContinue }
+    Expect "a $($case.Fixture) computer ends a network scenario with exit code 2 and the reason (exit $ranExit; $ran)" ($ranExit -eq 2 -and $ran -match 'VERDICT: error' -and $ran -match [regex]::Escape($case.Says))
+  }
+  # run.ps1 throws the problem for a Network phase, which ends the run as a harness failure (VERDICT: error, exit code 2).
+  $liveProblem = Get-NetworkRunProblem (Join-Path $fixture.Dir 'x') (Test-Elevated)
+  Expect "this computer's own share opens when the run is not elevated (got: $liveProblem)" ((Test-Elevated) -or $null -eq $liveProblem)
+
+  # The Windows folder: none of the four files the stand-ins write may appear there. Red on a fixture with one in it.
+  $windows = Join-Path $folderScratch 'windows'
+  New-Item -ItemType Directory -Force -Path $windows | Out-Null
+  $windowsBefore = @(Get-WindowsFolderFootprint $windows)
+  Expect 'a Windows folder with none of the four: green' (@(Test-WindowsFolderClean $windowsBefore $windows).Count -eq 0)
+  foreach ($name in 'ms.config.json', 'node_modules', 'dist', '.git') {
+    $path = Join-Path $windows $name
+    if ($name -in 'ms.config.json') { [IO.File]::WriteAllText($path, '{}') } else { New-Item -ItemType Directory -Force -Path $path | Out-Null }
+    $found = @(Test-WindowsFolderClean $windowsBefore $windows)
+    Expect "$name in the Windows folder is red (got: $found)" ($found.Count -eq 1 -and $found[0] -match [regex]::Escape($name))
+    Expect "$name already there before the run is not the run's" (@(Test-WindowsFolderClean @(Get-WindowsFolderFootprint $windows) $windows).Count -eq 0)
+    Remove-Item -LiteralPath $path -Recurse -Force
+  }
+
+  # The no-npm-call check: red on a fixture with an npm call, green on one without.
+  $npmRed = @(Test-NoNpmCalls @([pscustomobject]@{ argv = @('install') }))
+  Expect "an npm call is red and names it (got: $npmRed)" ($npmRed.Count -eq 1 -and $npmRed[0] -match 'npm install')
+  Expect 'no npm call is green' (@(Test-NoNpmCalls @()).Count -eq 0)
+  Expect 'no npm log at all is green' (@(Test-NoNpmCalls $null).Count -eq 0)
+
+  # FAKE_NPM_BUILD=shim: the stand-in npm's install lays a stub vite and the launcher npm's own cmd-shim writes; `run build` goes to
+  # the real npm, which runs `vite build` through cmd.exe against that launcher. In a folder named with an & it exits 1 (cmd
+  # cuts the launcher's path at the &); in a clean one it exits 0 and the stub writes dist.
+  $fakeNpm = Join-Path $PSScriptRoot 'fake-npm.mjs'
+  $saved = @{ Build = $env:FAKE_NPM_BUILD; Update = $env:npm_config_update_notifier; Log = $env:FAKE_NPM_LOG }
+  try {
+    $env:FAKE_NPM_BUILD = 'shim'; $env:npm_config_update_notifier = 'false'; Remove-Item Env:FAKE_NPM_LOG -ErrorAction SilentlyContinue
+    foreach ($case in @(@{ Name = 'Smith & Jones'; Exit = 1 }, @{ Name = 'clean'; Exit = 0 })) {
+      $app = Join-Path $folderScratch "$($case.Name)\app"
+      New-Item -ItemType Directory -Force -Path $app | Out-Null
+      [IO.File]::WriteAllText((Join-Path $app 'package.json'), '{ "name": "app", "version": "1.0.0", "scripts": { "build": "vite build" } }')
+      Push-Location -LiteralPath $app
+      try {
+        $installed = (& node $fakeNpm install 2>&1) -join "`n"
+        $installExit = $LASTEXITCODE
+        $built = (& node $fakeNpm run build 2>&1) -join "`n"
+        $buildExit = $LASTEXITCODE
+      } finally { Pop-Location }
+      Expect "shim mode, folder '$($case.Name)': the install lays the stub vite and its launchers (exit $installExit; $installed)" ($installExit -eq 0 -and (Test-Path -LiteralPath (Join-Path $app 'node_modules\.bin\vite.cmd')) -and (Test-Path -LiteralPath (Join-Path $app 'node_modules\vite\package.json')))
+      Expect "shim mode, folder '$($case.Name)': the build exits $($case.Exit) (got $buildExit; $built)" ($buildExit -eq $case.Exit)
+      Expect "shim mode, folder '$($case.Name)': dist is $(if ($case.Exit -eq 0) { 'written' } else { 'not written' })" ((Test-Path -LiteralPath (Join-Path $app 'dist\index.html')) -eq ($case.Exit -eq 0))
+      if ($case.Exit -eq 1) { Expect "shim mode in an & folder fails the way a Manager sees it: cmd says it is not recognized (got: $built)" ($built -match 'is not recognized as an internal or external command') }
+    }
+    # Without the mode the stand-in npm is the plain fake: no launcher, and the build passes in the same & folder.
+    Remove-Item Env:FAKE_NPM_BUILD
+    $app = Join-Path $folderScratch 'Smith & Jones\plain'
+    New-Item -ItemType Directory -Force -Path $app | Out-Null
+    [IO.File]::WriteAllText((Join-Path $app 'package.json'), '{ "name": "app", "version": "1.0.0", "scripts": { "build": "vite build" } }')
+    Push-Location -LiteralPath $app
+    try { & node $fakeNpm install *> $null; & node $fakeNpm run build *> $null; $plainExit = $LASTEXITCODE } finally { Pop-Location }
+    Expect "without the mode the fake build passes in an & folder, as it always did (exit $plainExit)" ($plainExit -eq 0 -and -not (Test-Path -LiteralPath (Join-Path $app 'node_modules\.bin\vite.cmd')))
+  } finally {
+    foreach ($pair in @(@('FAKE_NPM_BUILD', $saved.Build), @('npm_config_update_notifier', $saved.Update), @('FAKE_NPM_LOG', $saved.Log))) {
+      if ($null -eq $pair[1]) { Remove-Item "Env:$($pair[0])" -ErrorAction SilentlyContinue } else { Set-Item "Env:$($pair[0])" $pair[1] }
+    }
+  }
+} finally { Remove-Item -LiteralPath $folderScratch -Recurse -Force -ErrorAction SilentlyContinue }
+
+# ---- A refused icon folder (spec #280): the deny hook, the key that names the folders expected empty, the sandbox's removal ----
+
+$iconScratch = Join-Path ([IO.Path]::GetTempPath()) "mordecai-selftest-icons-$PID"
+$iconBox = [pscustomobject]@{ Dir = (Join-Path $iconScratch 'sandbox'); Icons = (Join-Path $iconScratch 'sandbox\icons'); Denied = [Collections.Generic.List[string]]::new() }
+foreach ($d in 'Desktop', 'Programs') { New-Item -ItemType Directory -Force -Path (Join-Path $iconBox.Icons $d) | Out-Null }
+try {
+  # The hook denies the current user the right to create files in the named sandbox folders, and refuses any other folder.
+  Set-IconFolderDenied $iconBox @('Desktop')
+  $made = $true
+  try { [IO.File]::WriteAllText((Join-Path $iconBox.Icons 'Desktop\a.txt'), 'x') } catch { $made = $false }
+  Expect 'a denied icon folder refuses a new file' (-not $made)
+  $made = $true
+  try { [IO.File]::WriteAllText((Join-Path $iconBox.Icons 'Programs\a.txt'), 'x') } catch { $made = $false }
+  Expect 'the other icon folder still takes a new file' $made
+  $outside = Join-Path $iconScratch 'elsewhere'
+  New-Item -ItemType Directory -Force -Path $outside | Out-Null
+  foreach ($bad in @($outside, (Join-Path $iconBox.Icons '..\..\elsewhere'), 'C:\Windows\Temp\made-up', $iconBox.Dir)) {
+    $refused = $false
+    try { Set-IconFolderDenied $iconBox @($bad) } catch { $refused = $true }
+    Expect "the deny hook refuses a folder outside the sandbox's icon folders ($bad)" $refused
+  }
+  $made = $true
+  try { [IO.File]::WriteAllText((Join-Path $outside 'a.txt'), 'x') } catch { $made = $false }
+  Expect 'a folder the hook refused was left alone' $made
+  Set-IconFolderDenied $iconBox @('Programs')
+  Expect 'the hook records each folder it denied, once' ($iconBox.Denied.Count -eq 2)
+  # The sandbox's removal resets the rule first, then deletes.
+  Expect 'the sandbox is removed with the rule reset first' (Remove-Sandbox $iconBox)
+  Expect 'no folder is left after the removal' (-not (Test-Path -LiteralPath $iconBox.Dir))
+  # The key: the icon folders the install check expects to hold no icons. An unknown name is refused.
+  foreach ($bad in @('Documents', 'desktop2', '', 'Start menu', '..')) {
+    $refused = $false
+    try { [void](Assert-IconFolders @($bad)) } catch { $refused = $true }
+    Expect "the key refuses an unknown icon folder name '$bad'" $refused
+  }
+  Expect 'the key takes Desktop and Programs' ((Assert-IconFolders @('Desktop', 'Programs')) -join ',' -eq 'Desktop,Programs')
+  Expect 'the key hands each folder on as its own name, as the runner passes them to the check' (@(Assert-IconFolders @('Desktop', 'Programs')).Count -eq 2 -and @(Assert-IconFolders @('Desktop')).Count -eq 1 -and @(Assert-IconFolders @()).Count -eq 0)
+  # The icon check: the other folder is still required; a listed folder must hold none.
+  $checkBox = [pscustomobject]@{ Icons = (Join-Path $iconScratch 'check'); Setup = (Join-Path $iconScratch 'check-setup') }
+  foreach ($d in 'Desktop', 'Programs') { New-Item -ItemType Directory -Force -Path (Join-Path $checkBox.Icons $d) | Out-Null }
+  foreach ($n in 'Update Mordecai', 'Uninstall Mordecai') { [IO.File]::WriteAllText((Join-Path $checkBox.Icons "Programs\$n.cmd"), 'x') }
+  $none = @(Test-InstallIcons -Sandbox $checkBox -Route node -NoIcons @('Desktop'))
+  Expect "icons only in Programs pass when the Desktop is expected empty (got: $none)" ($none.Count -eq 0)
+  $both = @(Test-InstallIcons -Sandbox $checkBox -Route node)
+  Expect "icons only in Programs fail when the Desktop is required (got: $both)" ($both.Count -eq 2 -and $both[0] -match 'no .Update Mordecai. icon in Desktop')
+  [IO.File]::WriteAllText((Join-Path $checkBox.Icons 'Desktop\Update Mordecai.cmd'), 'x')
+  $stray = @(Test-InstallIcons -Sandbox $checkBox -Route node -NoIcons @('Desktop'))
+  Expect "an icon in a folder expected empty fails (got: $stray)" ($stray.Count -eq 1 -and $stray[0] -match 'Desktop')
+  $missing = @(Test-InstallIcons -Sandbox $checkBox -Route node -NoIcons @('Programs', 'Desktop'))
+  Expect "icons in a folder expected empty fail for each (got: $missing)" ($missing.Count -eq 3)
+} finally {
+  if (Test-Path -LiteralPath $iconScratch) {
+    foreach ($d in 'Desktop', 'Programs') { $p = Join-Path $iconBox.Icons $d; if (Test-Path -LiteralPath $p) { Reset-IconFolderDenied $p } }
+    Remove-Item -LiteralPath $iconScratch -Recurse -Force -ErrorAction SilentlyContinue
+  }
 }
 
 # A run starts as Node.js does on a computer nobody set up for a company network: none of Node.js's certificate settings

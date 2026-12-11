@@ -88,6 +88,11 @@ if errorlevel 1 goto finished
 if defined WINGET_HEX goto git_failed
 if exist "%ProgramFiles%\Git\cmd\git.exe" set "PATH=%PATH%;%ProgramFiles%\Git\cmd"
 where git >nul 2>&1
+if not errorlevel 1 goto have_git
+rem Git for Windows installs for one user into this folder when a standard user installs it. Looked at only here, after
+rem winget's code went in and Git still isn't found; rebuilding PATH from the registry was rejected (#320, decision 2).
+if exist "%LOCALAPPDATA%\Programs\Git\cmd\git.exe" set "PATH=%PATH%;%LOCALAPPDATA%\Programs\Git\cmd"
+where git >nul 2>&1
 if errorlevel 1 goto restart_needed
 :have_git
 

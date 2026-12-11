@@ -490,6 +490,61 @@ export function trackedRemote(appDir) {
   return { branch, remote: branch ? git("config", "--get", `branch.${branch}.remote`) : "" };
 }
 
+// ---- Apple's download mark on the Uninstall Mordecai icon (spec #280): macOS only, the Docker bash 3.2 job has no extended attributes ----
+// The Mac uninstaller in the unzipped release, and the icon setup copies from it to the setup folder and the Desktop.
+export const MAC_UNINSTALLER_SOURCE = "scripts/install/uninstall-mac.sh";
+export const MAC_UNINSTALL_ICON = "Uninstall Mordecai.command";
+export const DOWNLOAD_MARK_ATTRIBUTE = "com.apple.quarantine";
+// A well-formed mark, in Apple's semicolon form: flags, a hex time, the agent that downloaded it, a made-up UUID.
+export const DOWNLOAD_MARK = "0083;5f3e1a2b;Safari;1B2C3D4E-5F60-4718-9A2B-3C4D5E6F7A8B";
+export const DOWNLOAD_MARK_FORM = /^[0-9a-f]{4};[0-9a-f]{1,8};[^;]+;[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/i;
+// The two copies a phase's `noDownloadMark` may name: the Desktop's and the setup folder's.
+export const DOWNLOAD_MARK_COPIES = ["Desktop", "setup folder"];
+const macXattr = (args) => spawnSync("/usr/bin/xattr", args, { encoding: "utf8" });
+
+/** A file's download mark: its text, or null when it has none. Any other failure of xattr (no such file, no xattr) is thrown, not read as "no mark". */
+export function readDownloadMark(file, xattr = macXattr) {
+  const r = xattr(["-p", DOWNLOAD_MARK_ATTRIBUTE, file]);
+  if (r.status === 0) return String(r.stdout).replace(/\r?\n$/, "");
+  if (/No such xattr/.test(String(r.stderr))) return null;
+  throw new Error(`xattr -p ${DOWNLOAD_MARK_ATTRIBUTE} ${file} failed: ${String(r.stderr || r.error?.message || `exit ${r.status}`).trim()}`);
+}
+
+/**
+ * Writes the download mark on a file, then reads it back: a file that does not give back exactly the mark written (a mark macOS
+ * refused or rewrote) is an error, so a badly formed mark cannot make a false green.
+ */
+export function markDownload(file, xattr = macXattr) {
+  if (!DOWNLOAD_MARK_FORM.test(DOWNLOAD_MARK)) throw new Error(`quarantined: the download mark ${DOWNLOAD_MARK} isn't in Apple's form (flags;hex time;agent;UUID)`);
+  const w = xattr(["-w", DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK, file]);
+  if (w.status !== 0) throw new Error(`quarantined: xattr couldn't write the download mark on ${file}: ${String(w.stderr || w.error?.message || `exit ${w.status}`).trim()}`);
+  const back = readDownloadMark(file, xattr);
+  if (back !== DOWNLOAD_MARK) throw new Error(`quarantined: ${file} doesn't read the download mark back (wrote ${DOWNLOAD_MARK}, read ${back ?? "none"}), so a run could not tell a clean copy from a marked one`);
+}
+
+/**
+ * What a phase with `noDownloadMark` must show: each named copy of Uninstall Mordecai.command ("Desktop", "setup folder") is there and
+ * carries no download mark. The first words are the symptom a Manager meets: Gatekeeper refuses a marked icon. Returns the failures.
+ */
+export function downloadMarkProblems({ sandbox, copies }, xattr = macXattr) {
+  const folders = { Desktop: sandbox.desktop, "setup folder": sandbox.setup };
+  const failures = [];
+  for (const name of copies) {
+    if (!(name in folders)) {
+      failures.push(`noDownloadMark names '${name}', not one of ${DOWNLOAD_MARK_COPIES.join(", ")}`);
+      continue;
+    }
+    const file = path.join(folders[name], MAC_UNINSTALL_ICON);
+    if (!fs.existsSync(file)) {
+      failures.push(`the Uninstall Mordecai icon isn't in the ${name} (${file}), so its download mark can't be read`);
+      continue;
+    }
+    const mark = readDownloadMark(file, xattr);
+    if (mark !== null) failures.push(`the Uninstall Mordecai icon carries Apple's download mark (${name}: ${DOWNLOAD_MARK_ATTRIBUTE} ${mark})`);
+  }
+  return failures;
+}
+
 /**
  * The set-up steps a phase may name (`before`), done just before its entry runs. The stand-in Git Credential Manager's state
  * (fake-gcm.json) holds a stored sign-in that expired since the last run, which it can renew silently as Credential Manager keeps a
@@ -499,9 +554,12 @@ export function trackedRemote(appDir) {
  * it while it runs, and bash, which reads on in a running script at its old byte count, lands mid-line unless setup moves a new file
  * into place. desktop-unwritable: the sandbox Desktop is made read-only (its mode is recorded in `sandbox.desktopMode`, and the sandbox's
  * removal gives the write permission back before it deletes), so both Desktop copies fail as they do when a Manager answers Don't Allow
- * to macOS's "would like to access files in your Desktop folder".
+ * to macOS's "would like to access files in your Desktop folder". quarantined: Apple's download mark (the quarantine attribute, as Safari
+ * writes it) goes on the sandbox copy of the Mac uninstaller inside the unzipped release (entry package), and on an Uninstall Mordecai
+ * icon already on the Desktop; each is read back first, and a mark the file will not give back is an error, so a badly formed one cannot
+ * make a green. `tools.xattr` stands in for macOS's xattr in the runner's self-test.
  */
-export function prepareBefore(before, sandbox, appDir) {
+export function prepareBefore(before, sandbox, appDir, tools = {}) {
   const expired = () => fs.writeFileSync(path.join(sandbox.harness, "fake-gcm.json"), '{"token":"expired-1","renewable":true,"next":1}');
   const changed = () => fs.appendFileSync(path.join(appDir, "README.md"), "\nChanged since the last upload (tests/installer).\n");
   const git = (args) => {
@@ -530,6 +588,14 @@ export function prepareBefore(before, sandbox, appDir) {
     case "desktop-unwritable":
       sandbox.desktopMode = fs.statSync(sandbox.desktop).mode & 0o777;
       return fs.chmodSync(sandbox.desktop, 0o555);
+    case "quarantined": {
+      const source = path.join(appDir, MAC_UNINSTALLER_SOURCE);
+      if (!fs.existsSync(source)) throw new Error(`quarantined: the Mac uninstaller isn't in the unzipped release (${source}): this set-up step needs entry package`);
+      markDownload(source, tools.xattr);
+      const onDesktop = path.join(sandbox.desktop, MAC_UNINSTALL_ICON);
+      if (fs.existsSync(onDesktop)) markDownload(onDesktop, tools.xattr);
+      return;
+    }
     case "second-remote":
       expired();
       changed();
@@ -791,7 +857,6 @@ export function stopSymptom(result, records) {
 
 // ---- The checks ----
 
-/** The setup tool's verb for a logged call: "app add data-source", "auth login", "app share link create", "--version". */
 /**
  * msCallCounts: a map from a call pattern (a regex, matched against each call's arguments joined by spaces, as the Windows harness's
  * MsCalls) to the exact number of calls this run must have made that match it, beside the presence-only noMsCalls. A different count
@@ -804,6 +869,7 @@ export function msCallCountProblems(counts, calls) {
   });
 }
 
+/** The setup tool's verb for a logged call: "app add data-source", "auth login", "app share link create", "--version". */
 export function msVerb(call) {
   const words = call.argv.filter((a) => !a.startsWith("--"));
   if (words.length >= 3 && words[0] === "app" && words[1] === "add") return "app add data-source";

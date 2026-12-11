@@ -420,23 +420,44 @@ URL="$(ms_read app play --no-browser | first_url)"
 
 xml() { sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g'; }
 
-# Writes the Update and Uninstall Mordecai icons and, if wanted, the weekly check. A problem here never
-# undoes the publish.
-setup_updates() {
+# What each part of the last step made, for the words a Manager reads (setup-check.mjs updates-words: made, denied, missing or failed;
+# the weekly check also declined, or not-offered when it was never asked), and the one line macOS said for a part that failed.
+FILES_STATE=made; FILES_SAID=""
+DESKTOP_STATE=made
+WEEKLY_STATE=not-offered; WEEKLY_SAID=""
+
+# The first line of what a failed part printed (one line, never a newline inside it).
+first_line() { printf '%s\n' "$1" | head -1; }
+
+# The part states, one line a part, for setup-check.mjs updates-words. The Desktop is the only icon place on a Mac.
+part_states() {
+  printf 'files=%s\ndesktop=%s\nweekly=%s\n' "$FILES_STATE" "$DESKTOP_STATE" "$WEEKLY_STATE"
+  [ -z "$FILES_SAID" ] || printf 'files.said=%s\n' "$FILES_SAID"
+  [ -z "$WEEKLY_SAID" ] || printf 'weekly.said=%s\n' "$WEEKLY_SAID"
+}
+
+# updates_words <question|warning|closing>: the last step's words from the Module, left in UPDATES_TEXT. Returns 0 with the words, 1 when
+# there are none (nothing failed) and 2 when the Module can't run (the caller then keeps to words that are true without it).
+updates_words() {
+  UPDATES_TEXT="$(part_states | node "$SETUP_CHECK" updates-words "$1" mac "$TOOLS" Terminal 2>/dev/null)"
+  case $? in 0) return 0 ;; 1) UPDATES_TEXT=""; return 1 ;; *) UPDATES_TEXT=""; return 2 ;; esac
+}
+
+# The setup folder's own files: what was downloaded and from where, and the two icons that live there. The Update icon fetches the newest
+# downloader each time and hands off to it. An update runs from this icon, so setup writes it while it runs, and bash reads on in a
+# running script at its old byte count: each Update icon is written to a hidden file beside it, made runnable and moved over it, so a
+# running icon keeps the file it opened and finishes its own text (the installer lint's nineteenth rule). No MORDECAI_BRANCH in it: set,
+# it would make every update download the branch instead of the newest release. The downloader reads the branch from the setup folder
+# when it needs one. The Uninstall copy is the app's own uninstaller, so it still works after the app folder is gone; it runs from a
+# temporary copy of itself, so it can remove the folder it's in.
+write_setup_files() {
   mkdir -p "$TOOLS" || return 1
   # The version in this folder's versions.ts: exactly what was downloaded (a release's tag names the
   # same version), so the weekly check compares like with like.
-  printf '%s\n' "$APP_VERSION" > "$TOOLS/installed-version"
-  printf '%s\n' "$APP_DIR" > "$TOOLS/app-dir"
-  printf '%s\n' "$REPO" > "$TOOLS/repo"
-  printf '%s\n' "$BRANCH" > "$TOOLS/branch"
-
-  # Fetches the newest downloader each time and hands off to it. An update runs from this icon, so setup
-  # writes it while it runs, and bash reads on in a running script at its old byte count: each Update
-  # icon is written to a hidden file beside it, made runnable and moved over it, so a running icon keeps
-  # the file it opened and finishes its own text (the installer lint's nineteenth rule).
-  # No MORDECAI_BRANCH here: set, it would make every update download the branch instead of the newest
-  # release. The downloader reads the branch from the setup folder when it needs one.
+  printf '%s\n' "$APP_VERSION" > "$TOOLS/installed-version" || return 1
+  printf '%s\n' "$APP_DIR" > "$TOOLS/app-dir" || return 1
+  printf '%s\n' "$REPO" > "$TOOLS/repo" || return 1
+  printf '%s\n' "$BRANCH" > "$TOOLS/branch" || return 1
   local updater="$TOOLS/Update Mordecai.command"
   local next="$TOOLS/.Update Mordecai.next"
   {
@@ -445,32 +466,35 @@ setup_updates() {
     printf 'if script="$(curl -fsSL %q)"; then\n  /bin/bash -c "$script"\n' "https://raw.githubusercontent.com/$REPO/$BRANCH/scripts/install/get-mordecai.sh"
     printf 'else\n  echo "Couldn'"'"'t download the Mordecai updater. Check your internet connection and try again."\nfi\n'
     printf 'echo\nread -r -p "Press Return to close this window. " _\n'
-  } > "$next" && chmod +x "$next" && mv -f "$next" "$updater" || rm -f "$next"
-  # A copy of the app's own uninstaller, so it still works after the app folder is gone. It runs from a
-  # temporary copy of itself, so it can remove the folder it's in.
+  } > "$next" && chmod +x "$next" && mv -f "$next" "$updater" || { rm -f "$next"; return 1; }
   local uninstaller="$TOOLS/Uninstall Mordecai.command"
   cp scripts/install/uninstall-mac.sh "$uninstaller" && chmod +x "$uninstaller"
-  if [ -d "$HOME/Desktop" ]; then
-    local desktop_next="$HOME/Desktop/.Update Mordecai.next"
-    cp "$updater" "$desktop_next" && chmod +x "$desktop_next" && mv -f "$desktop_next" "$HOME/Desktop/Update Mordecai.command" || rm -f "$desktop_next"
-    cp "$uninstaller" "$HOME/Desktop/Uninstall Mordecai.command"
-  fi
+}
 
-  if [ ! -f "$TOOLS/check-updates" ]; then
-    if confirm "Check for new versions of Mordecai each week?
+# The Desktop copies, checked one by one. The Desktop missing is "missing". The Desktop there and either copy failing (the tool's exit
+# status, or no runnable file there afterwards) is "denied": the copy tool gives one status for every cause, and a macOS privacy refusal
+# passes an ordinary writable check. The Update icon is written as the setup folder's is (a hidden file, then moved into place), so a
+# failure at the copy or at the move counts as the copy failing and leaves no hidden file; the two Uninstall Mordecai copies stay plain.
+write_desktop_icons() {
+  if [ ! -d "$HOME/Desktop" ]; then DESKTOP_STATE=missing; return 0; fi
+  local updater="$TOOLS/Update Mordecai.command"
+  local uninstaller="$TOOLS/Uninstall Mordecai.command"
+  local desktop_next="$HOME/Desktop/.Update Mordecai.next"
+  local made=yes
+  if cp "$updater" "$desktop_next" 2>/dev/null && chmod +x "$desktop_next" 2>/dev/null && mv -f "$desktop_next" "$HOME/Desktop/Update Mordecai.command" 2>/dev/null; then :; else rm -f "$desktop_next" 2>/dev/null; made=no; fi
+  [ -x "$HOME/Desktop/Update Mordecai.command" ] || made=no
+  cp "$uninstaller" "$HOME/Desktop/Uninstall Mordecai.command" 2>/dev/null || made=no
+  [ -x "$HOME/Desktop/Uninstall Mordecai.command" ] || made=no
+  [ "$made" = yes ] || DESKTOP_STATE=denied
+  return 0
+}
 
-When there's a new version, a window asks whether to update. Nothing updates without your click. You can also update any time with the Update Mordecai icon on your desktop." "Check weekly"; then
-      echo yes > "$TOOLS/check-updates"
-    else
-      echo no > "$TOOLS/check-updates"
-    fi
-  fi
-  [ "$(head -1 "$TOOLS/check-updates")" = yes ] || return 0
-
+# The weekly check: the check script, then the launch agent (its label is per user already).
+register_weekly() {
   cp scripts/install/check-update-mac.sh "$TOOLS/check-update.sh" || return 1
   local plist="$HOME/Library/LaunchAgents/com.mordecai.update-check.plist"
-  mkdir -p "$(dirname "$plist")"
-  cat > "$plist" <<EOF
+  mkdir -p "$(dirname "$plist")" || return 1
+  cat > "$plist" <<EOF || return 1
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -489,8 +513,55 @@ EOF
   launchctl bootstrap "gui/$(id -u)" "$plist"
 }
 
+# Writes the Update and Uninstall Mordecai icons and, if wanted, the weekly check, each part on its own: a refusal in one never skips the
+# next, and what each made is left in FILES_STATE, DESKTOP_STATE and WEEKLY_STATE. A problem here never undoes the publish.
+setup_updates() {
+  local said
+  if said="$(write_setup_files 2>&1)"; then FILES_STATE=made; else FILES_STATE=failed; FILES_SAID="$(first_line "$said")"; return 0; fi
+  write_desktop_icons
+
+  if [ ! -f "$TOOLS/check-updates" ]; then
+    # The question's last sentence says where Update Mordecai is from what was made (the Module; the setup folder if it can't run).
+    local where
+    updates_words question
+    where="$UPDATES_TEXT"
+    [ -n "$where" ] || where="You can also update any time with Update Mordecai in this folder:
+$TOOLS"
+    if confirm "Check for new versions of Mordecai each week?
+
+When there's a new version, a window asks whether to update. Nothing updates without your click. $where" "Check weekly"; then
+      echo yes > "$TOOLS/check-updates"
+    else
+      echo no > "$TOOLS/check-updates"
+      WEEKLY_STATE=declined
+    fi
+  fi
+  [ "$(head -1 "$TOOLS/check-updates")" = yes ] || return 0
+
+  if said="$(register_weekly 2>&1)"; then WEEKLY_STATE=made; else WEEKLY_STATE=failed; WEEKLY_SAID="$(first_line "$said")"; fi
+  return 0
+}
+
 step "Setting up updates"
-setup_updates || info "Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
+setup_updates
+# What failed, in the Module's words. If an icon is missing the setup folder holds it, so setup opens that folder before the warning.
+# If the Module can't run, the words are the ones that are true without it.
+updates_words warning
+case $? in
+  0) UPDATES_WARNING="$UPDATES_TEXT" ;;
+  1) UPDATES_WARNING="" ;;
+  *)
+    UPDATES_WARNING=""
+    if [ "$FILES_STATE" != made ] || [ "$DESKTOP_STATE" != made ] || [ "$WEEKLY_STATE" = failed ]; then
+      UPDATES_WARNING="Mordecai is published, but the Update or Uninstall Mordecai icon or the weekly check couldn't be set up. You can update any time the way you installed."
+    fi
+    ;;
+esac
+if [ "$FILES_STATE" = made ] && [ "$DESKTOP_STATE" != made ]; then open "$TOOLS" >/dev/null 2>&1; fi
+if [ -n "$UPDATES_WARNING" ]; then
+  printf '\n%s\n' "$UPDATES_WARNING"
+  info "$UPDATES_WARNING"
+fi
 
 # ---- 8. Sharing ----
 
@@ -545,6 +616,17 @@ elif [ "$WANT_GESTALT" = yes ] && [ "$AGENT_NAMED" = no ]; then
 
 Microsoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $APP_DIR, then update Mordecai."
 fi
+# The closing words from the Module (the update sentence, then the Uninstall sentence): one paragraph, with a line break after a path
+# on its own line. If the Module can't run, only words that are true without it.
+updates_words closing
+CLOSING="$UPDATES_TEXT"
+if [ -z "$CLOSING" ]; then
+  if [ "$FILES_STATE" = made ]; then CLOSING="To update later, double-click Update Mordecai in this folder:$NL$TOOLS"; else CLOSING="To update later, update the way you installed."; fi
+fi
+case "$CLOSING" in
+  *"$NL"*"$NL"*) ;;
+  *) CLOSING="${CLOSING//$NL/ }" ;;
+esac
 if confirm "$DONE${URL:+
 
 Its link is copied, so you can paste it into an email or chat:
@@ -552,7 +634,7 @@ $URL}
 
 The first time you open it, Mordecai asks where your company file is. Ask your Company admin, or see step 7 in INSTALL.md.
 
-To update later, double-click Update Mordecai on your desktop. Uninstall Mordecai, next to it, removes Mordecai from this computer.
+$CLOSING
 
 Tip: in Microsoft Edge, choose ... > Apps > Install this site as an app, to give Mordecai its own icon." "Open Mordecai"; then
   if [ -n "$URL" ]; then open "$URL"; else ms_call app play; fi

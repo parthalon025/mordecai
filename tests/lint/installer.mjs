@@ -511,7 +511,7 @@ export function codeLines(rel, text) {
 // words (setup-check.mjs updatesWords) now decide from what each part made. Comments are exempt, and so is the Module itself. The rule
 // is switched on per installer by the ticket that moves it to the Module (ICON_PLACE_ON); until then the installer is an expected hit.
 export const ICON_PLACE_INSTALLERS = ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"];
-export const ICON_PLACE_ON = [];
+export const ICON_PLACE_ON = ["scripts/install/install-mac.sh"];
 const FIXED_ICON_PLACE = /on your desktop/;
 /** The code lines of an installer's text that hold a fixed icon place, as one problem each. */
 export function fixedIconPlaceProblems(rel, text) {
@@ -776,12 +776,6 @@ export function updateCopyEnd(text) {
  */
 export function olderGetterProblems(text, resumes, rel = "Get-Mordecai.cmd") {
   const lines = crlf(text).split("\r\n");
-  const starts = [];
-  let at = 0;
-  for (const line of lines) {
-    starts.push(at);
-    at += line.length + 2;
-  }
   const problems = [];
   const relaunch = lines.findIndex((line) => RELAUNCH.test(line));
   const firstCopy = lines.findIndex((line) => /^robocopy\b/i.test(line));
@@ -792,6 +786,33 @@ export function olderGetterProblems(text, resumes, rel = "Get-Mordecai.cmd") {
   if (copy < 0 || lines[copy + 1] !== ":copied_by_older_getter") {
     problems.push(`${rel}: the label :copied_by_older_getter must be the line right after the update copy (the robocopy line with /XD), where an older getter's own copy step ended.`);
   }
+  const landing = colonLandingProblems(lines, resumes, rel, {
+    lands: "released getters",
+    table: "RELEASED_GETTER_RESUMES",
+    older: "an older getter",
+    reads: (releases, byte) => `release ${releases}'s getter, double-clicked in the app folder, reads on at byte ${byte} of this file once its copy step has put this file over it`,
+  });
+  problems.push(...landing.problems);
+  if (landing.after && landing.after[0] !== "goto copied_by_older_getter") {
+    problems.push(`${rel}: the first command after the colons must be "goto copied_by_older_getter", which carries an older getter on from its own copy step.`);
+  }
+  return problems;
+}
+
+/**
+ * What the fifteenth and twenty-second rules both ask of a batch text that released copies of itself read on in once it is written
+ * over them (`lines`, its CRLF lines; `resumes`, as RELEASED_GETTER_RESUMES): exactly one block of colon-only lines, a plain goto on
+ * the line before it, and every resume byte inside it. `lands` and `table` name who lands there and the table that lists them,
+ * `older` the one a goto keeps out, and `reads(releases, byte)` says how one reads on. Returns the problems and the commands after
+ * the block (the lines that are not blank or a batch comment), or after: null when there is not exactly one block.
+ */
+function colonLandingProblems(lines, resumes, rel, { lands, table, older, reads }) {
+  const starts = [];
+  let at = 0;
+  for (const line of lines) {
+    starts.push(at);
+    at += line.length + 2;
+  }
   const blocks = [];
   lines.forEach((line, i) => {
     if (!/^:+$/.test(line)) return;
@@ -799,25 +820,23 @@ export function olderGetterProblems(text, resumes, rel = "Get-Mordecai.cmd") {
     else blocks.push([i, i]);
   });
   if (blocks.length !== 1) {
-    problems.push(`${rel}: has ${blocks.length} blocks of lines made only of colons; it needs exactly one, where the released getters land (RELEASED_GETTER_RESUMES in tests/lint/installer.mjs).`);
-    return problems;
+    return { problems: [`${rel}: has ${blocks.length} blocks of lines made only of colons; it needs exactly one, where the ${lands} land (${table} in tests/lint/installer.mjs).`], after: null };
   }
+  const problems = [];
   const [first, last] = blocks[0];
   const from = starts[first];
   const to = starts[last + 1];
   if (!/^goto \w+$/i.test(lines[first - 1] ?? "")) {
-    problems.push(`${rel}:${first}: the line before the colons must be a plain goto, so that only an older getter that lands in them runs what follows them.`);
-  }
-  if (lines.slice(last + 1).find((line) => line.trim() !== "" && !isCommentLine(rel, line)) !== "goto copied_by_older_getter") {
-    problems.push(`${rel}: the first command after the colons must be "goto copied_by_older_getter", which carries an older getter on from its own copy step.`);
+    problems.push(`${rel}:${first}: the line before the colons must be a plain goto, so that only ${older} that lands in them runs what follows them.`);
   }
   for (const { releases, at: byte } of resumes) {
     if (byte >= from && byte < to) continue;
     const n = starts.findLastIndex((start) => start <= byte) + 1;
     const fix = byte < from ? `The lines above the colons grew: shorten them by at least ${from - byte} byte(s).` : `Add at least ${byte - to + 1} colon(s) to them.`;
-    problems.push(`${rel}:${n}: release ${releases}'s getter, double-clicked in the app folder, reads on at byte ${byte} of this file once its copy step has put this file over it, which is not in the lines of colons (bytes ${from} to ${to - 1}). ${fix}`);
+    problems.push(`${rel}:${n}: ${reads(releases, byte)}, which is not in the lines of colons (bytes ${from} to ${to - 1}). ${fix}`);
   }
-  return problems;
+  const after = lines.slice(last + 1).filter((line) => line.trim() !== "" && !isCommentLine(".cmd", line));
+  return { problems, after };
 }
 
 /** A repository file (`rel`) as each release tag (v*) has it, as { tag, text } (latin1, so every byte stays one character); none without tags. */
@@ -922,12 +941,6 @@ export function updateIconText(source, route) {
   throw new Error(`Unknown route '${route}' (ps or node).`);
 }
 
-/** The Update icon text release tag (or any git revision) `rev`'s installer for `route` wrote; null where git has no such file. */
-export function releasedUpdateIconText(rev, route) {
-  const source = gitShow(rev, UPDATE_ICON_WRITERS[route]);
-  return source === null ? null : updateIconText(source, route);
-}
-
 /**
  * Writes the icon text `source` (a Windows installer's text) writes for `route` to `out`, CRLF, byte for byte. Refuses a text
  * that starts PowerShell (1.8.0 to 1.13.0's pop-up icon downloads a script and runs it, which Microsoft Defender flags), and a
@@ -982,43 +995,21 @@ export function iconHandOff(text) {
  */
 export function updateIconProblems(text, resumes, rel = "the Update icon") {
   const lines = crlf(text).split("\r\n");
-  const starts = [];
-  let at = 0;
-  for (const line of lines) {
-    starts.push(at);
-    at += line.length + 2;
-  }
   const problems = [];
   lines.forEach((line, i) => {
     if (STARTS_POWERSHELL.test(line)) problems.push(`${rel}:${i + 1}: names PowerShell; the Update icon runs the getter copy, which picks the route itself, so the icon works where PowerShell is blocked.`);
-    if (/^\s*rem\b/i.test(line) || !RUNS_BATCH.test(line) || HANDS_OFF_WHOLE.test(line.trim())) return;
+    if (isCommentLine(".cmd", line) || !RUNS_BATCH.test(line) || HANDS_OFF_WHOLE.test(line.trim())) return;
     problems.push(`${rel}:${i + 1}: runs another batch file on a line of its own (${line.trim()}). The update writes this icon again while it runs, and cmd reads on in it at its old byte count: write it as one parenthesised line that ends the run, such as (call "%RUN%" & del "%RUN%" 2>nul & exit /b).`);
   });
-  const blocks = [];
-  lines.forEach((line, i) => {
-    if (!/^:+$/.test(line)) return;
-    if (blocks.length && blocks.at(-1)[1] === i - 1) blocks.at(-1)[1] = i;
-    else blocks.push([i, i]);
+  const landing = colonLandingProblems(lines, resumes, rel, {
+    lands: "released Update icons",
+    table: "RELEASED_ICON_RESUMES",
+    older: "an older icon",
+    reads: (releases, byte) => `the Update icon from release ${releases} reads on at byte ${byte} of this text once its update has written this text over it`,
   });
-  if (blocks.length !== 1) {
-    problems.push(`${rel}: has ${blocks.length} blocks of lines made only of colons; it needs exactly one, where the released Update icons land (RELEASED_ICON_RESUMES in tests/lint/installer.mjs).`);
-    return problems;
-  }
-  const [first, last] = blocks[0];
-  const from = starts[first];
-  const to = starts[last + 1];
-  if (!/^goto \w+$/i.test(lines[first - 1] ?? "")) {
-    problems.push(`${rel}:${first}: the line before the colons must be a plain goto, so that only an older icon that lands in them runs what follows them.`);
-  }
-  const after = lines.slice(last + 1).filter((line) => line.trim() !== "" && !/^\s*rem\b/i.test(line)).slice(0, ICON_LANDING.length);
-  if (after.join("\n") !== ICON_LANDING.join("\n")) {
+  problems.push(...landing.problems);
+  if (landing.after && landing.after.slice(0, ICON_LANDING.length).join("\n") !== ICON_LANDING.join("\n")) {
     problems.push(`${rel}: the lines after the colons must be ${ICON_LANDING.map((l) => JSON.stringify(l)).join(", ")}, which end an older icon the way its own text ended.`);
-  }
-  for (const { releases, at: byte } of resumes) {
-    if (byte >= from && byte < to) continue;
-    const n = starts.findLastIndex((start) => start <= byte) + 1;
-    const fix = byte < from ? `The lines above the colons grew: cut at least ${from - byte} byte(s) from them.` : `Add at least ${byte - to + 1} colon(s) to them.`;
-    problems.push(`${rel}:${n}: the Update icon from release ${releases} reads on at byte ${byte} of this text once its update has written this text over it, which is not in the lines of colons (bytes ${from} to ${to - 1}). ${fix}`);
   }
   return problems;
 }
@@ -3006,7 +2997,7 @@ function lint() {
     }
     // Where the release tags are present: 1.13.1's icon, the same from both installers, 625 bytes.
     if (gitShow("v1.13.1", UPDATE_ICON_WRITERS.ps) !== null) {
-      const texts = ["ps", "node"].map((route) => releasedUpdateIconText("v1.13.1", route));
+      const texts = ["ps", "node"].map((route) => updateIconText(gitShow("v1.13.1", UPDATE_ICON_WRITERS[route]) ?? "", route));
       if (texts.some((t) => t?.length !== 625) || texts[0] !== texts[1]) failures.push(`self-test: release v1.13.1's Update icon must be 625 bytes and the same from both installers (got ${texts.map((t) => t?.length).join(" and ")})`);
     }
   }
@@ -3134,7 +3125,9 @@ function lint() {
     const short = updateIconProblems(icon.replace(`${colons}\r\n`, ""), RELEASED_ICON_RESUMES);
     if (!named(short, "1.13.2 and later", "byte 603", "Add at least")) failures.push(`self-test: an Update icon with one colon line less must fail naming release 1.13.2 and later, byte 603 and the colons to add (got ${JSON.stringify(short)})`);
     const grown = updateIconProblems(icon.replace("goto run", `rem ${"x".repeat(340)}\r\ngoto run`), RELEASED_ICON_RESUMES);
-    if (!named(grown, "1.8.0 to 1.13.0", "byte 404", "cut at least")) failures.push(`self-test: an Update icon whose lines above the colons grew past byte 404 must fail naming release 1.8.0 to 1.13.0 and the bytes to cut (got ${JSON.stringify(grown)})`);
+    if (!named(grown, "1.8.0 to 1.13.0", "byte 404", "shorten them by at least")) failures.push(`self-test: an Update icon whose lines above the colons grew past byte 404 must fail naming release 1.8.0 to 1.13.0 and the bytes to cut (got ${JSON.stringify(grown)})`);
+    // A batch comment of either kind (rem, ::) after the colons is not a command, as the fifteenth rule reads them.
+    expectProblems("an icon with a :: comment after the colons", updateIconProblems(icon.replace(`${ICON_LANDING[0]}\r\n`, `:: an older icon lands here\r\n${ICON_LANDING[0]}\r\n`), RELEASED_ICON_RESUMES), 0);
     expectProblems("a hand-off outside a block (call on a line of its own)", updateIconProblems(icon.replace('(call "%RUN%" & del "%RUN%" 2>nul & exit /b)', 'call "%RUN%"\r\ndel "%RUN%" 2>nul\r\nexit /b'), RELEASED_ICON_RESUMES), 1);
     expectProblems("a hand-off in a block that doesn't end the run", updateIconProblems(icon.replace(" & exit /b)", ")\r\nexit /b"), RELEASED_ICON_RESUMES), 1);
     expectProblems("a cmd /c hand-off on a line of its own", updateIconProblems(icon.replace("if errorlevel 1 goto missing", 'cmd /c "%RUN%"'), RELEASED_ICON_RESUMES), 1);

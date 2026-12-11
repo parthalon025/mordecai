@@ -80,6 +80,8 @@ function New-Sandbox([string]$Scenario, [string]$HomeName = 'home') {
     GcmLog = Join-Path $dir 'harness\fake-gcm.jsonl'
     GitTrace = Join-Path $dir 'harness\git-trace.txt'
     GitHost = ''
+    # The icon folders a phase denied file creation in (Set-IconFolderDenied); Remove-Sandbox resets each before it deletes.
+    Denied = [Collections.Generic.List[string]]::new()
   }
   foreach ($d in @($sb.Temp, $sb.Roaming, (Join-Path $sb.Roaming 'Microsoft\Windows\Start Menu\Programs'), (Join-Path $home_ 'Desktop'),
       (Join-Path $home_ 'Documents'), (Join-Path $home_ 'Downloads'), (Join-Path $sb.OneDrive 'Desktop'),
@@ -89,7 +91,61 @@ function New-Sandbox([string]$Scenario, [string]$HomeName = 'home') {
   return $sb
 }
 
+# The icon folders a Before hook may deny and a phase may expect empty: the two under the sandbox's shortcut folder
+# (MORDECAI_SHORTCUT_DIR). A name outside this list is refused.
+$IconFolderNames = @('Desktop', 'Programs')
+
+# The names of the icon folders a phase key lists (NoIcons), checked: an unknown name is refused, so a typo never reads as "no icons expected".
+# Returns the names as they came (callers wrap the result in @()).
+function Assert-IconFolders([string[]]$Names) {
+  foreach ($n in @($Names)) {
+    if ($n -cnotin $script:IconFolderNames) { throw "Unknown icon folder '$n' ($($script:IconFolderNames -join ' or '))." }
+  }
+  return @($Names)
+}
+
+function Get-CurrentUserSid { [Security.Principal.WindowsIdentity]::GetCurrent().User }
+
+# The deny rule: the current user may not create files in the folder itself (a shortcut or a .cmd copy is refused; what is there
+# stays readable and deletable).
+function Get-IconFolderDenyRule {
+  [Security.AccessControl.FileSystemAccessRule]::new((Get-CurrentUserSid), [Security.AccessControl.FileSystemRights]::CreateFiles,
+    [Security.AccessControl.InheritanceFlags]::None, [Security.AccessControl.PropagationFlags]::None, [Security.AccessControl.AccessControlType]::Deny)
+}
+
+# Takes the deny rule off a folder, if it is there.
+function Reset-IconFolderDenied([string]$Path) {
+  if (-not (Test-Path -LiteralPath $Path)) { return }
+  $acl = Get-Acl -LiteralPath $Path
+  [void]$acl.RemoveAccessRule((Get-IconFolderDenyRule))
+  Set-Acl -LiteralPath $Path -AclObject $acl
+}
+
+# A phase hook (Before = { param($Sandbox, $AppDir) Set-IconFolderDenied $Sandbox @('Desktop') }): denies the current user the right
+# to create files in the named icon folders of the sandbox, as Controlled folder access or an offline redirected Desktop refuses a
+# write. A name is 'Desktop' or 'Programs'; a path is taken only when it is one of the sandbox's own two icon folders, and anything
+# outside the sandbox is refused. Each folder is recorded on the sandbox, and Remove-Sandbox resets it before it deletes.
+function Set-IconFolderDenied($Sandbox, [string[]]$Folder) {
+  $root = [IO.Path]::GetFullPath($Sandbox.Icons).TrimEnd('\')
+  $targets = foreach ($f in @($Folder)) {
+    $path = if ("$f" -cin $script:IconFolderNames) { Join-Path $root $f } else { [IO.Path]::GetFullPath("$f") }
+    $ours = foreach ($n in $script:IconFolderNames) { Join-Path $root $n }
+    if ($path.TrimEnd('\') -notin $ours) { throw "Refusing to deny '$f': it is not one of the sandbox's icon folders ($($ours -join ', '))." }
+    $path.TrimEnd('\')
+  }
+  foreach ($path in $targets) {
+    if (-not (Test-Path -LiteralPath $path -PathType Container)) { throw "The icon folder isn't there: $path" }
+    $acl = Get-Acl -LiteralPath $path
+    $acl.AddAccessRule((Get-IconFolderDenyRule))
+    Set-Acl -LiteralPath $path -AclObject $acl
+    if ($path -notin $Sandbox.Denied) { $Sandbox.Denied.Add($path) }
+  }
+}
+
 function Remove-Sandbox($Sandbox) {
+  foreach ($p in @($Sandbox.Denied)) {
+    try { Reset-IconFolderDenied $p } catch { }
+  }
   for ($i = 0; $i -lt 5; $i++) {
     if (-not (Test-Path -LiteralPath $Sandbox.Dir)) { return $true }
     Remove-Item -LiteralPath $Sandbox.Dir -Recurse -Force -ErrorAction SilentlyContinue
@@ -1247,7 +1303,11 @@ function Test-Route($Result, [ValidateSet('ps', 'node', 'none')][string]$Route) 
   elseif (($t -replace '\r?\n', '') -match 'install-windows\.ps1\s*cannot\s*be\s*loaded') { 'ps', 'the PowerShell route, and PowerShell refused install-windows.ps1 before its first pop-up' }
   else { 'none', $null }
   if ($took -eq $Route) { return , @() }
-  if ($took -eq 'none') { return , @("neither route started (no setup pop-up, no refusal of install-windows.ps1, no first question in the black window), but this run must take $($names[$Route])") }
+  if ($took -eq 'none') {
+    # What the black window ended on says why (a hand-over cmd couldn't read: "The system cannot find the path specified.").
+    $ended = Get-LastLine $t
+    return , @("neither route started (no setup pop-up, no refusal of install-windows.ps1, no first question in the black window), but this run must take $($names[$Route])$(if ($ended) { "; the black window's last line: $ended" })")
+  }
   return , @("it took $how, but this run must take $($names[$Route])")
 }
 
@@ -1294,7 +1354,7 @@ function Test-MsCallCounts([object[]]$Calls, [hashtable]$Counts) {
 # the tool unlocked), so it installs the tool from the lock, once, with npm ci.
 function Test-Install {
   param($Sandbox, [string]$AppDir, [object[]]$Calls, [string]$Version, [ValidateSet('ps', 'node')][string]$Route,
-    [switch]$Update, [switch]$AddsAllowed, [switch]$ToolReplaced, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @(),
+    [switch]$Update, [switch]$AddsAllowed, [switch]$ToolReplaced, [string]$ExpectName = 'Mordecai', [object[]]$NpmCalls = @(), [string[]]$NoIcons = @(),
     # What the run did about Copilot Studio: none (not asked for: never tried, not in ms.config.json), added (asked for and
     # connected), failed (asked for, the add failed, the install still finished), kept (a connection the copy already had stays
     # while this run didn't ask for it: no add, no remove), remembered (asked for by the remembered answer, and the connection is
@@ -1387,21 +1447,33 @@ function Test-Install {
   }
   if ($Route -eq 'ps' -and -not $Update -and (Read-Setting $Sandbox 'check-updates') -ne 'no') { $f.Add("setup folder 'check-updates' is '$(Read-Setting $Sandbox 'check-updates')', not 'no'") }
 
-  $shell = New-Object -ComObject WScript.Shell
-  foreach ($folder in 'Desktop', 'Programs') {
+  foreach ($m in (Test-InstallIcons -Sandbox $Sandbox -Route $Route -NoIcons $NoIcons)) { $f.Add($m) }
+  return , $f
+}
+
+# The icon folders of the sandbox's shortcut folder after a run: Update Mordecai and Uninstall Mordecai in each, except in the
+# folders NoIcons names (a refused folder), which must hold none. Returns the failures.
+function Test-InstallIcons($Sandbox, [ValidateSet('ps', 'node')][string]$Route, [string[]]$NoIcons = @()) {
+  $f = [Collections.Generic.List[string]]::new()
+  $none = Assert-IconFolders $NoIcons
+  $shell = if ($Route -eq 'ps') { New-Object -ComObject WScript.Shell }
+  foreach ($folder in $script:IconFolderNames) {
     foreach ($n in 'Update Mordecai', 'Uninstall Mordecai') {
+      $ext = if ($Route -eq 'ps') { 'lnk' } else { 'cmd' }
+      $icon = Join-Path $Sandbox.Icons "$folder\$n.$ext"
+      $there = Test-Path -LiteralPath $icon
+      if ($folder -in $none) {
+        if ($there) { $f.Add("a '$n' icon in $folder, which this run refused") }
+        continue
+      }
+      if (-not $there) { $f.Add("no '$n' icon in $folder"); continue }
       if ($Route -eq 'ps') {
-        $lnk = Join-Path $Sandbox.Icons "$folder\$n.lnk"
-        if (-not (Test-Path -LiteralPath $lnk)) { $f.Add("no '$n' icon in $folder"); continue }
-        $target = $shell.CreateShortcut($lnk).TargetPath
+        $target = $shell.CreateShortcut($icon).TargetPath
         if ($target -ne (Join-Path $Sandbox.Setup "$n.cmd")) { $f.Add("the '$n' icon in $folder opens '$target'") }
-      } else {
-        $cmd = Join-Path $Sandbox.Icons "$folder\$n.cmd"
-        if (-not (Test-Path -LiteralPath $cmd)) { $f.Add("no '$n' icon in $folder") }
       }
     }
   }
-  return , $f
+  return $f.ToArray()
 }
 
 # What the uninstaller must have removed. Returns the failures.
@@ -1451,6 +1523,121 @@ function Set-InternetZone([string]$Folder) {
   Get-ChildItem -LiteralPath $Folder -Recurse -File -Force | ForEach-Object {
     Set-Content -LiteralPath $_.FullName -Stream 'Zone.Identifier' -Value "[ZoneTransfer]`r`nZoneId=3`r`n" -NoNewline
   }
+}
+
+# ---- Where the app folder goes (a phase's Folder), and running from its network form (Network) ----
+
+# A phase's Folder: the app folder, relative to the sandbox's folder (not to the user folder), so a scenario can put it under any
+# parent name (an organization's OneDrive folder, with an & or a ^ in it) while the user folder, the setup folder and the
+# temporary folder stay clean. A rooted path or one that climbs out of the sandbox is refused.
+function Resolve-AppFolder($Sandbox, [string]$Folder) {
+  if ([IO.Path]::IsPathRooted($Folder) -or (($Folder -split '[\\/]') -contains '..')) { throw "Folder '$Folder' must be a path inside the sandbox, relative to it." }
+  return [IO.Path]::GetFullPath([IO.Path]::Combine($Sandbox.Dir, $Folder))
+}
+
+# The release zip's one top folder (Mordecai-<version>) moved to $Folder, only when $Folder is missing. True when it unzipped.
+# Every call is by literal path: a [ or ] in the folder's name is a name here, not a pattern.
+function Expand-ReleaseTo([string]$Zip, [string]$Prefix, [string]$Folder, [string]$Scratch) {
+  if (Test-Path -LiteralPath $Folder) { return $false }
+  Add-Type -AssemblyName System.IO.Compression.FileSystem
+  $unzipped = [IO.Path]::Combine($Scratch, "unzip-$([guid]::NewGuid().ToString('N').Substring(0, 8))")
+  [void][IO.Directory]::CreateDirectory($unzipped)
+  try {
+    [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $unzipped)
+    [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($Folder))
+    [IO.Directory]::Move([IO.Path]::Combine($unzipped, $Prefix), $Folder)
+  } finally { Remove-Item -LiteralPath $unzipped -Recurse -Force -ErrorAction SilentlyContinue }
+  return $true
+}
+
+# The package entry (Install-Mordecai.cmd in the release unzipped): the app folder, and the file the run starts. With Folder the
+# release is unzipped there (when missing); without it, to Documents\Mordecai-<version> in the user folder.
+function Get-PackageEntry($Sandbox, $Phase, [string]$Zip, [string]$Version) {
+  if ($Phase.Folder) {
+    $appDir = Resolve-AppFolder $Sandbox $Phase.Folder
+    $unzipped = Expand-ReleaseTo $Zip "Mordecai-$Version" $appDir $Sandbox.Harness
+  } else {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $appDir = Join-Path $Sandbox.Home "Documents\Mordecai-$Version"
+    $unzipped = -not (Test-Path -LiteralPath $appDir)
+    if ($unzipped) { [IO.Compression.ZipFile]::ExtractToDirectory($Zip, (Join-Path $Sandbox.Home 'Documents')) }
+  }
+  if ($unzipped -and $Phase.Motw) { Set-InternetZone $appDir }
+  return [pscustomobject]@{ AppDir = $appDir; File = (Join-Path $appDir 'Install-Mordecai.cmd') }
+}
+
+# The get-mordecai entry (Get-Mordecai.cmd from Downloads): the app folder MORDECAI_DIR names, and the file the run starts. With
+# Folder, MORDECAI_DIR is that folder, made empty if it is missing (the getter uses MORDECAI_DIR only where that folder exists, as
+# it does for a Manager who made the folder first); without it, Mordecai in the user folder, as the getter chooses it. A phase with
+# Release uses that release's own getter.
+function Get-GetterEntry($Sandbox, $Phase, [string]$Zip, [string]$Version) {
+  if ($Phase.Folder) {
+    $appDir = Resolve-AppFolder $Sandbox $Phase.Folder
+    [void][IO.Directory]::CreateDirectory($appDir)
+  } else { $appDir = Join-Path $Sandbox.Home 'Mordecai' }
+  $file = Join-Path $Sandbox.Home 'Downloads\Get-Mordecai.cmd'
+  if ($Phase.Release) {
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+    try { [IO.Compression.ZipFileExtensions]::ExtractToFile($archive.GetEntry("Mordecai-$Version/Get-Mordecai.cmd"), $file, $true) } finally { $archive.Dispose() }
+  } else { Copy-Item -LiteralPath (Join-Path $script:RepoRoot 'Get-Mordecai.cmd') -Destination $file -Force }
+  return [pscustomobject]@{ AppDir = $appDir; File = $file }
+}
+
+# A local path in its network form: \\<this computer's name>\<drive>$\<rest>, its own administrative share. Not \\localhost\...:
+# Node.js reads a file URL's host "localhost" as no host, so an import from \\localhost\E$\... fails for that alone, where one from
+# a file server (\\fileserver\share\...) is read as a network path. The computer's own name is a host a file server's name stands in for.
+function Get-NetworkForm([string]$Path, [string]$HostName = $env:COMPUTERNAME) {
+  $full = [IO.Path]::GetFullPath($Path)
+  if ($full -notmatch '^([A-Za-z]):\\(.*)$') { throw "No network form for '$Path': it is not a path on a drive." }
+  return "\\$HostName\$($Matches[1].ToUpperInvariant())`$\$($Matches[2])"
+}
+
+# MORDECAI_HARNESS_FIXTURE (elevated | no-share) makes this computer look elevated, or unable to open its own share, so the
+# self-test can show a whole run end with exit code 2 on both; nothing else reads it.
+function Test-Elevated {
+  if ($env:MORDECAI_HARNESS_FIXTURE -eq 'elevated') { return $true }
+  ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+# Why a run from a path's network form can't go ahead, or $null. It is a harness failure (exit code 2), never green or red: a
+# computer that can't open its own administrative share has nothing to show, and an elevated run would write into the real
+# Windows folder (from a network folder cmd falls back to the Windows folder, and the stand-ins write ms.config.json,
+# node_modules, dist and .git into their working folder). $Elevated and $CanOpen are for tests; a run reads the computer.
+function Get-NetworkRunProblem([string]$Path, [bool]$Elevated = (Test-Elevated), [scriptblock]$CanOpen = { param($share) $env:MORDECAI_HARNESS_FIXTURE -ne 'no-share' -and (Test-Path -LiteralPath $share -PathType Container) }) {
+  $elevatedProblem = Get-ElevatedRunProblem $Elevated 'from a network folder cmd falls back to the Windows folder'
+  if ($elevatedProblem) { return $elevatedProblem }
+  $share = [regex]::Match((Get-NetworkForm $Path), '^\\\\[^\\]+\\[^\\]+').Value
+  if (-not (& $CanOpen "$share\")) { return "this computer can't open the administrative share $share, which the network scenarios run the installer from." }
+  return $null
+}
+
+# Why an elevated run can't go ahead where the installer ends up in a Windows folder ($why says how), or $null: the stand-ins write
+# ms.config.json, node_modules, dist and .git into their working folder, so an elevated run would write into the real Windows folder.
+function Get-ElevatedRunProblem([bool]$Elevated = (Test-Elevated), [string]$Why = 'the installer falls back to a Windows folder') {
+  if (-not $Elevated) { return $null }
+  return "this run is elevated: $Why and the stand-ins write ms.config.json, node_modules, dist and .git into their working folder, so an elevated run would write into the real Windows folder. Run the harness from a normal PowerShell, not as administrator."
+}
+
+# The Windows folders a run that lost its working folder can land in: cmd's fallback from a network folder (the Windows folder) and
+# the folder Windows PowerShell starts in when its own Set-Location fails.
+function Get-FallbackFolders { return @($env:SystemRoot, (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0')) }
+
+# What the stand-ins write into the folder they run in (ms.config.json from the stand-in setup tool, node_modules and dist from
+# the stand-in npm, .git from Git). From a network folder cmd runs in the Windows folder, so none may appear there.
+$script:StandInFiles = @('ms.config.json', 'node_modules', 'dist', '.git')
+function Get-WindowsFolderFootprint([string]$Folder = $env:SystemRoot) {
+  return @($script:StandInFiles | Where-Object { Test-Path -LiteralPath (Join-Path $Folder $_) })
+}
+# The problems: each stand-in file in the Windows folder that was not there before. $Folder is for tests.
+function Test-WindowsFolderClean($Before, [string]$Folder = $env:SystemRoot) {
+  return @(Get-WindowsFolderFootprint $Folder | Where-Object { @($Before) -notcontains $_ } | ForEach-Object { "$_ appeared in the Windows folder ($Folder)" })
+}
+
+# NoNpmCalls: a run that stops before the app is installed makes no npm call at all (the stand-in npm logs every call, the setup
+# tool's own included). The problems, one per call; $NpmCalls are the run's lines of fake-npm.jsonl.
+function Test-NoNpmCalls([object[]]$NpmCalls) {
+  return @(@($NpmCalls) | Where-Object { $_ } | ForEach-Object { "npm was called (npm $(@($_.argv) -join ' ')), which this run must never reach" })
 }
 
 Export-ModuleMember -Function * -Variable RepoRoot, Connectors, OriginalAppId, ToolLockPath, RouteCheckArguments, WingetWentIn
