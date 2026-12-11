@@ -47,6 +47,19 @@ export interface Release {
 /** Newest first, as written, with placeholders. */
 const RELEASE_TEXT: Release[] = [
   {
+    version: "1.15.7",
+    date: "2026-12-11",
+    name: "A new copy's first upload goes through",
+    summary: "Setup no longer stops at the upload when the place your new copy is kept already holds the one starting commit made for a new app.",
+    items: [
+      {
+        title: "The first upload goes through",
+        text: "When the place your copy is kept already holds the one starting commit made for a new app, setup now puts your copy on top of it and uploads once more, instead of stopping and asking you to find help. Your files stay exactly as they are, and nothing already there is replaced. Any other change found there still stops setup, as before.",
+        to: "/handbook",
+      },
+    ],
+  },
+  {
     version: "1.15.6",
     date: "2026-12-11",
     name: "Setup shows the account it signs in with",

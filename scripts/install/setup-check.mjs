@@ -63,8 +63,9 @@
 //     no account).
 //   <what git push printed on its error stream> | node scripts/install/setup-check.mjs git-retry [<kinds already tried>]
 //     0  setup uploads once more (uploadRetry below): "<kind> <seconds to wait> <line to show>" is printed, the kind "sign-in"
-//        (the host refused a sign-in and no sign-in window was closed) or "check-timeout" (a check on Microsoft's side timed
-//        out). The kinds already tried come as words or as one list; each kind runs once a run
+//        (the host refused a sign-in and no sign-in window was closed), "check-timeout" (a check on Microsoft's side timed
+//        out) or "starter" (refused as behind, and this copy was joined onto Microsoft's starting commit: joinStarter, #425; run
+//        in the app folder). The kinds already tried come as words or as one list; each kind runs once a run
 //     1  it doesn't: stop
 //   node scripts/install/setup-check.mjs mac-line <owner/name> <install|gestalt|uninstall>
 //     0  the Mac's pasted Terminal line of that kind for that repository is printed (macLine): the one text every published copy
@@ -1107,20 +1108,62 @@ const UPLOAD_DETAIL = "the line below";
 /** How long setup waits before it uploads once more after a check on Microsoft's side timed out, in seconds. */
 export const UPLOAD_RETRY_WAIT_SECONDS = 10;
 
-// The one more upload, per kind of retry gitSaid names: how long setup waits first and the line the window shows.
+// The one more upload, per kind of retry: how long setup waits first and the line the window shows. "sign-in" and "check-timeout" are
+// the ones gitSaid names; "starter" follows a join onto Microsoft's starting commit (joinStarter, #425).
 const UPLOAD_RETRY = {
   "sign-in": { wait: 0, says: "Microsoft refused the sign-in Git used (a saved sign-in may have expired), so setup tries the upload once more." },
   "check-timeout": { wait: UPLOAD_RETRY_WAIT_SECONDS, says: "A check on Microsoft's side timed out, so setup tries the upload once more in a few seconds." },
+  starter: { wait: 0, says: "Microsoft's copy of this app holds only the starting commit Microsoft made for it, so setup puts your copy on top of it and uploads once more." },
 };
 
 /**
  * Whether setup uploads once more after a failed upload, from what Git said and the kinds of retry this run already made:
  * { kind, wait, says } (wait in seconds; says, the line the window shows before it), or null. Each kind runs once a run, and
- * none after the sign-in window was closed (gitSaid names no retry then), which would only open it again.
+ * none after the sign-in window was closed (gitSaid names no retry then), which would only open it again. An upload refused as
+ * behind is the one cause this acts on: `join` (joinStarter by default, which runs Git in the current folder, the app folder on every
+ * route) joins this copy onto Microsoft's starting commit when that is all Microsoft's copy holds, and only then is the kind "starter".
  */
-export function uploadRetry(text, tried = []) {
-  const { retry } = gitSaid(text);
+export function uploadRetry(text, tried = [], { join = joinStarter } = {}) {
+  const { cause, retry } = gitSaid(text);
+  if (cause === "behind") return !tried.includes("starter") && join(text) ? { kind: "starter", ...UPLOAD_RETRY.starter } : null;
   return retry && !tried.includes(retry) ? { kind: retry, ...UPLOAD_RETRY[retry] } : null;
+}
+
+/** The message of the commit that joins this copy onto Microsoft's starting commit (joinStarter). */
+export const STARTER_JOIN_MESSAGE = "Set up Mordecai on the starting commit Microsoft made for this app";
+// A file every copy of Mordecai holds: a commit that has it is another copy's work, never Microsoft's starting commit.
+const MORDECAI_MARK = "src/lib/versions.ts";
+
+// Git in the current folder, its output kept out of the window: { ok, status, out }.
+function gitHere(args) {
+  const result = spawnSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true });
+  return { ok: result.status === 0, status: result.status, out: result.stdout ?? "" };
+}
+
+/**
+ * Microsoft's starting commit (#425): a new app's code store on Microsoft's side can start with one commit Microsoft makes (its own
+ * setup tool, creating an app, fetches and puts its first commit on top of origin/main). Setup's first upload then sends a history
+ * with nothing in common with it, and Git refuses it as behind ("fetch first"). From what git push said (`text`: the "To <address>"
+ * line and the refused branch), this fetches that branch from the same address and, only when it is one commit, shares no history
+ * with this copy and isn't a copy of Mordecai (no MORDECAI_MARK), merges it in keeping this copy's files exactly as they are
+ * (`-s ours`), so Microsoft's commit stays in the history and nothing on Microsoft's side is replaced. True when it joined; false
+ * (this copy unchanged) for anything else: more commits there, shared history (changes this copy doesn't have), another copy, a
+ * failed fetch. `run` runs Git in the app folder (gitHere by default).
+ */
+export function joinStarter(text, { run = gitHere } = {}) {
+  const lines = withoutColour(String(text ?? "")).split(/\r\n|\r|\n/).map((line) => line.trim());
+  const address = lines.map((line) => /^To (\S+)$/.exec(line)?.[1]).find(Boolean);
+  const branch = lines.map((line) => /^! \[rejected\] +\S+ -> (\S+) \((?:fetch first|non-fast-forward)\)$/.exec(line)?.[1]).find(Boolean);
+  if (!address || !branch) return false;
+  if (!run(["fetch", "--quiet", "--no-tags", address, `refs/heads/${branch}`]).ok) return false;
+  const starter = run(["rev-parse", "--verify", "--quiet", "FETCH_HEAD^{commit}"]).out.trim();
+  if (!/^[0-9a-f]{40,64}$/.test(starter)) return false;
+  if (run(["rev-list", "--count", starter]).out.trim() !== "1") return false;
+  if (run(["merge-base", "HEAD", starter]).status !== 1) return false; // 1: no history in common; 0 shares some, anything else failed
+  if (run(["cat-file", "-e", `${starter}:${MORDECAI_MARK}`]).ok) return false;
+  const merged = run(["merge", "--quiet", "--no-edit", "--no-verify", "--no-gpg-sign", "-s", "ours", "--allow-unrelated-histories", "-m", STARTER_JOIN_MESSAGE, starter]);
+  if (!merged.ok) run(["merge", "--abort"]);
+  return merged.ok;
 }
 
 /**
