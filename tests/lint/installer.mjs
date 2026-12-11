@@ -79,6 +79,10 @@
 // which overwrites ms.config.json. Get-Mordecai.cmd itself runs from a copy in the temporary folder, as Uninstall-Mordecai.cmd does,
 // so no later release joins the table. Proven on fixtures every run; where the release tags are present, the table is checked
 // against each tag's getter.
+// The Update icon a release wrote: updateIconText rebuilds the setup folder's Update Mordecai.cmd from a Windows installer's text
+// (the default repository and branch), and `node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>` writes one
+// release's to a file, CRLF, and runs no lint, so the installer harness plants an older icon without a copy of its text here. It
+// refuses a text that starts PowerShell (1.8.0 to 1.13.0's pop-up icon). Proven on fixtures every run; v1.13.1's where tags are present.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
 // The route check: the one PowerShell start a run on the blocked route may make is the three .cmd files' check of whether
@@ -611,6 +615,96 @@ function releasedGetterResumesFromTags() {
     if (at >= 0 && !crlf(text).split("\r\n").some((line) => RELAUNCH.test(line))) found.push({ tag, at });
   }
   return found;
+}
+
+// ---- The Update icon a release wrote ----
+
+// The two Windows installers that write the setup folder's Update Mordecai.cmd, each at its "Setting up updates" step.
+export const UPDATE_ICON_WRITERS = { ps: "scripts/install/install-windows.ps1", node: "scripts/install/install-windows.mjs" };
+
+/** A file as a git revision has it (latin1, so every byte stays one character); null if the revision or file isn't there. */
+function gitShow(rev, rel) {
+  const read = spawnSync("git", ["-C", APP, "show", `${rev}:${rel}`], { maxBuffer: 1 << 26 });
+  return read.status === 0 ? read.stdout.toString("latin1") : null;
+}
+
+/**
+ * Reads the string literals of a list from `source` at `at` up to the bracket `close`: PowerShell's 'single' ('' for ') and
+ * ("double") with "" for " and $Repo/$Branch put in from `vars`; JavaScript's "..." and '...' with backslash escapes. Null for
+ * anything else, so a writer the extractor can't read gives no icon rather than a wrong one.
+ */
+function listStrings(source, at, close, vars) {
+  const items = [];
+  const js = { n: "\n", r: "\r", t: "\t" };
+  let i = at;
+  while (i < source.length) {
+    const c = source[i];
+    if (/[\s,]/.test(c)) i++;
+    else if (c === close) return items;
+    else if (vars && c === "'") {
+      const end = /'(?:[^']|'')*'/y;
+      end.lastIndex = i;
+      const m = end.exec(source);
+      if (!m) return null;
+      items.push(m[0].slice(1, -1).replaceAll("''", "'"));
+      i = end.lastIndex;
+    } else if (vars && c === "(" && source[i + 1] === '"') {
+      const end = /\("((?:[^"]|"")*)"\)/y;
+      end.lastIndex = i;
+      const m = end.exec(source);
+      if (!m) return null;
+      items.push(m[1].replaceAll('""', '"').replace(/\$(\w+)/g, (whole, name) => vars[name] ?? whole));
+      i = end.lastIndex;
+    } else if (!vars && (c === '"' || c === "'")) {
+      let text = "";
+      for (i++; i < source.length && source[i] !== c; i++) text += source[i] === "\\" ? (js[source[++i]] ?? source[i]) : source[i];
+      if (i >= source.length) return null;
+      items.push(text);
+      i++;
+    } else return null;
+  }
+  return null;
+}
+
+/**
+ * The Update Mordecai.cmd text (CRLF) a Windows installer's source (`route` ps: install-windows.ps1, node: install-windows.mjs)
+ * writes into the setup folder, with its default repository and branch (only a tester sets others); null if it writes none.
+ */
+export function updateIconText(source, route) {
+  if (route === "ps") {
+    const at = source.indexOf("$updater = Join-Path $Tools 'Update Mordecai.cmd'");
+    const list = at < 0 ? -1 : source.indexOf("$lines = @(", at);
+    if (list < 0) return null;
+    const fallback = (name) => new RegExp(`^\\$${name} = if .*\\belse \\{ '([^']*)' \\}`, "m").exec(source)?.[1];
+    const lines = listStrings(source, list + "$lines = @(".length, ")", { Repo: fallback("Repo"), Branch: fallback("Branch") });
+    return lines ? `${lines.join("\r\n")}\r\n` : null;
+  }
+  if (route === "node") {
+    const at = source.indexOf("const updater = [");
+    if (at < 0) return null;
+    const lines = listStrings(source, at + "const updater = [".length, "]", null);
+    return lines ? lines.join("\r\n") : null;
+  }
+  throw new Error(`Unknown route '${route}' (ps or node).`);
+}
+
+/** The Update icon text release tag (or any git revision) `rev`'s installer for `route` wrote; null where git has no such file. */
+export function releasedUpdateIconText(rev, route) {
+  const source = gitShow(rev, UPDATE_ICON_WRITERS[route]);
+  return source === null ? null : updateIconText(source, route);
+}
+
+/**
+ * Writes the icon text `source` (a Windows installer's text) writes for `route` to `out`, CRLF, byte for byte. Refuses a text
+ * that starts PowerShell (1.8.0 to 1.13.0's pop-up icon downloads a script and runs it, which Microsoft Defender flags), and a
+ * source with no icon: returns why, and writes nothing.
+ */
+export function writeUpdateIcon(source, route, out) {
+  const text = source === null ? null : updateIconText(source, route);
+  if (text === null) return `no Update icon in the ${route} installer`;
+  if (text.split("\r\n").some((line) => STARTS_POWERSHELL.test(line))) return "the icon text starts PowerShell, so it is never written to disk";
+  fs.writeFileSync(out, text, "latin1");
+  return null;
 }
 
 // The rules. Run only when the lint itself runs (the snapshot maker imports the extraction above).
@@ -1821,6 +1915,48 @@ function lint() {
     }
   }
 
+  // ---- The Update icon a release wrote: rebuilt from its two Windows installers, for the harness to plant over the setup folder's ----
+  {
+    const psSource = [
+      "$Repo = if ($env:MORDECAI_REPO) { $env:MORDECAI_REPO } else { 'someone/mordecai' }   # where updates come from",
+      "$Branch = if ($env:MORDECAI_BRANCH) { $env:MORDECAI_BRANCH } else { 'main' }",
+      "    $updater = Join-Path $Tools 'Update Mordecai.cmd'",
+      "    $lines = @(",
+      "      '@echo off',",
+      "      'echo Mordecai isn''t here',",
+      '      ("echo ""$Repo/$Branch"""),',
+      "      'pause')",
+      '    [IO.File]::WriteAllText($updater, (($lines -join "`r`n") + "`r`n"), (New-Object Text.ASCIIEncoding))',
+    ].join("\n");
+    const nodeSource = ["const updater = [", '  "@echo off",', "  'echo Mordecai isn\\'t here',", '  "echo \\"someone/mordecai/main\\"",', '  "pause",', '  "",', '].join("\\r\\n");'].join("\n");
+    const want = '@echo off\r\necho Mordecai isn\'t here\r\necho "someone/mordecai/main"\r\npause\r\n';
+    if (updateIconText(psSource, "ps") !== want) failures.push(`self-test: updateIconText must rebuild the PowerShell route's icon with the default repository and branch (got ${JSON.stringify(updateIconText(psSource, "ps"))})`);
+    if (updateIconText(nodeSource, "node") !== want) failures.push(`self-test: updateIconText must rebuild the Node.js route's icon (got ${JSON.stringify(updateIconText(nodeSource, "node"))})`);
+    if (updateIconText("no icon here", "ps") !== null) failures.push("self-test: updateIconText must give null for an installer that writes no Update icon");
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-update-icon-"));
+    try {
+      // The command-line mode writes the icon a revision's installer wrote, byte for byte as the extractor rebuilds it.
+      for (const route of ["ps", "node"]) {
+        const out = path.join(scratch, `${route}.cmd`);
+        const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--update-icon", "HEAD", route, out], { encoding: "utf8" });
+        const expected = updateIconText(gitShow("HEAD", UPDATE_ICON_WRITERS[route]) ?? "", route);
+        const written = fs.existsSync(out) ? fs.readFileSync(out, "latin1") : null;
+        if (run.status !== 0 || expected === null || written !== expected) failures.push(`self-test: --update-icon HEAD ${route} must write the icon the extractor rebuilds (exit ${run.status}: ${run.stderr.trim()})`);
+      }
+      // A text that starts PowerShell (the 1.8.0 to 1.13.0 pop-up icon's download-and-run line) is never written to disk.
+      const out = path.join(scratch, "powershell.cmd");
+      const refused = writeUpdateIcon(psSource.replace(`'pause')`, `'powershell.exe -NoProfile -File x.ps1', 'pause')`), "ps", out);
+      if (!refused || fs.existsSync(out)) failures.push("self-test: writeUpdateIcon must refuse an icon text that starts PowerShell, and write nothing");
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+    // Where the release tags are present: 1.13.1's icon, the same from both installers, 625 bytes.
+    if (gitShow("v1.13.1", UPDATE_ICON_WRITERS.ps) !== null) {
+      const texts = ["ps", "node"].map((route) => releasedUpdateIconText("v1.13.1", route));
+      if (texts.some((t) => t?.length !== 625) || texts[0] !== texts[1]) failures.push(`self-test: release v1.13.1's Update icon must be 625 bytes and the same from both installers (got ${texts.map((t) => t?.length).join(" and ")})`);
+    }
+  }
+
   for (const h of foreignSdkImports(APP)) {
     failures.push(`${h.file} imports ${h.pkg}, which package.json doesn't list: it was generated by a setup tool for another SDK (the third rule names the right one).`);
   }
@@ -1832,4 +1968,15 @@ function lint() {
   console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) lint();
+// node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route
+// wrote to <file> (the installer harness plants it over the setup folder's) and runs no lint.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] === "--update-icon") {
+    const [rev, route, out] = process.argv.slice(3);
+    const why = route in UPDATE_ICON_WRITERS && out ? writeUpdateIcon(gitShow(rev, UPDATE_ICON_WRITERS[route]), route, out) : "usage: --update-icon <tag> <ps|node> <file>";
+    if (why) {
+      console.error(`installer.mjs --update-icon ${rev} ${route}: ${why}`);
+      process.exit(1);
+    }
+  } else lint();
+}
