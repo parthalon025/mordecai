@@ -79,6 +79,10 @@
 // which overwrites ms.config.json. Get-Mordecai.cmd itself runs from a copy in the temporary folder, as Uninstall-Mordecai.cmd does,
 // so no later release joins the table. Proven on fixtures every run; where the release tags are present, the table is checked
 // against each tag's getter.
+// The Update icon a release wrote: updateIconText rebuilds the setup folder's Update Mordecai.cmd from a Windows installer's text
+// (the default repository and branch), and `node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>` writes one
+// release's to a file, CRLF, and runs no lint, so the installer harness plants an older icon without a copy of its text here. It
+// refuses a text that starts PowerShell (1.8.0 to 1.13.0's pop-up icon). Proven on fixtures every run; v1.13.1's where tags are present.
 // The Uninstall icon asks Task Scheduler about the weekly check by the task's name; the installer harness sets
 // MORDECAI_TASK_NAME to a throwaway name so no test ever asks about (or deletes) the real task.
 // The route check: the one PowerShell start a run on the blocked route may make is the three .cmd files' check of whether
@@ -92,9 +96,21 @@
 // Seventeenth rule: the downloads list (scripts/install/downloads.txt, docs/adr/0021), the programs setup may download into the
 // setup folder when the computer's own installer can't, pinned with their SHA-256. Its format is one cmd, PowerShell and the
 // Mac's bash 3.2 can all read before Node.js exists: five fields separated by single spaces, a known program and chip, a
-// three-number version, 64 lowercase hex characters, the publisher's file name, one Node.js line per Windows chip. Each Windows
+// three-number version, 64 lowercase hex characters, the publisher's file name, one Node.js line per chip (the Windows zips and
+// the Mac's per-user tar.gz archives, all at one version), and one Git Credential Manager line per Mac chip (darwin-arm64, darwin-x64; gcm-osx-<chip>-<version>.tar.gz) and none for Windows. Each Windows
 // shell names the Node.js floor once (NODE_FLOOR, $NodeFloor), both the same; the pinned Node.js is at or above it, and every
 // "Node.js <n> or newer" and "needs <n> or newer" in the Windows shells and the setup Module equals it. Proven on fixtures every run.
+// Nineteenth rule: the Mac installer writes the Update icon only by moving a new file into place. bash also keeps its place in a running
+// script as a byte count, and setup rewrites the Update icon (the setup folder's and the Desktop's) during that icon's own run, so an
+// icon written in place reads on in the middle of the new text once the update returns, as soon as a release changes the icon's text.
+// A move within one folder gives the name a new file, and the running bash keeps reading the file it opened. No Mac script may write
+// an Update Mordecai.command with an output redirect into it, a copy onto it or tee; install-mac.sh moves a file over the setup
+// folder's icon and over the Desktop's. Proven on fixtures every run: the in-place write fails, the move passes.
+// Twentieth rule: winget's result (#321). Both Windows routes read winget's code: install-windows.ps1's Install-Program reads
+// $LASTEXITCODE on the line right after winget and rebuilds PATH from the saved PATH (Update-Path) only in the branch for a code
+// that went in; the two shells list the same went-in codes; and each winget-step sentence (WINGET_STEP_SENTENCES) is the same on
+// both routes, compared as printed words (cmd's echo lines joined with one space, carets removed; PowerShell's `r`n as one space)
+// with the re-run phrase and the shown values each one placeholder. Proven on fixtures every run, today's Install-Program among them.
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -107,7 +123,9 @@ import {
   clearTool,
   errorLine,
   foreignSdkImports,
+  GIT_FLOOR,
   gestaltNamed,
+  gitFloorStop,
   gitSaid,
   iconWhere,
   joinSentences,
@@ -538,6 +556,108 @@ export function routeChecksDiffer(texts) {
   return problems;
 }
 
+// ---- The twentieth rule: winget's result (#321) ----
+
+// The two Windows shells that ask winget for Git and Node.js before Node.js exists (docs/adr/0016).
+export const WINGET_SHELLS = { cmd: "scripts/install/install-windows.cmd", ps: "scripts/install/install-windows.ps1" };
+// The start of each message the winget step can show, the same sentences on both routes. Later steps add theirs here.
+export const WINGET_STEP_SENTENCES = ["Windows couldn't install Git", "Windows couldn't install Node.js"];
+// The re-run phrase a sentence ends with ("double-click Install-Mordecai again", "double-click Get-Mordecai (or ...) again"; the
+// ban pattern #311's table is held to), and a shell's phrase variable or function: one placeholder before sentences are compared.
+const RERUN_PHRASE = /double-click(ing)?\b[^.\n]{0,80}\bagain/gi;
+const RERUN_VARIABLE = /%[A-Za-z_]*(AGAIN|RERUN|PHRASE)[A-Za-z_]*%|\$\((Get-[A-Za-z]*(Again|Rerun|Phrase)[A-Za-z]*)[^)]*\)|\$(script:)?[A-Za-z_]*(Again|Rerun|Phrase)[A-Za-z_]*/gi;
+// A value a sentence shows (winget's code): a cmd variable or a PowerShell variable or subexpression.
+const SHELL_VALUE = /%~?[A-Za-z_]\w*%|%~?\d|\$\([^()]*\)|\$(script:|env:)?[A-Za-z_]\w*/g;
+const sentenceShape = (text) =>
+  text.replace(RERUN_VARIABLE, "{again}").replace(RERUN_PHRASE, "{again}").replace(SHELL_VALUE, "{value}").replace(/\s+/g, " ").trim();
+
+/** Each message install-windows.cmd prints, as printed words: a run of consecutive echo lines joined with one space, cmd's
+ * escape carets removed and the "Setup stopped: " it prints before every stop left out. */
+export function cmdMessages(text) {
+  const messages = [];
+  let current = null;
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^\s*echo (.*)$/i.exec(line);
+    if (m) current = current === null ? m[1] : `${current} ${m[1]}`;
+    else if (current !== null) {
+      messages.push(current);
+      current = null;
+    }
+  }
+  if (current !== null) messages.push(current);
+  return messages.map((m) => m.replace(/\^(.)/g, "$1").replace(/^Setup stopped: /, "").replace(/\s+/g, " ").trim());
+}
+
+/** Each double-quoted string install-windows.ps1 holds, line by line, as printed words: its `r`n line breaks as one space. */
+export function psMessages(text) {
+  return text
+    .split(/\r?\n/)
+    .filter((line) => !/^\s*#/.test(line))
+    .flatMap((line) => [...line.matchAll(/"((?:[^"`]|`.|"")*)"/g)].map((m) => m[1].replace(/(`r|`n)+/g, " ").replace(/""/g, '"').replace(/\s+/g, " ").trim()));
+}
+
+/** The winget step's sentences differ between the two shells (`texts`: { cmd, ps }), compared as printed words with the re-run
+ * phrase and the shown values each one placeholder; or a sentence is missing from a shell, or there twice. */
+export function wingetSentenceProblems(texts, anchors = WINGET_STEP_SENTENCES) {
+  const problems = [];
+  const found = { cmd: cmdMessages(texts.cmd), ps: psMessages(texts.ps) };
+  for (const anchor of anchors) {
+    const each = {};
+    for (const shell of ["cmd", "ps"]) {
+      const hits = found[shell].filter((m) => m.includes(anchor));
+      if (hits.length !== 1) problems.push(`${WINGET_SHELLS[shell]}: has ${hits.length} messages with "${anchor}"; it needs exactly one, the same sentence as ${WINGET_SHELLS[shell === "cmd" ? "ps" : "cmd"]}.`);
+      else each[shell] = hits[0];
+    }
+    if (each.cmd !== undefined && each.ps !== undefined && sentenceShape(each.cmd) !== sentenceShape(each.ps)) {
+      problems.push(`The message with "${anchor}" differs between the Windows routes, as printed words: ${JSON.stringify(sentenceShape(each.cmd))} (install-windows.cmd) against ${JSON.stringify(sentenceShape(each.ps))} (install-windows.ps1). A Manager on either route reads the same sentence.`);
+    }
+  }
+  return problems;
+}
+
+/** winget's went-in codes as each shell lists them (cmd: set "WINGET_WENT_IN=..."; PowerShell: $WingetWentIn = @(...)): one
+ * definition each, the same codes in the same order. */
+export function wentInListProblems(texts) {
+  const read = {
+    cmd: [...texts.cmd.matchAll(/^set "WINGET_WENT_IN=([^"]*)"\s*$/gm)].map((m) => m[1].trim().split(/\s+/)),
+    ps: [...texts.ps.matchAll(/^\$WingetWentIn = @\(([^)]*)\)\s*$/gm)].map((m) => m[1].split(",").map((c) => c.trim())),
+  };
+  const problems = [];
+  for (const shell of ["cmd", "ps"]) {
+    if (read[shell].length !== 1) problems.push(`${WINGET_SHELLS[shell]}: defines winget's went-in codes ${read[shell].length} times; it needs exactly one list.`);
+  }
+  if (problems.length) return problems;
+  const norm = (codes) => codes.map((c) => (/^0x[0-9a-f]{8}$/i.test(c) ? `0x${c.slice(2).toUpperCase()}` : `bad:${c}`)).join(" ");
+  const [cmd, ps] = [norm(read.cmd[0]), norm(read.ps[0])];
+  if (cmd.includes("bad:") || ps.includes("bad:")) problems.push(`winget's went-in codes must each be 0x and 8 hex digits: ${cmd} (install-windows.cmd), ${ps} (install-windows.ps1).`);
+  else if (cmd !== ps) problems.push(`winget's went-in codes differ between the Windows routes: ${cmd} (install-windows.cmd) against ${ps} (install-windows.ps1).`);
+  return problems;
+}
+
+/** install-windows.ps1's Install-Program rebuilds PATH from the computer's saved PATH (Update-Path) only after it read winget's
+ * code ($LASTEXITCODE on the line right after winget) and only in the branch for a code that went in ($WingetWentIn); no other
+ * code calls Update-Path. */
+export function wingetCodeProblems(text) {
+  const lines = text.split(/\r?\n/);
+  const start = lines.findIndex((l) => /^function Install-Program\b/.test(l));
+  if (start < 0) return [`${WINGET_SHELLS.ps}: has no Install-Program, which asks winget for Git and Node.js.`];
+  let end = lines.findIndex((l, i) => i > start && /^\}/.test(l));
+  if (end < 0) end = lines.length;
+  const problems = [];
+  const at = (i) => `${WINGET_SHELLS.ps}:${i + 1}`;
+  const winget = lines.findIndex((l, i) => i > start && i < end && /^\s*&\s*winget\b/.test(l));
+  const read = winget >= 0 && winget + 1 < end && /\$LASTEXITCODE\b/.test(lines[winget + 1]) ? winget + 1 : -1;
+  if (winget < 0) problems.push(`${WINGET_SHELLS.ps}: Install-Program runs no winget.`);
+  else if (read < 0) problems.push(`${at(winget + 1)}: the line after winget doesn't read $LASTEXITCODE. Read winget's code there, before anything else runs.`);
+  lines.forEach((line, i) => {
+    if (!/\bUpdate-Path\b/.test(line) || /^function Update-Path\b/.test(line) || /^\s*#/.test(line)) return;
+    if (i <= start || i >= end) problems.push(`${at(i)}: calls Update-Path outside Install-Program. PATH is rebuilt from the saved PATH only after winget's code went in.`);
+    else if (read < 0 || i <= read) problems.push(`${at(i)}: calls Update-Path before winget's code is read. A code that didn't go in must not load the saved PATH.`);
+    else if (!/^\s*if \([^{]*\$WingetWentIn\b[^{]*\)\s*\{[^}]*\bUpdate-Path\b/.test(line)) problems.push(`${at(i)}: calls Update-Path outside the branch for a code that went in (an if on $WingetWentIn, on the same line).`);
+  });
+  return problems;
+}
+
 // ---- The fifteenth rule: where an older getter reads on in this one ----
 
 // The release zip's Get-Mordecai.cmd has CRLF line ends (.gitattributes: *.cmd text eol=crlf, which git archive applies), so every
@@ -640,6 +760,96 @@ function releasedGetterResumesFromTags() {
     if (at >= 0 && !crlf(text).split("\r\n").some((line) => RELAUNCH.test(line))) found.push({ tag, at });
   }
   return found;
+}
+
+// ---- The Update icon a release wrote ----
+
+// The two Windows installers that write the setup folder's Update Mordecai.cmd, each at its "Setting up updates" step.
+export const UPDATE_ICON_WRITERS = { ps: "scripts/install/install-windows.ps1", node: "scripts/install/install-windows.mjs" };
+
+/** A file as a git revision has it (latin1, so every byte stays one character); null if the revision or file isn't there. */
+function gitShow(rev, rel) {
+  const read = spawnSync("git", ["-C", APP, "show", `${rev}:${rel}`], { maxBuffer: 1 << 26 });
+  return read.status === 0 ? read.stdout.toString("latin1") : null;
+}
+
+/**
+ * Reads the string literals of a list from `source` at `at` up to the bracket `close`: PowerShell's 'single' ('' for ') and
+ * ("double") with "" for " and $Repo/$Branch put in from `vars`; JavaScript's "..." and '...' with backslash escapes. Null for
+ * anything else, so a writer the extractor can't read gives no icon rather than a wrong one.
+ */
+function listStrings(source, at, close, vars) {
+  const items = [];
+  const js = { n: "\n", r: "\r", t: "\t" };
+  let i = at;
+  while (i < source.length) {
+    const c = source[i];
+    if (/[\s,]/.test(c)) i++;
+    else if (c === close) return items;
+    else if (vars && c === "'") {
+      const end = /'(?:[^']|'')*'/y;
+      end.lastIndex = i;
+      const m = end.exec(source);
+      if (!m) return null;
+      items.push(m[0].slice(1, -1).replaceAll("''", "'"));
+      i = end.lastIndex;
+    } else if (vars && c === "(" && source[i + 1] === '"') {
+      const end = /\("((?:[^"]|"")*)"\)/y;
+      end.lastIndex = i;
+      const m = end.exec(source);
+      if (!m) return null;
+      items.push(m[1].replaceAll('""', '"').replace(/\$(\w+)/g, (whole, name) => vars[name] ?? whole));
+      i = end.lastIndex;
+    } else if (!vars && (c === '"' || c === "'")) {
+      let text = "";
+      for (i++; i < source.length && source[i] !== c; i++) text += source[i] === "\\" ? (js[source[++i]] ?? source[i]) : source[i];
+      if (i >= source.length) return null;
+      items.push(text);
+      i++;
+    } else return null;
+  }
+  return null;
+}
+
+/**
+ * The Update Mordecai.cmd text (CRLF) a Windows installer's source (`route` ps: install-windows.ps1, node: install-windows.mjs)
+ * writes into the setup folder, with its default repository and branch (only a tester sets others); null if it writes none.
+ */
+export function updateIconText(source, route) {
+  if (route === "ps") {
+    const at = source.indexOf("$updater = Join-Path $Tools 'Update Mordecai.cmd'");
+    const list = at < 0 ? -1 : source.indexOf("$lines = @(", at);
+    if (list < 0) return null;
+    const fallback = (name) => new RegExp(`^\\$${name} = if .*\\belse \\{ '([^']*)' \\}`, "m").exec(source)?.[1];
+    const lines = listStrings(source, list + "$lines = @(".length, ")", { Repo: fallback("Repo"), Branch: fallback("Branch") });
+    return lines ? `${lines.join("\r\n")}\r\n` : null;
+  }
+  if (route === "node") {
+    const at = source.indexOf("const updater = [");
+    if (at < 0) return null;
+    const lines = listStrings(source, at + "const updater = [".length, "]", null);
+    return lines ? lines.join("\r\n") : null;
+  }
+  throw new Error(`Unknown route '${route}' (ps or node).`);
+}
+
+/** The Update icon text release tag (or any git revision) `rev`'s installer for `route` wrote; null where git has no such file. */
+export function releasedUpdateIconText(rev, route) {
+  const source = gitShow(rev, UPDATE_ICON_WRITERS[route]);
+  return source === null ? null : updateIconText(source, route);
+}
+
+/**
+ * Writes the icon text `source` (a Windows installer's text) writes for `route` to `out`, CRLF, byte for byte. Refuses a text
+ * that starts PowerShell (1.8.0 to 1.13.0's pop-up icon downloads a script and runs it, which Microsoft Defender flags), and a
+ * source with no icon: returns why, and writes nothing.
+ */
+export function writeUpdateIcon(source, route, out) {
+  const text = source === null ? null : updateIconText(source, route);
+  if (text === null) return `no Update icon in the ${route} installer`;
+  if (text.split("\r\n").some((line) => STARTS_POWERSHELL.test(line))) return "the icon text starts PowerShell, so it is never written to disk";
+  fs.writeFileSync(out, text, "latin1");
+  return null;
 }
 
 // ---- The guide reader and the sixteenth rule: INSTALL.md ----
@@ -778,15 +988,21 @@ export function guideSmartAppControlProblems(guide) {
 // The pinned downloads setup may fetch into the setup folder when the computer's own installer can't: one entry per line,
 // "program version platform-chip sha256 file-name", single spaces, # starts a comment. A later package adds its program or chip here.
 export const DOWNLOADS_REL = "scripts/install/downloads.txt";
-export const DOWNLOAD_PROGRAMS = ["node"];
-export const DOWNLOAD_CHIPS = ["win-x64", "win-arm64"];
-// The Node.js lines every Windows shell needs: exactly one per chip.
-const NODE_CHIPS = ["win-x64", "win-arm64"];
+export const DOWNLOAD_PROGRAMS = ["node", "git-credential-manager"];
+// The Mac's chip names (darwin-arm64, darwin-x64) are set by package 2's Git Credential Manager lines (#371); package 11 reuses them.
+export const DOWNLOAD_CHIPS = ["win-x64", "win-arm64", "darwin-arm64", "darwin-x64"];
+// The lines a shell reads, exactly one per program and chip, and who reads them.
+const ONE_LINE_EACH = [
+  { program: "node", chips: ["win-x64", "win-arm64"], reader: "the Windows shells read" },
+  { program: "node", chips: ["darwin-arm64", "darwin-x64"], reader: "the Mac installer reads" },
+  { program: "git-credential-manager", chips: ["darwin-arm64", "darwin-x64"], reader: "the Mac installer reads" },
+];
 
-/** The downloads list's problems: each line's format, one Node.js line per Windows chip, and each Node.js major at or above `floor` (when known). */
+/** The downloads list's problems: each line's format, one Node.js line per Windows and per Mac chip, one Node.js version across them, one Git Credential Manager line per Mac chip, and each Node.js major at or above `floor` (when known). */
 export function downloadsProblems(text, floor, rel = DOWNLOADS_REL) {
   const problems = [];
   const seen = {};
+  const nodeVersions = new Set();
   text.split(/\r?\n/).forEach((line, i) => {
     if (line === "" || line.startsWith("#")) return;
     const at = `${rel}:${i + 1}`;
@@ -804,19 +1020,41 @@ export function downloadsProblems(text, floor, rel = DOWNLOADS_REL) {
     if (!/^\d+\.\d+\.\d+$/.test(version)) problems.push(`${at}: the version "${version}" isn't three dot-separated numbers.`);
     if (/^[0-9a-fA-F]{64}$/.test(hash) && hash !== hash.toLowerCase()) problems.push(`${at}: the SHA-256 is in uppercase; write its 64 hex characters in lowercase.`);
     else if (!/^[0-9a-f]{64}$/.test(hash)) problems.push(`${at}: the SHA-256 isn't 64 lowercase hex characters (it has ${hash.length}).`);
-    if (program === "node" && chip.startsWith("win-")) {
-      const want = `node-v${version}-${chip}.zip`;
-      if (file !== want) problems.push(`${at}: a Windows Node.js file is named ${want} on nodejs.org, not ${file}.`);
-      const major = Number(version.split(".")[0]);
-      if (floor !== null && major < floor) problems.push(`${at}: Node.js ${version} is below the floor the Windows shells name (${floor}).`);
+    if (program === "node") {
+      // nodejs.org names each build after its version and chip: a zip for Windows, a tar.gz for the Mac (the per-user archive).
+      const windows = chip.startsWith("win-");
+      if (windows || chip.startsWith("darwin-")) {
+        const want = `node-v${version}-${chip}.${windows ? "zip" : "tar.gz"}`;
+        if (file !== want) problems.push(`${at}: a ${windows ? "Windows" : "Mac"} Node.js file is named ${want} on nodejs.org, not ${file}.`);
+      }
+      if (/^\d+\.\d+\.\d+$/.test(version)) {
+        nodeVersions.add(version);
+        const major = Number(version.split(".")[0]);
+        if (floor !== null && major < floor) problems.push(`${at}: Node.js ${version} is below the floor the Windows shells name (${floor}).`);
+      }
+    }
+    // Git Credential Manager is a Mac fallback only (Windows has it with Git for Windows); the publisher's archive names its chip.
+    if (program === "git-credential-manager") {
+      if (!chip.startsWith("darwin-")) problems.push(`${at}: Git Credential Manager is pinned for the Mac only (darwin-arm64, darwin-x64); Windows gets it with Git for Windows.`);
+      else {
+        const want = `gcm-osx-${chip.slice("darwin-".length)}-${version}.tar.gz`;
+        if (file !== want) problems.push(`${at}: a Mac Git Credential Manager file is named ${want} on its GitHub release, not ${file}.`);
+      }
     }
   });
-  for (const chip of NODE_CHIPS) {
-    const count = seen[`node ${chip}`] ?? 0;
-    if (count !== 1) problems.push(`${rel}: has ${count} node lines for ${chip}; it needs exactly one, which the Windows shells read.`);
+  // One Node.js version across every chip, so a version bump is one edit and the Mac and Windows builds agree.
+  if (nodeVersions.size > 1) problems.push(`${rel}: the Node.js lines name ${nodeVersions.size} versions (${[...nodeVersions].join(", ")}); every Node.js line is at one version.`);
+  const counted = new Set();
+  for (const { program, chips, reader } of ONE_LINE_EACH) {
+    for (const chip of chips) {
+      const key = `${program} ${chip}`;
+      counted.add(key);
+      const count = seen[key] ?? 0;
+      if (count !== 1) problems.push(`${rel}: has ${count} ${program} lines for ${chip}; it needs exactly one, which ${reader}.`);
+    }
   }
   for (const [key, count] of Object.entries(seen)) {
-    if (count > 1 && !NODE_CHIPS.some((chip) => key === `node ${chip}`)) problems.push(`${rel}: has ${count} lines for ${key}; one program has one line per chip.`);
+    if (count > 1 && !counted.has(key)) problems.push(`${rel}: has ${count} lines for ${key}; one program has one line per chip.`);
   }
   return problems;
 }
@@ -862,6 +1100,59 @@ export function floorLiteralProblems(rel, text, floor) {
       .filter((v) => v !== floor)
       .map((v) => `${rel}:${n}: names Node.js ${v} or newer, but the Windows shells' floor is ${floor}. Build the number from the floor's name, or write the floor.`),
   );
+}
+
+// ---- The nineteenth rule: the Mac Update icon is written by a move ----
+
+// A bash command line's words, with their quotes kept (a word in quotes stays one word).
+const shWords = (text) => text.match(/"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']+(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s"']*)*/g) ?? [];
+
+/**
+ * Where a Mac script (`rel`, `text`) writes an Update Mordecai.command other than by moving a file over it: an output redirect into it,
+ * a copy onto it (cp, ditto, install, rsync) or tee. An icon is a word whose last path part is exactly "Update Mordecai.command", or a
+ * variable the script sets to one. With `moves` true (install-mac.sh) it must also move a file over the setup folder's icon and over
+ * the Desktop's (mv, last word).
+ */
+export function macIconWriteProblems(rel, text, { moves = false } = {}) {
+  const code = codeLines(rel, text);
+  const unquote = (word) => word.replace(/^(["'])(.*)\1$/, "$2");
+  const ICON = /(^|\/)Update Mordecai\.command$/;
+  const vars = new Map();
+  for (const { line } of code) {
+    for (const m of line.matchAll(/\b(\w+)=("[^"]*"|'[^']*'|\S+)/g)) if (ICON.test(unquote(m[2]))) vars.set(m[1], unquote(m[2]));
+  }
+  // The icon a word names, as its path, or null.
+  const icon = (word) => {
+    const w = unquote(word);
+    const v = /^\$\{?(\w+)\}?$/.exec(w)?.[1];
+    if (v !== undefined) return vars.get(v) ?? null;
+    return ICON.test(w) ? w : null;
+  };
+  const problems = [];
+  const moved = { setup: false, desktop: false };
+  const why = "bash reads on in a running script at its old byte count, and setup writes this icon during its own run; write a hidden file beside it, make it runnable, and move it over the icon (the nineteenth rule)";
+  for (const { line, n } of code) {
+    for (const m of line.matchAll(/(?:^|[^0-9&<>])>>?\|?[ \t]*("[^"]*"|'[^']*'|[^\s;&|)<>]+)/g)) {
+      if (icon(m[1])) problems.push(`${rel}:${n}: writes ${unquote(m[1])} with an output redirect into it; ${why}.`);
+    }
+    for (const part of line.split(/&&|\|\||;|\|/)) {
+      const words = shWords(part.trim()).filter((w) => !/^[0-9]?>/.test(w));
+      const at = words.findIndex((w) => /^(cp|ditto|install|rsync|tee|mv)$/.test(w));
+      if (at < 0) continue;
+      const tool = words[at];
+      const args = words.slice(at + 1).filter((w) => !w.startsWith("-"));
+      const targets = tool === "tee" ? args : args.slice(-1);
+      for (const t of targets) {
+        const named = icon(t);
+        if (!named) continue;
+        if (tool === "mv") moved[/(^|\/)Desktop\//.test(named) ? "desktop" : "setup"] = true;
+        else problems.push(`${rel}:${n}: writes ${unquote(t)} with ${tool} onto it; ${why}.`);
+      }
+    }
+  }
+  if (moves && !moved.setup) problems.push(`${rel}: never moves a file over the setup folder's Update Mordecai.command; ${why}.`);
+  if (moves && !moved.desktop) problems.push(`${rel}: never moves a file over the Desktop's Update Mordecai.command; ${why}.`);
+  return problems;
 }
 
 // The rules. Run only when the lint itself runs (the snapshot maker imports the extraction above).
@@ -1563,6 +1854,37 @@ function lint() {
     const none = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "account"], { input: ACCOUNT_TESTS[2][0], encoding: "utf8" });
     if (none.status !== 1 || none.stdout !== "") failures.push(`self-test: setup-check.mjs account (signed out) gave exit ${none.status} and ${JSON.stringify(none.stdout)}`);
   }
+  // The Git floor (setup-check.mjs gitFloorStop, git-floor): after `git init -b main` failed, what `git --version` said gives the stop
+  // that names the version found and the one needed, or nothing (the stop keeps its own words) when Git meets the floor or the text
+  // names no version. The "2.28" in the sentence is the constant's.
+  {
+    const tooOld = (found) =>
+      `Couldn't prepare this folder with Git. Mordecai needs Git ${GIT_FLOOR} or newer, and this computer has Git ${found}. Update Git (git-scm.com has the newest), or ask your IT admin to update it, then run setup again.`;
+    if (GIT_FLOOR !== "2.28") failures.push(`self-test: GIT_FLOOR is ${JSON.stringify(GIT_FLOOR)}, not "2.28" (git init -b, which every installer runs, came in Git 2.28)`);
+    const FLOOR_TESTS = [
+      ["git version 2.20.1.windows.1\n", tooOld("2.20.1")],
+      ["git version 2.20.1\n", tooOld("2.20.1")],
+      ["2.27.9", tooOld("2.27.9")],
+      ["git version 1.9.5.msysgit.0\r\n", tooOld("1.9.5")],
+      ["git version 2.28.0", ""],
+      ["git version 2.28.0.windows.1\r\n", ""],
+      ["git version 2.39.5 (Apple Git-154)\n", ""],
+      ["git version 3.0.0", ""],
+      ["", ""],
+      ["'git' is not recognized as an internal or external command,\r\noperable program or batch file.\r\n", ""],
+      ["xcrun: error: invalid active developer path (/Library/Developer/CommandLineTools), missing xcrun at: /Library/Developer/CommandLineTools/usr/bin/xcrun\n", ""],
+    ];
+    for (const [text, want] of FLOOR_TESTS) {
+      const got = gitFloorStop(text);
+      if (got !== want) failures.push(`self-test: gitFloorStop(${JSON.stringify(text)}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+    }
+    const floor = (input) => spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "git-floor"], { input, encoding: "utf8" });
+    for (const [text, want] of [FLOOR_TESTS[0], FLOOR_TESTS[4], FLOOR_TESTS[9]]) {
+      const run = floor(text);
+      const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
+      if (!ok) failures.push(`self-test: setup-check.mjs git-floor (${JSON.stringify(text)}) gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    }
+  }
   // The relay the Windows installers run every setup tool call through: the program's error stream on this window as it comes
   // and whole in the file, its exit code ours; a program that can't start gives exit 1 and the file its error.
   if (process.platform === "win32") {
@@ -2247,6 +2569,61 @@ function lint() {
     }
   }
 
+  // ---- Twentieth rule: winget's result, read the same way on both Windows routes ----
+  {
+    const gitCmd = [
+      ":git_failed",
+      "echo.",
+      "echo Setup stopped: Windows couldn't install Git (winget ended with code 0x%WINGET_HEX%). Install Git for",
+      "echo Windows yourself from git-scm.com, or ask your IT admin to install it, then double-click Install-Mordecai again.",
+      "goto finished",
+    ];
+    const nodeCmd = [
+      ":node_failed",
+      "echo Setup stopped: Windows couldn't install Node.js (winget ended with code 0x%WINGET_HEX%). Ask your IT admin to install Node.js 24 or newer (an LTS version) on this computer, then double-click Install-Mordecai again.",
+      "goto finished",
+    ];
+    const cmdList = 'set "WINGET_WENT_IN=0x8A15002B 0x8A150061 0x8A150109 0x8A15010D"';
+    const cmd = [cmdList, ...gitCmd, ...nodeCmd, ""].join("\r\n");
+    const todayInstall = [
+      "function Install-Program([string]$name, [string]$wingetId, [string]$page) {",
+      "  if (Test-Command 'winget') {",
+      "    & winget install --id $wingetId -e --silent --accept-package-agreements --accept-source-agreements",
+      "    Update-Path",
+      "  }",
+      "}",
+    ];
+    const fixedInstall = [
+      ...todayInstall.slice(0, 3),
+      "    $code = $LASTEXITCODE",
+      "    if ($code -eq 0 -or $WingetWentIn -contains $code) { Update-Path } else { $script:WingetHex = '{0:X8}' -f $code }",
+      ...todayInstall.slice(4),
+    ];
+    const psList = "$WingetWentIn = @(0x8A15002B, 0x8A150061, 0x8A150109, 0x8A15010D)";
+    const gitPs = `  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Git (winget ended with code 0x$WingetHex). Install Git for Windows yourself from git-scm.com, or ask your IT admin to install it, then double-click Install-Mordecai again." }`;
+    const nodePs = `  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Node.js (winget ended with code 0x$WingetHex). Ask your IT admin to install Node.js 24 or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }`;
+    const ps = (install, more = []) => ["function Update-Path {", "}", psList, ...install, gitPs, nodePs, ...more, ""].join("\r\n");
+    expectProblems("Install-Program that reads winget's code, then rebuilds PATH only for a code that went in", wingetCodeProblems(ps(fixedInstall)), 0);
+    // Today's shape: winget's code never read (one problem), and Update-Path before it is (another).
+    expectProblems("today's Install-Program: Update-Path with winget's code never read", wingetCodeProblems(ps(todayInstall)), 2);
+    expectProblems("Update-Path before the code is read", wingetCodeProblems(ps([...fixedInstall.slice(0, 2), "    Update-Path", ...fixedInstall.slice(2)])), 1);
+    expectProblems("Update-Path after the code, outside the went-in branch", wingetCodeProblems(ps([...fixedInstall.slice(0, 4), "    Update-Path", ...fixedInstall.slice(4)])), 1);
+    expectProblems("Update-Path outside Install-Program", wingetCodeProblems(ps(fixedInstall, ["Update-Path"])), 1);
+    expectProblems("an installer with no Install-Program", wingetCodeProblems("Write-Host hi"), 1);
+    const texts = { cmd, ps: ps(fixedInstall) };
+    expectProblems("the same went-in lists", wentInListProblems(texts), 0);
+    expectProblems("went-in lists that differ", wentInListProblems({ ...texts, ps: texts.ps.replace("0x8A150109, ", "") }), 1);
+    expectProblems("went-in lists in another order", wentInListProblems({ ...texts, cmd: cmd.replace("0x8A15002B 0x8A150061", "0x8A150061 0x8A15002B") }), 1);
+    expectProblems("a shell with no went-in list", wentInListProblems({ ...texts, cmd: cmd.replace(cmdList, "") }), 1);
+    expectProblems("the same winget-step sentences, the cmd one wrapped over two echo lines", wingetSentenceProblems(texts), 0);
+    expectProblems("a Git stop sentence differing by one character between the shells", wingetSentenceProblems({ ...texts, cmd: cmd.replace("ask your IT admin to install it", "ask your IT admin to install it.") }), 1);
+    expectProblems("a cmd sentence with an escape caret reads as printed", wingetSentenceProblems({ ...texts, cmd: cmd.replace("(an LTS version)", "^(an LTS version^)") }), 0);
+    expectProblems("a re-run phrase from a phrase variable reads as the phrase", wingetSentenceProblems({ ...texts, ps: texts.ps.replace("then double-click Install-Mordecai again.\" }\r\n  if", "then $(Get-RerunPhrase).\" }\r\n  if") }), 0);
+    expectProblems("a sentence missing from a shell", wingetSentenceProblems({ ...texts, ps: texts.ps.replace(nodePs, "") }), 1);
+    const real = { cmd: readApp(WINGET_SHELLS.cmd), ps: readApp(WINGET_SHELLS.ps) };
+    failures.push(...wingetCodeProblems(real.ps), ...wentInListProblems(real), ...wingetSentenceProblems(real));
+  }
+
   // ---- Fifteenth rule: the released getters that ran where they were double-clicked land in Get-Mordecai.cmd's colons ----
   {
     const colons = ":".repeat(20);
@@ -2284,6 +2661,48 @@ function lint() {
     const listed = new Set(RELEASED_GETTER_RESUMES.map(({ at }) => at));
     for (const { tag, at } of releasedGetterResumesFromTags()) {
       if (!listed.has(at)) failures.push(`Get-Mordecai.cmd: release ${tag}'s getter runs where it was double-clicked and reads on at byte ${at} after its copy step; RELEASED_GETTER_RESUMES in tests/lint/installer.mjs doesn't list that byte: add it.`);
+    }
+  }
+
+  // ---- The Update icon a release wrote: rebuilt from its two Windows installers, for the harness to plant over the setup folder's ----
+  {
+    const psSource = [
+      "$Repo = if ($env:MORDECAI_REPO) { $env:MORDECAI_REPO } else { 'someone/mordecai' }   # where updates come from",
+      "$Branch = if ($env:MORDECAI_BRANCH) { $env:MORDECAI_BRANCH } else { 'main' }",
+      "    $updater = Join-Path $Tools 'Update Mordecai.cmd'",
+      "    $lines = @(",
+      "      '@echo off',",
+      "      'echo Mordecai isn''t here',",
+      '      ("echo ""$Repo/$Branch"""),',
+      "      'pause')",
+      '    [IO.File]::WriteAllText($updater, (($lines -join "`r`n") + "`r`n"), (New-Object Text.ASCIIEncoding))',
+    ].join("\n");
+    const nodeSource = ["const updater = [", '  "@echo off",', "  'echo Mordecai isn\\'t here',", '  "echo \\"someone/mordecai/main\\"",', '  "pause",', '  "",', '].join("\\r\\n");'].join("\n");
+    const want = '@echo off\r\necho Mordecai isn\'t here\r\necho "someone/mordecai/main"\r\npause\r\n';
+    if (updateIconText(psSource, "ps") !== want) failures.push(`self-test: updateIconText must rebuild the PowerShell route's icon with the default repository and branch (got ${JSON.stringify(updateIconText(psSource, "ps"))})`);
+    if (updateIconText(nodeSource, "node") !== want) failures.push(`self-test: updateIconText must rebuild the Node.js route's icon (got ${JSON.stringify(updateIconText(nodeSource, "node"))})`);
+    if (updateIconText("no icon here", "ps") !== null) failures.push("self-test: updateIconText must give null for an installer that writes no Update icon");
+    const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "mordecai-update-icon-"));
+    try {
+      // The command-line mode writes the icon a revision's installer wrote, byte for byte as the extractor rebuilds it.
+      for (const route of ["ps", "node"]) {
+        const out = path.join(scratch, `${route}.cmd`);
+        const run = spawnSync(process.execPath, [fileURLToPath(import.meta.url), "--update-icon", "HEAD", route, out], { encoding: "utf8" });
+        const expected = updateIconText(gitShow("HEAD", UPDATE_ICON_WRITERS[route]) ?? "", route);
+        const written = fs.existsSync(out) ? fs.readFileSync(out, "latin1") : null;
+        if (run.status !== 0 || expected === null || written !== expected) failures.push(`self-test: --update-icon HEAD ${route} must write the icon the extractor rebuilds (exit ${run.status}: ${run.stderr.trim()})`);
+      }
+      // A text that starts PowerShell (the 1.8.0 to 1.13.0 pop-up icon's download-and-run line) is never written to disk.
+      const out = path.join(scratch, "powershell.cmd");
+      const refused = writeUpdateIcon(psSource.replace(`'pause')`, `'powershell.exe -NoProfile -File x.ps1', 'pause')`), "ps", out);
+      if (!refused || fs.existsSync(out)) failures.push("self-test: writeUpdateIcon must refuse an icon text that starts PowerShell, and write nothing");
+    } finally {
+      fs.rmSync(scratch, { recursive: true, force: true });
+    }
+    // Where the release tags are present: 1.13.1's icon, the same from both installers, 625 bytes.
+    if (gitShow("v1.13.1", UPDATE_ICON_WRITERS.ps) !== null) {
+      const texts = ["ps", "node"].map((route) => releasedUpdateIconText("v1.13.1", route));
+      if (texts.some((t) => t?.length !== 625) || texts[0] !== texts[1]) failures.push(`self-test: release v1.13.1's Update icon must be 625 bytes and the same from both installers (got ${texts.map((t) => t?.length).join(" and ")})`);
     }
   }
 
@@ -2365,8 +2784,36 @@ function lint() {
     const nodeLine = (version, chip, hash = hex("0"), file = `node-v${version}-${chip}.zip`) => `node ${version} ${chip} ${hash} ${file}`;
     const x64 = nodeLine("24.24.0", "win-x64", hex("a"));
     const arm = nodeLine("24.24.0", "win-arm64", hex("9"));
-    const list = (...lines) => ["# program version platform-chip sha256 file-name", "", ...lines, ""].join("\n");
+    const macNodeLine = (version, chip, hash = hex("0"), file = `node-v${version}-${chip}.tar.gz`) => nodeLine(version, chip, hash, file);
+    const macArm = macNodeLine("24.24.0", "darwin-arm64", hex("8"));
+    const macX64 = macNodeLine("24.24.0", "darwin-x64", hex("7"));
+    const gcmLine = (version, chip, hash = hex("0"), file = `gcm-osx-${chip.replace("darwin-", "")}-${version}.tar.gz`) =>
+      `git-credential-manager ${version} ${chip} ${hash} ${file}`;
+    const gcmArm = gcmLine("3.0.2", "darwin-arm64", hex("b"));
+    const gcmX64 = gcmLine("3.0.2", "darwin-x64", hex("c"));
+    const lines = (...ls) => ["# program version platform-chip sha256 file-name", "", ...ls, ""].join("\n");
+    // Windows fixtures keep the Mac's Node.js and Git Credential Manager lines as pinned; Mac fixtures keep the Windows Node.js lines as pinned.
+    const list = (...nodeLines) => lines(...nodeLines, macArm, macX64, gcmArm, gcmX64);
+    const macList = (...gcmLines) => lines(x64, arm, macArm, macX64, ...gcmLines);
+    const macNode = (...macNodeLines) => lines(x64, arm, ...macNodeLines, gcmArm, gcmX64);
     const listed = (what, text, count, floor = 24) => expectProblems(`downloads list: ${what}`, downloadsProblems(text, floor, "fixture.txt"), count);
+    listed("one Node.js line per Mac chip", macNode(macArm, macX64), 0);
+    listed("a Mac Node.js file name for the other chip", macNode(macNodeLine("24.24.0", "darwin-arm64", hex("8"), "node-v24.24.0-darwin-x64.tar.gz"), macX64), 1);
+    listed("a Mac Node.js file name whose version differs", macNode(macNodeLine("24.24.0", "darwin-arm64", hex("8"), "node-v24.23.0-darwin-arm64.tar.gz"), macX64), 1);
+    listed("a Windows file name on a Mac Node.js line", macNode(macNodeLine("24.24.0", "darwin-arm64", hex("8"), "node-v24.24.0-win-arm64.zip"), macX64), 1);
+    listed("no darwin-x64 Node.js line", macNode(macArm), 1);
+    listed("two darwin-arm64 Node.js lines", macNode(macArm, macX64, macNodeLine("24.24.0", "darwin-arm64", hex("6"))), 1);
+    listed("a Mac Node.js line at another version than the Windows lines", macNode(macArm, macNodeLine("24.23.0", "darwin-x64", hex("7"))), 1);
+    listed("a Windows Node.js line at another version than the Mac lines", lines(nodeLine("24.23.0", "win-x64", hex("a")), arm, macArm, macX64, gcmArm, gcmX64), 1);
+    listed("a 63-character Mac Node.js hash", macNode(macNodeLine("24.24.0", "darwin-arm64", "8".repeat(63)), macX64), 1);
+    listed("one Git Credential Manager line per Mac chip", macList(gcmArm, gcmX64), 0);
+    listed("a Git Credential Manager file name for the other chip", macList(gcmLine("3.0.2", "darwin-arm64", hex("b"), "gcm-osx-x64-3.0.2.tar.gz"), gcmX64), 1);
+    listed("a Git Credential Manager file name whose version differs", macList(gcmLine("3.0.2", "darwin-arm64", hex("b"), "gcm-osx-arm64-3.0.1.tar.gz"), gcmX64), 1);
+    listed("a Windows Git Credential Manager line", macList(gcmArm, gcmX64, gcmLine("3.0.2", "win-x64", hex("d"), "gcm-win-x86-3.0.2.zip")), 1);
+    listed("two darwin-arm64 Git Credential Manager lines", macList(gcmArm, gcmX64, gcmLine("3.0.1", "darwin-arm64")), 1);
+    listed("no darwin-x64 Git Credential Manager line", macList(gcmArm), 1);
+    listed("an uppercase Git Credential Manager hash", macList(gcmArm.replace(hex("b"), hex("B")), gcmX64), 1);
+    listed("a 63-character Git Credential Manager hash", macList(gcmArm.replace(hex("b"), "b".repeat(63)), gcmX64), 1);
     listed("one Node.js line per Windows chip", list(x64, arm), 0);
     listed("CRLF line ends", list(x64, arm).replaceAll("\n", "\r\n"), 0);
     listed("a short hash", list(x64.replace(hex("a"), "a".repeat(63)), arm), 1);
@@ -2378,10 +2825,12 @@ function lint() {
     listed("a version that isn't three numbers", list(nodeLine("24.24", "win-x64"), arm), 1);
     listed("a file name that doesn't match the version", list(nodeLine("24.24.0", "win-x64", hex("0"), "node-v24.23.0-win-x64.zip"), arm), 1);
     listed("a file name that doesn't match the chip", list(nodeLine("24.24.0", "win-x64", hex("0"), "node-v24.24.0-win-arm64.zip"), arm), 1);
-    listed("two lines for one chip", list(x64, arm, nodeLine("24.23.0", "win-x64")), 1);
+    listed("two lines for one chip", list(x64, arm, nodeLine("24.24.0", "win-x64", hex("1"))), 1);
     listed("no line for win-arm64", list(x64), 1);
-    listed("Node.js 22", list(nodeLine("22.21.1", "win-x64"), arm), 1);
-    listed("a floor raised above the pins", list(x64, arm), 2, 26);
+    // Every Node.js line (all four chips) is held to the floor, so a list at Node.js 22, or a floor raised above the pins, is one problem per line.
+    const at22 = lines(nodeLine("22.21.1", "win-x64"), nodeLine("22.21.1", "win-arm64"), macNodeLine("22.21.1", "darwin-arm64"), macNodeLine("22.21.1", "darwin-x64"), gcmArm, gcmX64);
+    listed("Node.js 22", at22, 4);
+    listed("a floor raised above the pins", list(x64, arm), 4, 26);
 
     const cmdShell = (def = 'set "NODE_FLOOR=24"') => `@echo off\n${def}\nif %NODE_MAJOR% GEQ %NODE_FLOOR% goto have_node\n`;
     const psShell = (def = "$NodeFloor = 24") => `${def}\nif ((Get-NodeMajor) -lt $NodeFloor) { }\n`;
@@ -2418,6 +2867,35 @@ function lint() {
     }
   }
 
+  // ---- Nineteenth rule: the Mac installer writes the Update icon only by moving a file into place ----
+  {
+    const inPlace = [
+      'local updater="$TOOLS/Update Mordecai.command"',
+      "{",
+      "  printf '#!/bin/bash\\n'",
+      '} > "$updater" && chmod +x "$updater"',
+      'cp "$updater" "$HOME/Desktop/Update Mordecai.command"',
+      "",
+    ].join("\n");
+    const moved = [
+      'local updater="$TOOLS/Update Mordecai.command"',
+      'local next="$TOOLS/.Update Mordecai.next"',
+      "{",
+      "  printf '#!/bin/bash\\n'",
+      '} > "$next" && chmod +x "$next" && mv -f "$next" "$updater"',
+      'cp "$updater" "$HOME/Desktop/.Update Mordecai.next" && mv -f "$HOME/Desktop/.Update Mordecai.next" "$HOME/Desktop/Update Mordecai.command"',
+      "# Never: printf x > \"$updater\"",
+      "",
+    ].join("\n");
+    expectProblems("the Update icon written in place (a redirect into it, a copy onto the Desktop's)", macIconWriteProblems("x.sh", inPlace, { moves: true }), 4);
+    expectProblems("the Update icon moved into place", macIconWriteProblems("x.sh", moved, { moves: true }), 0);
+    expectProblems("an append to the icon by its name", macIconWriteProblems("x.sh", 'echo x >> "$TOOLS/Update Mordecai.command"\n'), 1);
+    expectProblems("tee into the icon", macIconWriteProblems("x.sh", 'printf x | tee "$updater" >/dev/null\nupdater="$T/Update Mordecai.command"\n'), 1);
+    expectProblems("a copy onto the Desktop's icon by a variable", macIconWriteProblems("x.sh", 'D="$HOME/Desktop/Update Mordecai.command"\ncp -f a "${D}"\n'), 1);
+    expectProblems("a copy of the icon somewhere else", macIconWriteProblems("x.sh", 'cp "$TOOLS/Update Mordecai.command" "$HOME/backup"\n'), 0);
+    for (const rel of macFiles) failures.push(...macIconWriteProblems(rel, fs.readFileSync(path.join(APP, rel), "utf8"), { moves: rel === "scripts/install/install-mac.sh" }));
+  }
+
   for (const h of foreignSdkImports(APP)) {
     failures.push(`${h.file} imports ${h.pkg}, which package.json doesn't list: it was generated by a setup tool for another SDK (the third rule names the right one).`);
   }
@@ -2429,4 +2907,15 @@ function lint() {
   console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) lint();
+// node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route
+// wrote to <file> (the installer harness plants it over the setup folder's) and runs no lint.
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (process.argv[2] === "--update-icon") {
+    const [rev, route, out] = process.argv.slice(3);
+    const why = route in UPDATE_ICON_WRITERS && out ? writeUpdateIcon(gitShow(rev, UPDATE_ICON_WRITERS[route]), route, out) : "usage: --update-icon <tag> <ps|node> <file>";
+    if (why) {
+      console.error(`installer.mjs --update-icon ${rev} ${route}: ${why}`);
+      process.exit(1);
+    }
+  } else lint();
+}

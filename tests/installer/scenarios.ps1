@@ -31,6 +31,12 @@
 #               installs nothing. The run must have asked winget for exactly those ids, one `install --id <id>` request each, and
 #               the Program Files folder must be as it was. The harness refuses a console answer of yes to "Install it now?" in a
 #               run where the first winget on PATH isn't the stand-in (Get-UnsafeWingetAnswer).
+#   Winget      a bare computer's stand-in winget answers per package id: @{ 'Git.Git' = @{ Code = '0x8A15003A'; Says = '<line>' } }
+#               (the code it exits with and the line it prints; an id without one exits 0). On the PowerShell route every id the
+#               installers can ask for must answer a code that didn't go in (harness.psm1: Get-PathRebuildRisk).
+#   KeepGit     $true: the bare computer keeps Git on PATH, so only Node.js is missing.
+#   Git         a stand-in git first on PATH (fake-git.mjs path-git, harness.psm1 New-Shims -Git): old = Git 2.20.1, which refuses
+#               `git init -b`. Every call its mode doesn't answer runs this computer's Git. Not with Bare (no Git there at all).
 #   Env         more environment for the installer (FAKE_MS_FAIL, FAKE_MS_AUTH_STYLE, FAKE_NPM_FAIL, ...)
 #   Check       fresh | update | resume | uninstalled: what must be true afterwards (harness.psm1: Test-Install,
 #               Test-Uninstalled). resume: a first install run again after it stopped, which registers and connects nothing
@@ -46,6 +52,8 @@
 #               (harness.psm1: Get-LastMessage). What Microsoft's setup tool printed in the black window above it doesn't count.
 #   Dialogs/Console  this phase's own dialog and console answers, tried before the ones below (an environment ID, a choice)
 #   MsCalls     regexes for ms calls this run must have made, matched against each call's arguments joined by spaces
+#   MsCallCounts  @{ <regex> = <count> }: the exact number of ms calls of each kind this run must make, matched as MsCalls
+#               ('^app deploy$' = 1: an Update icon that misreads its own rewritten text runs a second update and publishes twice)
 #   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
 #   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up with 1.13.2
@@ -204,6 +212,10 @@ $CouldntSaveWords = @("Couldn't save your copy[^\n]*index\.lock")
 $NotTheUploadWords = @("Couldn't upload your copy")
 # Nothing is registered, connected or published after a failed save.
 $NothingAfterAFailedSave = @('app init', 'app add data-source', 'app deploy')
+# A Git older than 2.28 (the stand-in Git's old mode, 2.20.1) refuses `git init -b main`: the stop names the version found, the one
+# Mordecai needs, and the Manager's or IT's move, not Git's usage text alone. It comes before anything is registered.
+$GitTooOldStop = "Couldn't prepare this folder with Git\. Mordecai needs Git 2\.28 or newer, and this computer has Git 2\.20\.1\."
+$GitTooOldMove = @('Update Git \(git-scm\.com has the newest\), or ask your IT admin to update it')
 # The sentence a stop adds when running again would get further. A stop that says to start over must not carry it.
 $PicksUpWhereItStopped = @('picks up where it stopped')
 # A copy whose setup tool lock (scripts\install\cli\package-lock.json) is gone, or no longer pins the tool the installers
@@ -257,8 +269,65 @@ $MissingFileWords = @('cannot find the path specified', 'to the -File parameter 
 # What a person sees when cmd reads on in a Get-Mordecai.cmd its own copy step replaced, from the wrong place: part of a line
 # run as a command, a false stop after a copy that worked, or the file gone from under it.
 $GetterMisreadWords = @('is not recognized as an internal or external command', "Setup stopped: couldn't copy the new version", 'The batch file cannot be found')
+# What a person sees when an Update icon reads on in its own file after the update it started wrote the icon again (cmd keeps its
+# place in a running batch file as a byte count): the getter misread words, a false "isn't in" stop after a copy that worked, or
+# the getter's download line twice (a second update, whatever its question was answered). Every phase that runs the Update icon
+# holds them, with one publish: on the pop-up route a second update publishes again; on the Node.js route its question reads the
+# closed input and cancels, so only the lines show it.
+$UpdateIconNotShown = $GetterMisreadWords + @("isn't in .* any more", 'Downloading (the latest )?Mordecai[\s\S]*Downloading (the latest )?Mordecai')
+$OneDeploy = @{ '^app deploy$' = 1 }
+# An Update icon an earlier release wrote, put over the setup folder's: 1.13.1's, rebuilt from its tag by the installer lint's
+# command-line mode (no copy of an old text is kept in the repository).
+$InstallerLint = Join-Path $PSScriptRoot '..\lint\installer.mjs'
+function New-ReleasedUpdateIcon([string]$Tag, [string]$Route) {
+  $lint = $InstallerLint
+  return {
+    param($Sandbox, $AppDir)
+    & node $lint --update-icon $Tag $Route (Join-Path $Sandbox.Setup 'Update Mordecai.cmd')
+    if ($LASTEXITCODE -ne 0) { throw "Couldn't write release $Tag's Update icon ($Route)." }
+  }.GetNewClosure()
+}
+# A stand-in for the pop-up route's icon from 1.8.0 to 1.13.0, which reads on at byte 404 once its update returns: its first two
+# lines as released, a remark sized so the next line ends at byte 404, a call of the app folder's getter (where the released one
+# started PowerShell with a download-and-run line, which no file here holds) that sets none of TOOLS, APPDIR or RUN, and its end.
+$UpdateIconFrom180 = {
+  param($Sandbox, $AppDir)
+  $head = @('@echo off', 'rem Downloads the newest Mordecai and publishes it. Made by the Mordecai installer.')
+  $call = "call `"$AppDir\Get-Mordecai.cmd`""
+  $bytes = { param($lines) [Text.Encoding]::UTF8.GetByteCount((@($lines) | ForEach-Object { "$_`r`n" }) -join '') }
+  $pad = 404 - (& $bytes ($head + @('rem ', $call)))
+  if ($pad -lt 0) { throw "The app folder's path is too long for the 1.8.0 stand-in to end its call line at byte 404: $AppDir" }
+  $lines = $head + @("rem $('x' * $pad)", $call, 'echo.', 'pause')
+  [IO.File]::WriteAllText((Join-Path $Sandbox.Setup 'Update Mordecai.cmd'), (($lines | ForEach-Object { "$_`r`n" }) -join ''), [Text.UTF8Encoding]::new($false))
+}
+# The icon the install wrote, with one 40-byte remark line (CRLF included) after its second line: the update then writes the icon
+# with a text that differs from the running one, as the first release that changes it will.
+$UpdateIconRewritten = {
+  param($Sandbox, $AppDir)
+  $p = Join-Path $Sandbox.Setup 'Update Mordecai.cmd'
+  $lines = [Collections.Generic.List[string]]([IO.File]::ReadAllText($p) -split "`r`n")
+  $remark = "rem A remark this release's icon lacks"
+  if ($remark.Length -ne 38) { throw "The remark must be 38 characters and CRLF: $remark" }
+  $lines.Insert(2, $remark)
+  [IO.File]::WriteAllText($p, ($lines -join "`r`n"), [Text.ASCIIEncoding]::new())
+}
 # Every ms verb an installer can reach: a run that must start nothing reaches none.
 $EveryMsVerb = @('--version', 'auth status', 'auth login', 'app init', 'app add data-source', 'app deploy', 'app play', 'app share', 'app share link create')
+
+# winget's result (#321): the stand-in winget's answers (Winget = @{ <package id> = ... }), each the code real winget ends with
+# and the line it prints, and the stops both Windows routes show when the code means the install didn't happen.
+$WingetBlocked = @{ Code = '0x8A15003A'; Says = 'Operation is blocked by Group Policy' }
+$WingetCancelled = @{ Code = '0x8A15010C'; Says = 'You cancelled the installation' }
+# The black window wraps a sentence over two echo lines: a node-route ExpectStop reads any space as any run of white space.
+$GitStop0x8A15003A = "Windows couldn't install Git \(winget ended with code 0x8A15003A\)\. Install Git for Windows yourself from git-scm\.com, or ask your IT admin to install it, then double-click Install-Mordecai again\."
+$NodeStop0x8A15010C = "Windows couldn't install Node\.js \(winget ended with code 0x8A15010C\)\. Ask your IT admin to install Node\.js 24 or newer \(an LTS version\) on this computer, then double-click Install-Mordecai again\."
+# The codes that mean the program is there, with the line real winget prints for each: today's path, today's restart words.
+$WingetWentInAnswers = [ordered]@{
+  '0x8A15002B' = 'No applicable update found.'
+  '0x8A150061' = 'Package is already installed.'
+  '0x8A150109' = 'Restart your PC to finish installation.'
+  '0x8A15010D' = 'Another version of this application is already installed.'
+}
 
 $Scenarios = @{
   'fresh-ps' = @{
@@ -354,7 +423,37 @@ $Scenarios = @{
   'update-icon' = @{
     Description = 'fresh-ps, then the Update Mordecai icon (Update Mordecai.cmd -> a copy of Get-Mordecai.cmd), local zip.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-from-1.13.1' = @{
+    Description = 'fresh-ps, then release 1.13.1''s Update icon (rebuilt from its tag) over the setup folder''s, then that icon: the update writes this release''s icon over the running one, and cmd reads on in it at byte 486, where 1.13.1''s call line ended.'
+    Expect = "red: 'is not recognized as an internal or external command', then a second update: two app deploy calls"
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; Before = (New-ReleasedUpdateIcon 'v1.13.1' 'ps'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-from-1.13.1-node' = @{
+    Description = 'update-icon-from-1.13.1 where PowerShell is blocked (1.13.1''s icon as install-windows.mjs wrote it, the same text).'
+    Expect = "red: 'is not recognized as an internal or external command', then a second download whose update question the closed input cancels"
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = (New-ReleasedUpdateIcon 'v1.13.1' 'node'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-from-1.8.0' = @{
+    Description = 'fresh-ps, then a stand-in for the pop-up route''s Update icon from 1.8.0 to 1.13.0 (its update returns at byte 404 and it sets no folder variables), then that icon.'
+    Expect = 'red: Mordecai isn''t in "" any more ...'
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; Before = $UpdateIconFrom180; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-rewritten' = @{
+    Description = 'fresh-ps, then the Update icon the install wrote with one 40-byte remark line more, so the update writes a different text over the running icon, as the first release that changes the icon will.'
+    Expect = "red: 'is not recognized as an internal or external command'"
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; Before = $UpdateIconRewritten; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+  }
+  'update-icon-rewritten-node' = @{
+    Description = 'update-icon-rewritten where PowerShell is blocked (the icon install-windows.mjs wrote).'
+    Expect = "red: 'is not recognized as an internal or external command'"
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $UpdateIconRewritten; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'fresh-node' = @{
     Description = 'First install where PowerShell is blocked by a file Windows refuses to start (the others record every start instead): Install-Mordecai.cmd takes install-windows.cmd + .mjs.'
@@ -467,27 +566,27 @@ $Scenarios = @{
     Description = 'fresh-ps, the organization writes its Gestalt into gestalt.config.json, then the Update Mordecai icon (a newer release whose own file names no agent): the copy keeps its settings.'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
-      @{ Entry = 'update-icon'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw; Gestalt = 'remembered'; Check = 'update' })
+      @{ Entry = 'update-icon'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Gestalt = 'remembered'; Check = 'update' })
   }
   'update-keeps-gestalt-settings-node' = @{
     Description = 'update-keeps-gestalt-settings where PowerShell is blocked (Get-Mordecai.cmd).'
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Env = @{ MORDECAI_GESTALT = '1' }; Gestalt = 'added'; Check = 'fresh' },
-      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw; Gestalt = 'remembered'; Check = 'update' })
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Before = $OwnGestaltSettings; AppFilesKept = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $GestaltFileNamedNotSaw + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Gestalt = 'remembered'; Check = 'update' })
   }
   'update-from-1.13.2' = @{
     Description = 'Release 1.13.2 as published (its installers, its Get-Mordecai.cmd, the setup tool installed unlocked, Copilot Studio connected, no gestalt.config.json), then the Update icon it left, which runs 1.13.2''s own Get-Mordecai.cmd against this working tree''s release: the setup tool is replaced once, from the lock, the release''s empty gestalt.config.json comes in, the connection stays, and the real build works without it.'
     Expect = 'green'
     RealBuild = $true
     Phases = @(@{ Entry = 'get-mordecai'; Release = 'v1.13.2'; Check = 'released' },
-      @{ Entry = 'update-icon'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Gestalt = 'kept'; Check = 'update' })
+      @{ Entry = 'update-icon'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Gestalt = 'kept'; Check = 'update' })
   }
   'update-from-1.13.2-node' = @{
     Description = 'update-from-1.13.2 where PowerShell is blocked (1.13.2''s install-windows.mjs, then this release''s).'
     Expect = 'green'
     RealBuild = $true
     Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'blocked'; Release = 'v1.13.2'; Check = 'released' },
-      @{ Entry = 'update-icon'; PowerShell = 'blocked'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Gestalt = 'kept'; Check = 'update' })
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; ToolReplaced = $true; AppFilesPresent = @('gestalt.config.json'); Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Gestalt = 'kept'; Check = 'update' })
   }
   'update-from-1.13.2-get' = @{
     Description = 'update-from-1.13.2 through a newly downloaded Get-Mordecai.cmd (this working tree''s) instead of the Update icon.'
@@ -526,14 +625,14 @@ $Scenarios = @{
     Description = 'update-icon for a person whose user folder has a space and accents (C:\Users\Zoë Núñez): the icon reads the app folder back right.'
     Expect = 'green'
     Home = 'Zoë Núñez'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'fresh-node-accents' = @{
     Description = 'fresh-ps-accents where PowerShell is blocked (the Update icon install-windows.mjs wrote).'
     Expect = 'green'
     Home = 'Zoë Núñez'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Check = 'fresh' },
-      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords; Check = 'update' })
+      @{ Entry = 'update-icon'; PowerShell = 'blocked'; Saw = $UpdateWordsNode; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'policy-allsigned' = @{
     Description = 'fresh-ps where Group Policy allows only signed scripts (AllSigned): PowerShell starts but won''t run Mordecai''s setup script, so Install-Mordecai.cmd says so in one line and sets Mordecai up on the Node.js route.'
@@ -620,6 +719,16 @@ $Scenarios = @{
     Expect = 'green'
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $GitIndexLocked; ExpectStop = "Couldn't save your copy"; Saw = $CouldntSaveWords; NotSaw = $NotTheUploadWords; NoMsCalls = $NothingAfterAFailedSave })
   }
+  'git-too-old' = @{
+    Description = 'fresh-ps on a computer whose Git is 2.20.1 (the stand-in Git, old): git init -b main fails, and setup stops naming the Git found and the 2.28 Mordecai needs, and says to update Git or ask IT. Git is on PATH, so winget is never asked. Nothing is registered, connected or published.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NoMsCalls = $NothingAfterAFailedSave })
+  }
+  'git-too-old-node' = @{
+    Description = 'git-too-old where PowerShell is blocked (install-windows.mjs).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove; NoMsCalls = $NothingAfterAFailedSave })
+  }
   'cli-lock-missing' = @{
     Description = 'fresh-ps where the release''s setup tool lock (scripts\install\cli\package-lock.json) is missing: setup stops before installing anything, says which file, and says to get Mordecai again, not that running again picks up.'
     Expect = 'green'
@@ -644,7 +753,7 @@ $Scenarios = @{
     Description = 'Get-Mordecai.cmd where Group Policy allows only signed scripts (AllSigned), then the Update Mordecai icon: both say in one line that PowerShell won''t run the setup script and set Mordecai up, then update it, on the Node.js route.'
     Expect = 'green'
     Phases = @(@{ Entry = 'get-mordecai'; PowerShell = 'policy-allsigned'; Route = 'node'; Saw = @($FallbackLine); NotSaw = @($BlockedLine); Check = 'fresh' },
-      @{ Entry = 'update-icon'; PowerShell = 'policy-allsigned'; Route = 'node'; Saw = @($FallbackLine) + $UpdateWordsNode; NotSaw = @($BlockedLine) + $NoFirstInstallWords; Check = 'update' })
+      @{ Entry = 'update-icon'; PowerShell = 'policy-allsigned'; Route = 'node'; Saw = @($FallbackLine) + $UpdateWordsNode; NotSaw = @($BlockedLine) + $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'get-mordecai-no-probe' = @{
     Description = 'Get-Mordecai.cmd where PowerShell runs scripts, against a release cut before the probe existed (no scripts\install\probe-windows.ps1; the getter on the installer release is republished from main ahead of the next release): the first answer stands, so it takes the PowerShell route as before, with no fallback line.'
@@ -661,6 +770,54 @@ $Scenarios = @{
         Saw = @("Start now\? Press Y to start[\s\S]*==== Checking for Git[\s\S]*Mordecai needs Git\.[\s\S]*Install it now\? Press Y to install[\s\S]*==== Installing Git[\s\S]*this window can't find it yet")
         NotSaw = @('download page opens now', '==== Checking for Node', 'Mordecai needs Node')
         LastSaw = @('Close this window and double-click Install-Mordecai again')
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'winget-git-blocked-node' = @{
+    Description = 'bare-computer where winget is turned off by Group Policy: winget ends Git''s install with 0x8A15003A. Setup stops with the Git stop, which names the code and says to install Git from git-scm.com or ask IT, and never reaches the Node.js step.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; PowerShell = 'blocked'; Bare = @('Git.Git'); Winget = @{ 'Git.Git' = $WingetBlocked }
+        Console = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+        ExpectStop = ("Setup stopped: $GitStop0x8A15003A" -replace ' ', '\s+')
+        Saw = @('==== Installing Git[\s\S]*Operation is blocked by Group Policy')
+        NotSaw = @('==== Checking for Node', "can't find it yet")
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'winget-git-blocked' = @{
+    Description = 'winget-git-blocked-node on the PowerShell route, every package id answering a code that didn''t go in: the same Git stop in the stop dialog.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; Bare = @('Git.Git'); Winget = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetBlocked }
+        Dialogs = @(@{ Match = '^Mordecai needs Git\. Install it now\?'; Click = 'Install' })
+        ExpectStop = ("Setup stopped: $GitStop0x8A15003A" -replace ' ', '\s+')
+        LastSaw = @($GitStop0x8A15003A)
+        NotSaw = @('==== Checking for Node', 'cannot find it yet')
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'winget-node-refused-node' = @{
+    Description = 'A computer with Git but no Node.js, PowerShell blocked: the Manager clicks No in the administrator box, so winget ends Node.js''s install with 0x8A15010C. Setup stops with the Node.js stop, which names the code and asks IT to install Node.js 24 or newer.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; PowerShell = 'blocked'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Winget = @{ 'OpenJS.NodeJS.LTS' = $WingetCancelled }
+        Console = @(@{ Prompt = 'Mordecai needs Node\.js[\s\S]*Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+        ExpectStop = ("Setup stopped: $NodeStop0x8A15010C" -replace ' ', '\s+')
+        Saw = @('==== Installing Node\.js[\s\S]*You cancelled the installation')
+        NotSaw = @("can't find it yet")
+        NoMsCalls = $EveryMsVerb
+      })
+  }
+  'winget-node-refused' = @{
+    Description = 'winget-node-refused-node on the PowerShell route, every package id answering a code that didn''t go in: the same Node.js stop in the stop dialog.'
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; Bare = @('OpenJS.NodeJS.LTS'); KeepGit = $true; Winget = @{ 'Git.Git' = $WingetBlocked; 'OpenJS.NodeJS.LTS' = $WingetCancelled }
+        Dialogs = @(@{ Match = '^Mordecai needs Node\.js[^\n]*Install it now\?'; Click = 'Install' })
+        ExpectStop = ("Setup stopped: $NodeStop0x8A15010C" -replace ' ', '\s+')
+        LastSaw = @($NodeStop0x8A15010C)
+        NotSaw = @('was not found')
         NoMsCalls = $EveryMsVerb
       })
   }
@@ -824,6 +981,25 @@ foreach ($case in @(
     Description = "$($case.Name)-ps where PowerShell is blocked (install-windows.mjs). Red today (spec #280): the warning 'Mordecai is published, but the Update or Uninstall Mordecai icon couldn't be set up.', no closing lines, and no Start menu copies when the Desktop is refused."
     Expect = $IconsRefusedNode
     Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $case.Before; NoIcons = $case.NoIcons; LastSaw = @($ClosingUpdateLine); LastNotSaw = $case.Never; Check = 'fresh' })
+  }
+}
+
+# Each code that means the program is there, as winget answers Git.Git: today's path and today's restart words, on today's code
+# and after (#321). The route without PowerShell only: on the PowerShell route a code that went in rebuilds PATH from this
+# computer's saved PATH, which the PATH rebuild guard refuses.
+foreach ($code in $WingetWentInAnswers.Keys) {
+  $Scenarios["winget-went-in-$code-node"] = @{
+    Description = "bare-computer where winget ends Git's install with $code ($($WingetWentInAnswers[$code])): a code that means the program is there, so setup stops with today's restart words."
+    Expect = 'green'
+    Phases = @(@{
+        Entry = 'package'; PowerShell = 'blocked'; Bare = @('Git.Git'); Winget = @{ 'Git.Git' = @{ Code = $code; Says = $WingetWentInAnswers[$code] } }
+        Console = @(@{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'Y' })
+        ExpectStop = "Setup stopped: the new program was installed, but this window can't find it yet\."
+        Saw = @("==== Installing Git[\s\S]*$([regex]::Escape($WingetWentInAnswers[$code]))")
+        NotSaw = @('==== Checking for Node', "Windows couldn't install Git")
+        LastSaw = @('Close this window and double-click Install-Mordecai again')
+        NoMsCalls = $EveryMsVerb
+      })
   }
 }
 

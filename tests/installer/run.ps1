@@ -107,7 +107,8 @@ try {
     $noIcons = @(Assert-IconFolders @($ph.NoIcons | Where-Object { $_ }))
     # Bare = <package ids>: a bare computer. The stand-in winget comes first on PATH, ahead of everything else.
     $bare = if ($ph.Bare) { New-BareComputer $sandbox } else { $null }
-    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare)
+    if (($ph.Winget -or $ph.KeepGit) -and -not $bare) { throw 'Winget and KeepGit are for a bare computer (Bare = <package ids>).' }
+    $pathFirst = New-Shims $sandbox -FakeBuild:(-not $RealBuild) -Blocked $shell -PolicyPowerShell:([bool]$policy) -Bare:([bool]$bare) -Git "$($ph.Git)"
     if ($bare) { $pathFirst = @($bare.Winget.Dir) + @($pathFirst) }
     $recorded = Read-Setting $sandbox 'app-dir'
     $phaseZip = $zip
@@ -203,11 +204,18 @@ try {
       # The Program Files folder install-windows.cmd looks in for Git and Node.js after an install is the run's own.
       foreach ($k in 'ProgramFiles', 'ProgramW6432', 'ProgramFiles(x86)') { $extra[$k] = $bare.ProgramFiles }
       $extra['HARNESS_WINGET_LOG'] = $bare.Winget.Log
+      # Winget: the stand-in's answer per package id (an id without one exits 0 and installs nothing).
+      if ($ph.Winget) { $extra['HARNESS_WINGET_ANSWERS'] = Write-WingetAnswers (Join-Path $sandbox.Harness "winget-answers-$($i + 1)") $ph.Winget }
+      # On the PowerShell route a code that went in rebuilds PATH from this computer's saved PATH: refused before the run.
+      if ($route -eq 'ps') {
+        $rebuild = Get-PathRebuildRisk $ph.Winget ([IO.File]::ReadAllText((Join-Path $RepoRoot 'scripts\install\install-windows.ps1')))
+        if ($rebuild) { throw "Refusing to run $($ph.Entry) on the PowerShell route: $rebuild." }
+      }
     }
     if ($policy) { $extra['HARNESS_PS_POLICY'] = $policy }
     if ($ph.Env) { foreach ($k in $ph.Env.Keys) { $extra[$k] = $ph.Env[$k] } }
     Set-FakeGitHostRun $sandbox ($i + 1) "$($extra['FAKE_MS_FAIL'])"
-    $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache -Bare:([bool]$bare)
+    $childEnv = New-ChildEnvironment $sandbox $extra $pathFirst $phaseCache -Bare:([bool]$bare) -BareKeep $(if ($ph.KeepGit) { @('git.exe') } else { @() })
     # A yes to "Install it now?" runs winget: refused here, before the installer starts, and again where Invoke-Installer types it,
     # unless the winget this run finds first is the stand-in.
     $unsafe = Get-UnsafeWingetAnswer $console $childEnv['Path'] $(if ($bare) { $bare.Winget.Dir } else { '' })
@@ -288,6 +296,8 @@ try {
     # MsCalls: regexes for calls this run must have made (the arguments, joined by spaces), such as an environment ID.
     $seen = @($seen) + @($ph.MsCalls | Where-Object { $_ } | Where-Object { $re = $_; -not @($calls | Where-Object { ($_.argv -join ' ') -match $re }).Count } |
       ForEach-Object { "ms was never asked: $_ (it was asked: $(($calls | ForEach-Object { $_.argv -join ' ' }) -join ' | '))" })
+    # MsCallCounts: the exact number of calls of each kind (a second update publishes twice: '^app deploy$' = 1).
+    $seen = @($seen) + @(Test-MsCallCounts $calls $ph.MsCallCounts)
     # LastSaw / LastNotSaw: what the installer's last message (the stop, or the closing message) must (not) show, apart from
     # what the setup tool itself printed in the black window above it.
     $seen = @($seen) + @(@($ph.LastSaw | Where-Object { $_ } | Where-Object { $last -notmatch $_ } | ForEach-Object { "the last message never showed: $_" }) +

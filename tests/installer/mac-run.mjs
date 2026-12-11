@@ -18,11 +18,12 @@ import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
   GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gitHistory, invokeEntry, keepEvidence,
-  lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msVerb, newSandbox, pinnedCli, platformProblem, prepareBefore, privateTextProblems, readFootprint,
+  lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli, platformProblem, prepareBefore, privateTextProblems, readFootprint,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins,
 } from "./mac-harness.mjs";
-import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS } from "./mac-scenarios.mjs";
+import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { PATH_GIT_MODES } from "./fake-git.mjs";
 
 /** The verdict line, whether it is what the scenario expects, and the exit code. Pure, so the self-test can show it on fixtures. */
 export function verdictLines({ def, verdict, symptom }) {
@@ -46,6 +47,9 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
     // A phase that must stop (expectStop) names no check: it is held to what it showed and called.
     if (ph.check === undefined ? !ph.expectStop : !CHECKS.includes(ph.check)) throw new Error(`Unknown check '${ph.check}' (${CHECKS.join(", ")}), or no check and no expectStop.`);
     if (ph.before !== undefined && !BEFORES.includes(ph.before)) throw new Error(`Unknown set-up step '${ph.before}' (${BEFORES.join(", ")}).`);
+    const unknownKeys = unknownPhaseKeys(ph);
+    if (unknownKeys.length) throw new Error(`Unknown phase key '${unknownKeys[0]}' (see the header of tests/installer/mac-scenarios.mjs).`);
+    if (ph.git !== undefined && !(ph.git in PATH_GIT_MODES)) throw new Error(`Unknown stand-in Git '${ph.git}' (${Object.keys(PATH_GIT_MODES).join(", ")}).`);
   }
   const started = Date.now();
   let sandbox = null;
@@ -81,7 +85,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
 
     for (let i = 0; i < def.phases.length; i++) {
       const ph = def.phases[i];
-      const bin = writeStandins(sandbox, { realBuild: real });
+      const bin = writeStandins(sandbox, { realBuild: real, git: ph.git });
       const recorded = setting(sandbox, "app-dir");
       let appDir;
       let file;
@@ -196,6 +200,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...(ph.upstream && !tracks.branch ? [`the copy is on no branch, so it tracks no remote (not '${ph.upstream}')`] : []),
           ...(ph.upstream && tracks.branch && tracks.remote !== ph.upstream ? [`the copy's branch ${tracks.branch} tracks '${tracks.remote}', not '${ph.upstream}'`] : []),
           ...(ph.noMsCalls ?? []).filter((verb) => calls.some((c) => msVerb(c) === verb)).map((verb) => `ms was asked to '${verb}', which this run must never reach`),
+          // msCallCounts: exactly this many calls of each kind (one app deploy: an update that ran twice publishes twice).
+          ...msCallCountProblems(ph.msCallCounts, calls),
           // The installer asked npm for the setup tool by name, from the registry, instead of installing it from the release's lock.
           ...npmCalls.filter((c) => c.refused).map((c) => `the installer tried to install the setup tool without its lock (npm ${c.argv.join(" ")})`),
           // A call reached the setup tool with CI=true, which the stand-in refuses as the real one does.
@@ -205,10 +211,10 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         const gestalt = ph.gestalt ?? "none";
         if (ph.expectStop) {
           /* a phase that stops is held to what it showed and called, not to a finished install */
-        } else if (ph.check === "fresh") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, gestalt, lock: toolLock }));
-        else if (ph.check === "update") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock }));
+        } else if (ph.check === "fresh") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
+        else if (ph.check === "update") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
         // A first install run again after it stopped: registering and connecting were done, so it does neither again.
-        else if (ph.check === "resume") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock }));
+        else if (ph.check === "resume") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
         else failures.push(...testUninstalled({ sandbox, appDir, records, weeklyCheck: ph.before === "weekly-check" }));
         if (ph.entry === "update-icon") {
           const urls = records.curl.map((c) => c.url);
