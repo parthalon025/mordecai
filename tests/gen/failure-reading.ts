@@ -8,7 +8,7 @@ import path from "node:path";
 import { agentErrorMessage, GestaltNotSetUpError, AgentUnreachableError } from "@/lib/agent";
 import { connectorErrorMessage, connectorForbiddenMessage, isConnectorPolicyBlock, routeFailure } from "@/lib/connector-error";
 import { formDetails, readResponse } from "@/lib/boss-forms";
-import { addShared, checkList, checkWorkbook, deleteListItems, excelRows, firstTable, listItemsSince, readShared } from "@/lib/boss-sources";
+import { addShared, checkList, checkWorkbook, deleteListItems, excelRows, findWorkbook, firstTable, listItemsSince, readShared } from "@/lib/boss-sources";
 import type { TotalsRow } from "@/lib/boss-types";
 import { connectors } from "./lib/connectors";
 import { bySkin, leakedWord } from "./lib/skin";
@@ -32,6 +32,8 @@ const NOT_HERE = `This doesn't work on this computer yet. It works in ${P} for M
 const NOT_APPROVED = `Your organization hasn't approved ${P} to read your Microsoft 365 data. Ask an administrator for the approval, then sign in again.`;
 // The account fence's kind (the route branch, #118): sign-out, or another work account, since the window opened.
 const ACCOUNT_CHANGED = `${P} was signed out, or another work account signed in, since this window opened. Open it again from the Mordecai icon.`;
+/** What a data policy that left an action out of a connector reads as (#337, spec #317). */
+const BLOCK = (action: string, connector: string, feature: string) => `Your organization's data policy blocks ${action} on ${connector}, so ${feature} won't work. Ask your IT admin to allow it, then use the Update Mordecai icon.`;
 const KINDS: [code: string, sentence: string][] = [
   ["microsoft365Only", M365_ONLY],
   ["programStopped", STOPPED],
@@ -244,7 +246,6 @@ async function thrown(run: () => Promise<unknown>): Promise<{ message: string; k
 /* ---------- A method the data policy left out of the connector code (#337, spec #317) ---------- */
 
 {
-  const BLOCK = (action: string, connector: string, feature: string) => `Your organization's data policy blocks ${action} on ${connector}, so ${feature} won't work. Ask your IT admin to allow it, then use the Update Mordecai icon.`;
   const ANACTION = (c: string) => `Your organization's data policy blocks an action on ${c}, so this won't work. Ask your IT admin to allow it, then use the Update Mordecai icon.`;
   const SEND = BLOCK("Send an email (V2)", "Office 365 Outlook", "sending email");
   const GENERIC = (c: string) => `Couldn't load data from ${c}. Try again.`;
@@ -293,9 +294,8 @@ async function thrown(run: () => Promise<unknown>): Promise<{ message: string; k
 /* ---------- The vote Modules say it too (#337) ---------- */
 
 {
-  const BLOCK = (action: string, connector: string, feature: string) => `Your organization's data policy blocks ${action} on ${connector}, so ${feature} won't work. Ask your IT admin to allow it, then use the Update Mordecai icon.`;
   const missing = (op: string) => () => { throw new TypeError(`e.${op} is not a function`); };
-  const FORMS = "MicrosoftFormsService", EXCEL = "ExcelOnline_Business_Service", SP = "SharePointService";
+  const FORMS = "MicrosoftFormsService", EXCEL = "ExcelOnline_Business_Service", SP = "SharePointService", ONEDRIVE = "OneDriveforBusinessService";
   const BOOK = { drive: "b!" + "d".repeat(24), file: "file-1", table: "Table1" };
   const SITE = "https://example.sharepoint.com/sites/night-shift";
   const TOTALS: TotalsRow = {
@@ -311,6 +311,7 @@ async function thrown(run: () => Promise<unknown>): Promise<{ message: string; k
     [EXCEL, "GetTables", () => firstTable(BOOK.drive, BOOK.file), BLOCK("Get tables", "Excel Online (Business)", "reading votes from an Excel workbook"), "Excel Online (Business)"],
     [EXCEL, "GetItems", () => checkWorkbook(BOOK), EXCEL_ROWS, "Excel Online (Business)"],
     [EXCEL, "GetItems", () => excelRows(BOOK, 0), EXCEL_ROWS, "Excel Online (Business)"],
+    [ONEDRIVE, "GetFileMetadataByPath", () => findWorkbook("/Boss Rooms votes.xlsx"), BLOCK("Get file metadata using path", "OneDrive for Business", "finding your files in OneDrive"), "OneDrive for Business"],
     [SP, "GetItems", () => checkList(SITE, "Loadouts"), SP_ITEMS, "SharePoint"],
     [SP, "GetItems", () => listItemsSince(SITE, "Loadouts", "2026-10-01"), SP_ITEMS, "SharePoint"],
     [SP, "GetItems", () => readShared(SITE, "Shared totals"), SP_ITEMS, "SharePoint"],
@@ -326,7 +327,9 @@ async function thrown(run: () => Promise<unknown>): Promise<{ message: string; k
     // Another TypeError of the same call passes through unchanged.
     connectors.answer(connector, op, () => { throw new TypeError("Failed to fetch"); });
     const other = await thrown(run);
-    ok(other?.message === "Failed to fetch" && other.name === "TypeError", `${connector}.${op}: another TypeError passes through unchanged (${JSON.stringify(other)})`);
+    // findWorkbook reads any other failure of its lookup as "couldn't find that workbook", as it always did.
+    if (connector === ONEDRIVE) ok(other?.message === "OneDrive couldn't find that workbook. Check the path, like /Boss Rooms votes.xlsx.", `${connector}.${op}: another failure reads as before (${JSON.stringify(other)})`);
+    else ok(other?.message === "Failed to fetch" && other.name === "TypeError", `${connector}.${op}: another TypeError passes through unchanged (${JSON.stringify(other)})`);
   }
   // A 404 result through the same functions reads as before.
   connectors.reset();

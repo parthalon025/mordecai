@@ -5,7 +5,7 @@ import { themeFrom } from "@/lib/boss-engine";
 import type { ApproachId, RawResponse } from "@/lib/boss-types";
 import type { FormMap } from "@/lib/boss-store";
 import { safeUrl } from "@/lib/safe-url";
-import { connectorErrorMessage, isMissingAction, routeFailure, routeFailureMessage } from "@/lib/connector-error";
+import { connectorErrorMessage, isBlockedActionError, routeFailure, routeFailureMessage } from "@/lib/connector-error";
 import { DOMAINS } from "@/lib/roster";
 
 // The Microsoft Forms vote source. Mordecai reads responses by response
@@ -37,7 +37,7 @@ async function guarded<T>(call: () => Promise<T>): Promise<T> {
   try {
     return await call();
   } catch (e) {
-    if (isMissingAction(e)) throw new FormsError(connectorErrorMessage(e, "Microsoft Forms"), "other");
+    if (isBlockedActionError(e)) throw new FormsError(connectorErrorMessage(e, "Microsoft Forms"), "other");
     throw e;
   }
 }
