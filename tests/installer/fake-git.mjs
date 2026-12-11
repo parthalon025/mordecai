@@ -53,6 +53,7 @@
 //       licence         Apple's "You have not agreed to the Xcode license agreements" text, exit 69
 //       licence-admin   the second licence text ("Agreeing to the Xcode/iOS license requires admin privileges ..."), exit 69
 //       licence-home    a licence text whose first line holds the home folder (HOME in the environment: the sandbox's), exit 69
+//       runner          answers nothing: every call is the runner's own Git (a phase whose PATH holds no Node.js folder, where Git sits beside it)
 //     The names are shared with the harness's later Mac tickets (#314): a phase's `git` picks one.
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -378,6 +379,8 @@ const versionRefusal = (exit, text) => (command, rest, platform, env) => (comman
 
 /** The stand-in Git's modes (path-git): each answers some calls and leaves the rest to the real Git. */
 export const PATH_GIT_MODES = {
+  // The runner's own Git for every call: a phase with no Node.js on PATH keeps its Git through this wrapper, never the folder it sits in.
+  runner: () => null,
   "no-tools": versionRefusal(1, APPLE_NO_TOOLS),
   licence: versionRefusal(69, APPLE_LICENCE),
   "licence-admin": versionRefusal(69, APPLE_LICENCE_ADMIN),

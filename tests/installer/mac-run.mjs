@@ -22,6 +22,7 @@ import {
   downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, npmTrustProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins, xcodeInstallCallProblems,
+  UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, macUninstallLine, uninstallLineProblems, noNodeProblem, nodeStepHomeProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems,
 } from "./mac-harness.mjs";
 import { BEFORES, CHECKS, CONSOLE_ANSWERS, ENTRIES, SCENARIOS, SETUP_DIALOGS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { XCODE_SELECT_DEFAULT } from "./mac-standin.mjs";
@@ -91,7 +92,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
 
     for (let i = 0; i < def.phases.length; i++) {
       const ph = def.phases[i];
-      const bin = writeStandins(sandbox, { realBuild: real, git: ph.git });
+      // A phase with no Node.js on PATH keeps its Git through the stand-in git wrapper, which runs the runner's own by its full path.
+      const bin = writeStandins(sandbox, { realBuild: real, git: ph.git ?? (ph.noNode ? "runner" : undefined), node: ph.node, chip: ph.chip });
       const recorded = setting(sandbox, "app-dir");
       let appDir;
       let file;
@@ -127,14 +129,27 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           argv = [file];
           dialogs = UNINSTALL_DIALOGS;
           break;
+        case "uninstall-line": {
+          // INSTALL.md's Mac no-icon line, run as text; the curl stand-in serves the working tree's uninstaller for its one address, and the
+          // app folder is the default. The line's own addresses are held to that one address (the self-test, and here).
+          const line = macUninstallLine();
+          const lineProblems = uninstallLineProblems(line);
+          if (lineProblems.length) throw new Error(lineProblems[0]);
+          appDir = path.join(sandbox.home, "Mordecai");
+          file = null;
+          argv = ["/bin/bash", "-c", line];
+          routes[UNINSTALL_LINE_ADDRESS] = path.join(REPO_ROOT, UNINSTALL_LINE_FILE);
+          dialogs = UNINSTALL_DIALOGS;
+          break;
+        }
       }
       if (!appDir) throw new Error(`No app folder for entry '${ph.entry}': the setup folder records none.`);
-      if (ph.entry !== "get-mordecai" && !fs.existsSync(file)) throw new Error(`The installer file isn't there: ${file}`);
+      if (file && ph.entry !== "get-mordecai" && !fs.existsSync(file)) throw new Error(`The installer file isn't there: ${file}`);
       if (ph.before !== undefined) prepareBefore(ph.before, sandbox, appDir);
       // The download stand-in: the folder MORDECAI_DOWNLOAD_DIR names and the list MORDECAI_DOWNLOADS names, laid for every phase. The
       // osascript stand-in answers Download only while the installer's MORDECAI_DOWNLOAD_DIR names that folder (downloadDir).
-      const downloads = prepareDownloads(sandbox, ph.gcmDownload ?? "good");
-      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes, xcodeSelect: ph.xcodeSelect ?? XCODE_SELECT_DEFAULT, downloadDir: sandbox.downloads }));
+      const downloads = prepareDownloads(sandbox, ph.gcmDownload ?? "good", { node: ph.nodeDownload ?? "good", chip: phaseChip(ph.chip), npm: path.join(bin, "npm") });
+      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes, xcodeSelect: ph.xcodeSelect ?? XCODE_SELECT_DEFAULT, downloadDir: sandbox.downloads, chip: ph.chip }));
 
       // What the phase must leave as it was, read now.
       const kept = {};
@@ -158,7 +173,11 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "");
       // gcm: the phase's Git Credential Manager (the launcher's folder on PATH and the sandbox's own Git settings, or neither).
       const gcm = ph.gcm ?? "set-up";
-      const env = buildEnvironment({ sandbox, extra, pathFirst: [bin, ...prepareGcm(sandbox, gcm)], toolContract });
+      const env = buildEnvironment({ sandbox, extra, pathFirst: [bin, ...prepareGcm(sandbox, gcm)], toolContract, noNode: ph.noNode === true });
+      if (ph.noNode) {
+        const refusal = noNodeProblem(env);
+        if (refusal) throw new Error(refusal);
+      }
       if (gcm === "none") {
         const refusal = gcmNoneRefusal(env, gitExecPath(env));
         if (refusal) throw new Error(refusal);
@@ -239,6 +258,13 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           // upstream: the remote the copy's branch tracks afterwards.
           ...(ph.upstream && !tracks.branch ? [`the copy is on no branch, so it tracks no remote (not '${ph.upstream}')`] : []),
           ...(ph.upstream && tracks.branch && tracks.remote !== ph.upstream ? [`the copy's branch ${tracks.branch} tracks '${tracks.remote}', not '${ph.upstream}'`] : []),
+          // Setup never uses an administrator: the sudo stand-in was never called (a dialog that asks for one is refused where it is shown).
+          ...sudoProblems(records.sudo),
+          ...(ph.noHomePathInNodeStep ? nodeStepHomeProblems({ transcript: r.transcript, dialogs: records.dialogs, home: sandbox.home }) : []),
+          ...setupFolderProblems({ setup: sandbox.setup, has: ph.setupHas, lacks: ph.setupLacks }),
+          ...setupNodeProblems(ph.setupNode, sandbox.setup),
+          ...ownNodeProblems(ph.ownNode, records.ownNode),
+          ...openedProblems(ph.opened, records.opens),
           ...(ph.noMsCalls ?? []).filter((verb) => calls.some((c) => msVerb(c) === verb)).map((verb) => `ms was asked to '${verb}', which this run must never reach`),
           // msCallCounts: exactly this many calls of each kind (one app deploy: an update that ran twice publishes twice).
           ...msCallCountProblems(ph.msCallCounts, calls),
@@ -262,7 +288,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         // A first install run again after it stopped: registering and connecting were done, so it does neither again.
         else if (ph.check === "resume") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
         else failures.push(...testUninstalled({ sandbox, appDir, records, weeklyCheck: ph.before === "weekly-check" }));
-        if (ph.entry === "update-icon") {
+        if (ph.entry === "update-icon" || ph.entry === "uninstall-line") {
           const urls = records.curl.map((c) => c.url);
           const want = Object.keys(routes);
           if (urls.length !== want.length || urls.some((u, n) => u !== want[n])) failures.push(`the Update Mordecai icon asked for ${urls.length ? urls.join(", ") : "nothing"}, not just ${want.join(", ")}`);

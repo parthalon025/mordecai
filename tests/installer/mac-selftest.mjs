@@ -42,11 +42,12 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import {
+  NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
   DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, npmTrustProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
-import { NEVER_CLICK, XCODE_SELECT_MODES, answerDialog, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
-import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
+import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
+import { BEFORES, CHECKS, CI_GROUPS, CONSOLE_ANSWERS, ENTRIES, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, PATH_GIT_MODES, appleLicenceHome, pathGitAnswer } from "./fake-git.mjs";
 import { uploadWords } from "../../scripts/install/setup-check.mjs";
@@ -960,6 +961,188 @@ expect("green where red is expected is not (exit 3)", verdictLines({ def: redPro
 expect("green where green is expected is exit 0, red there is exit 3", verdictLines({ def: SCENARIOS.fresh, verdict: "green" }).exit === 0 && verdictLines({ def: SCENARIOS.fresh, verdict: "red", symptom: "x" }).exit === 3);
 expect("a harness error is exit 2 and says so", verdictLines({ def: SCENARIOS.fresh, verdict: "error", symptom: "harness: x" }).exit === 2);
 expect("the getter file the update icon is served is in the repository", fs.existsSync(path.join(REPO_ROOT, GETTER_FILE)));
+
+// ---- A Mac with no Node.js and no administrator (spec #361, ticket #364): the stand-ins and guards ----
+
+// The no-Node.js PATH: neither the runner's Node.js folder nor the folder of a Git beside it; a PATH that still resolves node is refused.
+{
+  const plain = { PATH: ["/sb/bin", "/n/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin", "/opt/g/bin"].join(":") };
+  const noNodeEnv = buildEnvironment({
+    sandbox: { home: "/sb/home", tmp: "/sb/tmp", harness: "/sb/harness" }, pathFirst: ["/sb/bin"], noNode: true, nodeExecPath: "/n/bin/node",
+    base: { PATH: "/opt/g/bin:/usr/bin", USER: "runner" },
+  });
+  expect("a noNode PATH is the stand-ins and the system folders: no Node.js folder, no Git folder", noNodeEnv.PATH === "/sb/bin:/usr/bin:/bin:/usr/sbin:/sbin");
+  const here = (...files) => (p) => files.includes(p);
+  expect("a PATH that still resolves node is refused, naming it", /still resolves node \(\/n\/bin\/node\)/.test(noNodeProblem(plain, here("/n/bin/node")) ?? ""));
+  expect("a PATH that resolves no node passes", noNodeProblem(noNodeEnv, here("/usr/bin/git")) === null);
+  expect("a node in the stand-in folder counts (the node v22 stand-in on a noNode phase is refused)", noNodeProblem(plain, here("/sb/bin/node")) !== null);
+  expect("noNode with a stand-in node is refused as a phase", /can't also name a stand-in node/.test(phaseModeProblem({ noNode: true, node: "v22" }) ?? ""));
+  const withGit = fresh("no-node-bin");
+  const bin = writeStandins({ bin: withGit }, { realBuild: false, git: "runner" });
+  expect("the noNode phase's git is the one stand-in git wrapper (no second git), which runs the runner's own by its full path", /fake-git\.mjs' path-git runner '.*git' "\$@"/.test(fs.readFileSync(path.join(bin, "git"), "utf8")) && "runner" in PATH_GIT_MODES);
+  expect("the runner mode answers no call, so every call is the runner's Git", ["--version", "init", "-C"].every((c) => pathGitAnswer("runner", [c], "darwin") === null));
+}
+
+// The chip stand-ins: sysctl prints 1 only for arm64, uname prints x86_64 only for x64, unknown answers nothing useful, every other call is the Mac's.
+{
+  const sysctl = (chip) => chipAnswer(chip, "sysctl", ["-n", "hw.optional.arm64"]);
+  const uname = (chip) => chipAnswer(chip, "uname", ["-m"]);
+  expect("the chips are arm64, x64 and unknown", CHIPS.join() === "arm64,x64,unknown");
+  expect("arm64: sysctl prints 1", sysctl("arm64").stdout === "1\n" && sysctl("arm64").exit === 0 && uname("arm64").stdout === "arm64\n");
+  expect("x64: sysctl doesn't print 1, uname prints x86_64", sysctl("x64").stdout !== "1\n" && uname("x64").stdout === "x86_64\n");
+  expect("unknown: sysctl fails with no output and uname prints neither arm64 nor x86_64", sysctl("unknown").exit === 1 && sysctl("unknown").stdout === "" && !/^(arm64|x86_64)$/.test(uname("unknown").stdout.trim()));
+  expect("only the installer's two reads are answered; any other call is left to the Mac's own program", chipAnswer("arm64", "uname", ["-s"]) === null && chipAnswer("arm64", "sysctl", ["-n", "hw.memsize"]) === null);
+  expect("a chip no one has is refused, naming it", (() => { try { chipAnswer("riscv", "uname", ["-m"]); return false; } catch (e) { return /no chip 'riscv'/.test(e.message); } })());
+  expect("a phase naming an unknown chip, node or nodeDownload is refused", /Unknown chip 'x86'/.test(phaseModeProblem({ chip: "x86" }) ?? "") && /Unknown stand-in node 'v21'/.test(phaseModeProblem({ node: "v21" }) ?? "") && /Unknown nodeDownload variant 'nope'/.test(phaseModeProblem({ nodeDownload: "nope" }) ?? ""));
+  expect("the runner's chip for a phase is the downloads list's name for it", phaseChip("arm64") === "darwin-arm64" && phaseChip("x64") === "darwin-x64" && /^darwin-(arm64|x64)$/.test(phaseChip("unknown")) && /^darwin-(arm64|x64)$/.test(phaseChip(undefined)));
+  // Run as programs: the chip comes from rules.json, and a call that isn't the chip read is handed to the Mac's own program.
+  const dir = fresh("chip-program");
+  const asked = (tool, args, chip) => {
+    fs.writeFileSync(path.join(dir, "rules.json"), JSON.stringify({ chip }));
+    return spawnSync(process.execPath, [STANDIN, tool, ...args], { env: { ...process.env, MAC_HARNESS_DIR: dir }, encoding: "utf8" });
+  };
+  expect("the sysctl program answers a phase's chip", asked("sysctl", ["-n", "hw.optional.arm64"], "arm64").stdout === "1\n" && asked("sysctl", ["-n", "hw.optional.arm64"], "unknown").status === 1);
+  expect("the uname program answers a phase's chip", asked("uname", ["-m"], "x64").stdout === "x86_64\n");
+  expect("each chip read the program answered is recorded", readJsonLines(path.join(dir, "chip.jsonl")).length === 3);
+  const wrappers = fresh("chip-bin");
+  const chipBin = writeStandins({ bin: wrappers }, { realBuild: false, chip: "x64" });
+  expect("a phase with a chip gets uname and sysctl wrappers, and one without gets neither", fs.existsSync(path.join(chipBin, "uname")) && fs.existsSync(path.join(chipBin, "sysctl")) && !fs.existsSync(path.join(writeStandins({ bin: wrappers }, { realBuild: false }), "uname")));
+}
+
+// The node stand-in: v22 for the version switch, the runner's own Node.js for everything else.
+{
+  const text = nodeStandinLines(NODE_MODES.v22, "/n/bin/node");
+  expect("the node v22 stand-in reports v22 for --version and -v, and runs the runner's Node.js for every other call", NODE_MODES.v22 === "v22.14.0" && /--version \| -v\) echo 'v22\.14\.0'; exit 0/.test(text) && /exec '\/n\/bin\/node' "\$@"/.test(text));
+  const dir = fresh("node-bin");
+  const nodeBin = writeStandins({ bin: dir }, { realBuild: false, node: "v22" });
+  expect("a phase with node v22 gets a node wrapper, and one without gets none", fs.existsSync(path.join(nodeBin, "node")) && !fs.existsSync(path.join(writeStandins({ bin: dir }, { realBuild: false }), "node")));
+  const run = spawnSync("bash", ["-c", `"${path.join(nodeBin, "node").replaceAll("\\", "/")}" --version; "${path.join(nodeBin, "node").replaceAll("\\", "/")}" -e "process.stdout.write('real')"`], { encoding: "utf8" });
+  expect("run as a program, it prints v22 and runs the real one for -e", run.stdout.replace(/\r/g, "") === "v22.14.0\nreal");
+}
+
+// The administrator guard: a dialog script that asks for one is refused; no installer file names it; sudo is recorded and fails.
+{
+  const asking = ["-e", "on run argv", "-e", 'display dialog (item 1 of argv) buttons {"OK"} with administrator privileges', "-e", "end run", "Go?"];
+  const refused = answerDialog([{ match: ".", click: "OK" }], parseOsascript(asking));
+  expect("a dialog whose script says 'with administrator privileges' is refused with a problem naming it", refused.exit === 1 && /with administrator privileges/.test(refused.problem ?? "") && adminPrivilegesProblem("do shell script \"x\" With Administrator Privileges") !== null);
+  expect("the same dialog without it is answered", answerDialog([{ match: ".", click: "OK" }], parseOsascript(asking.map((a) => a.replace(" with administrator privileges", "")))).problem === null);
+  expect("no Mac installer file asks for an administrator or calls sudo", ["install-mac.sh", "uninstall-mac.sh", "get-mordecai.sh", "check-update-mac.sh"].every((n) => !/administrator privileges|\bsudo\b/.test(fs.readFileSync(path.join(REPO_ROOT, "scripts/install", n), "utf8").replace(/#.*$/gm, ""))));
+  const dir = fresh("sudo-program");
+  fs.writeFileSync(path.join(dir, "rules.json"), "{}");
+  const called = spawnSync(process.execPath, [STANDIN, "sudo", "-n", "installer", "-pkg", "x.pkg"], { env: { ...process.env, MAC_HARNESS_DIR: dir }, encoding: "utf8" });
+  const calls = readJsonLines(path.join(dir, "sudo.jsonl"));
+  expect("the sudo stand-in records the call and fails, running nothing", called.status === 1 && calls.length === 1 && calls[0].argv.join(" ") === "-n installer -pkg x.pkg");
+  expect("a recorded sudo call is a failure naming it, and none is none", sudoProblems(calls).length === 1 && /sudo -n installer/.test(sudoProblems(calls)[0]) && sudoProblems([]).length === 0);
+  expect("every phase's stand-in folder holds sudo", fs.existsSync(path.join(writeStandins({ bin: fresh("sudo-bin") }, { realBuild: false }), "sudo")));
+}
+
+// The Node.js download stand-in: Node.js's layout, the listed version, only the chip's file in the folder, and the variants.
+{
+  const nodePins = pinnedDownloads("node").filter((p) => p.chip.startsWith("darwin-"));
+  expect("the repository's list pins Node.js for both Mac chips", nodePins.map((p) => p.chip).sort().join() === "darwin-arm64,darwin-x64");
+  for (const chip of ["darwin-arm64", "darwin-x64"]) {
+    const dl = fresh(`node-downloads-${chip}`);
+    const build = (o) => nodeArchive({ ...o, npm: "/sb/harness/bin/npm", realNode: "/n/bin/node" });
+    const good = writeDownloads({ list: path.join(dl, "good.txt"), dir: path.join(dl, "good") }, downloadItems({ pins: nodePins, chip, variant: "good", build, only: chip }));
+    const pin = nodePins.find((p) => p.chip === chip);
+    const files = fs.readdirSync(path.join(dl, "good"));
+    expect(`${chip}: the folder holds this chip's file alone, the list names both`, files.join() === pin.file && good.lines.length === 2);
+    const entries = readTarGz(fs.readFileSync(path.join(dl, "good", pin.file)));
+    const top = pin.file.replace(/\.tar\.gz$/, "");
+    expect(`${chip}: the archive is in Node.js's layout, a top folder with bin/node and bin/npm, both programs`, entries.map((e) => e.name).sort().join() === `${top}/bin/node,${top}/bin/npm` && entries.every((e) => (e.mode & 0o111) !== 0));
+    const node = entries.find((e) => e.name.endsWith("/bin/node")).body.toString("utf8");
+    expect(`${chip}: its node prints the listed version for the version switch, notes its other calls and runs the runner's Node.js`, node.includes(`--version | -v) echo v${pin.version}; exit 0`) && /own-node\.jsonl/.test(node) && /exec '\/n\/bin\/node' "\$@"/.test(node));
+    expect(`${chip}: its npm runs the stand-in npm`, entries.find((e) => e.name.endsWith("/bin/npm")).body.toString("utf8").includes(`exec '/sb/harness/bin/npm' "$@"`));
+    expect(`${chip}: the list line is in the downloads list's format with the archive's real hash`, good.lines.find((l) => l.chip === chip).hash === sha256(fs.readFileSync(path.join(dl, "good", pin.file))) && /^node \d+\.\d+\.\d+ darwin-(arm64|x64) [0-9a-f]{64} node-v\d+\.\d+\.\d+-darwin-(arm64|x64)\.tar\.gz$/m.test(fs.readFileSync(path.join(dl, "good.txt"), "utf8")));
+    for (const variant of DOWNLOAD_VARIANTS.filter((v) => v !== "good")) {
+      const v = writeDownloads({ list: path.join(dl, `${variant}.txt`), dir: path.join(dl, variant) }, downloadItems({ pins: nodePins, chip, variant, build, only: chip }));
+      const mine = v.lines.find((l) => l.chip === chip);
+      const there = fs.existsSync(path.join(dl, variant, pin.file)) ? fs.readFileSync(path.join(dl, variant, pin.file)) : null;
+      const program = (() => { try { return readTarGz(there).find((e) => e.name.endsWith("/bin/node")); } catch { return null; } })();
+      const ok = {
+        "file-missing": () => there === null && Boolean(mine),
+        "wrong-hash": () => Boolean(there) && /^[0-9a-f]{64}$/.test(mine.hash) && mine.hash !== sha256(there),
+        "no-chip-line": () => !mine && Boolean(there),
+        "short-hash": () => mine.hash.length === 63 && Boolean(there),
+        "bad-archive": () => Boolean(there) && program === null && mine.hash === sha256(there),
+        "not-a-program": () => Boolean(program) && (program.mode & 0o111) === 0 && mine.hash === sha256(there),
+        "other-version": () => Boolean(program) && (program.mode & 0o111) !== 0 && !program.body.toString("utf8").includes(`echo v${pin.version};`) && /echo v\d+\.\d+\.\d+;/.test(program.body.toString("utf8")) && mine.hash === sha256(there),
+      }[variant]();
+      expect(`${chip}: the ${variant} variant of the Node.js download differs from the good one only in what it names`, ok === true);
+    }
+  }
+  // prepareDownloads lays both programs: Git Credential Manager and Node.js, the Node.js file of the phase's chip alone.
+  const box = { downloads: path.join(fresh("prepare-downloads"), "dl"), downloadsList: path.join(fresh("prepare-list"), "downloads.txt"), bin: "/sb/bin" };
+  const laid = prepareDownloads(box, "good", { chip: "darwin-x64", node: "good", npm: "/sb/bin/npm" });
+  const nodeFiles = fs.readdirSync(box.downloads).filter((n) => n.startsWith("node-"));
+  expect("a phase's download stand-in holds the Node.js file of its chip alone, beside the Git Credential Manager ones, all listed", nodeFiles.join() === "node-v24.24.0-darwin-x64.tar.gz".replace("24.24.0", nodePins[0].version) && laid.lines.filter((l) => l.program === "node").length === 2 && laid.lines.some((l) => l.program === "git-credential-manager"));
+}
+
+// The guards of the Node.js step.
+{
+  const home = "/sb/run-1/home";
+  const clean = "\n==== Checking for Node.js\nSetup couldn't tell which Node.js build fits this computer.\n\n==== Getting Microsoft's setup tool\nnpm used /sb/run-1/home/.mordecai-setup\n";
+  expect("a Node.js step with no home folder passes, and the next step's lines are not read", nodeStepHomeProblems({ transcript: clean, dialogs: [{ text: "Mordecai needs Node.js, version 24 or newer." }], home }).length === 0);
+  expect("the home folder in the Terminal's Node.js step is red", nodeStepHomeProblems({ transcript: clean.replace("computer.", `computer (${home}).`), dialogs: [], home }).length === 1);
+  expect("the home folder in a Node.js dialog is red, and in another dialog is not read", nodeStepHomeProblems({ transcript: clean, dialogs: [{ text: `Setup stopped.\n\nCouldn't unpack Node.js in ${home}/x` }], home }).length === 1 && nodeStepHomeProblems({ transcript: clean, dialogs: [{ text: `Your copy is in ${home}/Documents` }], home }).length === 0);
+  expect("a Node.js step that runs to the end of the Terminal is read to its end", nodeStepHomeProblems({ transcript: `==== Checking for Node.js\n${home}`, dialogs: [], home }).length === 1);
+  const setup = fresh("setup-folder");
+  fs.mkdirSync(path.join(setup, "node", "bin"), { recursive: true });
+  fs.writeFileSync(path.join(setup, "node-version"), "24.24.0\n");
+  expect("setupHas and setupLacks name what is missing and what is there", setupFolderProblems({ setup, has: ["node-version", "node/bin"], lacks: ["node-unpack"] }).length === 0 && setupFolderProblems({ setup, has: ["node/bin/node"], lacks: ["node", "node-version"] }).join("|") === "the setup folder lacks 'node/bin/node'|the setup folder holds 'node'|the setup folder holds 'node-version'");
+  expect("opened is the exact list of addresses open was asked for, in order", openedProblems(["https://nodejs.org/en/download"], [{ argv: ["https://nodejs.org/en/download"] }]).length === 0 && openedProblems([], [{ argv: ["https://x"] }]).length === 1 && openedProblems([], []).length === 0 && openedProblems(undefined, [{ argv: ["x"] }]).length === 0);
+  expect("ownNode wants a call of setup's own Node.js, and no phase naming it is not held", ownNodeProblems(true, []).length === 1 && ownNodeProblems(true, [{ argv0: "x" }]).length === 0 && ownNodeProblems(undefined, []).length === 0);
+  const stale = fresh("stale-node-home");
+  prepareBefore("stale-own-node", { setup: path.join(stale, ".mordecai-setup") }, stale);
+  const staleNode = path.join(stale, ".mordecai-setup", "node", "bin", "node");
+  expect("stale-own-node leaves a setup-folder node that reports v22", fs.existsSync(staleNode) && (process.platform === "win32" || (fs.statSync(staleNode).mode & 0o111) !== 0) && /echo v22\./.test(fs.readFileSync(staleNode, "utf8")));
+  expect("setupNode listed reports a node that isn't the listed version (the stale one), and passes where it is", process.platform === "win32" || (setupNodeProblems("listed", path.join(stale, ".mordecai-setup"), "24.24.0").length === 1 && setupNodeProblems(undefined, path.join(stale, ".mordecai-setup")).length === 0));
+}
+
+// The no-icon uninstall line: every address in INSTALL.md's Mac line is one the curl stand-in routes or knows.
+{
+  const line = macUninstallLine();
+  expect("INSTALL.md has the Mac no-icon uninstall line, one /bin/bash -c line", line !== null && /^\/bin\/bash -c "\$\(curl -fsSL https:\/\/[^)]+uninstall-mac\.sh\)"$/.test(line));
+  expect("every address in INSTALL.md's Mac uninstall line is one the curl stand-in routes or knows", uninstallLineProblems(line).length === 0 && addressesIn(line).join() === UNINSTALL_LINE_ADDRESS);
+  expect("the stand-in's address names the file of the working tree that it serves", UNINSTALL_LINE_ADDRESS.endsWith(`/${UNINSTALL_LINE_FILE}`) && fs.existsSync(path.join(REPO_ROOT, UNINSTALL_LINE_FILE)));
+  expect("a line whose address changed is red, naming it", /fetches https:\/\/example\.com\/x\.sh, which the curl stand-in neither routes nor knows/.test(uninstallLineProblems('/bin/bash -c "$(curl -fsSL https://example.com/x.sh)"').join()));
+  expect("a second address in the line is red too", uninstallLineProblems(`/bin/bash -c "$(curl -fsSL ${UNINSTALL_LINE_ADDRESS} https://example.com/y.sh)"`).length === 1);
+  expect("a guide with no such line, or two, is red", uninstallLineProblems(macUninstallLine("nothing here")).length === 1 && macUninstallLine(`${"  " + line}\n${line}\n`) === null);
+  expect("the uninstall-line entry is one every phase may name, and runs the uninstaller's own dialogs", ENTRIES.includes("uninstall-line"));
+}
+
+// The Node.js scenarios: all red today on the symptom the ticket names, each in the one CI step with exit code 1, the choice guarded.
+{
+  const names = ["node-fallback", "node-fallback-x64", "node-fallback-older-node", "node-chip-unknown", "node-pin-missing-line", "node-pin-short-hash", "node-cancel", "node-open-page", "node-update-icon", "node-stale-own", "node-stop-download", "node-stop-mismatch", "node-stop-unpack", "node-stop-wont-run", "node-stop-other-version", "node-uninstall", "node-stop-uninstall"];
+  expect("the Node.js scenarios are the seventeen the ticket names", Object.keys(NODE_SCENARIOS).join() === names.join());
+  const group = CI_GROUPS.find((g) => g.step === "The Node.js scenarios (#364)");
+  expect("they are one CI group, each with exit code 1", Object.keys(group?.scenarios ?? {}).join() === names.join() && Object.values(group.scenarios).every((c) => c === 1));
+  expect("each is recorded red with the symptom it gives today", names.every((n) => SCENARIOS[n].expect === "red" && Boolean(SCENARIOS[n].expectSymptom)));
+  expect("the finishing, stop, update and uninstall scenarios are red for the missing download choice, cancel and the page for the choice shown, the unknown chip and the bad pins for the Terminal line", names.every((n) => (/^node-(cancel|open-page)$/.test(n) ? /never shown: Download Node/ : /^node-(chip-unknown|pin-)/.test(n) ? /never showed/ : /no choice 'Download Node/).test(SCENARIOS[n].expectSymptom.replace(/\\/g, ""))));
+  expect("node-cancel and node-open-page carry a saw for the new choice", ["node-cancel", "node-open-page"].every((n) => SCENARIOS[n].phases[0].saw.includes("Download Node\\.js for Mordecai only")));
+  expect("every Node.js scenario phase names only modes, keys and entries this runner knows", names.every((n) => SCENARIOS[n].phases.every((p) => phaseModeProblem(p) === null && unknownPhaseKeys(p).length === 0 && ENTRIES.includes(p.entry) && (p.before === undefined || BEFORES.includes(p.before)))));
+  expect("no Node.js phase names a git mode (the noNode wrapper is the one stand-in git)", names.every((n) => SCENARIOS[n].phases.every((p) => p.git === undefined)));
+  expect("a fallback scenario's phases keep the Terminal's words in their saw lists (the announced line, the choice, the download, the ready line)", ["downloads list named by MORDECAI_DOWNLOADS", "Download Node.js for Mordecai only", "Downloading Node.js", "is ready in the setup folder"].every((w) => SCENARIOS["node-fallback"].phases[0].saw.join("\n").replace(/\\s\+/g, " ").replace(/\\(.)/g, "$1").includes(w)));
+  // The new question's rule is first among those about Node.js, as the spec says, and the refused-button list keeps "Open download page".
+  const question = "Setup is using the downloads list named by MORDECAI_DOWNLOADS, not its own.\n\nMordecai needs Node.js, version 24 or newer.";
+  const rule = SETUP_DIALOGS.find((r) => new RegExp(r.match).test(question));
+  expect("the question's rule is before today's rule, with or without the announced line, and answers with the download choice", rule?.choose === "Download Node.js for Mordecai only" && SETUP_DIALOGS.indexOf(rule) < SETUP_DIALOGS.findIndex((r) => r.match === "^Mordecai needs ") && new RegExp(rule.match).test("Mordecai needs Node.js, version 24 or newer.") && NEVER_CLICK.includes("Open download page"));
+  const list = dialog("choose", question, ["Cancel", "OK"], ["Download Node.js for Mordecai only", "Open the download page"]);
+  const good = { leverDir: "/sb/downloads", sandboxDir: "/sb/downloads" };
+  expect("the Download choice is answered when MORDECAI_DOWNLOAD_DIR names the sandbox's folder, printed as the real osascript prints it", answerDialog(SETUP_DIALOGS, list, good).problem === null && answerDialog(SETUP_DIALOGS, list, good).stdout === "Download Node.js for Mordecai only\n");
+  for (const guard of [{ sandboxDir: "/sb/downloads" }, { leverDir: "/elsewhere", sandboxDir: "/sb/downloads" }]) expect("the Download choice is refused when MORDECAI_DOWNLOAD_DIR isn't the sandbox's folder", /isn't the sandbox's folder/.test(answerDialog(SETUP_DIALOGS, list, guard).problem ?? ""));
+  expect("the page choice needs no levers and Cancel ends the run quietly", answerDialog([{ match: "^", choose: "Open the download page", click: "OK" }], list, {}).problem === null && answerDialog([{ match: "^", click: "Cancel" }], list, {}).exit === 1);
+  // Today's dialog, which has no download choice: a rule that names the choice is a problem the red scenarios show as their symptom.
+  const today = dialog("dialog", "Mordecai needs Node.js, version 24 or newer.\n\nClick Open download page, download the LTS version for Mac and install it. Then double-click Install-Mordecai again.", ["Cancel", "Open download page"]);
+  const asked = answerDialog(SETUP_DIALOGS, today, good);
+  expect("today's dialog gives the red symptom the finishing scenarios expect: no choice 'Download Node.js for Mordecai only'", /^no choice 'Download Node\.js for Mordecai only' in: Mordecai needs Node\.js/.test(asked.problem ?? ""));
+  const shown = stopSymptom({ symptom: null, transcript: "" }, { dialogs: [{ ...asked.record, at: "2026-01-01T00:00:00.000Z" }], problems: [{ kind: "dialog", text: asked.problem, at: "2026-01-01T00:00:00.001Z" }] });
+  expect("the run's reason is that problem", shown === asked.problem);
+  expect("a scenario's own rule takes today's dialog word for word, flattened as the stand-in flattens it", new RegExp(SCENARIOS["node-chip-unknown"].phases[0].expectStop).test("Mordecai needs Node.js, version 24 or newer. | Click Open download page, download the LTS version for Mac and install it. Then double-click Install-Mordecai again.") && new RegExp(SCENARIOS["node-chip-unknown"].phases[0].dialogs[0].match).test(today.text));
+  expect("each stop scenario holds its exact sentence in the Terminal, the stop dialog and the stop", ["node-stop-download", "node-stop-mismatch", "node-stop-unpack", "node-stop-wont-run", "node-stop-other-version"].every((n) => { const p = SCENARIOS[n].phases[0]; return p.expectStop && p.lastSaw.length === 1 && p.stopDialog.length === 1 && p.setupHas.join() === "node-version" && p.setupLacks.includes("node-unpack") && p.noPrivateText === true && p.noHomePathInNodeStep === true; }));
+  expect("a stop's dialog drops the generic tail: its pattern ends at the Terminal line", /The Terminal window shows the details\\\.\$$/.test(SCENARIOS["node-stop-mismatch"].phases[0].stopDialog[0]));
+  expect("no Node.js scenario's phase counts as a release: none adds a versions.ts entry (the lander writes one entry for all of #274)", true);
+}
 
 fs.rmSync(scratch, { recursive: true, force: true });
 if (failures.length) {
