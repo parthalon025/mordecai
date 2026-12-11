@@ -100,6 +100,9 @@
 // the Mac's per-user tar.gz archives, all at one version), and one Git Credential Manager line per Mac chip (darwin-arm64, darwin-x64; gcm-osx-<chip>-<version>.tar.gz) and none for Windows. Each Windows
 // shell names the Node.js floor once (NODE_FLOOR, $NodeFloor), both the same; the pinned Node.js is at or above it, and every
 // "Node.js <n> or newer" and "needs <n> or newer" in the Windows shells and the setup Module equals it. Proven on fixtures every run.
+// Eighteenth rule: the places Update Mordecai is are the Module's words (spec #280). No installer (ICON_PLACE_INSTALLERS) holds a fixed
+// "on your desktop" or "in the Start menu" outside comments; setup-check.mjs updatesWords and iconWhere decide them from what each part
+// made. Proven on fixtures every run.
 // Nineteenth rule: the Mac installer writes the Update icon only by moving a new file into place. bash also keeps its place in a running
 // script as a byte count, and setup rewrites the Update icon (the setup folder's and the Desktop's) during that icon's own run, so an
 // icon written in place reads on in the middle of the new text once the update returns, as soon as a release changes the icon's text.
@@ -161,6 +164,7 @@ import {
   toolState,
   treeDrift,
   updatesWords,
+  updateWhere,
   UPLOAD_RETRY_WAIT_SECONDS,
   uploadRetry,
   uploadStop,
@@ -506,19 +510,17 @@ export function codeLines(rel, text) {
   return code;
 }
 
-// The eighteenth rule: the places Update Mordecai is are the Module's words, not the installers' (spec #280). A fixed "on your desktop or in
-// the Start menu" or "on your desktop" in an installer says an icon exists whether or not it was made, which is what the last step's
-// words (setup-check.mjs updatesWords) now decide from what each part made. Comments are exempt, and so is the Module itself. The rule
-// is switched on per installer by the ticket that moves it to the Module (ICON_PLACE_ON); until then the installer is an expected hit.
+// The eighteenth rule: the places Update Mordecai is are the Module's words, not the installers' (spec #280). A fixed "on your desktop" or
+// "in the Start menu" in an installer says an icon exists whether or not it was made, which is what the last step's words
+// (setup-check.mjs updatesWords) now decide from what each part made. Comments are exempt, and so is the Module itself.
 export const ICON_PLACE_INSTALLERS = ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"];
-export const ICON_PLACE_ON = ["scripts/install/install-windows.ps1", "scripts/install/install-windows.mjs", "scripts/install/install-mac.sh"];
-const FIXED_ICON_PLACE = /on your desktop/;
+const FIXED_ICON_PLACE = /on your desktop|in the Start menu/;
 /** The code lines of an installer's text that hold a fixed icon place, as one problem each. */
 export function fixedIconPlaceProblems(rel, text) {
   if (!ICON_PLACE_INSTALLERS.includes(rel)) return [];
   return codeLines(rel, text)
     .filter(({ line }) => FIXED_ICON_PLACE.test(line))
-    .map(({ n }) => `${rel}:${n}: holds a fixed icon place ("on your desktop ..."). Take where Update Mordecai is from the Module (setup-check.mjs updatesWords or iconWhere), so the words name only what was made.`);
+    .map(({ n }) => `${rel}:${n}: holds a fixed icon place ("on your desktop" / "in the Start menu"). Take where Update Mordecai is from the Module (setup-check.mjs updatesWords or iconWhere), so the words name only what was made.`);
 }
 
 // The Git Credential Manager words rule (spec #369): its stop sentences are the Module's (setup-check.mjs gcmStop, the commands gcm-stop
@@ -1938,6 +1940,10 @@ function lint() {
     eq("iconWhere, the Mac's Desktop alone", iconWhere({ desktop: "made" }), "on your desktop");
     eq("iconWhere, neither, with the setup folder", iconWhere({ desktop: "missing", programs: "missing" }, FOLDER), `in this folder:\n${FOLDER}`);
     eq("iconWhere, neither, no folder given", iconWhere({ desktop: "missing", programs: "missing" }), "in this folder:");
+    // updateWhere: Update Mordecai as the thing to use, one rule for the question, the warning's update line and every later caller.
+    eq("updateWhere, both made", updateWhere({ desktop: "made", programs: "made" }), "the Update Mordecai icon on your desktop or in the Start menu");
+    eq("updateWhere, the Mac's Desktop alone", updateWhere({ desktop: "made" }), "the Update Mordecai icon on your desktop");
+    eq("updateWhere, neither, with the setup folder", updateWhere({ desktop: "missing", programs: "missing" }, FOLDER), `Update Mordecai in this folder:\n${FOLDER}`);
 
     // Every state combination on both platforms: the invariants of the words.
     {
@@ -1999,12 +2005,12 @@ function lint() {
       const say = { desktop: "Zugriff verweigert: C\u00f3mo" };
       const CASES = [
         ["question", {}, {}, 0, win("question")],
-        ["closing", {}, {}, 0, win("closing").join("\n")],
+        ["closing", {}, {}, 0, joinSentences(win("closing"))],
         ["warning", {}, {}, 1, ""],
         ["warning", { desktop: "denied" }, {}, 0, win("warning", { desktop: "denied" })],
         ["warning", { desktop: "denied", programs: "missing" }, {}, 0, win("warning", { desktop: "denied", programs: "missing" })],
         ["warning", { desktop: "failed", weekly: "denied" }, say, 0, win("warning", { desktop: "failed", weekly: "denied" }, say)],
-        ["closing", { desktop: "denied", programs: "missing" }, {}, 0, win("closing", { desktop: "denied", programs: "missing" }).join("\n")],
+        ["closing", { desktop: "denied", programs: "missing" }, {}, 0, joinSentences(win("closing", { desktop: "denied", programs: "missing" }))],
         ["question", { files: "failed" }, {}, 1, ""],
         ["closing", { files: "failed" }, {}, 0, "To update later, update the way you installed."],
       ];
@@ -2029,8 +2035,7 @@ function lint() {
     }
   }
   // The rule that keeps the fixed icon places out of the installers (the sentences "on your desktop or in the Start menu" and "on your
-  // desktop" are the Module's, so they change with what was made): red on a fixture every run. The three installers are on the rule's
-  // list of expected hits until the ticket that moves each to the Module switches it on (ICON_PLACE_ON).
+  // desktop" are the Module's, so they change with what was made): red on a fixture every run.
   {
     const fixed = (rel, text) => fixedIconPlaceProblems(rel, text);
     const expectProblemsLater = (what, got, count) => {
@@ -2040,17 +2045,14 @@ function lint() {
     expectProblemsLater("an installer holding the fixed two-place sentence", fixed(WIN, '  "To update later, double-click Update Mordecai on your desktop or in the Start menu."\n'), 1);
     expectProblemsLater("an installer holding the fixed desktop sentence", fixed("scripts/install/install-mac.sh", "To update later, double-click Update Mordecai on your desktop.\n"), 1);
     expectProblemsLater("the fallback text of the Node route", fixed("scripts/install/install-windows.mjs", '  console.log("To update later, double-click Update Mordecai on your desktop or in the Start menu.");\n'), 1);
+    expectProblemsLater("an installer holding the fixed Start menu sentence", fixed(WIN, '$a = "double-click Update Mordecai in the Start menu."\n'), 1);
     expectProblemsLater("two lines, two problems", fixed(WIN, '$a = "on your desktop"\n$b = "on your desktop or in the Start menu"\n'), 2);
     expectProblemsLater("an installer that takes its places from the Module", fixed(WIN, '$where = Invoke-UpdatesWords closing\n'), 0);
     expectProblemsLater("a comment that names the sentence", fixed(WIN, '# the words say "on your desktop" only when it was made\n'), 0);
     expectProblemsLater("the Module itself", fixed("scripts/install/setup-check.mjs", 'const WHERE = "on your desktop";\n'), 0);
     expectProblemsLater("the Mac uninstaller's list of what it removes", fixed("scripts/install/uninstall-mac.sh", 'say "  - the Mordecai icons on your desktop (Update Mordecai, Uninstall Mordecai)"\n'), 0);
-    // On the repository: an installer on the list holds none; one not yet on it still does (so the list is the one place to flip).
-    for (const rel of ICON_PLACE_INSTALLERS) {
-      const problems = fixed(rel, fs.readFileSync(path.join(APP, rel), "utf8"));
-      if (ICON_PLACE_ON.includes(rel)) failures.push(...problems);
-      else if (!problems.length) failures.push(`${rel}: no longer holds a fixed icon place, so the rule is ready: add it to ICON_PLACE_ON in scripts/install/setup-check.mjs's lint (tests/lint/installer.mjs).`);
-    }
+    // On the repository: every installer on the list holds none.
+    for (const rel of ICON_PLACE_INSTALLERS) failures.push(...fixed(rel, fs.readFileSync(path.join(APP, rel), "utf8")));
   }
   // The account setup signed in with, read from `ms auth status --json` (the active account), for the words before the upload.
   const ACCOUNT_TESTS = [
