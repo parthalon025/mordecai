@@ -1187,7 +1187,7 @@ foreach ($code in $WingetWentInAnswers.Keys) {
 # refuse with the not-found and the could-not-be-started sentence whatever the computer holds. Each was recorded red on #370's code with
 # the symptom then: the registration stop that sent the person to IT about Copilot Managed Runtime, after the sign-in and both questions.
 # Since #372 the registration stop names Git Credential Manager and whose move it is (setup-check.mjs gcm-said), "Microsoft said:" quotes
-# the tool's sentence, and nothing after registration runs. The check before the sign-in (#374) moves gcm-not-set-up and gcm-wont-run
+# the tool's sentence, and nothing after registration runs. The check before the sign-in (#374) moved gcm-not-set-up and gcm-wont-run
 # on. mac-scenarios.mjs has the Mac twins, under the same names, and gcm-none, the Mac's own. The sentences are written out as the spec
 # has them, any run of spaces between words (a window may wrap them): the harness never imports the installers' Module.
 function Get-WordsPattern([string]$Text) { return ([regex]::Escape($Text)) -replace '\\ ', '\s+' }
@@ -1204,10 +1204,15 @@ function New-GcmStopPhase([string]$Stop, [hashtable]$More, [string[]]$Said = @()
 function Add-GcmScenario([hashtable]$To, [string]$Name, [string]$Description, [hashtable[]]$Phases) { Add-RouteScenario $To $Name $Description $Phases }
 
 $Gcm = @{}
-Add-GcmScenario $Gcm 'gcm-not-set-up' 'Git Credential Manager on PATH but Git isn''t set to use it (Gcm not-set-up): the tool refuses registration as not configured, and the stop says to install Git for Windows with its default choices or ask IT.' @(
-  (New-GcmStopPhase $GcmStopMissing @{ Gcm = 'not-set-up' }))
-Add-GcmScenario $Gcm 'gcm-wont-run' 'A Git Credential Manager on PATH that Windows won''t start, ahead of Git''s own (Gcm wont-run): the tool refuses registration as could not be started, and the stop sends the person to IT.' @(
-  (New-GcmStopPhase $GcmStopWontStart @{ Gcm = 'wont-run' }))
+# The check before the sign-in (#374): a computer whose Git doesn't use Git Credential Manager, or where it won't start, stops before
+# any setup-tool call, with the Windows sentence and no "Microsoft said:" line (the tool was never asked).
+function New-GcmCheckPhase([string]$Stop, [string]$Mode) {
+  return @{ Entry = 'package'; Gcm = $Mode; ExpectStop = $Stop; LastNotSaw = @('Copilot Managed Runtime', 'Microsoft said:'); NotSaw = @("==== Getting Microsoft's setup tool"); NoMsCalls = $EveryMsVerb }
+}
+Add-GcmScenario $Gcm 'gcm-not-set-up' 'Git Credential Manager on PATH but Git isn''t set to use it (Gcm not-set-up): setup stops before the setup tool, saying to install Git for Windows with its default choices or ask IT.' @(
+  (New-GcmCheckPhase $GcmStopMissing 'not-set-up'))
+Add-GcmScenario $Gcm 'gcm-wont-run' 'A Git Credential Manager on PATH that Windows won''t start, ahead of Git''s own (Gcm wont-run): setup stops before the setup tool and sends the person to IT.' @(
+  (New-GcmCheckPhase $GcmStopWontStart 'wont-run'))
 Add-GcmScenario $Gcm 'gcm-said-missing' 'The default computer, where the tool still refuses registration with its not-found sentence (FAKE_MS_FAIL=init-gcm-missing): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.' @(
   (New-GcmStopPhase $GcmStopMissing @{ Env = @{ FAKE_MS_FAIL = 'init-gcm-missing' } } @(Get-WordsPattern 'Microsoft said: Git Credential Manager is required for the native app flow but was not found.')))
 Add-GcmScenario $Gcm 'gcm-said-start' 'The default computer, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.' @(

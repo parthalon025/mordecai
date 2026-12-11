@@ -48,6 +48,8 @@
 //               space, and no helper setting; wont-run a launcher on PATH without execute permission; none no launcher and no setting
 //               (the runner first looks, the setup tool's way, for any Git Credential Manager the phase could reach, and ends the run
 //               as harness-failed, exit 2, naming it)
+//   gcmLauncher a folder of the sandbox's harness folder ("gcm launcher"): Git's trace must show Git ran the stand-in launcher there for a
+//               sign-in (get), so the per-process helper setup handed Git reached the program the check found
 //   gcmDownload the download stand-in for Git Credential Manager in this phase (mac-harness.mjs prepareDownloads, DOWNLOAD_VARIANTS):
 //               good (default), file-missing, wrong-hash, no-chip-line, short-hash, bad-archive, not-a-program, other-version. Every
 //               phase gets MORDECAI_DOWNLOADS (the sandbox's list) and MORDECAI_DOWNLOAD_DIR (its download folder); env may set both
@@ -143,7 +145,7 @@ export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstall
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
   "entry", "env", "before", "check", "expectStop", "dialogs", "console", "gestalt", "saw", "notSaw", "sawInWindow", "lastSaw", "lastNotSaw", "gcmWindows", "noPrivateText", "upstream",
-  "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload",
+  "keeps", "noMsCalls", "msCallCounts", "fileCounts", "desktopRefused", "noDownloadMark", "git", "gcm", "npmLogs", "npmInstalls", "trustStays", "nodeOptionsKept", "noTrust", "msTrust", "globalUnchanged", "stopDialog", "xcodeSelect", "xcodeInstallCalls", "gcmDownload", "gcmLauncher",
   "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep",
 ];
 /** The keys of a phase that this runner does not know. */
@@ -440,14 +442,14 @@ Object.assign(SCENARIOS, UPLOAD_SCENARIOS);
 // Git Credential Manager; Git for Windows has one). Each was recorded red on #370's code with the symptom then: the registration stop that
 // sent the Manager to IT about Copilot Managed Runtime, after the sign-in and both questions. Since #372 the registration stop names Git
 // Credential Manager and whose move it is (setup-check.mjs gcm-said), "Microsoft said:" quotes the tool's sentence, and nothing after
-// registration runs. The check before the sign-in (#374) and the Mac's own copy (#375) move gcm-none, gcm-not-set-up and gcm-wont-run on.
+// registration runs. The check before the sign-in (#374) moved gcm-none, gcm-not-set-up and gcm-wont-run on, and the Mac's own copy (#375)
+// moves gcm-none on again.
 // The sentences are written out as the spec has them: the harness never imports the installers' Module.
 const words = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&").replace(/ /g, "\\s+");
 const GCM_NEEDS = "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and";
 const GCM_STOP_MISSING = words(
   `${GCM_NEEDS} this Mac doesn't have it. To go on, install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.`,
 );
-const GCM_STOP_NOT_SET_UP = words(`${GCM_NEEDS} Git on this Mac isn't set to use it. To go on, open Terminal, type git-credential-manager configure and press Return, or ask your IT admin to set it up.`);
 const GCM_STOP_WONT_START = words(`${GCM_NEEDS} this Mac wouldn't start the one it has. Ask your IT admin whether security software blocks it or whether it was built for another kind of Mac.`);
 const SAID_GCM_MISSING = words("Microsoft said: Git Credential Manager is required for the native app flow but was not found.");
 const SAID_GCM_START = words("Microsoft said: Git Credential Manager was found but could not be started.");
@@ -458,10 +460,49 @@ const gcmStop = (description, stop, phase, said = []) => ({
   phases: [{ entry: "package", expectStop: stop, lastSaw: said, lastNotSaw: ["Copilot Managed Runtime"], noMsCalls: NOTHING_AFTER_REGISTER, ...phase }],
 });
 
+// The check before the sign-in (#374): a Mac where it won't start, or where it is missing (until #375 brings the download), stops before
+// any setup-tool call, with no question and nothing downloaded; one found but not set up is used for this run only, with one line, and
+// the first install finishes through it. Each keeps the sandbox's own Git settings file as it was and shows no home folder.
+// Every setup-tool verb: a run that stops before the setup tool reaches none of them.
+const EVERY_MS_VERB = ["--version", "auth status", "auth login", "app init", "app add data-source", "app deploy", "app play", "app share", "app share link create"];
+const GCM_NOT_SET_UP_LINE = words("Git Credential Manager is on this Mac, but Git isn't set to use it, so setup has Git use it for Mordecai setup only.");
+const gcmCheckStop = (description, stop, gcm) => ({
+  description,
+  expect: "green",
+  phases: [
+    {
+      entry: "package",
+      gcm,
+      expectStop: stop,
+      lastNotSaw: ["Copilot Managed Runtime", "Microsoft said:"],
+      notSaw: ["==== Getting Microsoft's setup tool", GCM_NOT_SET_UP_LINE],
+      noMsCalls: EVERY_MS_VERB,
+      globalUnchanged: true,
+      noPrivateText: true,
+    },
+  ],
+});
+
 export const GCM_SCENARIOS = {
-  "gcm-none": gcmStop("A Mac with Apple's Git only, no Git Credential Manager (gcm none): the tool refuses registration with its not-found sentence, and the stop names Git Credential Manager and where to get it.", GCM_STOP_MISSING, { gcm: "none" }, [SAID_GCM_MISSING]),
-  "gcm-not-set-up": gcmStop("Git Credential Manager on PATH, in a folder whose name has a space, but Git isn't set to use it (gcm not-set-up): the tool refuses registration as not configured, and the stop says to set it up.", GCM_STOP_NOT_SET_UP, { gcm: "not-set-up" }),
-  "gcm-wont-run": gcmStop("A Git Credential Manager on PATH without execute permission (gcm wont-run): the tool refuses registration as not permitted to run, and the stop sends the Manager to IT.", GCM_STOP_WONT_START, { gcm: "wont-run" }),
+  "gcm-none": gcmCheckStop("A Mac with Apple's Git only, no Git Credential Manager (gcm none): setup stops before the setup tool with the missing stop, which says where to get it.", GCM_STOP_MISSING, "none"),
+  "gcm-not-set-up": {
+    description: "Git Credential Manager on PATH, in a folder whose name has a space, but Git isn't set to use it (gcm not-set-up): one line, no question, and the first install finishes, signing in through the found launcher, with the Mac's Git settings as they were.",
+    expect: "green",
+    phases: [
+      {
+        entry: "package",
+        gcm: "not-set-up",
+        check: "fresh",
+        sawInWindow: [GCM_NOT_SET_UP_LINE],
+        notSaw: ["Copilot Managed Runtime"],
+        msCallCounts: { "^app init": 1 },
+        gcmLauncher: "gcm launcher",
+        globalUnchanged: true,
+        noPrivateText: true,
+      },
+    ],
+  },
+  "gcm-wont-run": gcmCheckStop("A Git Credential Manager on PATH without execute permission (gcm wont-run): setup stops before the setup tool with the won't-start stop, which sends the Manager to IT, and downloads nothing.", GCM_STOP_WONT_START, "wont-run"),
   "gcm-said-missing": gcmStop("The default Mac, where the tool still refuses registration with its not-found sentence (FAKE_MS_FAIL=init-gcm-missing): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.", GCM_STOP_MISSING, { env: { FAKE_MS_FAIL: "init-gcm-missing" } }, [SAID_GCM_MISSING]),
   "gcm-said-start": gcmStop("The default Mac, where the tool still refuses registration with its could-not-be-started sentence (FAKE_MS_FAIL=init-gcm-start): the stop names Git Credential Manager, not Copilot Managed Runtime, and quotes the tool.", GCM_STOP_WONT_START, { env: { FAKE_MS_FAIL: "init-gcm-start" } }, [SAID_GCM_START]),
 };
@@ -812,7 +853,6 @@ const CERT_TOOL_DIALOG = { stopDialog: [`^Setup stopped\\.\\n\\n${escapeWords(CE
 const NPM_NETWORK_WORDS = "Check your internet connection, or ask your IT admin whether a proxy is in the way\\.";
 // The retry line, then the second install npm finished.
 const CERT_RETRIED = `${CERT_RETRY_LINE}[\\s\\S]*added \\d+ packages?`;
-const EVERY_MS_VERB = ["--version", "auth status", "auth login", "app init", "app add data-source", "app deploy", "app play", "app share", "app share link create"];
 
 // Microsoft's setup tool on such a network (#342), with the pinned tool's own sentences: the leads its stops give, and what it said.
 const TOOL_CERT_LEAD =

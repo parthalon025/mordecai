@@ -43,7 +43,7 @@ import path from "node:path";
 import process from "node:process";
 import {
   NODE_MODES, prepareDownloads, UNINSTALL_LINE_ADDRESS, UNINSTALL_LINE_FILE, addressesIn, macUninstallLine, noNodeProblem, nodeArchive, nodeStandinLines, nodeStepHomeProblems, openedProblems, ownNodeProblems, phaseChip, setupFolderProblems, setupNodeProblems, sudoProblems, uninstallLineProblems,
-  DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, npmTrustProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
+  DOWNLOAD_MARK, DOWNLOAD_MARK_ATTRIBUTE, DOWNLOAD_MARK_COPIES, DOWNLOAD_MARK_FORM, DOWNLOAD_VARIANTS, GETTER_FILE, MAC_UNINSTALLER_SOURCE, MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, npmTrustProblems, stopDialogProblems, downloadItems, downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz, removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems,
 } from "./mac-harness.mjs";
 import { CHIPS, NEVER_CLICK, XCODE_SELECT_MODES, adminPrivilegesProblem, answerDialog, chipAnswer, parseOsascript, routeCurl, xcodeSelectAnswer } from "./mac-standin.mjs";
@@ -765,6 +765,40 @@ expect("the sandbox's own launcher counts as the stand-in", launcherTrace(`12:00
 expect("a launcher in a sandbox folder whose name has a space counts too", launcherTrace(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm launcher/git-credential-manager'\\'' store'`).length === 0);
 expect("a Git Credential Manager outside the sandbox is flagged", launcherTrace("12:00:00.000000 run-command.c:674 trace: run_command: ''\\''/usr/local/bin/git-credential-manager'\\'' get'").length === 1);
 expect("a program of another name in the sandbox is flagged", launcherTrace(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm/creds.sh'\\'' get'`).length === 1);
+
+// ---- gcmLauncher: Git signed in through the launcher the check found (Git's trace) ----
+
+const ranIn = path.posix.join(sandboxDir, "harness", "gcm launcher");
+expect("a sign-in through the launcher in a folder whose name has a space passes", launcherRanProblems(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' get'`, ranIn).length === 0);
+expect("only a store through it is no sign-in", launcherRanProblems(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${ranIn}/git-credential-manager'\\'' store'`, ranIn).length === 1);
+expect("a sign-in through the default launcher is not one through the found one", launcherRanProblems(`12:00:00.000000 run-command.c:674 trace: run_command: ''\\''${sandboxDir}/harness/gcm/git-credential-manager'\\'' get'`, ranIn).length === 1);
+expect("no trace is no sign-in", launcherRanProblems(null, ranIn).length === 1);
+
+// ---- The Mac installer's reader of gcm-state (gcm_state): only exit 0 with a known word is acted on ----
+
+const gcmReader = (answer, code) => {
+  const text = fs.readFileSync(path.join(REPO_ROOT, "scripts/install/install-mac.sh"), "utf8");
+  const fn = text.match(/^gcm_state\(\) \{[\s\S]*?^\}/m)?.[0] ?? "gcm_state() { GCM_KIND=broken; }";
+  const stub = path.join(scratch, "gcm-state-stub.mjs");
+  fs.writeFileSync(stub, 'if (process.env.STUB_ANSWER) process.stdout.write(process.env.STUB_ANSWER + "\\n"); process.exit(Number(process.env.STUB_CODE));\n');
+  const script = `SETUP_CHECK="$STUB"\n${fn}\ngcm_state\nprintf '%s|%s' "$GCM_KIND" "$GCM_HELPER"\n`;
+  const r = spawnSync("bash", ["-c", script], { encoding: "utf8", env: { ...process.env, STUB: stub, STUB_ANSWER: answer, STUB_CODE: String(code) } });
+  return r.stdout;
+};
+for (const [answer, code, want] of [
+  ["ready", 0, "ready|"],
+  ["missing", 0, "missing|"],
+  ["wont-start", 0, "wont-start|"],
+  ["not-set-up !'/Users/some one/gcm launcher/git-credential-manager'", 0, "not-set-up|!'/Users/some one/gcm launcher/git-credential-manager'"],
+  ["ready", 1, "|"],
+  ["", 2, "|"],
+  ["", 0, "|"],
+  ["maybe", 0, "|"],
+  ["not-set-up", 0, "|"],
+  ["not-set-up osxkeychain", 0, "|"],
+]) {
+  expect(`the Mac's gcm-state reader: exit ${code} with ${JSON.stringify(answer)} reads as ${JSON.stringify(want)}`, gcmReader(answer, code) === want);
+}
 
 // ---- A gcm none phase refuses to run where a Git Credential Manager is reachable ----
 
