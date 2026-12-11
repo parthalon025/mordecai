@@ -673,6 +673,28 @@ try {
   }
 }
 
+# ---- The weekly task's refusal: install-windows.ps1's Test-AccessDeniedNumber (spec #280, review finding) ----
+
+# Register-ScheduledTask fails with a CimException, whose HResult is the generic 0x80131500 and whose NativeErrorCode is the CIM
+# enum (AccessDenied is 2), so only that enum (or the access-denied number in its error data) can mark the task "denied".
+# The installer's own function is read out of the installer (not copied), then run on exceptions built as the real one is.
+$installerAst = [Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot '..\..\scripts\install\install-windows.ps1'), [ref]$null, [ref]$null)
+$denyParts = @($installerAst.FindAll({ param($n)
+      ($n -is [Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Test-AccessDeniedNumber') -or
+      ($n -is [Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$AccessDeniedHResult') }, $true))
+Expect "the installer holds Test-AccessDeniedNumber and its HResult name (found $($denyParts.Count) parts)" ($denyParts.Count -eq 2)
+foreach ($part in $denyParts) { Invoke-Expression $part.Extent.Text }
+$cimCtor = [Microsoft.Management.Infrastructure.CimException].GetConstructors('NonPublic,Public,Instance') | Where-Object { $_.GetParameters().Count -eq 4 }
+$miResult = $cimCtor.GetParameters()[0].ParameterType
+$cimError = { param($name) $cimCtor.Invoke(@([Enum]::Parse($miResult, $name), 'x', $null, 'x')) }
+if ($denyParts.Count -eq 2) {
+  Expect 'a CimException for ACCESS_DENIED is access denied' (Test-AccessDeniedNumber (& $cimError 'ACCESS_DENIED'))
+  Expect 'a CimException for FAILED is not' (-not (Test-AccessDeniedNumber (& $cimError 'FAILED')))
+  Expect 'an access-denied CimException inside another exception is access denied' (Test-AccessDeniedNumber ([InvalidOperationException]::new('outer', (& $cimError 'ACCESS_DENIED'))))
+  Expect 'an exception whose HResult is 0x80070005 is access denied' (Test-AccessDeniedNumber ([UnauthorizedAccessException]::new('Access is denied.')))
+  Expect 'any other exception is not' (-not (Test-AccessDeniedNumber ([InvalidOperationException]::new('no'))))
+}
+
 # A run starts as Node.js does on a computer nobody set up for a company network: none of Node.js's certificate settings
 # reaches it from the computer's or the user's variables (a certificate scenario sets what it needs in its phase's Env).
 $certificateVariables = 'NODE_OPTIONS', 'NODE_USE_SYSTEM_CA', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE'

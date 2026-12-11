@@ -974,6 +974,17 @@ export function iconWhere(states, folder = "") {
 }
 
 /**
+ * What "Update Mordecai" is when a sentence names it as the thing to use: "the Update Mordecai icon on your desktop or in the Start
+ * menu" when an icon place was made, else "Update Mordecai in this folder:" and the setup folder's path on its own line. The one rule
+ * for the question, the warning's update line and every later caller (iconWhere keeps the closing words' "double-click Update Mordecai
+ * {where}"). With no icon place the phrase ends in the path; otherwise a sentence adds its own full stop.
+ */
+export function updateWhere(states, folder = "") {
+  const where = iconWhere(states, folder);
+  return where.startsWith("in this folder:") ? `Update Mordecai ${where}` : `the Update Mordecai icon ${where}`;
+}
+
+/**
  * The sentences as one paragraph: a space between them, a line break where the sentence before ends in a path on its own line
  * (the PowerShell route's dialog and the Mac's join the closing words so; the no-PowerShell route prints each on its own line).
  */
@@ -1016,7 +1027,7 @@ export function updatesWords(kind, platform, folder, program, parts = {}) {
   const states = { desktop, programs: platform === "mac" ? undefined : programs };
   const where = iconWhere(states, folder);
   const here = where.startsWith("in this folder:");
-  if (kind === "question") return files === "made" ? `You can also update any time with ${here ? "Update Mordecai " : "the Update Mordecai icon "}${where}` + (here ? "" : ".") : "";
+  if (kind === "question") return files === "made" ? `You can also update any time with ${updateWhere(states, folder)}${here ? "" : "."}` : "";
   if (kind === "closing") {
     if (files !== "made") return ["To update later, update the way you installed."];
     return [`To update later, double-click Update Mordecai ${where}${here ? "" : "."}`, UNINSTALL_SENTENCE];
@@ -1038,7 +1049,7 @@ export function updatesWords(kind, platform, folder, program, parts = {}) {
   } else {
     sentences.push("Mordecai is published, but the weekly check for new versions couldn't be set up.", weeklyReason);
   }
-  sentences.push(`You can update any time with ${here ? "Update Mordecai " : "the Update Mordecai icon "}${where}${here ? "" : "."}`);
+  sentences.push(`You can update any time with ${updateWhere(states, folder)}${here ? "" : "."}`);
   if (platform === "mac" && icons.length) sentences.push("Setup opened that folder for you.");
   return joinSentences(sentences.filter(Boolean));
 }
@@ -1440,7 +1451,8 @@ function main([command, ...args]) {
       return 2;
     }
     const words = updatesWords(kind, platform, setupFolder, program, parts);
-    const text = Array.isArray(words) ? words.join("\n") : words;
+    // The closing words come as one paragraph (a line break stays after a sentence that ends in a path), so no shell writes that rule again.
+    const text = Array.isArray(words) ? joinSentences(words) : words;
     if (text) console.log(text);
     return text ? 0 : 1;
   }
