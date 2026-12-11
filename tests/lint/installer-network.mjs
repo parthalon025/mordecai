@@ -33,14 +33,18 @@
 //     download constants named once with the Windows values.
 //   Thirty-first rule, the proxy (#377, #378): reg.exe and scutil start only by full path in every installer file (FULL_PATH_ONLY);
 //     the proxy variables, NODE_USE_ENV_PROXY and NODE_OPTIONS are set only inside a route's retrying helpers (RETRY_HELPERS,
-//     retryVariableProblems; the getter's hand-on is its cmd label, and the Node.js download's retry comes later); each Windows helper
+//     retryVariableProblems; the getter's hand-on and the Node.js download's are cmd labels); each Windows helper
 //     applies only the fixed names (RETRY_NAMES in the setup Module: APPLIED_NAMES); no proxy credential flag. The getter (#380,
 //     getterProxyProblems): no cmd file %-expands HTTPS_PROXY, HTTP_PROXY, ALL_PROXY or NO_PROXY; every curl.exe call with -x is in a
 //     retry label and goes through the reader's address; its lists of curl's connection codes are the Module's CURL_NETWORK_CODES;
 //     the retry is reached from 35 or 60, or from a connection code with a found proxy; the hand-on comes only after a retry through
 //     the proxy worked, sets exactly HTTPS_PROXY, HTTP_PROXY, NO_PROXY and NODE_USE_ENV_PROXY and keeps the run's own NO_PROXY; its
 //     words are the Module's GETTER_PROXY_WORDS; and "set <name> | findstr" never has a space before the pipe (cmd keeps it, and the
-//     set then lists nothing).
+//     set then lists nothing). The Node.js download (#384, nodeDownloadProxyProblems, sharedReaderProblems): the shared reader
+//     scripts/install/proxy-reader.cmd holds the getter's reader subroutine byte for byte and both routes call it from its folder as
+//     .\proxy-reader.cmd; each route's -x calls are in its retry with the reader's address, its connection-code lists are the Module's,
+//     the retry is reached from a connection code only with a found proxy that differs, its hand-on sets the getter's four names and
+//     keeps the run's NO_PROXY, and its retry line, add-on and proxy and script stops are the Module's NODE_DOWNLOAD_PROXY_WORDS.
 // It also proves the setup Module's npm pieces on fixtures every run: reading npm's debug log (the samples are the harness's own,
 // tests/installer/npm-samples.mjs), the trust option, retry-env, the words and npm-stop. Each rule is red on its fixture every run.
 import { spawnSync } from "node:child_process";
@@ -61,6 +65,8 @@ import {
   npmLogSaid,
   INSTALLER_RETRY_LINE,
   LEAVE_OUT_LINE,
+  NODE_DOWNLOAD_PROXY_WORDS,
+  nodeDownloadStop,
   npmStop,
   parseWindowsProxy,
   PROXY_ADD_ON,
@@ -207,11 +213,13 @@ export function trustOptionProblems(rel, text) {
 /** Each installer's retrying helpers, the only places that set NODE_OPTIONS: its npm helper, its setup tool helper, and the one reader
  * of retry-env's output they share (a shell's; the Node.js route sets it in each helper). */
 export const RETRY_HELPERS = {
-  "scripts/install/install-windows.ps1": ["Invoke-Npm", "Invoke-Ms", "Set-RunVariables"],
+  "scripts/install/install-windows.ps1": ["Invoke-Npm", "Invoke-Ms", "Set-RunVariables", "Invoke-NodeDownloadRetry"],
   "scripts/install/install-windows.mjs": ["npmCall", "msCall"],
   "scripts/install/install-mac.sh": ["npm_call", "ms_with_retry", "use_retry_env"],
   // The getter's hand-on (#380): a cmd label, read as its block (blockOf).
   "Get-Mordecai.cmd": ["proxy_hand_on"],
+  // The Node.js download's hand-on (#384): a cmd label on the route without PowerShell; the retry function on the PowerShell route.
+  "scripts/install/install-windows.cmd": ["node_proxy_hand_on"],
 };
 /** Each installer's npm helper, which every npm install and npm ci runs through. */
 export const NPM_HELPERS = { "scripts/install/install-windows.ps1": "Invoke-Npm", "scripts/install/install-windows.mjs": "npmCall", "scripts/install/install-mac.sh": "npm_call" };
@@ -410,7 +418,7 @@ export function pinnedCurlProblems(rel, text) {
     }
     const out = value("-o");
     if (out === null || !PINNED_NAME.test(out) || out.replace(PINNED_NAME, "") !== "") say(`saves as ${out ?? "nothing"}; it saves in the setup folder as node-download.zip (node-download.tar.gz on the Mac), by that bare name`);
-    const urls = args.filter((a) => /^[a-z]+:\/\//i.test(a));
+    const urls = args.filter((a, j) => /^[a-z]+:\/\//i.test(a) && !OPTION_WITH_VALUE.test(args[j - 1] ?? ""));
     if (urls.length !== 1 || !urls[0].startsWith("https://nodejs.org/dist/v")) say(`fetches ${urls.join(", ") || "no address"}; it fetches from nodejs.org's release folder, https://nodejs.org/dist/v<version>/<file name>`);
     for (const a of args) {
       if (BANNED_LONG.includes(a.split("=")[0]) || BANNED_SHORT.test(a)) say(`carries ${a}: no redirect is followed, no certificate check is weakened, and no -v, --verbose, --trace or --trace-ascii`);
@@ -560,12 +568,35 @@ export function cmdProxyProblems(rel, text) {
  *   - each of the getter's proxy words is echoed as the Module says it (<N>: %STOP_CODE%), and is plain ASCII.
  */
 export function getterProxyProblems(rel, text, codes = CURL_NETWORK_CODES, sayings = GETTER_PROXY_WORDS) {
-  const problems = [];
+  const problems = cmdProxyRetryProblems(rel, text, codes, GETTER_PROXY);
   const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the thirty-first rule, #380).`);
+  const code = codeLinesOf(rel, text);
+  // The words, as the Module says them, plain ASCII.
+  const echoed = new Set(code.map(({ line }) => /^\s*(?:if\b.*?\s)?echo\s(.*)$/i.exec(line)?.[1]?.trimEnd()).filter(Boolean));
+  for (const [key, sentence] of Object.entries(sayings)) {
+    if (!/^[\x20-\x7e]+$/.test(sentence)) say(0, `the getter's ${key} words aren't plain ASCII`);
+    const want = sentence.replaceAll("<N>", "%STOP_CODE%");
+    if (!echoed.has(want)) say(0, `doesn't echo the getter's ${key} words as the setup Module's GETTER_PROXY_WORDS say them: "${want}"`);
+  }
+  return problems;
+}
+
+/**
+ * The proxy checks of a cmd file's retry (`shape`: { found, address, handOn, ticket }, GETTER_PROXY or NODE_DOWNLOAD_PROXY.cmd):
+ *   - every curl.exe call with -x or --proxy is in a retry label, and its proxy is "http://%<address>%", the reader's;
+ *   - every list of curl codes (a for list with 7 in it) holds the connection codes, and one without 35 is exactly them;
+ *   - the hand-on label sets exactly HAND_ON_NAMES; it keeps the run's NO_PROXY (a for /f over "set NO_PROXY" that sets
+ *     NO_PROXY=%%<v>,localhost,127.0.0.1,::1, and the loopback list alone only under "if not defined"); it is reached only by a line in a
+ *     retry label that tests a 0 exit code and the found proxy (if "%<code>%"=="0" if defined <found> goto <handOn>), and never by
+ *     falling into it.
+ */
+export function cmdProxyRetryProblems(rel, text, codes, shape) {
+  const problems = [];
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the thirty-first rule, ${shape.ticket ?? "#380"}).`);
   const lines = String(text).split(/\r?\n/);
   const code = codeLinesOf(rel, text);
   const block = (n) => blockOf(rel, lines, n - 1).name;
-  const { found, address, handOn } = GETTER_PROXY;
+  const { found, address, handOn } = shape;
   for (const { line, n } of code) {
     const m = CURL_EXE_CALL.exec(line);
     if (m) {
@@ -576,9 +607,10 @@ export function getterProxyProblems(rel, text, codes = CURL_NETWORK_CODES, sayin
         if (args[j + 1] !== `http://%${address}%`) say(n, `calls curl.exe with -x ${args[j + 1] ?? ""}, not the reader's address (-x "http://%${address}%")`);
       });
     }
-    for (const list of line.matchAll(/\bfor\s+%%\w\s+in\s+\(([\d\s]+)\)/gi)) {
-      const listed = list[1].trim().split(/\s+/);
-      if (!listed.includes("7")) continue;
+    for (const list of line.matchAll(/\bfor\s+%%(\w)\s+in\s+\(([\d\s]+)\)/gi)) {
+      const listed = list[2].trim().split(/\s+/);
+      // A list of curl codes: tested against a saved code (if "%<...>CODE%"=="%%c"); a counting loop (1 to 8) is not one.
+      if (!listed.includes("7") || !new RegExp(String.raw`"%\w*CODE%"=="%%${list[1]}"`, "i").test(line)) continue;
       const missing = codes.filter((c) => !listed.includes(c));
       if (missing.length) say(n, `lists curl's connection codes without ${missing.join(", ")}: the setup Module's CURL_NETWORK_CODES are ${codes.join(" ")}`);
       else if (!listed.includes("35") && listed.length !== codes.length) say(n, `lists curl's connection codes as ${listed.join(" ")}, not the setup Module's CURL_NETWORK_CODES (${codes.join(" ")})`);
@@ -605,13 +637,96 @@ export function getterProxyProblems(rel, text, codes = CURL_NETWORK_CODES, sayin
       if (!tested || !/retry/i.test(block(n))) say(n, `goes to :${handOn} from a line that isn't a retry's 0 exit code with the found proxy (if "%<code>%"=="0" if defined ${found} goto ${handOn})`);
     }
   }
-  // The words, as the Module says them, plain ASCII.
+  return problems;
+}
+
+// ---- The thirty-first rule, the Node.js download's proxy (#377, #384) ----
+
+/** The shared reader beside the installers (#384): the getter's reader subroutine byte for byte, which both Windows routes call. */
+export const SHARED_READER = { rel: "scripts/install/proxy-reader.cmd", getter: "Get-Mordecai.cmd" };
+const READER_START = "\r\n:proxy_reader\r\n";
+const READER_END = "rem ---- The proxy reader ends ----";
+/** A cmd file's proxy reader subroutine: its text from the ":proxy_reader" line up to "rem ---- The proxy reader ends ----"; null without one. */
+export function readerSubroutine(text) {
+  const t = String(text);
+  const at = t.indexOf(READER_START);
+  const end = t.indexOf(READER_END);
+  return at >= 0 && end > at ? t.slice(at + 2, end) : null;
+}
+/** The shared reader's problems: it and the getter each hold a reader subroutine, and the two are the same, byte for byte. */
+export function sharedReaderProblems(getterText, sharedText, { getter, rel } = SHARED_READER) {
+  const mine = readerSubroutine(sharedText);
+  const theirs = readerSubroutine(getterText);
+  const say = (what) => `${rel}: ${what} (the thirty-first rule, #384).`;
+  if (theirs === null) return [say(`${getter} has no reader subroutine (:proxy_reader ... "${READER_END}") to hold it to`)];
+  if (mine === null) return [say(`has no reader subroutine (:proxy_reader ... "${READER_END}", CRLF line ends)`)];
+  if (mine === theirs) return [];
+  const a = mine.split("\r\n");
+  const b = theirs.split("\r\n");
+  const k = a.findIndex((line, i) => line !== b[i]);
+  return [say(`its reader subroutine differs from ${getter}'s at its line ${(k < 0 ? a.length : k) + 1}: the two are the same, byte for byte`)];
+}
+
+/** The Node.js download's retry through the computer's proxy in each Windows shell: cmd's reader variables and hand-on label, PowerShell's retry function, its proxy parameter and the found-proxy variable. */
+export const NODE_DOWNLOAD_PROXY = {
+  cmd: { rel: WINDOWS_SHELLS.cmd, found: "PROXY_DIFFERS", address: "PROXY_ADDRESS", handOn: "node_proxy_hand_on", ticket: "#384", reader: String.raw`call .\proxy-reader.cmd` },
+  ps: { rel: WINDOWS_SHELLS.ps, retry: "Invoke-NodeDownloadRetry", address: "ProxyAddress", found: "differs", reader: String.raw`cmd.exe /d /c '.\proxy-reader.cmd /print'` },
+};
+// PowerShell's lists of codes (`-in 5, 6, 7, 28, 56`), and what comes before one.
+const PS_CODE_LIST = /(\$\w+\s+-and\s+)?(\$\w+)\s+-in\s+(\d+(?:\s*,\s*\d+)*)/gi;
+
+/**
+ * The Node.js download's proxy problems in one Windows shell (`key`: cmd or ps; `text`): the cmd retry's proxy checks
+ * (cmdProxyRetryProblems); in PowerShell, every curl.exe call with -x is in the retry function and goes through its proxy parameter
+ * ("http://$ProxyAddress"), every list of curl's codes with 7 and without 35 is exactly CURL_NETWORK_CODES and comes after the
+ * found-proxy test ($differs -and), and the hand-on in the retry function sets exactly HAND_ON_NAMES and keeps the run's NO_PROXY. Both:
+ * the reader is proxy-reader.cmd, called as each route calls it, and the retry line, the proxy add-on and the proxy and script stops
+ * are the setup Module's (NODE_DOWNLOAD_PROXY_WORDS, PROXY_ADD_ON, nodeDownloadStop), the floor written as the shell's constant.
+ */
+export function nodeDownloadProxyProblems(key, text, codes = CURL_NETWORK_CODES) {
+  const shape = NODE_DOWNLOAD_PROXY[key];
+  const rel = shape.rel;
+  const problems = key === "cmd" ? cmdProxyRetryProblems(rel, text, codes, shape) : [];
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the thirty-first rule, #384).`);
+  const lines = String(text).split(/\r?\n/);
+  const code = codeLinesOf(rel, text);
+  if (!code.some(({ line }) => line.includes(shape.reader))) say(0, `doesn't read the computer's proxy with the shared reader as this route calls it (${shape.reader})`);
+  const w = NODE_DOWNLOAD_PROXY_WORDS;
+  const floor = key === "cmd" ? "%NODE_FLOOR%" : "$NodeFloor";
+  const route = key === "cmd" ? "node" : "ps";
+  const wants = { retry: w.retry, "proxy add-on": PROXY_ADD_ON, "proxy stop": nodeDownloadStop("proxy", route, floor), "script stop": nodeDownloadStop("script", route, floor) };
   const echoed = new Set(code.map(({ line }) => /^\s*(?:if\b.*?\s)?echo\s(.*)$/i.exec(line)?.[1]?.trimEnd()).filter(Boolean));
-  for (const [key, sentence] of Object.entries(sayings)) {
-    if (!/^[\x20-\x7e]+$/.test(sentence)) say(0, `the getter's ${key} words aren't plain ASCII`);
-    const want = sentence.replaceAll("<N>", "%STOP_CODE%");
-    if (!echoed.has(want)) say(0, `doesn't echo the getter's ${key} words as the setup Module's GETTER_PROXY_WORDS say them: "${want}"`);
+  for (const [what, sentence] of Object.entries(wants)) {
+    if (!/^[\x20-\x7e]+$/.test(sentence)) say(0, `the Node.js download's ${what} isn't plain ASCII`);
+    const stop = what.endsWith("stop");
+    const has = key === "cmd" ? echoed.has(stop ? `Setup stopped: ${sentence}` : sentence) : code.some(({ line }) => line.includes(`"${sentence}"`));
+    if (!has) say(0, `doesn't say the Node.js download's ${what} as the setup Module says it: "${sentence}"`);
   }
+  if (key !== "ps") return problems;
+  const inRetry = (n) => blockOf(rel, lines, n - 1).name === shape.retry;
+  for (const { line, n } of code) {
+    const m = CURL_EXE_CALL.exec(line);
+    if (m) {
+      const args = words(line.slice(m.index + m[0].length)).map(plain);
+      args.forEach((a, j) => {
+        if (a !== "-x" && a !== "--proxy") return;
+        if (!inRetry(n)) say(n, `calls curl.exe with -x outside ${shape.retry}: only the one retry goes through the computer's proxy`);
+        if (args[j + 1] !== `http://$${shape.address}`) say(n, `calls curl.exe with -x ${args[j + 1] ?? ""}, not the reader's address (-x "http://$${shape.address}")`);
+      });
+    }
+    for (const list of line.matchAll(PS_CODE_LIST)) {
+      const listed = list[3].split(/\s*,\s*/);
+      if (!listed.includes("7") || listed.includes("35")) continue;
+      if (JSON.stringify(listed) !== JSON.stringify([...codes])) say(n, `lists curl's connection codes as ${listed.join(", ")}, not the setup Module's CURL_NETWORK_CODES (${codes.join(", ")})`);
+      else if (new RegExp(String.raw`(?<![\w-])${shape.retry}(?![\w-])`, "i").test(line) && !new RegExp(String.raw`^\$${shape.found}\s+-and\s+$`, "i").test(list[1] ?? "")) say(n, `tests curl's connection codes without the found proxy first ($${shape.found} -and ${list[2]} -in ${codes.join(", ")})`);
+    }
+  }
+  const handOn = code.filter(({ n }) => inRetry(n));
+  const setNames = new Set(handOn.flatMap(({ line }) => [...line.matchAll(/\$env:(\w+)\s*=(?!=)/gi)].map((x) => x[1].toUpperCase())));
+  const retryNames = [...setNames].filter((name) => new RegExp(String.raw`^(${RETRY_VARIABLES})$`, "i").test(name)).sort();
+  if (JSON.stringify(retryNames) !== JSON.stringify([...HAND_ON_NAMES].sort())) say(0, `${shape.retry}'s hand-on sets ${retryNames.join(", ") || "nothing"}, not exactly ${HAND_ON_NAMES.join(", ")}`);
+  const keeps = String.raw`$env:NO_PROXY = if ($env:NO_PROXY) { "$($env:NO_PROXY),localhost,127.0.0.1,::1" } else { 'localhost,127.0.0.1,::1' }`;
+  if (!handOn.some(({ line }) => line.trim() === keeps)) say(0, `${shape.retry}'s hand-on doesn't keep the run's own NO_PROXY: ${keeps}`);
   return problems;
 }
 
@@ -2041,6 +2156,54 @@ export function networkFailures(app, files, harness) {
     }
   }
 
+  // The Node.js download's proxy (#384): the shared reader held to the getter's, byte for byte; then each Windows shell as it is in
+  // this repository, and with one thing planted wrong (a planted change that finds no place is red as that).
+  {
+    const own = (rel) => fs.readFileSync(path.join(app, rel), "utf8");
+    const reader = ':proxy_reader\r\nset "PROXY_KIND=none"\r\nexit /b\r\n';
+    const getterOf = (r) => `@echo off\r\nrem ...\r\n${r}rem ---- The proxy reader ends ----\r\n`;
+    const sharedOf = (r) => `@echo off\r\ncall :proxy_reader\r\nexit /b 0\r\n${r}rem ---- The proxy reader ends ----\r\n`;
+    expect("the shared reader: the same subroutine as the getter's", sharedReaderProblems(getterOf(reader), sharedOf(reader)), 0);
+    expect("the shared reader: one byte differs", sharedReaderProblems(getterOf(reader), sharedOf(reader.replace("none", "nonE"))), 1);
+    expect("the shared reader: a line more", sharedReaderProblems(getterOf(reader), sharedOf(reader.replace("exit /b", 'set "PROXY_ADDRESS="\r\nexit /b'))), 1);
+    expect("the shared reader: LF line ends", sharedReaderProblems(getterOf(reader), sharedOf(reader).replaceAll("\r\n", "\n")), 1);
+    expect("the shared reader: no subroutine", sharedReaderProblems(getterOf(reader), "@echo off\r\nexit /b 0\r\n"), 1);
+    const shells = { cmd: own(NODE_DOWNLOAD_PROXY.cmd.rel), ps: own(NODE_DOWNLOAD_PROXY.ps.rel) };
+    const nodeCase = (key, what, from, to, count = 1) => {
+      const rel = NODE_DOWNLOAD_PROXY[key].rel;
+      const text = from === null ? shells[key] : shells[key].replace(from, () => to);
+      const got = [...nodeDownloadProxyProblems(key, text), ...curlRetryProblems(rel, text), ...bestEffortProblems(rel, text), ...pinnedCurlProblems(rel, text), ...cmdProxyProblems(rel, text), ...retryVariableProblems(rel, text, RETRY_HELPERS[rel])];
+      expect(`the Node.js download's proxy (${key}): ${what}`, from !== null && text === shells[key] ? ["the planted change found no place"] : got, count);
+    };
+    nodeCase("cmd", "as it is", null, null, 0);
+    nodeCase("ps", "as it is", null, null, 0);
+    // The route without PowerShell.
+    nodeCase("cmd", "--ssl-revoke-best-effort on the first try", "--fail --show-error --progress-bar", "--fail --show-error --progress-bar --ssl-revoke-best-effort");
+    nodeCase("cmd", "-x on the first try", "--fail --show-error --progress-bar", '--fail --show-error --progress-bar -x "http://%PROXY_ADDRESS%"');
+    nodeCase("cmd", "-x with a written-out proxy in the retry", '-x "http://%PROXY_ADDRESS%" --ssl-revoke-best-effort', '-x "http://127.0.0.1:8080" --ssl-revoke-best-effort');
+    nodeCase("cmd", "the retry reached from a connection code without a found proxy", 'if defined PROXY_DIFFERS for %%c in (5 6 7 28 56) do if "%NODE_DOWNLOAD_CODE%"=="%%c" goto node_download_retry', 'for %%c in (5 6 7 28 56) do if "%NODE_DOWNLOAD_CODE%"=="%%c" goto node_download_retry');
+    nodeCase("cmd", "connection codes that leave one out", 'for %%c in (5 6 7 28 56) do if "%NODE_STOP_CODE%"=="%%c" set "NODE_STOP_NETWORK=1"', 'for %%c in (5 6 7 56) do if "%NODE_STOP_CODE%"=="%%c" set "NODE_STOP_NETWORK=1"');
+    nodeCase("cmd", "a hand-on that overwrites NO_PROXY", 'if not defined HAND_ON_KEPT set "NO_PROXY=localhost,127.0.0.1,::1"', 'set "NO_PROXY=localhost,127.0.0.1,::1"');
+    nodeCase("cmd", "a hand-on reached without a found proxy", 'if "%NODE_RETRY_CODE%"=="0" if defined PROXY_DIFFERS goto node_proxy_hand_on', 'if "%NODE_RETRY_CODE%"=="0" goto node_proxy_hand_on');
+    nodeCase("cmd", "the proxy stop worded otherwise", "or it may block nodejs.org. Show them the curl line above.", "or it may block nodejs.org. Show them the line above.");
+    nodeCase("cmd", "the script stop with a re-run clause", "for your account. Show them the curl line above.", "for your account. Show them the curl line above, then double-click Install-Mordecai again.");
+    nodeCase("cmd", "the floor written out in a stop", "or it may block nodejs.org. Show them the curl line above. They can also install Node.js %NODE_FLOOR%", "or it may block nodejs.org. Show them the curl line above. They can also install Node.js 24");
+    nodeCase("cmd", "the retry line worded otherwise", "echo Windows couldn't connect to nodejs.org directly.", "echo Windows couldn't reach nodejs.org directly.");
+    nodeCase("cmd", "a proxy variable expanded", "if defined HTTPS_PROXY goto node_proxy_stop", 'if not "%HTTPS_PROXY%"=="" goto node_proxy_stop');
+    nodeCase("cmd", "the reader called by its full path", "call .\\proxy-reader.cmd", 'call "%~dp0proxy-reader.cmd"');
+    // The PowerShell route.
+    nodeCase("ps", "--ssl-revoke-best-effort on the first try", "--fail --show-error --progress-bar", "--fail --show-error --progress-bar --ssl-revoke-best-effort");
+    nodeCase("ps", "-x on the first try", "--fail --show-error --progress-bar", '--fail --show-error --progress-bar -x "http://$ProxyAddress"');
+    nodeCase("ps", "-x with another variable in the retry", '-x "http://$ProxyAddress" --ssl-revoke-best-effort', '-x "$env:HTTPS_PROXY" --ssl-revoke-best-effort');
+    nodeCase("ps", "the retry reached from a connection code without a found proxy", "if ($code -in 35, 60 -or ($differs -and $code -in 5, 6, 7, 28, 56)) { $code = Invoke-NodeDownloadRetry", "if ($code -in 35, 60 -or ($code -in 5, 6, 7, 28, 56)) { $code = Invoke-NodeDownloadRetry");
+    nodeCase("ps", "connection codes that leave one out", "($differs -and $code -in 5, 6, 7, 28, 56)) { $code = Invoke-NodeDownloadRetry", "($differs -and $code -in 5, 6, 7, 56)) { $code = Invoke-NodeDownloadRetry");
+    nodeCase("ps", "a hand-on that overwrites NO_PROXY", "$env:NO_PROXY = if ($env:NO_PROXY) { \"$($env:NO_PROXY),localhost,127.0.0.1,::1\" } else { 'localhost,127.0.0.1,::1' }", "$env:NO_PROXY = 'localhost,127.0.0.1,::1'");
+    nodeCase("ps", "a hand-on that leaves out NODE_USE_ENV_PROXY", "      $env:NODE_USE_ENV_PROXY = '1'\r\n", "");
+    nodeCase("ps", "the script stop worded otherwise", "for your account. Show them the curl line in the window behind this message.", "for your account. Show them the curl line.");
+    nodeCase("ps", "the proxy add-on worded otherwise", '"It also goes through the proxy this computer is set to use, as your browser does."', '"It also goes through the proxy this computer uses."');
+    nodeCase("ps", "the reader called another way", "cmd.exe /d /c '.\\proxy-reader.cmd /print'", "cmd.exe /d /c 'proxy-reader.cmd /print'");
+  }
+
   // The rules on this repository.
   const read = (rel) => fs.readFileSync(path.join(app, rel), "utf8");
   for (const rel of files) failures.push(...pinnedCurlProblems(rel, read(rel)), ...bestEffortProblems(rel, read(rel)), ...curlRetryProblems(rel, read(rel)), ...certificateStopProblems(rel, read(rel)));
@@ -2065,6 +2228,9 @@ export function networkFailures(app, files, harness) {
   for (const rel of files) failures.push(...cmdProxyProblems(rel, read(rel)));
   if (files.includes(GETTER_PROXY.rel)) failures.push(...getterProxyProblems(GETTER_PROXY.rel, read(GETTER_PROXY.rel)));
   else failures.push(`${GETTER_PROXY.rel}: the thirty-first rule reads the getter, and it is not among the installer files.`);
+  if (files.includes(SHARED_READER.rel)) failures.push(...sharedReaderProblems(read(SHARED_READER.getter), read(SHARED_READER.rel)));
+  else failures.push(`${SHARED_READER.rel}: the thirty-first rule reads the shared proxy reader, and it is not among the installer files.`);
+  for (const key of Object.keys(NODE_DOWNLOAD_PROXY)) failures.push(...nodeDownloadProxyProblems(key, read(NODE_DOWNLOAD_PROXY[key].rel)));
   for (const [rel, helper] of Object.entries(NPM_HELPERS)) {
     const text = read(rel);
     failures.push(...npmHelperProblems(rel, text, helper), ...npmStopProblems(rel, text));

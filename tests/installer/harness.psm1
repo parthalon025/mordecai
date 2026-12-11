@@ -458,6 +458,17 @@ function Get-HeldPortGuardRisk($Environment, [string]$HeldAddress, [string]$Curl
   return $null
 }
 
+# Whether a run may answer the Node.js download's question yes with no MORDECAI_DOWNLOAD_DIR (#343, #384): its curl can reach only the
+# stand-in host's proxy ($ProxyAddress, Get-ProxyGuardRisk), or its first try goes to the closed port the phase holds ($HeldAddress)
+# through the run's own HTTPS_PROXY, under the getter's held-port guard (Get-HeldPortGuardRisk with no curl settings: the download's
+# curl takes -q and never reads them, so the sandbox's .curlrc holds nothing there), and the phase's settings fixture names only
+# 127.0.0.1 (Get-LoopbackProxyRisk, before every run), so its one retry reaches only the stand-in. Every other run is refused the yes.
+# A pure check the self-test proves; run.ps1 and Invoke-Installer pass it to Get-DownloadRisk and Get-ClickRisk as -ProxyGuarded.
+function Test-DownloadProxyGuard($Environment, [string]$ProxyAddress, [string]$HeldAddress = '') {
+  if (-not (Get-ProxyGuardRisk $Environment $ProxyAddress)) { return $true }
+  return [bool]($HeldAddress -and -not (Get-HeldPortGuardRisk $Environment $HeldAddress ''))
+}
+
 # Proves the curl the getter runs reads the sandbox's curl settings before a getter's first try relies on them (#380): curl, with the
 # run's environment, asks for $Url (the stand-in host, on 127.0.0.1) and must end with exit code 7, its proxy the closed held port.
 # Any other answer (curl reached the stand-in itself, so it never read the file) refuses the run. Only loopback is ever asked.
@@ -1379,14 +1390,16 @@ function Invoke-Installer {
     [string]$WingetStandIn = '',
     [string]$DownloadDir = '',
     [string]$ProxyAddress = '',
+    [string]$HeldAddress = '',
     [switch]$Wow64
   )
   $start = Get-Date
   $wingetLog = if ($WingetStandIn) { Join-Path $WingetStandIn 'winget-calls.jsonl' } else { '' }
   $wingetBefore = if ($wingetLog) { @(Read-JsonLines $wingetLog).Count } else { 0 }
   # What Get-ClickRisk weighs for a click now: the stand-in's calls are this run's, read from its log at the click.
-  # $ProxyAddress: the stand-in host's, when the run's curl may reach only it (a download with no MORDECAI_DOWNLOAD_DIR, #343).
-  $proxyGuarded = -not (Get-ProxyGuardRisk $Environment $ProxyAddress)
+  # $ProxyAddress: the stand-in host's, when the run's curl may reach only it (a download with no MORDECAI_DOWNLOAD_DIR, #343); or
+  # $HeldAddress, the closed port the phase holds for the download's first try (#384).
+  $proxyGuarded = Test-DownloadProxyGuard $Environment $ProxyAddress $HeldAddress
   $guard = { @{ Path = $Environment['Path']; StandInDir = $WingetStandIn; DownloadDir = "$($Environment['MORDECAI_DOWNLOAD_DIR'])"; SandboxDownloadDir = $DownloadDir; ProxyGuarded = $proxyGuarded
       WingetCalls = $(if ($wingetLog) { @(Read-JsonLines $wingetLog).Count - $wingetBefore } else { 0 }) } }
   # -Wow64: a 32-bit window on 64-bit Windows (SysWOW64's cmd). Windows itself gives that window and every 32-bit program it starts

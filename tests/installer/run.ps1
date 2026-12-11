@@ -307,9 +307,14 @@ try {
     # which curl reads), or, with RunProxy = canary, through the run's own HTTPS_PROXY, the held port behind a user name and a password
     # that would run as a command if cmd ever expanded it (http://user:secret&echo&CANARY@127.0.0.1:<port>).
     $curlSettings = ''
-    if ($ph.FirstTry) {
+    # On any other entry (#384) it is the Node.js download's first try, which reads no curl settings (curl -q): through the run's own
+    # HTTPS_PROXY, the held port, with no download folder (NodeDownload unset), so the Download answer is allowed only under that guard.
+    if ($ph.FirstTry -and $ph.Entry -notin 'get-mordecai', 'update-icon', 'app-getter') {
       if ($ph.FirstTry -ne 'held') { throw "Unknown first try '$($ph.FirstTry)' (held)." }
-      if ($ph.Entry -notin 'get-mordecai', 'update-icon', 'app-getter') { throw "FirstTry is for a getter entry, not '$($ph.Entry)'." }
+      if ($ph.RunProxy -or $ph.NodeDownload -or $ph.Proxy) { throw 'FirstTry = held on an installer entry is the Node.js download''s first try: no RunProxy, NodeDownload or Proxy.' }
+      $extra['HTTPS_PROXY'] = $fixtureProxy
+    } elseif ($ph.FirstTry) {
+      if ($ph.FirstTry -ne 'held') { throw "Unknown first try '$($ph.FirstTry)' (held)." }
       $extra['MORDECAI_ARCHIVE'] = $null
       if ($ph.RunProxy -eq 'canary') { $extra['HTTPS_PROXY'] = "http://user:secret&echo&CANARY@127.0.0.1:$($heldPort.Port)" }
       elseif ($ph.RunProxy) { throw 'FirstTry = held takes RunProxy canary or none.' }
@@ -327,8 +332,10 @@ try {
     $unsafe = Get-UnsafeWingetAnswer $console $childEnv['Path'] $(if ($bare) { $bare.Winget.Dir } else { '' })
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
     # A yes to "Download it now?" downloads from nodejs.org unless MORDECAI_DOWNLOAD_DIR is the sandbox's folder.
-    # A yes with no MORDECAI_DOWNLOAD_DIR is allowed only when the run's curl reaches nothing but the stand-in host's proxy (#343).
-    $proxyGuarded = -not (Get-ProxyGuardRisk $childEnv $sandbox.GitHost)
+    # A yes with no MORDECAI_DOWNLOAD_DIR is allowed only when the run's curl reaches nothing but the stand-in host's proxy (#343), or its
+    # first try goes to the held port through the run's own HTTPS_PROXY (#384).
+    $heldAddress = if ($ph.FirstTry) { $fixtureProxy } else { '' }
+    $proxyGuarded = Test-DownloadProxyGuard $childEnv $sandbox.GitHost $heldAddress
     $unsafe = Get-UnsafeDownloadAnswer $console "$($childEnv['MORDECAI_DOWNLOAD_DIR'])" (Get-DownloadDir $sandbox) -ProxyGuarded:$proxyGuarded
     if ($unsafe) { throw "Refusing to run $($ph.Entry): $unsafe." }
     # A getter with no MORDECAI_ARCHIVE downloads with curl: only under the same guard.
@@ -363,7 +370,7 @@ try {
     }
     $turn = Enter-ClipboardTurn
     try {
-      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) -DownloadDir $downloadDir -ProxyAddress $sandbox.GitHost `
+      $r = Invoke-Installer -File $file -Environment $childEnv -Dialogs $dialogs -Console $console -Titles $titles -WindowChecks $sandbox.Window -WingetStandIn $(if ($bare) { $bare.Winget.Dir } else { '' }) -DownloadDir $downloadDir -ProxyAddress $sandbox.GitHost -HeldAddress $heldAddress `
         -IdleSeconds $(if ($RealBuild) { 900 } else { 180 }) -TimeoutSeconds $(if ($RealBuild) { 3600 } else { 900 }) `
         -Say { param($line) Write-Host "   $line" } -Wow64:($ph.Window -eq 'wow64')
     } finally { Exit-ClipboardTurn $turn }
