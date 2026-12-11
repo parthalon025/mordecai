@@ -17,9 +17,9 @@ import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
 import {
-  DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
+  DOWNLOAD_MARK_COPIES, DOWNLOAD_VARIANTS, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, keepEvidence, lastMessage, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msVerb, newSandbox, pinnedCli,
-  downloadMarkProblems, platformProblem, prepareBefore, prepareGcm, privateTextProblems, readFootprint,
+  downloadLeftProblems, downloadMarkProblems, phaseExtra, platformProblem, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
   testMsConsole, testUninstalled, trackedRemote, treeHash, writeStandins,
 } from "./mac-harness.mjs";
@@ -49,6 +49,7 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
     if (ph.check === undefined ? !ph.expectStop : !CHECKS.includes(ph.check)) throw new Error(`Unknown check '${ph.check}' (${CHECKS.join(", ")}), or no check and no expectStop.`);
     if (ph.before !== undefined && !BEFORES.includes(ph.before)) throw new Error(`Unknown set-up step '${ph.before}' (${BEFORES.join(", ")}).`);
     if (ph.gcm !== undefined && !GCM_MODES.includes(ph.gcm)) throw new Error(`Unknown gcm mode '${ph.gcm}' (${GCM_MODES.join(", ")}).`);
+    if (ph.gcmDownload !== undefined && !DOWNLOAD_VARIANTS.includes(ph.gcmDownload)) throw new Error(`Unknown gcmDownload variant '${ph.gcmDownload}' (${DOWNLOAD_VARIANTS.join(", ")}).`);
     const unknownKeys = unknownPhaseKeys(ph);
     if (unknownKeys.length) throw new Error(`Unknown phase key '${unknownKeys[0]}' (see the header of tests/installer/mac-scenarios.mjs).`);
     const unknownCopy = (ph.noDownloadMark ?? []).find((c) => !DOWNLOAD_MARK_COPIES.includes(c));
@@ -129,7 +130,10 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
       if (!appDir) throw new Error(`No app folder for entry '${ph.entry}': the setup folder records none.`);
       if (ph.entry !== "get-mordecai" && !fs.existsSync(file)) throw new Error(`The installer file isn't there: ${file}`);
       if (ph.before !== undefined) prepareBefore(ph.before, sandbox, appDir);
-      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes }));
+      // The download stand-in: the folder MORDECAI_DOWNLOAD_DIR names and the list MORDECAI_DOWNLOADS names, laid for every phase. The
+      // osascript stand-in answers Download only while the installer's MORDECAI_DOWNLOAD_DIR names that folder (downloadDir).
+      const downloads = prepareDownloads(sandbox, ph.gcmDownload ?? "good");
+      fs.writeFileSync(path.join(sandbox.harness, "rules.json"), JSON.stringify({ dialogs: [...(ph.dialogs ?? []), ...dialogs], curl: routes, downloadDir: sandbox.downloads }));
 
       // What the phase must leave as it was, read now.
       const kept = {};
@@ -138,9 +142,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         kept[k] = k === ".git" ? gitHistory(appDir) : k === "generated" ? treeHash(p) : fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null;
       }
 
-      const extra = {};
-      if (["get-mordecai", "update-icon"].includes(ph.entry)) extra.MORDECAI_ARCHIVE = zip;
-      Object.assign(extra, ph.env ?? {});
+      // The two levers on every phase, MORDECAI_ARCHIVE for the entries that fetch the getter, then the phase's env (null unsets).
+      const extra = phaseExtra({ sandbox, phase: ph, zip });
       setFakeGitHostRun(sandbox, i + 1, extra.FAKE_MS_FAIL ?? "");
       // gcm: the phase's Git Credential Manager (the launcher's folder on PATH and the sandbox's own Git settings, or neither).
       const gcm = ph.gcm ?? "set-up";
@@ -202,6 +205,8 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...failures,
           // noDownloadMark: the Uninstall Mordecai icon's copies that must carry no download mark (first, so it is the symptom a Manager meets).
           ...(ph.noDownloadMark ? downloadMarkProblems({ sandbox, copies: ph.noDownloadMark }) : []),
+          // No download left the runner: the curl stand-in was asked for none of the stand-in's files.
+          ...downloadLeftProblems(records.curl, downloads.files),
           ...(ph.saw ?? []).filter((re) => !new RegExp(re).test(shown)).map((re) => `the Manager was never shown: ${re}`),
           ...(ph.notSaw ?? []).filter((re) => new RegExp(re).test(shown)).map((re) => `the Manager was shown: ${new RegExp(re).exec(shown)[0].trim()}`),
           // sawInWindow: what the Terminal itself must show (not a dialog), in the order a regex with [\s\S]* names.

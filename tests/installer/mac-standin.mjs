@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // The programs the Mac installers call by bare name, as stand-ins for the Mac installer harness (tests/installer/mac-run.mjs).
 // The harness puts one small wrapper per program first on the installer's PATH; each runs this file with the program's name:
-//   osascript   answers every dialog from the phase's rules (dialogs.json), the way a person clicking would, and logs it
+//   osascript   answers every dialog from the phase's rules (dialogs.json), the way a person clicking would, and logs it; it
+//               answers Download only when MORDECAI_DOWNLOAD_DIR names the sandbox's download folder (rules.json downloadDir)
 //   pbcopy      records what reached the clipboard
 //   open        records what it was asked to open, opens nothing
 //   launchctl   records what it was asked to register, registers and removes nothing; a "print" of the weekly check's job
@@ -10,7 +11,7 @@
 //               other address: nothing here reaches the network
 // Everything is recorded in the harness folder (MAC_HARNESS_DIR): dialogs.jsonl, clipboard.jsonl, opens.jsonl,
 // launchctl.jsonl, curl.jsonl, and problems.jsonl for what the harness must turn red (a dialog no rule answers, a click the
-// plan may not make, a request nothing serves). rules.json holds the phase's rules: { dialogs: [...], curl: { url: file } }.
+// plan may not make, a request nothing serves). rules.json holds the phase's rules: { dialogs: [...], curl: { url: file }, downloadDir }.
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
@@ -55,12 +56,31 @@ export function parseOsascript(args) {
 
 const flat = (text) => text.replace(/\s*\n\s*/g, " | ").trim();
 
+const samePlace = (a, b) => {
+  const where = (p) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  return where(a) === where(b);
+};
+
+/**
+ * Why the plan may not click Download now, or null: setup downloads for real unless MORDECAI_DOWNLOAD_DIR (`leverDir`, the installer's
+ * environment) names the sandbox's download folder (`sandboxDir`), as the Windows harness's Get-ClickRisk holds.
+ */
+export function downloadClickRisk({ leverDir, sandboxDir } = {}) {
+  return leverDir && sandboxDir && samePlace(leverDir, sandboxDir) ? null : "the plan may not click 'Download': MORDECAI_DOWNLOAD_DIR isn't the sandbox's folder, so setup would download for real";
+}
+
 /**
  * The answer to one dialog, from the phase's rules: the first rule whose `match` fits the text.
  * Returns { exit, stdout, stderr, record, problem }. A dialog no rule answers is a problem, and is answered Cancel
- * (OK on a dialog that has only OK), as the Windows harness does.
+ * (OK on a dialog that has only OK), as the Windows harness does. `guard` ({ leverDir, sandboxDir }) is what downloadClickRisk weighs.
  */
-export function answerDialog(rules, dialog) {
+export function answerDialog(rules, dialog, guard = {}) {
   const rule = rules.find((r) => new RegExp(r.match).test(dialog.text));
   const canceled = { exit: 1, stdout: "", stderr: "execution error: User canceled. (-128)\n" };
   const record = { kind: dialog.kind, title: dialog.title, text: dialog.text, buttons: dialog.buttons };
@@ -71,6 +91,8 @@ export function answerDialog(rules, dialog) {
   const click = rule.click;
   const seen = { ...record, rule: rule.match, click, ...("fill" in rule ? { fill: rule.fill } : {}), ...(rule.choose ? { choose: rule.choose } : {}), ...(rule.symptom ? { symptom: true } : {}), ...(rule.done ? { done: true } : {}) };
   if (NEVER_CLICK.includes(click)) return { ...canceled, record: seen, problem: `the plan may not click '${click}' (in: ${flat(dialog.text)})` };
+  const risk = click === "Download" ? downloadClickRisk(guard) : null;
+  if (risk) return { ...canceled, record: seen, problem: `${risk} (in: ${flat(dialog.text)})` };
   if (!dialog.buttons.includes(click)) return { ...canceled, record: seen, problem: `no '${click}' button in: ${flat(dialog.text)} (it has ${dialog.buttons.join(", ")})` };
   if ("fill" in rule && dialog.kind !== "ask") return { ...canceled, record: seen, problem: `no text box to fill in: ${flat(dialog.text)}` };
   if (rule.choose && !dialog.items.includes(rule.choose)) return { ...canceled, record: seen, problem: `no choice '${rule.choose}' in: ${flat(dialog.text)}` };
@@ -108,7 +130,7 @@ function main() {
   switch (tool) {
     case "osascript": {
       const dialog = parseOsascript(args);
-      const answer = answerDialog(rules.dialogs ?? [], dialog);
+      const answer = answerDialog(rules.dialogs ?? [], dialog, { leverDir: process.env.MORDECAI_DOWNLOAD_DIR, sandboxDir: rules.downloadDir });
       append("dialogs.jsonl", answer.record);
       if (answer.problem) append("problems.jsonl", { kind: "dialog", text: answer.problem });
       process.stdout.write(answer.stdout);

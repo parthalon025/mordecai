@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 import { FAKE_GIT, otherHelpers } from "./fake-git.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -124,6 +125,9 @@ export function newSandbox(scenario, root = harnessRoot()) {
     gitHostLog: path.join(harness, "fake-git-host.jsonl"),
     gitTrace: path.join(harness, "git-trace.txt"),
     gitHost: null,
+    // The download stand-in (prepareDownloads): the folder MORDECAI_DOWNLOAD_DIR names, and the list MORDECAI_DOWNLOADS names.
+    downloads: path.join(dir, "downloads"),
+    downloadsList: path.join(harness, "downloads.txt"),
   };
   for (const d of [sb.desktop, path.join(home, "Documents"), path.join(home, "Downloads"), sb.tmp, sb.harness, sb.bin, sb.npmCache]) fs.mkdirSync(d, { recursive: true });
   // What an uninstall must leave alone: a file on the Desktop and one in the home folder that are not Mordecai's.
@@ -399,22 +403,24 @@ export const shellHelper = (file) => `!'${file.replaceAll("'", "'\\''")}'`;
 export function writeGcmLauncher(dir, { executable = true, version = GCM_STANDIN_VERSION, nodeExecPath = process.execPath } = {}) {
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "git-credential-manager");
-  const q = (s) => `'${s.replaceAll("'", "'\\''")}'`;
-  fs.writeFileSync(
-    file,
-    [
-      "#!/bin/bash",
-      "# The stand-in Git Credential Manager's launcher (tests/installer, mac-harness.mjs writeGcmLauncher). It never signs in anywhere.",
-      'case "$1" in',
-      `  --version) echo ${q(version)} ;;`,
-      `  get|store|erase) exec ${q(nodeExecPath)} ${q(FAKE_GIT)} credential "$1" ;;`,
-      '  *) echo "The stand-in Git Credential Manager (tests/installer) answers --version, get, store and erase only." >&2; exit 2 ;;',
-      "esac",
-      "",
-    ].join("\n"),
-  );
+  fs.writeFileSync(file, gcmLauncherText({ version, nodeExecPath }));
   fs.chmodSync(file, executable ? 0o755 : 0o644);
   return file;
+}
+
+/** The launcher's text (writeGcmLauncher, and the download stand-in's archive, gcmArchive). */
+export function gcmLauncherText({ version = GCM_STANDIN_VERSION, nodeExecPath = process.execPath } = {}) {
+  const q = (s) => `'${s.replaceAll("'", "'\\''")}'`;
+  return [
+    "#!/bin/bash",
+    "# The stand-in Git Credential Manager's launcher (tests/installer, mac-harness.mjs writeGcmLauncher). It never signs in anywhere.",
+    'case "$1" in',
+    `  --version) echo ${q(version)} ;;`,
+    `  get|store|erase) exec ${q(nodeExecPath)} ${q(FAKE_GIT)} credential "$1" ;;`,
+    '  *) echo "The stand-in Git Credential Manager (tests/installer) answers --version, get, store and erase only." >&2; exit 2 ;;',
+    "esac",
+    "",
+  ].join("\n");
 }
 
 /**
@@ -455,6 +461,176 @@ export function gcmNoneRefusal(env, execPath, exists = fs.existsSync) {
 export function gitExecPath(env) {
   const r = spawnSync("git", ["--exec-path"], { encoding: "utf8", env });
   return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
+}
+
+// ---- The download stand-in (spec #369 seam 2): a local folder feeds setup's download, through the two levers (docs/adr/0021) ----
+
+/** The repository's downloads list: what setup may download, one line per program and chip (docs/adr/0021). */
+export const DOWNLOADS_LIST = "scripts/install/downloads.txt";
+/**
+ * The phase key gcmDownload: good (default) the pinned file name in the sandbox's download folder, a .tar.gz holding the stand-in
+ * launcher reporting the listed version, listed with its real hash. Each other variant changes only what it names, for this chip's line:
+ * file-missing the archive isn't in the folder; wrong-hash the list's hash is another one; no-chip-line the list has no line for this
+ * chip; short-hash the list's hash is 63 characters; bad-archive the file isn't a .tar.gz (listed with its real hash); not-a-program
+ * the archive's program isn't a program; other-version its program reports another version.
+ */
+export const DOWNLOAD_VARIANTS = ["good", "file-missing", "wrong-hash", "no-chip-line", "short-hash", "bad-archive", "not-a-program", "other-version"];
+
+export const sha256 = (data) => crypto.createHash("sha256").update(data).digest("hex");
+
+/** The lines the repository's downloads list pins for one program: { program, version, chip, hash, file }. */
+export function pinnedDownloads(program, repo = REPO_ROOT) {
+  return fs
+    .readFileSync(path.join(repo, DOWNLOADS_LIST), "utf8")
+    .split(/\r?\n/)
+    .filter((l) => l.trim() && !l.startsWith("#"))
+    .map((l) => {
+      const [p, version, chip, hash, file] = l.trim().split(" ");
+      return { program: p, version, chip, hash, file };
+    })
+    .filter((l) => l.program === program);
+}
+
+/**
+ * This Mac's chip, read the installer's way: `sysctl -n hw.optional.arm64` first (1 on Apple silicon, under Rosetta too), then
+ * `uname -m`. `answers` holds the two programs' output; without it they are asked (another system answers from Node's own arch).
+ */
+export function runnerChip(answers = null) {
+  const a = answers ?? (process.platform === "darwin"
+    ? { sysctl: spawnSync("sysctl", ["-n", "hw.optional.arm64"], { encoding: "utf8" }).stdout ?? "", uname: spawnSync("uname", ["-m"], { encoding: "utf8" }).stdout ?? "" }
+    : { sysctl: "", uname: process.arch === "arm64" ? "arm64" : "x86_64" });
+  if (a.sysctl.trim() === "1") return "darwin-arm64";
+  return a.uname.trim() === "arm64" ? "darwin-arm64" : "darwin-x64";
+}
+
+/** A .tar.gz of `entries` ({ name, body, mode }), flat, every file at the top as the publisher packs it; the same entries make the same bytes. */
+export function tarGz(entries) {
+  const blocks = [];
+  for (const { name, body, mode } of entries) {
+    const data = Buffer.from(body);
+    const h = Buffer.alloc(512);
+    const put = (text, at, size) => h.write(text, at, size, "utf8");
+    const octal = (n, size) => `${n.toString(8).padStart(size - 1, "0")}\0`;
+    put(name, 0, 100);
+    put(octal(mode, 8), 100, 8);
+    put(octal(0, 8), 108, 8);
+    put(octal(0, 8), 116, 8);
+    put(octal(data.length, 12), 124, 12);
+    put(octal(0, 12), 136, 12);
+    put("        ", 148, 8);
+    put("0", 156, 1);
+    put("ustar\0", 257, 6);
+    put("00", 263, 2);
+    let sum = 0;
+    for (const b of h) sum += b;
+    put(`${sum.toString(8).padStart(6, "0")}\0 `, 148, 8);
+    blocks.push(h, data, Buffer.alloc((512 - (data.length % 512)) % 512));
+  }
+  blocks.push(Buffer.alloc(1024));
+  return zlib.gzipSync(Buffer.concat(blocks));
+}
+
+/** What a .tar.gz holds: [{ name, mode, body }]. Throws on a file that isn't one. */
+export function readTarGz(archive) {
+  const tar = zlib.gunzipSync(archive);
+  const entries = [];
+  for (let at = 0; at + 512 <= tar.length; ) {
+    const h = tar.subarray(at, at + 512);
+    if (h.every((b) => b === 0)) break;
+    const field = (from, size) => h.subarray(from, from + size).toString("utf8").replace(/\0.*$/s, "").trim();
+    const size = parseInt(field(124, 12), 8);
+    entries.push({ name: field(0, 100), mode: parseInt(field(100, 8), 8), body: tar.subarray(at + 512, at + 512 + size) });
+    at += 512 + Math.ceil(size / 512) * 512;
+  }
+  return entries;
+}
+
+/**
+ * The download stand-in's archive for Git Credential Manager, flat like the publisher's: the stand-in launcher named as the real
+ * program, reporting `version` in the real form (three numbers, "+", a build id). `runs` false: a file of that name that isn't a program.
+ */
+export function gcmArchive({ runs = true, version }) {
+  const name = "git-credential-manager";
+  if (!runs) return tarGz([{ name, mode: 0o644, body: "This is not a program (the Mac installer harness's not-a-program variant).\n" }]);
+  return tarGz([{ name, mode: 0o755, body: gcmLauncherText({ version: `${version}+${GCM_STANDIN_VERSION.split("+")[1]}` }) }]);
+}
+
+/**
+ * The items of one program's download stand-in, one per pinned chip, with the variant (DOWNLOAD_VARIANTS) applied to `chip`'s item only.
+ * `build({ runs, version })` makes the program's archive. An item: { program, version, chip, file, hash, archive (null: not in the
+ * folder), listed (false: no line in the list) }.
+ */
+export function downloadItems({ pins, chip, variant = "good", build }) {
+  if (!DOWNLOAD_VARIANTS.includes(variant)) throw new Error(`Unknown download variant '${variant}' (${DOWNLOAD_VARIANTS.join(", ")}).`);
+  if (!pins.some((p) => p.chip === chip)) throw new Error(`The downloads list pins no ${pins[0]?.program ?? "program"} for ${chip}.`);
+  const withArchive = (item, archive) => ({ ...item, archive, hash: sha256(archive) });
+  const another = (version) => version.replace(/\d+$/, (n) => String(Number(n) + 1));
+  return pins.map(({ program, version, chip: c, file }) => {
+    const good = withArchive({ program, version, chip: c, file, listed: true }, build({ runs: true, version }));
+    if (c !== chip) return good;
+    switch (variant) {
+      case "file-missing":
+        return { ...good, archive: null };
+      case "wrong-hash":
+        return { ...good, hash: sha256(Buffer.concat([good.archive, Buffer.from("wrong-hash")])) };
+      case "no-chip-line":
+        return { ...good, listed: false };
+      case "short-hash":
+        return { ...good, hash: good.hash.slice(0, 63) };
+      case "bad-archive":
+        return withArchive(good, Buffer.from("This is not a .tar.gz (the Mac installer harness's bad-archive variant).\n"));
+      case "not-a-program":
+        return withArchive(good, build({ runs: false, version }));
+      case "other-version":
+        return withArchive(good, build({ runs: true, version: another(version) }));
+      default:
+        return good;
+    }
+  });
+}
+
+/**
+ * The one downloads-list writer: each item's archive into `dir` under its file name, and `list` in the downloads list's format
+ * (program version platform-chip sha256 file-name), one line per listed item. Returns { list, dir, lines, files } (files: every
+ * item's file name, listed or not).
+ */
+export function writeDownloads({ list, dir }, items) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.mkdirSync(path.dirname(list), { recursive: true });
+  const lines = [];
+  for (const item of items) {
+    if (item.archive) fs.writeFileSync(path.join(dir, item.file), item.archive);
+    if (item.listed === false) continue;
+    lines.push({ program: item.program, version: item.version, chip: item.chip, hash: item.hash ?? sha256(item.archive), file: item.file });
+  }
+  const text = lines.map((l) => `${l.program} ${l.version} ${l.chip} ${l.hash} ${l.file}`);
+  fs.writeFileSync(list, ["# The Mac installer harness's downloads list (tests/installer/mac-harness.mjs writeDownloads), named by MORDECAI_DOWNLOADS.", ...text, ""].join("\n"));
+  return { list, dir, lines, files: items.map((i) => i.file) };
+}
+
+/** Lays the phase's download stand-in in the sandbox (its download folder emptied first): Git Credential Manager in `variant`, for this Mac's chip. */
+export function prepareDownloads(sandbox, variant = "good", { chip = runnerChip() } = {}) {
+  fs.rmSync(sandbox.downloads, { recursive: true, force: true });
+  return writeDownloads({ list: sandbox.downloadsList, dir: sandbox.downloads }, downloadItems({ pins: pinnedDownloads("git-credential-manager"), chip, variant, build: gcmArchive }));
+}
+
+/**
+ * A phase's own environment: the two levers on every phase (MORDECAI_DOWNLOADS the sandbox's list, MORDECAI_DOWNLOAD_DIR its download
+ * folder), MORDECAI_ARCHIVE (the release zip) for the entries that fetch the getter, then the phase's env, where null unsets a variable:
+ * a phase may unset both levers.
+ */
+export function phaseExtra({ sandbox, phase, zip = null }) {
+  const extra = { MORDECAI_DOWNLOADS: sandbox.downloadsList, MORDECAI_DOWNLOAD_DIR: sandbox.downloads };
+  if (["get-mordecai", "update-icon"].includes(phase.entry)) extra.MORDECAI_ARCHIVE = zip;
+  return Object.assign(extra, phase.env ?? {});
+}
+
+/** The curl stand-in's calls for one of `files` (writeDownloads): a download that left the runner, where MORDECAI_DOWNLOAD_DIR must feed it. */
+export function downloadLeftProblems(curlCalls, fileNames) {
+  const files = new Set(fileNames);
+  return curlCalls
+    .filter((c) => files.has(decodeURIComponent((c.url ?? "").split(/[?#]/)[0].split("/").pop() ?? "")))
+    .map((c) => `curl was asked to download ${c.url.split("/").pop()} (${c.url}): a download left the runner, where MORDECAI_DOWNLOAD_DIR must feed it`);
 }
 
 /** What a stop must never show: the stand-in host's address, an id shaped like a GUID (the repository's, the app's) or the sandbox's home folder. */
