@@ -1048,6 +1048,23 @@ for (const [what, entry] of [["a connector with no client file", "nosuchconnecto
   expect(`an entry naming ${what} is refused, loudly, and nothing is changed`, refused.status !== 0 && refused.stderr.includes(entry) && outlookNow(bad) === committedOutlook && registered(bad) === 0);
 }
 
+// The link call's two silent-failure modes (spec #295, ticket #297): the call that exits 0 and prints no address, and the call that prints
+// its share address and still exits 1. The usual call, FAKE_MS_FAIL=link and the same call with no variable are held beside them.
+const msLink = (name, more = {}) => {
+  const c = msCopy(name);
+  const env = { PATH: process.env.PATH ?? "", FAKE_MS_CONTRACT: path.join(REPO_ROOT, "scripts", "install", "cli", "contract.json"), FAKE_MS_LOG: c.log, FAKE_MS_STATE: c.state, FAKE_MS_SIGNED_IN: "1", ...more };
+  return spawnSync(process.execPath, [MS, "app", "share", "link", "create"], { cwd: c.copy, env, encoding: "utf8" });
+};
+const linkOk = msLink("ms-link");
+expect("the link call prints its share address on standard output and exits 0", linkOk.status === 0 && /https:\/\/\S+\/share\/a\b/.test(linkOk.stdout) && linkOk.stderr === "");
+const linkNone = msLink("ms-link-no-url", { FAKE_MS_FAIL: "link-no-url" });
+expect("link-no-url: the link call exits 0 and prints one line with no web address", linkNone.status === 0 && linkNone.stdout.trim().split("\n").length === 1 && !/https?:\/\//.test(linkNone.stdout) && linkNone.stderr === "");
+const linkUrlFail = msLink("ms-link-url-fail", { FAKE_MS_FAIL: "link-url-fail", FORCE_COLOR: "1" });
+expect("link-url-fail: the link call prints its usual share address on standard output and exits 1", linkUrlFail.status === 1 && /https:\/\/\S+\/share\/a\b/.test(linkUrlFail.stdout));
+expect("link-url-fail: one red line on the error stream says it was told to fail", linkUrlFail.stderr.trim().split("\n").length === 1 && /told to fail \(FAKE_MS_FAIL=link-url-fail\)/.test(linkUrlFail.stderr) && linkUrlFail.stderr.includes(`${String.fromCharCode(27)}[31m`));
+const linkFail = msLink("ms-link-fail", { FAKE_MS_FAIL: "link" });
+expect("FAKE_MS_FAIL=link still prints no address and exits 1", linkFail.status === 1 && linkFail.stdout === "" && /told to fail \(FAKE_MS_FAIL=link\)/.test(linkFail.stderr));
+
 // ---- A run that waits for ever ends red, naming what it waited on ----
 
 const here = (argv) => [argv[0], argv.slice(1)];

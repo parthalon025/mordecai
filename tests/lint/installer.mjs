@@ -166,6 +166,7 @@ import {
   FOLDER_STOP_OPENERS,
   folderKind,
   folderStop,
+  folderStopWords,
   gcmHelper,
   gcmReading,
   gcmSaid,
@@ -208,6 +209,7 @@ import {
 // fixtures below and the harness scenarios read the same wrap.
 import { wrap80 } from "../installer/fake-git.mjs";
 import { FALLBACK_SHELLS, harnessFiles, MAC_INSTALLER, networkFailures, WINDOWS_SHELLS } from "./installer-network.mjs";
+import { sharingFailures } from "./installer-sharing.mjs";
 // The CI split of the Windows harness (the twenty-eighth rule): the rule the Windows machines use, called here on fixtures.
 import { MACHINES, notOnHostedLines, passed, readNotOnHosted, share } from "../installer/ci-split.mjs";
 
@@ -753,8 +755,7 @@ export function macUninstallNameProblems(rel, text, want = MAC_UNINSTALL_NAMES) 
   return problems;
 }
 
-// The folder rules (the twenty-eighth rule, spec #304, ticket #308): setup reads the app folder's path before it installs anything
-// for the app and stops, in plain words, where the build can't work (an &, a ^ or a ; in it, or a network share). The Module decides
+// The folder rules (the thirty-second rule, spec #304, ticket #308): setup reads the app folder's path before it installs anything// for the app and stops, in plain words, where the build can't work (an &, a ^ or a ; in it, or a network share). The Module decides
 // and says it (setup-check.mjs folderKind, folderStop, the command folder-stop), so no shell holds the characters or the sentences.
 // Each route's markers, as regexes on code lines: where the Node.js check is (the route without PowerShell has it in
 // install-windows.cmd, which starts install-windows.mjs only after it, so its file starts there), the folder check's call, the
@@ -769,7 +770,7 @@ export const FOLDER_ORDER = {
   },
   "scripts/install/install-windows.mjs": {
     node: null,
-    check: /\bfolderKind\(/,
+    check: /\bfolderStopWords\(/,
     gcm: /\bgcmStateAnswer\(/,
     tool: /^\s*step\("Getting Microsoft's setup tool"\)/,
     calls: /^\s*(?:(?:const|let)\s+\w+\s*=\s*)?(?:ms|ms\.read|npmCall)\(/,
@@ -882,27 +883,29 @@ export function handoverProblems(texts, shells = HANDOVER_SHELLS) {
 // No shell holds the stop's sentences or the characters that stop setup: the Module says them. A run holding all three characters between
 // quotes or brackets is the list; the sentences are held by the pieces only they hold.
 const FOLDER_WORDS = [/can't be set up in this folder/, /on a network share/, /the setup folder \(/, /can't start from a path like that/];
-const FOLDER_LIST = /["'`[](?=[^"'`\]\n]*&)(?=[^"'`\]\n]*\^)(?=[^"'`\]\n]*;)[^"'`\]\n]{3,}["'`\]]/;
+const FOLDER_LIST = new RegExp(`["'\`[]${[...FOLDER_REFUSED].map((c) => `(?=[^"'\`\\]\\n]*\\${c})`).join("")}[^"'\`\\]\\n]{${FOLDER_REFUSED.length},}["'\`\\]]`);
 /** The code lines of a shell (not the Module) that hold a folder stop's words or the character list, as one problem each. */
 export function folderLiteralProblems(rel, text) {
   if (rel === "scripts/install/setup-check.mjs") return [];
   return codeLines(rel, text)
     .filter(({ line }) => FOLDER_WORDS.some((re) => re.test(line)) || FOLDER_LIST.test(line))
-    .map(({ n }) => `${rel}:${n}: holds a folder stop's words or the list of characters that stop setup. Take them from the Module (setup-check.mjs folder-stop; install-windows.mjs imports folderKind and folderStop), so every route says the same.`);
+    .map(({ n }) => `${rel}:${n}: holds a folder stop's words or the list of characters that stop setup. Take them from the Module (setup-check.mjs folder-stop; install-windows.mjs imports folderStopWords), so every route says the same.`);
 }
 
 // The twenty-ninth rule (spec #304, ticket #309): the PowerShell route reads and enters the app folder by literal path. Resolve-Path
 // and Set-Location read their path as a wildcard pattern, so a folder named a[b]c left Resolve-Path with nothing and Set-Location
 // failing (the working folder stayed the Windows PowerShell folder, where setup then ran Git), and a[b stopped with "The specified
-// wildcard character pattern is not valid". Every code line of the route that calls Resolve-Path, Set-Location or Push-Location names
-// -LiteralPath, and the route's first two lines (the folder read, the folder entered) are there at all.
-const LITERAL_PATH_CALLS = /\b(?:Resolve-Path|Set-Location|Push-Location)\b/i;
-/** The PowerShell route's calls that read or enter a folder as a pattern, and the first lines it lacks, as one problem each. */
+// wildcard character pattern is not valid". Every code line of the route that calls Resolve-Path, Set-Location or Push-Location, or
+// that gives a path under the app folder ($AppDir, $PSScriptRoot) to Copy-Item, Move-Item, Remove-Item, Get-Item, Get-ChildItem,
+// Get-Content or Test-Path, names -LiteralPath (Copy-Item -Path (Join-Path $PSScriptRoot ...) copied nothing and raised no error from a
+// folder named a [b]), and the route's first two lines (the folder read, the folder entered) are there at all.
+const LITERAL_PATH_CALLS = /\b(?:Resolve-Path|Set-Location|Push-Location)\b|\b(?:Copy-Item|Move-Item|Remove-Item|Get-Item|Get-ChildItem|Get-Content|Test-Path)\b[^\n]*\$(?:PSScriptRoot|AppDir)\b/i;
+/** The PowerShell route's calls that read, enter or copy a path as a pattern, and the first lines it lacks, as one problem each. */
 export function literalPathProblems(rel, text) {
   const calls = codeLines(rel, text).filter(({ line }) => LITERAL_PATH_CALLS.test(line));
   const problems = calls
     .filter(({ line }) => !/-LiteralPath\b/i.test(line))
-    .map(({ line, n }) => `${rel}:${n}: reads a folder as a wildcard pattern, so a [ or ] in the app folder's name breaks it: ${line.trim()} Give it -LiteralPath.`);
+    .map(({ line, n }) => `${rel}:${n}: reads a path as a wildcard pattern, so a [ or ] in the app folder's name breaks it: ${line.trim()} Give it -LiteralPath.`);
   for (const call of ["Resolve-Path", "Set-Location"]) {
     if (!calls.some(({ line }) => new RegExp(`\\b${call}\\b`, "i").test(line))) problems.push(`${rel}: has no ${call} line; the route's first lines read and enter the app folder, by literal path.`);
   }
@@ -1518,28 +1521,13 @@ const plainStart = (s) => s.replace(/^[\s"'`*_>(]+/, "").toLowerCase();
 // The one row helper for the guide's checks. The predicate is one of:
 //   { opens: words }       the rows whose first cell opens with the words
 //   { contains: phrase }   the rows whose whole text holds the phrase
-//   { perCause: [phrases] } one row per cause: a list of problems (empty when each phrase is in exactly one row and no row holds two)
 //   { paragraphStart: heading } the blocks that start with the heading constant (a bold lead counts), for "does the heading start a paragraph"
-// The first, second and fourth return the matches (rows, or blocks); the third returns the problems.
+// Each returns the matches (rows, or blocks).
 export function findGuideRow(guide, predicate) {
   if ("opens" in predicate) return guide.rows.filter((row) => plainStart(row.first).startsWith(plainStart(predicate.opens)));
   if ("contains" in predicate) return guide.rows.filter((row) => row.whole.includes(predicate.contains));
   if ("paragraphStart" in predicate) return guide.blocks.filter((block) => plainStart(block.text).startsWith(plainStart(predicate.paragraphStart)));
-  if ("perCause" in predicate) {
-    const problems = [];
-    const causes = predicate.perCause;
-    for (const cause of causes) {
-      const hits = guide.rows.filter((row) => row.whole.includes(cause));
-      if (hits.length === 0) problems.push(`${GUIDE_REL}: no row of "${GUIDE_TROUBLE}" holds "${cause}".`);
-      else if (hits.length > 1) problems.push(`${GUIDE_REL}: "${cause}" is in ${hits.length} rows of "${GUIDE_TROUBLE}" (lines ${hits.map((h) => h.line).join(", ")}); each cause has one row.`);
-    }
-    for (const row of guide.rows) {
-      const held = causes.filter((cause) => row.whole.includes(cause));
-      if (held.length > 1) problems.push(`${GUIDE_REL}: the row at line ${row.line} holds the phrases of ${held.length} causes (${held.map((c) => `"${c}"`).join(", ")}); each cause has its own row.`);
-    }
-    return problems;
-  }
-  throw new Error("findGuideRow: the predicate must have opens, contains, perCause or paragraphStart");
+  throw new Error("findGuideRow: the predicate must have opens, contains or paragraphStart");
 }
 
 // ---- The proxy guide check (#377, #378): a row for each of the stops' proxy and script sentences, and the IT paragraph ----
@@ -1722,10 +1710,10 @@ export const START_PLACES = [
     lines: [["Uninstall-Mordecai.cmd", /^\s*for %%h in \(/i]],
   },
   {
-    id: "folder-check-paths", kind: "data", what: "the folder check's arguments (setup-check.mjs folder-stop, folderKind): the user folder and the system drive, which it only reads",
+    id: "folder-check-paths", kind: "data", what: "the folder check's arguments (setup-check.mjs folder-stop, folderStopWords): the user folder and the system drive, which it only reads",
     lines: [
       ["scripts/install/install-windows.ps1", /\bfolder-stop\b.*\$env:USERPROFILE/],
-      ["scripts/install/install-windows.mjs", /\bfolderStop\(.*\benv\.USERPROFILE\b/],
+      ["scripts/install/install-windows.mjs", /\bfolderStopWords\(.*\benv\.USERPROFILE\b/],
     ],
   },
 ];
@@ -4408,10 +4396,6 @@ function lint() {
     expectProblems("a row that contains the phrase", findGuideRow(sample, { contains: "Extract it" }), 1);
     expectProblems("a heading constant that starts a paragraph (bold lead)", findGuideRow(sample, { paragraphStart: "Where it lives." }), 1);
     expectProblems("a heading constant that is only inside a paragraph", findGuideRow(sample, { paragraphStart: "It stays" }), 0);
-    expectProblems("one row per cause, each in its own row", findGuideRow(sample, { perCause: ["Extract it", "Open a new terminal"] }), 0);
-    expectProblems("one row per cause, a cause with no row", findGuideRow(sample, { perCause: ["Extract it", "no such cause"] }), 1);
-    expectProblems("one row per cause, a phrase in two rows", findGuideRow(sample, { perCause: ["alpha"] }), 1);
-    expectProblems("one row per cause, two causes in one row", findGuideRow(sample, { perCause: ["alpha", "beta"] }), 2);
   }
 
   // ---- The Smart App Control wording rule: every "Run anyway" sentence has the way on beside it ----
@@ -4686,15 +4670,12 @@ function lint() {
     failures.push(...harnessSlotsProblems("tests/installer/run.ps1", readApp("tests/installer/run.ps1") ?? ""));
     if (!/MORDECAI_HARNESS_SLOTS/.test(readApp("tests/README.md") ?? "")) failures.push("tests/README.md: the installer harness section must name MORDECAI_HARNESS_SLOTS, its default and the rule about the first run.");
   }
-  // ---- The folder rules (the twenty-eighth rule, spec #304, ticket #308): the Module's answer and words, the shells' place for the call, no sentence in a shell, the dialog, the guide ----
+  // ---- The folder rules (the thirty-second rule, spec #304, ticket #308): the Module's answer and words, the shells' place for the call, no sentence in a shell, the dialog, the guide ----
   {
     const SETUP = "C:\\Users\\Ana\\AppData\\Local\\MordecaiSetup";
     const USER = "C:\\Users\\Ana";
     const kindOf = (app, over = {}) => folderKind(app, over.setup ?? SETUP);
-    const wordsOf = (app, over = {}) => {
-      const kind = kindOf(app, over);
-      return kind === "fine" ? "" : folderStop(kind, app, over.setup ?? SETUP, over.user ?? USER, over.drive ?? "C:");
-    };
+    const wordsOf = (app, over = {}) => folderStopWords({ app, setup: over.setup ?? SETUP, user: over.user ?? USER, drive: over.drive ?? "C:" });
     const kindCase = (what, app, want, over) => {
       const got = kindOf(app, over);
       if (got !== want) failures.push(`self-test: folderKind (${what}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
@@ -4789,7 +4770,7 @@ function lint() {
     orderCase("the PowerShell route's check after npm", psFixture(NODE_PS, NPM_PS, FOLDER_PS, GCM_PS, TOOL_PS), 1);
     orderCase("a comment that names the check doesn't count", psFixture(NODE_PS, `# ${FOLDER_PS}`, GCM_PS, TOOL_PS, NPM_PS), 1);
     const mjsFixture = (...steps) => ({ ...real, [MJS]: steps.join("\n") });
-    const FOLDER_MJS = "const kind = folderKind(appDir, tools);";
+    const FOLDER_MJS = "words = folderStopWords({ app: appDir, setup: tools, user: env.USERPROFILE, drive: env.SystemDrive });";
     const GCM_MJS = "const { status, text } = gcmStateAnswer();";
     const TOOL_MJS = 'step("Getting Microsoft\'s setup tool");';
     const NPM_MJS = 'const failed = npmCall("tool", ["ci"]);';
@@ -4831,6 +4812,8 @@ function lint() {
     expectProblems("the literal path rule, the folder read by pattern only", literalPathProblems(PS, NEW_FIRST_LINES.replace("Resolve-Path -LiteralPath", "Resolve-Path")), 1);
     expectProblems("the literal path rule, the folder entered by pattern only", literalPathProblems(PS, NEW_FIRST_LINES.replace("Set-Location -LiteralPath", "Set-Location")), 1);
     expectProblems("the literal path rule, a later Push-Location by pattern", literalPathProblems(PS, `${NEW_FIRST_LINES}Push-Location $Tools\r\n`), 1);
+    expectProblems("the literal path rule, a Copy-Item from the app folder by pattern", literalPathProblems(PS, `${NEW_FIRST_LINES}Copy-Item -Path (Join-Path $PSScriptRoot 'x.ps1') -Destination $y\r\n`), 1);
+    expectProblems("the literal path rule, a Copy-Item from the app folder by literal path", literalPathProblems(PS, `${NEW_FIRST_LINES}Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'x.ps1') -Destination $y\r\n`), 0);
     expectProblems("the literal path rule, a later Push-Location by literal path", literalPathProblems(PS, `${NEW_FIRST_LINES}Push-Location -LiteralPath $Tools\r\n`), 0);
     expectProblems("the literal path rule, the lines only in comments", literalPathProblems(PS, "# $AppDir = Resolve-Path -LiteralPath x\r\n# Set-Location -LiteralPath $AppDir\r\n"), 2);
     expectProblems("the literal path rule, no first lines", literalPathProblems(PS, "$x = 1\r\n"), 2);
@@ -4888,6 +4871,8 @@ function lint() {
     failures.push(...handoverProblems(Object.fromEntries(SHELLS.map(([rel]) => [rel, fs.readFileSync(path.join(APP, rel), "utf8")]))));
   }
   failures.push(...networkFailures(APP, files, harnessFiles(APP)));
+  // The sharing words and the link test (spec #295): the Module's fixtures, in tests/lint/installer-sharing.mjs.
+  failures.push(...sharingFailures());
   // ---- Twenty-eighth rule: the CI split of the Windows installer harness (spec #394) ----
   let notOnHostedList = [];
   {
@@ -5045,7 +5030,7 @@ function lint() {
     console.error(failures.join("\n"));
     process.exit(1);
   }
-  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
+  console.log(`Installer lint: ok (${files.length} files, ${macFiles.length} Mac scripts, ${networkFailures.fixtures} network-rule fixtures, ${sharingFailures.fixtures} sharing fixtures, default ms CLI ${cliSpecs[CLI_DEFAULTS[0][0]]})`);
 }
 
 // node tests/lint/installer.mjs --update-icon <tag> <ps|node> <file>: writes the Update icon that release's installer for that route
