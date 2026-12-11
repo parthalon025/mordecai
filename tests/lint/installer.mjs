@@ -1440,6 +1440,26 @@ export const PROXY_GUIDE_CLAUSES = [
   "without a sign-in",
   "Put only the proxy's address in HTTPS_PROXY, never a user name or password.",
 ];
+// ---- The Mac's Terminal line on a network it can't download through (#379): one row, two halves ----
+// The row's first cell opens with TERMINAL_LINE_ROW. Its first-install half sends the Manager to Mordecai.zip in the browser and
+// Install-Mordecai.command; its update half is a link to "Without the icon" under Updating, never a copy of its steps (a freshly
+// unzipped folder run on its own becomes a second copy). #315 reuses this row and adds none.
+export const TERMINAL_LINE_ROW = "On a Mac: the Terminal line stops with a `curl:` line";
+export const TERMINAL_LINE_HALVES = [
+  "[Mordecai.zip](https://github.com/parthalon025/mordecai/releases/latest/download/Mordecai.zip)",
+  "`Install-Mordecai.command`",
+  "**Without the icon** in [Updating to a newer version](#updating-to-a-newer-version)",
+];
+export function terminalLineGuideProblems(guide) {
+  const rows = guide.rows.filter((row) => row.first.includes(TERMINAL_LINE_ROW));
+  if (rows.length !== 1) return [`${GUIDE_REL}: "${GUIDE_TROUBLE}" has ${rows.length} rows whose first cell holds "${TERMINAL_LINE_ROW}", expected one (#379).`];
+  const [row] = rows;
+  const problems = TERMINAL_LINE_HALVES.filter((half) => !row.whole.includes(half)).map((half) => `${GUIDE_REL}:${row.line}: the Terminal line's row doesn't say ${half}.`);
+  if (/copy everything into your app folder/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row copies the steps of "Without the icon": link to them instead.`);
+  if (/\bteam\b/i.test(row.whole)) problems.push(`${GUIDE_REL}:${row.line}: the Terminal line's row says "team": the guide says "Manager".`);
+  return problems;
+}
+
 export function proxyGuideProblems(guide) {
   const problems = [];
   for (const lead of PROXY_GUIDE_ROWS) {
@@ -4238,6 +4258,15 @@ function lint() {
     expectProblems("no row for the script sentence", proxyGuideProblems(readGuide(real.replace(`"... ${PROXY_GUIDE_ROWS[1]}`, `"... A proxy script`))), 1);
     expectProblems("two rows for the proxy sentence", proxyGuideProblems(readGuide(real.replace(`| "... ${PROXY_GUIDE_ROWS[0]}`, `| "... ${PROXY_GUIDE_ROWS[0]}" | Your IT admin's. |\n| "... ${PROXY_GUIDE_ROWS[0]}`))), 1);
     failures.push(...proxyGuideProblems(readGuide()));
+    // The Mac's Terminal-line row (#379).
+    const row = real.split("\n").find((line) => line.includes(TERMINAL_LINE_ROW)) ?? "";
+    expectProblems("the Terminal line's row as it is", terminalLineGuideProblems(readGuide(real)), 0);
+    expectProblems("no Terminal line row", terminalLineGuideProblems(readGuide(real.replace(TERMINAL_LINE_ROW, "On a Mac: something else"))), 1);
+    expectProblems("two Terminal line rows", terminalLineGuideProblems(readGuide(real.replace(row, `${row}\n${row}`))), 1);
+    expectProblems("an update half that copies the steps", terminalLineGuideProblems(readGuide(real.replace(row, row.replace(TERMINAL_LINE_HALVES[2], "download the newest Mordecai.zip, unzip it, copy everything into your app folder except ms.config.json")))), 2);
+    expectProblems("a row without Install-Mordecai.command", terminalLineGuideProblems(readGuide(real.replace(row, row.replaceAll(TERMINAL_LINE_HALVES[1], "the installer")))), 1);
+    expectProblems("a row that says team", terminalLineGuideProblems(readGuide(real.replace(row, row.replace("|", "| team")))), 1);
+    failures.push(...terminalLineGuideProblems(readGuide()));
   }
 
   // ---- The AppLocker start-places rule: the guide's IT paragraph names every place the installers start something from ----

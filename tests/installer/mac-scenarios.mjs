@@ -1033,20 +1033,18 @@ const proxyRecovers = (more = {}) => ({
   npmProxied: ["direct", "proxy", "proxy"], proxyStays: true, trustStays: true, globalUnchanged: true, sawInWindow: [PROXY_RETRIED], msCallCounts: { "^app init": 1, "^app deploy$": 1 },
   check: "fresh", ...Object.fromEntries(Object.entries(more).filter(([k]) => k !== "env")),
 });
-// Today's code stops at the setup tool's install with today's words: the red scenarios' symptom before #379.
-const TODAY_NPM_STOP = "Couldn't download Microsoft's setup tool \\(@microsoft/cmr-cli@1\\.1\\.0\\)\\. Check your internet connection";
+// Before #379 the four that the failure reaches were red, each stopping at the setup tool's install with today's words ("Couldn't
+// download Microsoft's setup tool (...). Check your internet connection"); proxy-npm-none held today's path.
 
 export const PROXY_SCENARIOS = {
   "proxy-npm": {
     description: "A network that only works through the proxy this Mac is set to use (FAKE_NPM_FAIL=offline, a manual proxy in its settings): the setup tool's npm ci fails once, setup says it tries once more through that proxy and trusts the computer's certificates, and every later npm and ms call goes through it (HTTPS_PROXY, https_proxy, HTTP_PROXY, http_proxy, NO_PROXY and no_proxy with loopback, NODE_USE_ENV_PROXY=1); the upload to the loopback Git host works; one registration, one publish; nothing outside the run changed.",
-    expect: "red",
-    expectSymptom: TODAY_NPM_STOP,
+    expect: "green",
     phases: [proxyRecovers()],
   },
   "proxy-npm-fails": {
     description: "The proxy this Mac is set to use doesn't get through either (offline-always): one retry through it, then \"Couldn't download Microsoft's setup tool (...).\" and the proxy sentence with npm's package source and the Terminal window; exactly two npm calls and nothing after.",
-    expect: "red",
-    expectSymptom: TODAY_NPM_STOP,
+    expect: "green",
     phases: [
       {
         entry: "package", proxySettings: "manual", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_PROXY_TEXT), sawInWindow: [PROXY_RETRIED],
@@ -1056,8 +1054,7 @@ export const PROXY_SCENARIOS = {
   },
   "proxy-npm-script": {
     description: "This Mac finds its proxy through a proxy script (ProxyAutoConfigEnable), and npm can't connect directly: no retry line, and the script sentence with the Terminal window; one npm call.",
-    expect: "red",
-    expectSymptom: TODAY_NPM_STOP,
+    expect: "green",
     phases: [
       {
         entry: "package", proxySettings: "script", env: { FAKE_NPM_FAIL: "offline-always" }, npmLogs: "sandbox", ...npmToolStop(NPM_SCRIPT_TEXT), notSaw: [PROXY_RETRY_LINE],
@@ -1077,8 +1074,7 @@ export const PROXY_SCENARIOS = {
   },
   "proxy-npm-canary": {
     description: `As proxy-npm, where the Manager's own NODE_OPTIONS holds ${CANARY_OPTIONS}: the retry keeps it word for word beside the trust option, applies its answer with read, case and export only (never eval or source), and no CANARY file exists afterwards.`,
-    expect: "red",
-    expectSymptom: TODAY_NPM_STOP,
+    expect: "green",
     phases: [proxyRecovers({ env: { NODE_OPTIONS: CANARY_OPTIONS }, nodeOptionsKept: CANARY_OPTIONS, noCanary: true })],
   },
 };
