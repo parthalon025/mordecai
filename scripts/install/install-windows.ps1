@@ -34,6 +34,9 @@ $GestaltConnector = 'microsoftcopilotstudio'
 # install-windows.cmd lists the same codes (WINGET_WENT_IN); the installer lint holds the two lists equal.
 $WingetWentIn = @(0x8A15002B, 0x8A150061, 0x8A150109, 0x8A15010D)
 $Title = 'Mordecai setup'
+# The oldest Node.js major Mordecai runs on: every Node.js check and sentence here uses this name, and install-windows.cmd
+# names the same floor (the gate's installer lint holds them equal).
+$NodeFloor = 24
 $Repo = if ($env:MORDECAI_REPO) { $env:MORDECAI_REPO } else { 'parthalon025/mordecai' }   # where updates come from
 # Updates download the newest release; this branch is where the updater script comes from, and what
 # they download before the first release exists.
@@ -365,10 +368,10 @@ if (-not (Test-Command 'git')) {
 }
 
 Write-Step 'Checking for Node.js'
-if ((Get-NodeMajor) -lt 24) {
-  Install-Program 'Node.js (version 24 or newer)' 'OpenJS.NodeJS.LTS' 'https://nodejs.org/en/download'
-  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Node.js (winget ended with code 0x$WingetHex). Ask your IT admin to install Node.js 24 or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }
-  if ((Get-NodeMajor) -lt 24) { Stop-Setup 'Node.js 24 or newer was not found. Close this window and double-click Install-Mordecai again. If it still stops here, install the LTS version from nodejs.org.' }
+if ((Get-NodeMajor) -lt $NodeFloor) {
+  Install-Program "Node.js (version $NodeFloor or newer)" 'OpenJS.NodeJS.LTS' 'https://nodejs.org/en/download'
+  if ($WingetHex) { Stop-Setup -FreshStart "Windows couldn't install Node.js (winget ended with code 0x$WingetHex). Ask your IT admin to install Node.js $NodeFloor or newer (an LTS version) on this computer, then double-click Install-Mordecai again." }
+  if ((Get-NodeMajor) -lt $NodeFloor) { Stop-Setup "Node.js $NodeFloor or newer was not found. Close this window and double-click Install-Mordecai again. If it still stops here, install the LTS version from nodejs.org." }
 }
 
 Write-Step "Getting Microsoft's setup tool"

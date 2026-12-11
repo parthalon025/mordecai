@@ -258,7 +258,7 @@ try {
   $cmdText = [IO.File]::ReadAllText((Join-Path $RepoRoot 'scripts\install\install-windows.cmd'))
   Expect 'install-windows.cmd still asks "Install it now? Press Y to install or N to cancel: "' ($cmdText.Contains('choice /c YN /n /m "Install it now? Press Y to install or N to cancel: "'))
   Expect 'install-windows.cmd still says "Mordecai needs %~1. Windows may ask for permission; click Yes."' ($cmdText.Contains('echo Mordecai needs %~1. Windows may ask for permission; click Yes.'))
-  Expect 'install-windows.cmd still installs Git and Node.js through :install_program with these names' ($cmdText.Contains('echo ==== Checking for Git') -and $cmdText.Contains('echo ==== Checking for Node.js') -and $cmdText.Contains('call :install_program "Git" "Git.Git"') -and $cmdText.Contains('call :install_program "Node.js (version 24 or newer)"'))
+  Expect 'install-windows.cmd still installs Git and Node.js through :install_program with these names' ($cmdText.Contains('echo ==== Checking for Git') -and $cmdText.Contains('echo ==== Checking for Node.js') -and $cmdText.Contains('call :install_program "Git" "Git.Git"') -and $cmdText.Contains('call :install_program "Node.js (version %NODE_FLOOR% or newer)"'))
   # Where the answer is typed, the same test runs on the run's real PATH.
   Expect 'Get-WingetRisk: a yes with the real winget first is refused' ($null -ne (Get-WingetRisk 'Y' $realFirst $standIn))
   Expect 'Get-WingetRisk: a yes with the stand-in first is allowed' ($null -eq (Get-WingetRisk 'y' $standInFirst $standIn))
