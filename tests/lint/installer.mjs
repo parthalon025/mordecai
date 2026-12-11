@@ -748,7 +748,7 @@ export function folderOrderProblems(texts, order = FOLDER_ORDER) {
   return problems;
 }
 
-// The hand-over without PowerShell (the twenty-ninth rule, spec #304, ticket #310): Install-Mordecai.cmd and Get-Mordecai.cmd start
+// The hand-over without PowerShell (the thirtieth rule, spec #304, ticket #310): Install-Mordecai.cmd and Get-Mordecai.cmd start
 // install-windows.cmd with call "<full path>", and call reads its argument a second time, so a ^ or a % in the folder's path ends in
 // "The system cannot find the path specified." Only for those two characters, the shell enters the folder and calls the launcher
 // by a relative name. Every other path keeps today's full-path call, at a label of its own. The rule holds the shape:
@@ -837,6 +837,24 @@ export function folderLiteralProblems(rel, text) {
   return codeLines(rel, text)
     .filter(({ line }) => FOLDER_WORDS.some((re) => re.test(line)) || FOLDER_LIST.test(line))
     .map(({ n }) => `${rel}:${n}: holds a folder stop's words or the list of characters that stop setup. Take them from the Module (setup-check.mjs folder-stop; install-windows.mjs imports folderKind and folderStop), so every route says the same.`);
+}
+
+// The twenty-ninth rule (spec #304, ticket #309): the PowerShell route reads and enters the app folder by literal path. Resolve-Path
+// and Set-Location read their path as a wildcard pattern, so a folder named a[b]c left Resolve-Path with nothing and Set-Location
+// failing (the working folder stayed the Windows PowerShell folder, where setup then ran Git), and a[b stopped with "The specified
+// wildcard character pattern is not valid". Every code line of the route that calls Resolve-Path, Set-Location or Push-Location names
+// -LiteralPath, and the route's first two lines (the folder read, the folder entered) are there at all.
+const LITERAL_PATH_CALLS = /\b(?:Resolve-Path|Set-Location|Push-Location)\b/i;
+/** The PowerShell route's calls that read or enter a folder as a pattern, and the first lines it lacks, as one problem each. */
+export function literalPathProblems(rel, text) {
+  const calls = codeLines(rel, text).filter(({ line }) => LITERAL_PATH_CALLS.test(line));
+  const problems = calls
+    .filter(({ line }) => !/-LiteralPath\b/i.test(line))
+    .map(({ line, n }) => `${rel}:${n}: reads a folder as a wildcard pattern, so a [ or ] in the app folder's name breaks it: ${line.trim()} Give it -LiteralPath.`);
+  for (const call of ["Resolve-Path", "Set-Location"]) {
+    if (!calls.some(({ line }) => new RegExp(`\\b${call}\\b`, "i").test(line))) problems.push(`${rel}: has no ${call} line; the route's first lines read and enter the app folder, by literal path.`);
+  }
+  return problems;
 }
 
 /** The PowerShell route's dialogs: every label sets UseMnemonic to false, so an & in a stop shows (it reads as a shortcut mark otherwise). */
@@ -4599,6 +4617,19 @@ function lint() {
     expectProblems("the dialog rule, no label at all", dialogMnemonicProblems(PS, "$x = 1\r\n"), 1);
     failures.push(...dialogMnemonicProblems(PS, real[PS]));
 
+    // The PowerShell route's first lines read and enter the app folder by literal path (the twenty-ninth rule, ticket #309).
+    const OLD_FIRST_LINES = "$AppDir = (Resolve-Path (Join-Path $PSScriptRoot '..\\..')).Path\r\nSet-Location $AppDir\r\n";
+    const NEW_FIRST_LINES = "$AppDir = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..\\..')).Path\r\nSet-Location -LiteralPath $AppDir\r\n";
+    expectProblems("the literal path rule, the old two lines", literalPathProblems(PS, OLD_FIRST_LINES), 2);
+    expectProblems("the literal path rule, the two lines by literal path", literalPathProblems(PS, NEW_FIRST_LINES), 0);
+    expectProblems("the literal path rule, the folder read by pattern only", literalPathProblems(PS, NEW_FIRST_LINES.replace("Resolve-Path -LiteralPath", "Resolve-Path")), 1);
+    expectProblems("the literal path rule, the folder entered by pattern only", literalPathProblems(PS, NEW_FIRST_LINES.replace("Set-Location -LiteralPath", "Set-Location")), 1);
+    expectProblems("the literal path rule, a later Push-Location by pattern", literalPathProblems(PS, `${NEW_FIRST_LINES}Push-Location $Tools\r\n`), 1);
+    expectProblems("the literal path rule, a later Push-Location by literal path", literalPathProblems(PS, `${NEW_FIRST_LINES}Push-Location -LiteralPath $Tools\r\n`), 0);
+    expectProblems("the literal path rule, the lines only in comments", literalPathProblems(PS, "# $AppDir = Resolve-Path -LiteralPath x\r\n# Set-Location -LiteralPath $AppDir\r\n"), 2);
+    expectProblems("the literal path rule, no first lines", literalPathProblems(PS, "$x = 1\r\n"), 2);
+    failures.push(...literalPathProblems(PS, real[PS]));
+
     // The guide: a row opens with each stop's first words, held to the Module's list.
     const guideOf = (rows) => readGuide(["# Guide", "", "## If something goes wrong", "", "| What you see | What to do |", "|---|---|", ...rows, ""].join("\n"));
     const rowsFor = (openers) => openers.map((words) => `| "${words} ..." | Yours. |`);
@@ -4609,7 +4640,7 @@ function lint() {
     if (FOLDER_STOP_OPENERS.length !== 3 || !FOLDER_STOP_OPENERS.every((words) => wordsOf(AMP_APP).startsWith(words) || wordsOf("\\\\s\\h\\x").startsWith(words) || folderStop("setup folder", AMP_APP, SETUP, USER, "C:").startsWith(words))) failures.push("self-test: FOLDER_STOP_OPENERS isn't the first words of the three stops (characters, network share, setup folder)");
     failures.push(...folderGuideProblems(readGuide()));
   }
-  // ---- Twenty-ninth rule: the hand-over without PowerShell reads a ^ or a % (spec #304, ticket #310) ----
+  // ---- Thirtieth rule: the hand-over without PowerShell reads a ^ or a % (spec #304, ticket #310) ----
   {
     const SHELLS = Object.entries(HANDOVER_SHELLS);
     // A shell's hand-over, as the rule holds it: `over` changes a part. The old form is today's: the full-path call alone.
