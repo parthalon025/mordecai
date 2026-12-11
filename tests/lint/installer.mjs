@@ -173,6 +173,8 @@ import {
   gcmState,
   gcmStateAnswer,
   gcmStop,
+  gcmMacosStop,
+  GCM_MACOS_FLOOR,
   GIT_FLOOR,
   gestaltNamed,
   gitFloorStop,
@@ -642,6 +644,13 @@ const GCM_WORDS = [
   /Git on this Mac isn't set to use it/,
   /download the \.pkg file for your Mac/,
   /the copy in the setup folder is out of date or won't start/,
+  // Setup's own download's stops (#376).
+  /Couldn't download Git Credential Manager from GitHub/,
+  /Git Credential Manager download didn't match/,
+  /couldn't check the Git Credential Manager download/,
+  /Couldn't unpack Git Credential Manager/,
+  /wouldn't run it from the setup folder/,
+  /needs macOS \S+ or newer/,
 ];
 /** The code lines of an installer file (not the Module) that hold a Git Credential Manager stop's words, as one problem each. */
 export function gcmLiteralProblems(rel, text) {
@@ -733,11 +742,22 @@ export function macAnnouncementProblems(rel, text) {
 }
 
 // The Mac uninstaller's lists (#375, docs/adr/0016's amendment): what it removes from the setup folder (SETUP_FILES) and what makes it
-// count the folder as Mordecai's (SETUP_MARKS) include setup's own Git Credential Manager: the four names, and the mark and the program.
-export const MAC_UNINSTALL_NAMES = { SETUP_FILES: ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz"], SETUP_MARKS: ["gcm-version", "gcm/git-credential-manager"] };
-/** The names a Mac uninstaller's SETUP_FILES and SETUP_MARKS lists lack, as one problem each. */
+// count the folder as Mordecai's (SETUP_MARKS) include setup's own Git Credential Manager: the four names, and the mark and the program; and
+// setup's own Node.js (#367): the four names, and the mark alone (a folder named node is not a mark: the Manager's own folder of that
+// name must not make a folder count as Mordecai's, and the mark is written before any node folder exists).
+export const MAC_UNINSTALL_NAMES = {
+  SETUP_FILES: ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz", "node-version", "node", "node-unpack", "node-download.tar.gz"],
+  SETUP_MARKS: ["gcm-version", "gcm/git-credential-manager", "node-version"],
+};
+// What the Mac uninstaller never counts as a mark: the Node.js program or its folder.
+export const MAC_NOT_MARKS = ["node", "node/bin/node"];
+/** The names a Mac uninstaller's SETUP_FILES and SETUP_MARKS lists lack (or, for MAC_NOT_MARKS, hold wrongly), as one problem each. */
 export function macUninstallNameProblems(rel, text, want = MAC_UNINSTALL_NAMES) {
   const problems = [];
+  const marks = new RegExp(String.raw`^SETUP_MARKS=\(([^)]*)\)`, "m").exec(String(text));
+  for (const name of marks ? (marks[1].match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"(.*)"$/, "$1")).filter((w) => MAC_NOT_MARKS.includes(w)) : []) {
+    problems.push(`${rel}: SETUP_MARKS holds ${name}; the Node.js program is never a mark, only node-version is (a folder of the Manager's own named node must not make a folder Mordecai's).`);
+  }
   for (const [list, names] of Object.entries(want)) {
     const m = new RegExp(String.raw`^${list}=\(([^)]*)\)`, "m").exec(String(text));
     const items = m ? (m[1].match(/"[^"]*"|\S+/g) ?? []).map((w) => w.replace(/^"(.*)"$/, "$1")) : [];
@@ -2812,15 +2832,23 @@ function lint() {
   // written out here in full, as the spec has them: a change to the words is a change to these fixtures too.
   {
     const NEEDS = "Microsoft's setup tool needs Git Credential Manager, the program Git signs in to Microsoft with, and";
+    const YOURSELF =
+      "install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.";
     const STOPS = {
       windows: {
         missing: `${NEEDS} the Git on this computer doesn't use it. Install Git for Windows from git-scm.com and keep its default choices, which include Git Credential Manager, or ask your IT admin to.`,
         "wont-start": `${NEEDS} Windows wouldn't start the one on this computer. Ask your IT admin whether security software blocks it.`,
       },
       mac: {
-        missing: `${NEEDS} this Mac doesn't have it. To go on, install Git Credential Manager yourself: open github.com/git-ecosystem/git-credential-manager/releases/latest, download the .pkg file for your Mac (the one starting gcm-osx-arm64 on a Mac with Apple silicon, gcm-osx-x64 on an Intel Mac) and open it. Installing it asks for an administrator's name and password: if you don't have them, ask your IT admin to install it.`,
+        missing: `${NEEDS} this Mac doesn't have it. To go on, ${YOURSELF}`,
         "not-set-up": `${NEEDS} Git on this Mac isn't set to use it. To go on, open Terminal, type git-credential-manager configure and press Return, or ask your IT admin to set it up.`,
         "wont-start": `${NEEDS} this Mac wouldn't start the one it has. Ask your IT admin whether security software blocks it or whether it was built for another kind of Mac.`,
+        // Setup's own download (#376): what failed first, then the Manager's move and IT's.
+        download: `Couldn't download Git Credential Manager from GitHub. Check your internet connection. If it stops here again, ask your IT admin whether downloads from GitHub are blocked, or ${YOURSELF}`,
+        mismatch: "The Git Credential Manager download didn't match the checksum GitHub lists for it, so setup deleted it without running it. If it stops here again, something on your network changes downloads: ask your IT admin to install Git Credential Manager on this Mac.",
+        unchecked: `Setup couldn't check the Git Credential Manager download against the checksum GitHub lists for it, so it kept nothing and ran nothing. To go on, ${YOURSELF}`,
+        unpack: `Couldn't unpack Git Credential Manager into the setup folder. Close any other window that uses Mordecai setup. If it stops here again, ${YOURSELF}`,
+        "wont-run": `Git Credential Manager was downloaded, but this Mac wouldn't run it from the setup folder. To go on, ${YOURSELF}`,
       },
     };
     // gcm-stop: each platform's kinds, Windows' not set up the same as its missing; anything else is nothing.
@@ -2831,6 +2859,13 @@ function lint() {
       [["mac", "missing"], STOPS.mac.missing],
       [["mac", "not-set-up"], STOPS.mac["not-set-up"]],
       [["mac", "wont-start"], STOPS.mac["wont-start"]],
+      [["mac", "download"], STOPS.mac.download],
+      [["mac", "mismatch"], STOPS.mac.mismatch],
+      [["mac", "unchecked"], STOPS.mac.unchecked],
+      [["mac", "unpack"], STOPS.mac.unpack],
+      [["mac", "wont-run"], STOPS.mac["wont-run"]],
+      [["windows", "download"], ""],
+      [["windows", "wont-run"], ""],
       [["mac", "ready"], ""],
       [["linux", "missing"], ""],
       [["windows", "constructor"], ""],
@@ -2875,7 +2910,7 @@ function lint() {
       }
     }
     if (gcmSaid(red(SAID.missing) + SESSION, "linux") !== "") failures.push("self-test: gcmSaid for a platform it doesn't know gave a sentence");
-    for (const [args, want] of [[["windows", "wont-start"], STOPS.windows["wont-start"]], [["mac", "not-set-up"], STOPS.mac["not-set-up"]], [["mac", "ready"], ""]]) {
+    for (const [args, want] of [[["windows", "wont-start"], STOPS.windows["wont-start"]], [["mac", "not-set-up"], STOPS.mac["not-set-up"]], ...["download", "mismatch", "unchecked", "unpack", "wont-run"].map((kind) => [["mac", kind], STOPS.mac[kind]]), [["mac", "ready"], ""]]) {
       const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-stop", ...args], { encoding: "utf8" });
       const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
       if (!ok) failures.push(`self-test: setup-check.mjs gcm-stop ${args.join(" ")} gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
@@ -2897,6 +2932,35 @@ function lint() {
     if (gcmAsk("mac", "missing") !== firstSentence(gcmStop("mac", "missing"))) {
       failures.push(`self-test: the gcm-ask missing line (${JSON.stringify(gcmAsk("mac", "missing"))}) isn't the first sentence of the Mac missing stop (${JSON.stringify(firstSentence(gcmStop("mac", "missing")))})`);
     }
+    // gcm-macos (#376): the macOS floor of the Git Credential Manager setup can download (GCM_MACOS_FLOOR, 14). Below it, the too-old
+    // stop, naming the version as sw_vers printed it, and exit 0; at or above it, or text that names no version, nothing and exit 1.
+    const tooOld = (version) => `${NEEDS} the one setup can download needs macOS 14 or newer. This Mac has macOS ${version}. Update macOS, or ask your IT admin to install Git Credential Manager.`;
+    if (GCM_MACOS_FLOOR !== 14) failures.push(`self-test: GCM_MACOS_FLOOR is ${GCM_MACOS_FLOOR}, not 14 (Git Credential Manager 3's oldest macOS)`);
+    const MACOS_TESTS = [
+      ["13.6.1", tooOld("13.6.1")],
+      ["13.6.1\n", tooOld("13.6.1")],
+      ["12", tooOld("12")],
+      ["10.15.7", tooOld("10.15.7")],
+      ["14", ""],
+      ["14.0", ""],
+      ["15.2", ""],
+      ["26.1", ""],
+      ["", ""],
+      ["garbage", ""],
+      ["13.x", ""],
+      ["ProductVersion: 13.6.1", ""],
+    ];
+    for (const [text, want] of MACOS_TESTS) {
+      const got = gcmMacosStop(text);
+      if (got !== want) failures.push(`self-test: gcmMacosStop(${JSON.stringify(text)}) gave ${JSON.stringify(got)}, expected ${JSON.stringify(want)}`);
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-macos", text], { encoding: "utf8" });
+      const ok = want ? run.status === 0 && run.stdout === `${want}\n` : run.status === 1 && run.stdout === "";
+      if (!ok) failures.push(`self-test: setup-check.mjs gcm-macos ${JSON.stringify(text)} gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    }
+    {
+      const run = spawnSync(process.execPath, [path.join(APP, "scripts/install/setup-check.mjs"), "gcm-macos"], { encoding: "utf8" });
+      if (run.status !== 1 || run.stdout !== "") failures.push(`self-test: setup-check.mjs gcm-macos with no text gave exit ${run.status} and ${JSON.stringify(run.stdout)}`);
+    }
     // The Git Credential Manager words rule: red on a fixture of each kind, then the installers on the repository.
     const literal = (what, rel, text, count) => {
       const got = gcmLiteralProblems(rel, text);
@@ -2906,6 +2970,13 @@ function lint() {
     literal("a Mac stop that holds the won't-start sentence", "scripts/install/install-mac.sh", `stop "${STOPS.mac["wont-start"]}"\n`, 1);
     literal("a Node.js stop that holds the tail alone", "scripts/install/install-windows.mjs", 'stopSetup("To go on, download the .pkg file for your Mac and open it.");\n', 1);
     literal("a Mac question that holds the replace cause line", "scripts/install/install-mac.sh", `confirm "${ASKS.replace}" "Download"\n`, 1);
+    literal("a Mac stop that holds the mismatch sentence", "scripts/install/install-mac.sh", `stop "${STOPS.mac.mismatch}"\n`, 1);
+    literal("a Mac stop that holds the download failure's first sentence", "scripts/install/install-mac.sh", 'stop "Couldn\'t download Git Credential Manager from GitHub."\n', 1);
+    literal("a Mac stop that holds the couldn't-check sentence's start", "scripts/install/install-mac.sh", 'stop "Setup couldn\'t check the Git Credential Manager download."\n', 1);
+    literal("a Mac stop that holds the unpack sentence", "scripts/install/install-mac.sh", 'stop "Couldn\'t unpack Git Credential Manager into the setup folder."\n', 1);
+    literal("a Mac stop that holds the won't-run sentence", "scripts/install/install-mac.sh", 'stop "Git Credential Manager was downloaded, but this Mac wouldn\'t run it from the setup folder."\n', 1);
+    literal("a Mac stop that holds the too-old sentence", "scripts/install/install-mac.sh", 'stop "This needs macOS 14 or newer. This Mac has macOS $v."\n', 1);
+    literal("the step line the check prints is not a stop", "scripts/install/install-mac.sh", 'step "Checking the download against $checksum"\n', 0);
     literal("a Mac question that holds the replace cause alone", "scripts/install/install-mac.sh", 'ask="Your copy: the copy in the setup folder is out of date or won\'t start."\n', 1);
     literal("a stop that takes the sentence from the Module", "scripts/install/install-mac.sh", 'gcm="$(node "$SETUP_CHECK" gcm-said mac < "$MS_ERRORS")"\n', 0);
     literal("a comment that names the sentence", "scripts/install/install-mac.sh", `# the stop says "${STOPS.mac.missing}"\n`, 0);
@@ -3811,9 +3882,14 @@ function lint() {
   const lists = (files, marks) => `SETUP_FILES=(app-dir ${files.join(" ")} node_modules)\nSETUP_MARKS=(app-dir "Update Mordecai.command" ${marks.join(" ")})\n`;
   const allFiles = MAC_UNINSTALL_NAMES.SETUP_FILES;
   const allMarks = MAC_UNINSTALL_NAMES.SETUP_MARKS;
-  expectProblems("the Mac uninstaller lists the four names and two marks", macUninstallNameProblems(UNINSTALL, lists(allFiles, allMarks)), 0);
+  expectProblems("the Mac uninstaller lists the eight names and three marks", macUninstallNameProblems(UNINSTALL, lists(allFiles, allMarks)), 0);
+  expectProblems("the Mac uninstaller without node-unpack", macUninstallNameProblems(UNINSTALL, lists(allFiles.filter((n) => n !== "node-unpack"), allMarks)), 1);
+  expectProblems("the Mac uninstaller without node-download.tar.gz", macUninstallNameProblems(UNINSTALL, lists(allFiles.filter((n) => n !== "node-download.tar.gz"), allMarks)), 1);
+  expectProblems("the Mac uninstaller without node-version as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, allMarks.filter((n) => n !== "node-version"))), 1);
+  expectProblems("the Mac uninstaller with node/bin/node as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, [...allMarks, "node/bin/node"])), 1);
+  expectProblems("the Mac uninstaller with the node folder as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, [...allMarks, "node"])), 1);
   expectProblems("the Mac uninstaller without gcm-unpack", macUninstallNameProblems(UNINSTALL, lists(allFiles.filter((n) => n !== "gcm-unpack"), allMarks)), 1);
-  expectProblems("the Mac uninstaller without the program as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, ["gcm-version"])), 1);
+  expectProblems("the Mac uninstaller without the program as a mark", macUninstallNameProblems(UNINSTALL, lists(allFiles, ["gcm-version", "node-version"])), 1);
   expectProblems("the Mac uninstaller with no lists", macUninstallNameProblems(UNINSTALL, "echo hello\n"), 2);
   failures.push(...macUninstallNameProblems(UNINSTALL, readApp(UNINSTALL) ?? ""));
   failures.push(...frozenEnvProblems(FROZEN_ENV, readApp));

@@ -81,6 +81,16 @@ function Get-GestaltAsked {
 }
 $WantGestalt = Get-GestaltAsked
 
+# Is sharing still open? The setup folder's 'share-later' setting, read the way 'gestalt' is: first line, trimmed, any letter case;
+# 'yes' only (the 'yes' and line break that INSTALL.md's echo writes work). An update asks the sharing question only then; a first
+# install always asks. install-windows.mjs and install-mac.sh read it the same way.
+$ShareLaterFile = Join-Path $Tools 'share-later'
+function Get-ShareLaterAsked {
+  if (-not (Test-Path -LiteralPath $ShareLaterFile)) { return $false }
+  $first = @(([IO.File]::ReadAllText($ShareLaterFile)) -split '\r?\n')[0]
+  return ($first.Trim().ToLower() -eq 'yes')
+}
+
 # ---- Dialogs ----
 
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -368,6 +378,23 @@ function Read-SetupCheck {
   Remove-Item -LiteralPath $outFile -Force -ErrorAction SilentlyContinue
   $global:LASTEXITCODE = $code
   return $out.TrimEnd("`r", "`n")
+}
+
+# What the closing words say about who can open the link: setup-check.mjs share-closing, one part at a time (the sentence before the
+# link, or the paragraph after it). The typed addresses go on its standard input, in a file, because they may hold characters the
+# command interpreter reads. Returns '' when there is nothing to say, and $null when the Module can't answer.
+function Get-ShareClosing([string]$State, [string]$Emails, [bool]$HasLink, [string]$Part) {
+  $inFile = [IO.Path]::GetTempFileName()
+  try {
+    [IO.File]::WriteAllText($inFile, $Emails + "`n", (New-Object Text.UTF8Encoding $false))
+    $words = Read-SetupCheck -InFile $inFile share-closing $State $(if ($HasLink) { '1' } else { '0' }) $Part
+    if ($LASTEXITCODE -eq 0) { return $words }
+    return $null
+  } catch {
+    return $null
+  } finally {
+    Remove-Item -LiteralPath $inFile -Force -ErrorAction SilentlyContinue
+  }
 }
 
 # Every npm install and npm ci goes through Invoke-Npm (tests/lint/installer.mjs holds the installer to it): -Kind tool (Microsoft's
@@ -1239,27 +1266,37 @@ if ($warning) { Show-Info ($warning -replace '\r?\n', "`r`n") }
 
 # ---- 8. Sharing ----
 
-$who = if ($Update) { $null } else { Read-Choice ("Mordecai is published. Who else should be able to open it?`r`n`r`n" +
+# A first install always asks. An update asks only when sharing is still open: the 'share-later' setting reads yes.
+$AskedShare = (-not $Update) -or (Get-ShareLaterAsked)
+$who = if (-not $AskedShare) { $null } else { Read-Choice ("Mordecai is published. Who else should be able to open it?`r`n`r`n" +
   'Each person who opens it gets their own private Mordecai: their data stays in their own OneDrive.') @(
   'Just me for now',
   "Specific people (I'll type their work emails)",
   'Anyone in my organization who has the link') }
 
+$SharedWith = ''
+$LinkMade = $false
+$ShareFailed = $false
 if ($who -like 'Specific*') {
   $emails = Read-Answer 'Type their work emails, separated by commas.' ''
   if ($emails) {
     $emails = $emails -replace '\s', ''
     Write-Step "Sharing with $emails"
     Invoke-Ms app share "$emails"
-    if ($LASTEXITCODE -ne 0) { Show-Info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email" }
+    if ($LASTEXITCODE -ne 0) { $ShareFailed = $true; Show-Info "Sharing didn't work. Check the emails; you can share later with: ms app share their@email" }
+    else { $SharedWith = $emails }
   }
 } elseif ($who -like 'Anyone*') {
   Write-Step 'Creating a link for your organization'
   $out = Invoke-Ms -Read app share link create
   Write-Host $out
   $link = Get-FirstUrl $out
-  if ($link) { $url = $link }
+  if ($link) { $url = $link; $LinkMade = $true }
 }
+# The question is answered (Just me, a cancel and an empty list count): setup stops asking. A share that failed leaves it for the next update.
+if ($AskedShare -and -not $ShareFailed) { Remove-Item -LiteralPath $ShareLaterFile -Force -ErrorAction SilentlyContinue }
+# Who can open the link, in the Module's words: the state is what this run did.
+$ShareState = if ($LinkMade) { 'link' } elseif ($SharedWith) { $(if ($Update) { 'update-people' } else { 'people' }) } else { $(if ($Update) { 'update' } else { 'just-me' }) }
 
 # ---- 9. Done ----
 
@@ -1280,7 +1317,14 @@ if ($GestaltOff) {
   $done += "`r`n`r`nMicrosoft Copilot Studio is connected. To turn on Ask Gestalt, put your agent in gestalt.config.json in $AppDir, then update Mordecai."
 }
 if ($ActionsSaid) { $done += "`r`n`r`n$ActionsSaid" }
-if ($url) { $done += "`r`n`r`nIts link is copied, so you can paste it into an email or chat:`r`n$url" }
+# The sentence before the link and the paragraph after it come from the Module; without it, only words that are true without it.
+$shareBefore = Get-ShareClosing $ShareState $SharedWith ([bool]$url) 'before'
+$shareAfter = Get-ShareClosing $ShareState $SharedWith ([bool]$url) 'after'
+if ($null -eq $shareBefore) { $shareBefore = if ($url) { 'Its link:' } else { '' } }
+$shareBefore = $shareBefore -replace '\r?\n', "`r`n"
+$shareAfter = $shareAfter -replace '\r?\n', "`r`n"
+if ($url) { $done += "`r`n`r`n$shareBefore`r`n$url" }
+if ($shareAfter) { $done += "`r`n`r`n$shareAfter" }
 # Where Update Mordecai is comes from what was made. Without the Module, only words that are true without it.
 $closing = Read-UpdatesWords 'closing'
 if ($closing) { $closing = $closing -replace '\r?\n', "`r`n" } else { $closing = 'To update later, update the way you installed.' }

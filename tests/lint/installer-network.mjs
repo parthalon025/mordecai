@@ -30,7 +30,8 @@
 //     Its first caller, the Mac's own Git Credential Manager (#375, spec #369), turns on its own presence: the routine, the downloads
 //     list read, a fetch_pinned call for git-credential-manager naming the four setup-folder names (GCM_SETUP_NAMES), the mark
 //     written before the download (curl, or the MORDECAI_DOWNLOAD_DIR copy), no Git Credential Manager version literal, and the three
-//     download constants named once with the Windows values.
+//     download constants named once with the Windows values. The macOS floor (#376, macGcmFloorProblems): the installer asks
+//     setup-check.mjs gcm-macos before the download question (gcm-ask) and before the fetch_pinned call for git-credential-manager.
 //   Thirty-first rule, the proxy (#377, #378): reg.exe and scutil start only by full path in every installer file (FULL_PATH_ONLY);
 //     the proxy variables, NODE_USE_ENV_PROXY and NODE_OPTIONS are set only inside a route's retrying helpers (RETRY_HELPERS,
 //     retryVariableProblems; the getter's hand-on and the Node.js download's are cmd labels); each Windows helper
@@ -929,10 +930,10 @@ export function downloadConstantProblems(texts) {
 // ---- Twenty-seventh rule: the Mac's fetch (#366, spec #361 decision 9) ----
 
 /**
- * Whether the presence rules are on: the Mac installer must have fetch_pinned, the three constants and the downloads list read. They
- * stay off until the Node.js step (#367) is in; every other rule here passes while the routine is missing and holds once it is there.
+ * Whether the presence rules are on: the Mac installer must have fetch_pinned, the Node.js floor and the three download constants, and
+ * read the downloads list. On since the Node.js step (#367) is in.
  */
-export const MAC_FETCH_PRESENCE = false;
+export const MAC_FETCH_PRESENCE = true;
 /** The routine #375 builds, and the constants the Mac installer names once each (the floor is #367's; the others #375's), as the Windows shells name theirs. */
 export const MAC_FETCH_ROUTINE = "fetch_pinned";
 export const MAC_CONSTANTS = ["NODE_FLOOR", "DOWNLOAD_CONNECT_WAIT", "DOWNLOAD_LOW_SPEED", "DOWNLOAD_LOW_SPEED_TIME"];
@@ -1128,7 +1129,7 @@ export function macFetchProblems(rel, text, presence = false) {
 
 /** The names setup's own Git Credential Manager keeps in the setup folder: the mark, the program's folder, the unpack folder, the file. */
 export const GCM_SETUP_NAMES = ["gcm-version", "gcm", "gcm-unpack", "gcm-download.tar.gz"];
-/** The constants the Git Credential Manager download needs today (the Node.js floor is #367's, behind MAC_FETCH_PRESENCE). */
+/** The constants the Git Credential Manager download needs (the Node.js floor is #367's, with the presence rules). */
 export const MAC_DOWNLOAD_CONSTANTS = ["DOWNLOAD_CONNECT_WAIT", "DOWNLOAD_LOW_SPEED", "DOWNLOAD_LOW_SPEED_TIME"];
 // A line that writes the mark inside the routine: a redirect into the mark the routine was handed ($mark, or $TOOLS/$mark).
 const MARK_WRITE = />\s*"?(?:\$\{?TOOLS\}?\/)?\$\{?mark\}?"?(?:\s|$|;|\|)/;
@@ -1163,6 +1164,56 @@ export function macGcmFetchProblems(rel, text) {
   }
   for (const { line, n } of lines) {
     if (/gcm|credential/i.test(line) &&/(?<![\w.])v?\d+\.\d+\.\d+(?![\w.])/.test(line)) say(n, "holds a Git Credential Manager version literal; the version comes from the downloads list only");
+  }
+  return problems;
+}
+
+// A call of setup-check.mjs gcm-macos (the macOS floor) and of gcm-ask (the download question), as words on a code line.
+const FLOOR_CALL = /(?<![\w-])gcm-macos(?![\w-])/;
+const ASK_CALL = /(?<![\w-])gcm-ask(?![\w-])/;
+/**
+ * The Mac's macOS floor (#376, spec #369 decision 10): the Mac installer asks setup-check.mjs gcm-macos, and the first time it does
+ * comes before the download question (gcm-ask) and before any fetch_pinned call for git-credential-manager, so a Mac too old for the
+ * pinned Git Credential Manager is told before it is asked or anything is downloaded.
+ */
+export function macGcmFloorProblems(rel, text) {
+  const problems = [];
+  const lines = bashLines(rel, text).filter(({ line }) => !SAYS_ONLY.test(line));
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the twenty-seventh rule, spec #369).`);
+  const first = (test) => lines.find(({ line }) => test(line))?.n ?? 0;
+  const floor = first((line) => FLOOR_CALL.test(line));
+  if (!floor) {
+    say(0, "never asks setup-check.mjs gcm-macos (the macOS floor) before the Git Credential Manager download question");
+    return problems;
+  }
+  const ask = first((line) => ASK_CALL.test(line));
+  const fetch = first((line) => FETCH_CALL.test(line) && /(?<![\w-])git-credential-manager(?![\w-])/.test(line));
+  if (ask && ask < floor) say(floor, `asks gcm-macos (the macOS floor) after the download question (line ${ask}); it comes before it`);
+  if (fetch && fetch < floor) say(floor, `asks gcm-macos (the macOS floor) after the Git Credential Manager download (line ${fetch}); it comes before it`);
+  return problems;
+}
+
+// ---- The Mac's own Node.js (#367, spec #361): the second caller of fetch_pinned ----
+
+/** The names setup's own Node.js keeps in the setup folder (the same as the Windows shells'): the mark, the program's folder, the unpack folder, the file. */
+export const NODE_SETUP_NAMES = ["node-version", "node", "node-unpack", "node-download.tar.gz"];
+
+/**
+ * The Mac installer's own Node.js download (`rel`, `text`): it calls fetch_pinned for node with the four setup-folder names
+ * (NODE_SETUP_NAMES), the exact ones the uninstaller removes. The routine, the list and the constants are the presence rules' and the Git
+ * Credential Manager rule's; this rule reads the Node.js call.
+ */
+export function macNodeFetchProblems(rel, text) {
+  const problems = [];
+  const say = (n, what) => problems.push(`${rel}${n ? `:${n}` : ""}: ${what} (the twenty-seventh rule, spec #361).`);
+  const calls = bashLines(rel, text).filter(({ line }) => FETCH_CALL.test(line) && !SAYS_ONLY.test(line) && words(line.slice(FETCH_CALL.exec(line).index + FETCH_CALL.exec(line)[0].length)).map(plain)[0] === "node");
+  if (!calls.length) say(0, "never calls fetch_pinned for node");
+  for (const { line, n } of calls) {
+    // The routine's arguments: program, unpack folder, version switch, words, mark, folder, download file.
+    const args = words(line.slice(FETCH_CALL.exec(line).index + FETCH_CALL.exec(line)[0].length)).map(plain);
+    const given = { "node-version": args[4], node: args[5], "node-unpack": args[1], "node-download.tar.gz": args[6] };
+    const wrong = NODE_SETUP_NAMES.filter((name) => given[name] !== name);
+    if (wrong.length) say(n, `the Node.js fetch doesn't name ${wrong.join(", ")} where the routine takes it; it uses the setup folder's names ${NODE_SETUP_NAMES.join(", ")}`);
   }
   return problems;
 }
@@ -2106,9 +2157,31 @@ export function networkFailures(app, files, harness) {
     gcmCase("no mark at all", gcmInstaller(gcmRoutine(null)), 1);
     gcmCase("a mark written as $mark alone", gcmInstaller(gcmRoutine('  echo "$PIN_VERSION" > "$mark"')), 0);
     gcmCase("a Git Credential Manager version of its own", gcmInstaller(gcmRoutine(), `${gcmCall}\nGCM_VERSION="3.0.2" # git-credential-manager`), 1);
+    // The Node.js download (#367): the call names the four setup-folder names the uninstaller removes.
+    const nodeCall = 'fetch_pinned node node-unpack --version "Node.js" node-version node node-download.tar.gz nodejs.org 0';
+    const nodeCase = (what, text, count) => expect(`Mac Node.js fetch: ${what}`, macNodeFetchProblems(MAC, text), count);
+    nodeCase("the call as the rules read it", gcmInstaller(gcmRoutine(), nodeCall), 0);
+    nodeCase("the call inside a command substitution", gcmInstaller(gcmRoutine(), `kind="$(${nodeCall})"`), 0);
+    nodeCase("no call for node", gcmInstaller(gcmRoutine(), gcmCall), 1);
+    nodeCase("a call that names another mark", gcmInstaller(gcmRoutine(), nodeCall.replace("node-version", "node-pin")), 1);
+    nodeCase("a call that names another folder", gcmInstaller(gcmRoutine(), nodeCall.replace(" node node-download", " nodejs node-download")), 1);
+    nodeCase("a call that names another unpack folder", gcmInstaller(gcmRoutine(), nodeCall.replace("node-unpack", "node-tmp")), 1);
+    nodeCase("a call that names another download file", gcmInstaller(gcmRoutine(), nodeCall.replace("node-download.tar.gz", "node.tar.gz")), 1);
+    nodeCase("the Git Credential Manager call is not a Node.js call", gcmInstaller(gcmRoutine(), `${gcmCall}\n${nodeCall}`), 0);
     gcmCase("a gcm version in a line", gcmInstaller(gcmRoutine(), `${gcmCall}\n[ "$v" = "3.0.2" ] || rm -rf gcm`), 1);
     gcmCase("Git's own version is not one", gcmInstaller(gcmRoutine(), `${gcmCall}\necho "Git 2.28.0 is the oldest"`), 0);
     gcmCase("a 64-hex literal is the fetch rule's, not this one's", gcmInstaller(gcmRoutine(), `${gcmCall}\nWANT="${"ab12".repeat(16)}"`), 0);
+    // The macOS floor (#376): the Mac installer asks gcm-macos before the download question (gcm-ask) and before any download.
+    const floorLine = '  old="$(node "$SETUP_CHECK" gcm-macos "$(sw_vers -productVersion 2>/dev/null)" 2>/dev/null)" && [ -n "$old" ] && stop "$old"';
+    const askLine = '  ask="$(node "$SETUP_CHECK" gcm-ask mac "$cause" 2>/dev/null)" || ask=""';
+    const floorCase = (what, lines, count) => expect(`Mac macOS floor: ${what}`, macGcmFloorProblems(MAC, ["gcm_own() {", ...lines, "}", ""].join("\n")), count);
+    floorCase("the floor, then the question, then the download", [floorLine, askLine, `  ${gcmCall}`], 0);
+    floorCase("no floor check at all", [askLine, `  ${gcmCall}`], 1);
+    floorCase("the floor after the question", [askLine, floorLine, `  ${gcmCall}`], 1);
+    floorCase("the floor after the download", [askLine.replace("gcm-ask", "gcm-ask-later"), `  ${gcmCall}`, floorLine], 1);
+    floorCase("the floor after both", [askLine, `  ${gcmCall}`, floorLine], 2);
+    floorCase("a floor check only in a comment", [`  # ${floorLine.trim()}`, askLine, `  ${gcmCall}`], 1);
+    floorCase("a floor check only printed", ['  printf \'%s\\n\' "gcm-macos"', askLine, `  ${gcmCall}`], 1);
     // The constants: once each, whole numbers, the Windows values.
     const want = { NODE_FLOOR: 24, DOWNLOAD_CONNECT_WAIT: 30, DOWNLOAD_LOW_SPEED: 1000, DOWNLOAD_LOW_SPEED_TIME: 60 };
     const constCase = (what, text, count, presence = true) => expect(`Mac constants: ${what}`, macConstantProblems(MAC, text, want, presence), count);
@@ -2221,7 +2294,10 @@ export function networkFailures(app, files, harness) {
   const macWant = Object.fromEntries(MAC_CONSTANTS.map((name) => [name, winValue(name)]));
   failures.push(...macFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER), MAC_FETCH_PRESENCE), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, MAC_FETCH_PRESENCE));
   // The Git Credential Manager download (#375) is on: the routine, the list, its call and its constants must be there.
+  failures.push(...macGcmFloorProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   failures.push(...macGcmFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)), ...macConstantProblems(MAC_INSTALLER, read(MAC_INSTALLER), macWant, true, MAC_DOWNLOAD_CONSTANTS));
+  // The Node.js download (#367) is on: its call names the setup folder's four names.
+  failures.push(...macNodeFetchProblems(MAC_INSTALLER, read(MAC_INSTALLER)));
   // Every installer file: a file outside RETRY_HELPERS has no helper, so any retry variable it sets is red.
   for (const rel of files) failures.push(...retryVariableProblems(rel, read(rel), RETRY_HELPERS[rel] ?? []), ...fullPathProblems(rel, read(rel)), ...appliedNamesProblems(rel, read(rel), RETRY_NAMES));
   for (const rel of Object.keys(RETRY_HELPERS)) if (!files.includes(rel)) failures.push(`${rel}: is in RETRY_HELPERS but not in the installer files the lint reads (the twenty-fifth rule).`);
