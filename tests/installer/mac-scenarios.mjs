@@ -208,6 +208,10 @@ export const SETUP_DIALOGS = [
   { match: "^Next, setup uploads your copy to Microsoft", click: "OK" },
   { match: "^What should the app be called", fill: "Mordecai", click: "OK" },
   { match: "^Did your IT admin give you an environment ID", fill: "", click: "OK" },
+  // The new-computer question (spec #344, #351): every first install whose list holds an app keeps the default, Make a new app, with a
+  // new link, unless its scenario picks one; the words before the download, after a pick.
+  { match: "^Your account can already update these apps", choose: "Make a new app, with a new link", click: "OK" },
+  { match: "^Next, setup downloads ", click: "OK" },
   { match: "^Next, Mordecai connects to", click: "OK" },
   { match: "^Mordecai is published, but", click: "OK", symptom: true },
   { match: "^Check for new versions of Mordecai each week", click: "Cancel" },
@@ -228,7 +232,7 @@ export const CONSOLE_ANSWERS = [{ prompt: "Press Return to close this window\\. 
 
 // The words the phases of a scenario may name, and the checks the runner (mac-run.mjs) and its self-test hold them to.
 export const ENTRIES = ["get-mordecai", "package", "update-icon", "uninstall", "line"];
-export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated", "old-module", "move-folder", "overwrite-config", "other-account", "accounts-none-active"];
+export const BEFORES = ["weekly-check", "expired-sign-in", "no-stored-sign-in", "changed", "expired-and-changed", "second-remote", "older-update-icon", "share-later", "desktop-unwritable", "quarantined", "stale-own-node", "own-gcm-broken", "own-gcm-outdated", "old-module", "move-folder", "overwrite-config", "other-account", "accounts-none-active", "new-computer"];
 export const CHECKS = ["fresh", "update", "update-connect", "resume", "uninstalled"];
 // Every key a phase may carry (the header above); a phase with another key is a typo the runner refuses instead of ignoring.
 export const PHASE_KEYS = [
@@ -237,6 +241,7 @@ export const PHASE_KEYS = [
   "shareLater", "clipboard", "noNode", "node", "chip", "nodeDownload", "setupHas", "setupLacks", "setupNode", "ownNode", "opened", "noHomePathInNodeStep", "gcmOwn", "gcmStep", "setupGcm",
   "proxySettings", "runProxy", "npmProxied", "proxyStays", "noCanary", "msProxied", "msSameEnv", "childrenEnded", "notLogged", "curlMode", "curlProxied", "gitProxy", "proxyAnswer", "pushProxied", "connects", "connectTo",
   "kind", "shell", "curl", "curlSecond", "curlAsked", "exitStatus", "noAppFolder",
+  "firstApp", "toolReplaced", "appLacks", "tempLacks",
 ];
 /** The keys of a phase that this runner does not know. */
 export const unknownPhaseKeys = (phase) => Object.keys(phase).filter((k) => !PHASE_KEYS.includes(k));
@@ -2336,6 +2341,92 @@ export const OVERWROTE_CONFIG_SCENARIOS = {
 };
 Object.assign(SCENARIOS, OVERWROTE_CONFIG_SCENARIOS);
 
+// ---- A new computer, or a second publisher (#351, spec #344): the Mac twins of second-computer and its stops ----
+// Phase 1 publishes from the zip. Then the new-computer set-up step takes away everything that says "this is my app" (the setup folder,
+// the app folders, the sign-ins and the icons). Phase 2 runs the Terminal line, which makes a fresh copy in the home folder: after the
+// name and environment questions setup lists the apps this account can update (app list), the rule picks the first app in the choice
+// list, the words before the download come before the download (app clone, whose stand-in prints "Checking Git Credential Manager..."),
+// and the run goes on as an update of that app: no app init in the whole run but phase 1's, the deploy is of the first app on top of its
+// Git history, and the upload reaches the stand-in host (firstApp). The wiped setup folder makes one npm ci of the tool (toolReplaced).
+// Today's red: a second app init.
+const NEW_COMPUTER_QUESTION = "Your account can already update these apps\\. Is one of them the Mordecai you published before, on another computer or with someone else\\?";
+const PICK_FIRST_APP = { match: "^Your account can already update these apps", chooseMatch: "^Mordecai \\(last published \\d{4}-\\d{2}-\\d{2}\\)$", click: "OK" };
+// The words before the download, then the step line, then the download itself (the stand-in's first line), in that order.
+const DOWNLOAD_WORDS_FIRST = `${words("Next, setup downloads Mordecai from Microsoft into this folder. Git may ask you to sign in once more, in a small window named Git Credential Manager.")}[\\s\\S]*${words("==== Downloading Mordecai from Microsoft")}[\\s\\S]*Checking Git Credential Manager\\.\\.\\.`;
+const SECOND_COMPUTER = {
+  entry: "get-mordecai",
+  before: "new-computer",
+  dialogs: [PICK_FIRST_APP],
+  saw: ["dialog: This sets up your own copy of Mordecai", `dialog: ${NEW_COMPUTER_QUESTION}`, "dialog: Next, setup downloads Mordecai from Microsoft"],
+  sawInWindow: [DOWNLOAD_WORDS_FIRST],
+  notSaw: ["Who else should be able to open it"],
+  msCallCounts: { "^app init": 0, "^app list": 1, "^app clone": 1 },
+  firstApp: true,
+  toolReplaced: true,
+  check: "update",
+};
+// The stops after a pick: nothing is published, the app folder is as it was before the pick (no ms.config.json, nothing of the other
+// app) and the download folder is gone. An app another person shared (FAKE_MS_APPS), on a Mac that published nothing.
+const OTHER_APP = '[{"name":"Expense tracker","published":"2026-11-02T10:00:00Z"}]';
+const AFTER_A_PICK_STOP = {
+  entry: "package",
+  dialogs: [{ match: "^Your account can already update these apps", choose: "Expense tracker (last published 2026-11-02)", click: "OK" }],
+  noMsCalls: ["app init", "app add data-source", "app deploy"],
+  msCallCounts: { "^app clone": 1 },
+  appLacks: ["ms.config.json", "ANOTHER-APP.md"],
+  tempLacks: ["mordecai-download-*"],
+};
+const LIST_FAILED_LINE = words("Setup couldn't list the apps your account can update, so it registers a new app.");
+export const NEW_COMPUTER_SCENARIOS = {
+  "second-computer": {
+    description: "A new Mac: publish from the zip, then take away the setup folder, the app folders, the sign-ins and the icons, and paste the Terminal line. Setup lists the apps this account can update, the Manager picks the first app, setup downloads it (the words before the download first) and goes on as an update of that app: no second app init, the deploy is of the first app on top of its history, through the stand-in Git host, and no sharing question.",
+    expect: "green",
+    phases: [{ entry: "package", check: "fresh" }, SECOND_COMPUTER],
+  },
+  "second-computer-resume": {
+    description: "second-computer where the publish fails after the download (FAKE_MS_FAIL=deploy), then the Terminal line again: no app list, no app clone and no app init, and the sharing question comes.",
+    expect: "green",
+    phases: [
+      { entry: "package", check: "fresh" },
+      { entry: "get-mordecai", before: "new-computer", dialogs: [PICK_FIRST_APP], env: { FAKE_MS_FAIL: "deploy" }, expectStop: "Publishing didn't finish\\.", msCallCounts: { "^app init": 0, "^app list": 1, "^app clone": 1 } },
+      { entry: "get-mordecai", saw: ["Who else should be able to open it"], msCallCounts: { "^app init": 0, "^app list": 0, "^app clone": 0, "^app deploy$": 1 }, check: "resume" },
+    ],
+  },
+  "second-computer-not-mordecai": {
+    description: "A first install where the Manager picks an app another person shared that isn't a copy of Mordecai (FAKE_MS_APPS): the not-a-copy stop, nothing registered or published, the app folder as it was before the pick and the download folder gone.",
+    expect: "green",
+    phases: [{ ...AFTER_A_PICK_STOP, env: { FAKE_MS_APPS: OTHER_APP }, expectStop: words("Expense tracker isn't a copy of Mordecai, so setup left it as it is and published nothing. Run setup again and choose the Mordecai you published, or Make a new app, with a new link.") }],
+  },
+  "fault-clone": {
+    description: 'A first install where the download of the app the Manager picked fails (FAKE_MS_FAIL=clone): the download stop with "Microsoft said:" and the tool\'s line, never its session ID; nothing registered or published, the app folder as it was and the download folder gone.',
+    expect: "green",
+    phases: [
+      {
+        ...AFTER_A_PICK_STOP,
+        env: { FAKE_MS_APPS: OTHER_APP, FAKE_MS_FAIL: "clone" },
+        expectStop: words("Couldn't download Expense tracker from Microsoft. Run setup again to try once more, or choose Make a new app, with a new link there."),
+        lastSaw: [words("Microsoft said: Failed to clone the app's repository: the service returned 404 Not Found (fake, FAKE_MS_FAIL=clone).")],
+        lastNotSaw: ["Session ID"],
+      },
+    ],
+  },
+  "fault-list": {
+    description: 'fresh where the list of apps fails (FAKE_MS_FAIL=list): one line with "Microsoft said:", then one registration, and the run finishes as a first install.',
+    expect: "green",
+    phases: [
+      {
+        entry: "package",
+        env: { FAKE_MS_FAIL: "list" },
+        sawInWindow: [`${LIST_FAILED_LINE}\\s+${words("Microsoft said: Failed to list apps: the service returned 503")}[\\s\\S]*==== Registering Mordecai`],
+        notSaw: [NEW_COMPUTER_QUESTION],
+        msCallCounts: { "^app list": 1, "^app init": 1 },
+        check: "fresh",
+      },
+    ],
+  },
+};
+Object.assign(SCENARIOS, NEW_COMPUTER_SCENARIOS);
+
 // ---- The one Mac listing: which macOS CI step runs which scenarios, and with which exit code ----
 // Every Mac CI step is `run_one <name> <code>` lines, exactly its group's, in this order (.github/workflows/ci.yml, job mac-installer); a
 // group of its own is a step of its own, so a red one never hides another. The exit code follows the scenario's verdict (0 green, 1 red),
@@ -2362,5 +2453,6 @@ export const CI_GROUPS = [
   { step: "The moved app folder scenario (#345)", scenarios: ciCodes(Object.keys(MOVED_FOLDER_SCENARIOS)), windows: null },
   { step: "The second copy scenario (#347)", scenarios: ciCodes(Object.keys(SECOND_COPY_SCENARIOS)), windows: null },
   { step: "The overwritten ms.config.json scenario (#348)", scenarios: ciCodes(Object.keys(OVERWROTE_CONFIG_SCENARIOS)), windows: null },
+  { step: "The new computer scenarios (#351)", scenarios: ciCodes(Object.keys(NEW_COMPUTER_SCENARIOS)), windows: null },
   { step: "The account question scenarios (#358)", scenarios: ciCodes(Object.keys(ACCOUNT_SCENARIOS)), windows: { helper: "Add-RouteScenario", list: "$Accounts", macOnly: [] } },
 ];

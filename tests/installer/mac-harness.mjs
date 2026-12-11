@@ -887,6 +887,19 @@ export function prepareBefore(before, sandbox, appDir, tools = {}) {
       fs.mkdirSync(path.dirname(to), { recursive: true });
       return fs.renameSync(appDir, to);
     }
+    case "new-computer": {
+      // A new computer (#351, spec #344; the Windows harness's $NewComputer): everything that says "this is my app" goes, as a new Mac
+      // has none of it: the setup folder, every app folder (the unzipped release and the Terminal line's), the setup tool's sign-in and
+      // Git Credential Manager's, and the icons on the Desktop. The stand-in tool's own log stays: it is Microsoft's side, which still
+      // knows the app the first phase registered and published.
+      fs.rmSync(sandbox.setup, { recursive: true, force: true });
+      const documents = path.join(sandbox.home, "Documents");
+      for (const name of fs.readdirSync(documents).filter((n) => n.startsWith("Mordecai-"))) fs.rmSync(path.join(documents, name), { recursive: true, force: true });
+      fs.rmSync(path.join(sandbox.home, "Mordecai"), { recursive: true, force: true });
+      for (const name of ["fake-ms-accounts.json", "fake-ms-signed-in", "fake-gcm.json"]) fs.rmSync(path.join(sandbox.harness, name), { force: true });
+      for (const name of fs.readdirSync(sandbox.desktop).filter((n) => n.endsWith(".command"))) fs.rmSync(path.join(sandbox.desktop, name), { force: true });
+      return;
+    }
     case "overwrite-config": {
       // A ZIP-route update by hand copied the release's ms.config.json over the Manager's own (#348); the own one is kept for appFilesAs.
       const config = path.join(appDir, "ms.config.json");
@@ -1493,6 +1506,44 @@ export function appFilesAsProblems(map, { appDir, harness }) {
 }
 
 /**
+ * appLacks (#351; the Windows harness's AppLacks): names the app folder must not hold after the phase. tempLacks: names (a * stands
+ * for any run of characters) the sandbox's temporary folder must not hold after the phase ("mordecai-download-*": the download).
+ */
+export function appLacksProblems(names, appDir) {
+  return (names ?? []).filter((n) => fs.existsSync(path.join(appDir, n))).map((n) => `the app folder has '${n}'`);
+}
+export function tempLacksProblems(patterns, tmp) {
+  const held = fs.existsSync(tmp) ? fs.readdirSync(tmp) : [];
+  const like = (p) => new RegExp(`^${p.split("*").map((x) => x.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`);
+  return (patterns ?? []).filter((p) => held.some((n) => like(p).test(n))).map((p) => `the temporary folder still holds '${p}'`);
+}
+
+/**
+ * firstApp (#351; the Windows harness's FirstApp): a new computer's run updates the app the scenario's first registration made.
+ * `earlier`: the setup-tool calls of the phases before this one; `calls` and `hostCalls`: this phase's, and the stand-in Git host's log
+ * for it. Every deploy of this phase that worked is of that app's id, the app folder's ms.config.json carries it, the last deploy's
+ * commit has the commit that app first published in its history (the bare repository the stand-in host serves), and an upload of
+ * this phase reached the host for that app. Returns the failures.
+ */
+export function firstAppProblems({ sandbox, appDir, earlier, calls, hostCalls }) {
+  const init = earlier.find((c) => msVerb(c) === "app init" && c.exit === 0);
+  if (!init) return ["firstApp: no earlier phase registered an app"];
+  const published = earlier.find((c) => msVerb(c) === "app deploy" && c.exit === 0 && c.appId === init.appId);
+  if (!published) return [`firstApp: the first app (${init.appId}) was never published`];
+  const deploys = calls.filter((c) => msVerb(c) === "app deploy" && c.exit === 0);
+  if (!deploys.length) return ["firstApp: this run published nothing"];
+  const failures = deploys.filter((d) => d.appId !== init.appId).map((d) => `this run published the app ${d.appId}, not the first app ${init.appId}`);
+  const config = path.join(appDir, "ms.config.json");
+  if (!fs.existsSync(config) || !fs.readFileSync(config, "utf8").includes(init.appId)) failures.push(`the app folder's ms.config.json doesn't carry the first app's id (${init.appId})`);
+  const bare = path.join(sandbox.harness, "remotes", `${init.appId}.git`);
+  const ancestor = spawnSync("git", ["--git-dir", bare, "merge-base", "--is-ancestor", published.head, deploys.at(-1).head], { encoding: "utf8" });
+  if (ancestor.status !== 0) failures.push(`the commit published (${deploys.at(-1).head}) isn't on top of the first app's history (its first publish, ${published.head})`);
+  // The upload reached the host: it signed in and the host answered for the first app's repository.
+  if (!hostCalls.some((h) => h.service === "git-receive-pack" && h.status === 200 && String(h.path ?? "").startsWith(`/${init.appId}.git/`))) failures.push(`this run's upload never reached the stand-in Git host for the first app (${init.appId})`);
+  return failures;
+}
+
+/**
  * msCalls (#293): regexes, each matched against the arguments of the setup-tool calls the run recorded, joined by spaces (the Windows
  * harness's MsCalls). Each must match at least one call; a pattern no call matched is reported, naming it. Presence only: how many is
  * msCallCounts' question, which of the tool's verbs must never be reached is noMsCalls'.
@@ -1862,7 +1913,7 @@ export function msVerb(call) {
  */
 export function testMsConsole(calls) {
   const failures = [];
-  for (const c of calls.filter((x) => ["auth login", "app init", "app add data-source"].includes(msVerb(x)))) {
+  for (const c of calls.filter((x) => ["auth login", "app init", "app add data-source", "app clone"].includes(msVerb(x)))) {
     if (c.stdout === "redirected") failures.push(`'ms ${c.argv.join(" ")}' ran with its standard output taken away from the Terminal, so its prompts would never show`);
     else if (c.stdout !== "console") failures.push(`'ms ${msVerb(c)}' ran with its standard output not on a terminal (the stand-in recorded: ${c.stdout ?? "nothing"})`);
   }
@@ -1903,7 +1954,7 @@ export function desktopRefusedProblems({ sandbox, records }) {
  * the Mac-only ones. `calls` are the setup tool's calls of this run only, `npmCalls` its npm calls, `records` what the stand-ins
  * recorded. Returns the failures.
  */
-export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, version, update = false, addsAllowed = false, expectName = "Mordecai", gestalt = "none", lock = null, desktopRefused = false }) {
+export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, version, update = false, addsAllowed = false, expectName = "Mordecai", gestalt = "none", lock = null, desktopRefused = false, toolReplaced = false }) {
   const failures = [];
   const pin = pinnedCli();
   const verbs = calls.map(msVerb);
@@ -1915,9 +1966,12 @@ export function testInstall({ sandbox, appDir, calls, npmCalls = [], records, ve
   const adds = addCalls.filter((c) => c.exit === 0 && c.connector !== GESTALT_CONNECTOR).map((c) => c.connector);
   const deploys = calls.filter((c) => msVerb(c) === "app deploy");
   if (update) {
-    // The setup folder already holds the right tool: an update that installs it again misreads the folder.
+    // The setup folder already holds the right tool: an update that installs it again misreads the folder. toolReplaced (#351): a setup
+    // folder that isn't the lock's (a new computer has none) gets the tool once, with npm ci from the lock.
     const toolInstalls = npmCalls.filter((c) => c.argv.includes("--prefix") && (c.argv.includes("install") || c.argv.includes("ci")));
-    if (toolInstalls.length) failures.push("an update installed Microsoft's setup tool again");
+    if (toolReplaced) {
+      if (toolInstalls.length !== 1 || !toolInstalls[0].argv.includes("ci")) failures.push(`the setup tool was installed ${toolInstalls.length} time(s) (${toolInstalls.map((c) => c.argv.join(" ")).join("; ") || "none"}), not once with npm ci from the lock`);
+    } else if (toolInstalls.length) failures.push("an update installed Microsoft's setup tool again");
     if (inits.length) failures.push(`an update ran 'ms app init' ${inits.length} time(s); it must keep the app it registered`);
     if (adds.length && !addsAllowed) failures.push(`an update added data sources again: ${adds.join(", ")}`);
   } else {

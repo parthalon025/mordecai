@@ -19,7 +19,7 @@ import { spawnSync } from "node:child_process";
 import {
   DOWNLOAD_MARK_COPIES, GCM_MODES, GETTER_FILE, REPO_ROOT, TOOL_LOCK_PATH, appVersion, buildEnvironment, childrenEndedProblems, compareFootprint, countLines, credentialHelperProblems, gcmNoneRefusal, gitExecPath,
   gitHistory, invokeEntry, resolveAppFolder, keepEvidence, lastMessage, launcherRanProblems, macPty, makeFakeMsPackage, makeReleaseZip, makeToolLock, msCallCountProblems, msCallProblems, appBuildProblems, appFilesAsProblems,
-  lockKeptProblems, msVerb, newSandbox, pinnedCli, msOrderProblems,
+  lockKeptProblems, msVerb, newSandbox, pinnedCli, msOrderProblems, appLacksProblems, firstAppProblems, tempLacksProblems,
   clipboardProblems, shareLaterProblems, downloadLeftProblems, downloadMarkProblems, globalSettingProblems, globalSettings, trustRetryProblems, phaseExtra, platformProblem, phaseModeProblem, stopDialogProblems, prepareBefore, prepareDownloads, prepareGcm, privateTextProblems, readFootprint,
   canaryProblems, curlProxiedProblems, envProxyProblems, msSameEnvProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, withoutCredentials,
   readJsonLines, readRecords, recordOffsets, removeOldHarnessFiles, removeSandbox, setFakeGitHostRun, setting, startFakeGitHost, stopFakeGitHost, stopSymptom, testInstall,
@@ -358,6 +358,11 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
           ...msCallCountProblems(ph.msCallCounts, calls),
           // appFilesAs: app files equal to the copy a set-up step kept in the harness folder (#348: the folder's own ms.config.json).
           ...appFilesAsProblems(ph.appFilesAs, { appDir, harness: sandbox.harness }),
+          // appLacks, tempLacks (#351): names the app folder and the sandbox's temporary folder must not hold afterwards.
+          ...appLacksProblems(ph.appLacks, appDir),
+          ...tempLacksProblems(ph.tempLacks, sandbox.tmp),
+          // firstApp (#351): a new computer's run updated the app the scenario's first registration made, on its history, through the host.
+          ...(ph.firstApp ? firstAppProblems({ sandbox, appDir, earlier: readJsonLines(sandbox.msLog).slice(0, msBefore), calls, hostCalls }) : []),
           // childrenEnded (#355): no process the stand-in recorded for the sign-in still ran right after the stop.
           ...(ph.childrenEnded ? r.beforeCleanUp ?? [] : []),
           // The guard by the phase's last app install (#386): one build after a good one; no upload or publish after a failed one that stopped.
@@ -395,11 +400,11 @@ export async function runScenario(name, { keep = false, realBuild = false, say =
         if (ph.expectStop || linePhaseStops(ph)) {
           /* a phase that stops is held to what it showed and called, not to a finished install */
         } else if (ph.check === "fresh") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
-        else if (ph.check === "update") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
+        else if (ph.check === "update") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true, toolReplaced: ph.toolReplaced === true }));
         // An update that connects a connector once more (a data policy left an action out, and IT has allowed it since): data sources may be added.
         else if (ph.check === "update-connect") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, addsAllowed: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
         // A first install run again after it stopped: registering and connecting were done, so it does neither again.
-        else if (ph.check === "resume") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true }));
+        else if (ph.check === "resume") failures.push(...testInstall({ sandbox, appDir, calls, npmCalls, records, version, update: true, gestalt, lock: toolLock, desktopRefused: ph.desktopRefused === true, toolReplaced: ph.toolReplaced === true }));
         else failures.push(...testUninstalled({ sandbox, appDir, records, weeklyCheck: ph.before === "weekly-check" }));
         if (ph.entry === "update-icon") {
           const urls = records.curl.map((c) => c.url);

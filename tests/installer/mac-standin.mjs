@@ -109,17 +109,20 @@ export function answerDialog(rules, dialog, guard = {}) {
     return { ...(cancelable ? canceled : { exit: 0, stdout: "", stderr: "" }), record: { ...record, rule: null, click: cancelable ? "Cancel" : dialog.buttons[0] }, problem: `unexpected dialog: ${flat(dialog.text)}` };
   }
   const click = rule.click;
-  const seen = { ...record, rule: rule.match, click, ...("fill" in rule ? { fill: rule.fill } : {}), ...(rule.choose ? { choose: rule.choose } : {}), ...(rule.symptom ? { symptom: true } : {}), ...(rule.done ? { done: true } : {}) };
+  // chooseMatch (#351): the first item whose text the regex matches (an app's label carries the day it was last published).
+  const choice = rule.chooseMatch ? (dialog.items ?? []).find((item) => new RegExp(rule.chooseMatch).test(item)) : rule.choose;
+  if (rule.chooseMatch && choice === undefined) return { ...canceled, record: { ...record, rule: rule.match, click }, problem: `no choice matching /${rule.chooseMatch}/ in: ${flat(dialog.text)}` };
+  const seen = { ...record, rule: rule.match, click, ...("fill" in rule ? { fill: rule.fill } : {}), ...(choice ? { choose: choice } : {}), ...(rule.symptom ? { symptom: true } : {}), ...(rule.done ? { done: true } : {}) };
   if (NEVER_CLICK.includes(click)) return { ...canceled, record: seen, problem: `the plan may not click '${click}' (in: ${flat(dialog.text)})` };
   // The Download button, or a Download choice in a list (the Node.js question), downloads for real unless the levers feed it.
-  const risk = click === "Download" || /^Download\b/.test(rule.choose ?? "") ? downloadClickRisk(guard) : null;
+  const risk = click === "Download" || /^Download\b/.test(choice ?? "") ? downloadClickRisk(guard) : null;
   if (risk) return { ...canceled, record: seen, problem: `${risk} (in: ${flat(dialog.text)})` };
   if ("fill" in rule && dialog.kind !== "ask") return { ...canceled, record: seen, problem: `no text box to fill in: ${flat(dialog.text)}` };
   if (rule.choose && !dialog.items.includes(rule.choose)) return { ...canceled, record: seen, problem: `no choice '${rule.choose}' in: ${flat(dialog.text)}` };
   if (!dialog.buttons.includes(click)) return { ...canceled, record: seen, problem: `no '${click}' button in: ${flat(dialog.text)} (it has ${dialog.buttons.join(", ")})` };
   if (click === "Cancel") return { ...canceled, record: seen, problem: null };
   // The real osascript prints what the script returns: the typed text, or the chosen item.
-  const stdout = dialog.kind === "ask" ? `${rule.fill ?? ""}\n` : dialog.kind === "choose" ? `${rule.choose ?? dialog.items[0] ?? ""}\n` : "";
+  const stdout = dialog.kind === "ask" ? `${rule.fill ?? ""}\n` : dialog.kind === "choose" ? `${choice ?? dialog.items[0] ?? ""}\n` : "";
   return { exit: 0, stdout, stderr: "", record: seen, problem: null };
 }
 

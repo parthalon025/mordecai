@@ -60,7 +60,7 @@ import {
   MAC_UNINSTALL_ICON, REPO_ROOT, STANDIN, buildEnvironment, compareFootprint, credentialHelperProblems, desktopRefusedProblems, globalSettingProblems, globalSettings, trustRetryProblems, stopDialogProblems, downloadItems,
   downloadLeftProblems, downloadMarkProblems, gcmArchive, gcmNoneRefusal, invokeEntry, lastMessage, launcherRanProblems, msCallCountProblems, msCallProblems, msVerb, npmCliPath, phaseExtra, pinnedCli, pinnedDownloads, platformProblem,
   HELD_PROXY, PROXY_ENV_NAMES, callRoute, childrenEndedProblems, canaryProblems, curlProxiedProblems, envProxyProblems, notLoggedProblems, npmProxyProblems, proxyPhase, proxyPhaseProblem, pushProxyProblems, pushRoutes, setFakeGitHostRun,
-  withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT, appBuildProblems, appFilesAsProblems, lockKeptProblems, OWN_CONFIG_COPY, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz,
+  withoutCredentials, OLD_MODULE_FILE, OLD_MODULE_TEXT, appBuildProblems, appFilesAsProblems, appLacksProblems, firstAppProblems, tempLacksProblems, lockKeptProblems, OWN_CONFIG_COPY, phaseModeProblem, prepareBefore, privateTextProblems, putWeeklyCheck, readFootprint, readJsonLines, readTarGz,
   removeSandbox, runnerChip, sha256, stopSymptom, testManifest, testMsConsole, testUninstalled, trackedRemote, writeDownloads, writeStandins, xcodeInstallCallProblems, msOrderProblems, holdFakeMsAccounts, FAKE_MS_OTHER_ACCOUNT,
   FAKE_MS_SEVERAL_ACCOUNTS, msSameEnvProblems,
 } from "./mac-harness.mjs";
@@ -70,7 +70,7 @@ import { readGuide } from "../lint/installer.mjs";
 import { ACCOUNT_QUESTION_NOT_SAW, ACCOUNT_SCENARIOS, BEFORES, CHECKS, CI_GROUPS, SHARE_SCENARIOS, CONSOLE_ANSWERS, ENTRIES, FAULT_SCENARIOS, GCM_SCENARIOS, LINE_SCENARIOS, NODE_SCENARIOS, NO_WEEKLY_QUESTION, PHASE_KEYS, SCENARIOS, SETUP_DIALOGS, TOOLS_SCENARIOS, UNINSTALL_DIALOGS, unknownPhaseKeys } from "./mac-scenarios.mjs";
 import { verdictLines } from "./mac-run.mjs";
 import { APPLE_LICENCE, APPLE_LICENCE_ADMIN, APPLE_NO_TOOLS, GIT_TRACE2_ENV_VARS, PATH_GIT_MODES, hideTraceCredentials, appleLicenceHome, pathGitAnswer, testCertificate } from "./fake-git.mjs";
-import { accountState, accountWords, parseMacProxy, shareClosing, uploadWords } from "../../scripts/install/setup-check.mjs";
+import { accountState, accountWords, appListQuestion, downloadWords, parseMacProxy, shareClosing, uploadWords } from "../../scripts/install/setup-check.mjs";
 import { HARNESS_MAC_PROXY_SETTINGS } from "./proxy-samples.mjs";
 import { GCM_SENTENCES, gcmCheck } from "./fake-ms/bin/gcm-check.mjs";
 import { npmAnswer } from "./fake-npm.mjs";
@@ -614,6 +614,50 @@ try {
   noOwn = error.message;
 }
 expect("overwrite-config refuses an app folder with no ms.config.json of its own", /no ms\.config\.json of its own/.test(noOwn));
+// new-computer (#351): the setup folder, every app folder, the sign-ins and the Desktop's icons go; the stand-in tool's log, its Git
+// repositories and the Desktop's other files stay.
+{
+  const dir = fresh("new-computer");
+  const sb = { dir, home: path.join(dir, "home"), setup: path.join(dir, "home", ".mordecai-setup"), harness: path.join(dir, "harness"), desktop: path.join(dir, "home", "Desktop") };
+  const made = [
+    path.join(sb.setup, "app-dir"), path.join(sb.home, "Documents", "Mordecai-1.2.3", "ms.config.json"), path.join(sb.home, "Mordecai", "ms.config.json"),
+    path.join(sb.harness, "fake-ms-signed-in"), path.join(sb.harness, "fake-ms-accounts.json"), path.join(sb.harness, "fake-gcm.json"),
+    path.join(sb.desktop, "Update Mordecai.command"), path.join(sb.desktop, "Uninstall Mordecai.command"),
+  ];
+  const kept = [path.join(sb.harness, "fake-ms.jsonl"), path.join(sb.harness, "remotes", "x.git", "HEAD"), path.join(sb.desktop, "Shopping list.txt"), path.join(sb.home, "Documents", "Letters.txt")];
+  for (const f of [...made, ...kept]) {
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, "x\n");
+  }
+  prepareBefore("new-computer", sb, path.join(sb.home, "Mordecai"));
+  expect("new-computer takes away the setup folder, the app folders, the sign-ins and the icons", made.every((f) => !fs.existsSync(f)) && !fs.existsSync(sb.setup));
+  expect("new-computer keeps Microsoft's side (the tool's log and repositories) and the Manager's other files", kept.every((f) => fs.existsSync(f)));
+  // appLacks and tempLacks: a name left behind is named; * stands for any run of characters.
+  expect("appLacks names a file the app folder still holds, and only it", appLacksProblems(["Letters.txt", "ANOTHER-APP.md"], path.join(sb.home, "Documents")).join() === "the app folder has 'Letters.txt'");
+  fs.mkdirSync(path.join(dir, "tmp", "mordecai-download-a1B2c3"), { recursive: true });
+  expect("tempLacks names a download folder left in the temporary folder", tempLacksProblems(["mordecai-download-*"], path.join(dir, "tmp")).length === 1 && tempLacksProblems(["mordecai-other-*"], path.join(dir, "tmp")).length === 0);
+  fs.rmSync(path.join(dir, "tmp", "mordecai-download-a1B2c3"), { recursive: true });
+  expect("tempLacks is green when the download folder is gone", tempLacksProblems(["mordecai-download-*"], path.join(dir, "tmp")).length === 0);
+  // firstApp: the earlier phases must have registered and published an app, and this one must publish that app.
+  const init = { argv: ["app", "init", "--display-name", "Mordecai"], exit: 0, appId: "11111111-1111-4111-8111-111111111111" };
+  expect("firstApp is red when no earlier phase registered an app", /no earlier phase registered/.test(firstAppProblems({ sandbox: sb, appDir: dir, earlier: [], calls: [], hostCalls: [] })[0] ?? ""));
+  expect("firstApp is red when the first app was never published", /never published/.test(firstAppProblems({ sandbox: sb, appDir: dir, earlier: [init], calls: [], hostCalls: [] })[0] ?? ""));
+  const deployed = { argv: ["app", "deploy"], exit: 0, appId: init.appId, head: "a" };
+  const other = { argv: ["app", "deploy"], exit: 0, appId: "22222222-2222-4222-8222-222222222222", head: "b" };
+  expect("firstApp is red when this run published another app", firstAppProblems({ sandbox: sb, appDir: dir, earlier: [init, deployed], calls: [other], hostCalls: [] }).some((f) => /published the app 2222/.test(f)));
+  // The new-computer question in the Module's words: the default rules keep Make a new app; the twins' rule picks the first app by its
+  // label's pattern (chooseMatch), and the words before the download are answered OK.
+  const listed = appListQuestion(JSON.stringify({ success: true, items: [{ appId: init.appId, displayName: "Mordecai", lastDeployedTime: "2026-12-01T10:00:00Z", hasEditAccess: true }] }), "mac");
+  const question = dialog("choose", listed.text, ["Cancel", "OK"], listed.answers);
+  expect("the default rules answer the new-computer question with Make a new app, with a new link", answerDialog(SETUP_DIALOGS, question).stdout === "Make a new app, with a new link\n");
+  const pick = SCENARIOS["second-computer"].phases[1].dialogs;
+  expect("the twins' rule picks the first app by its label", answerDialog([...pick, ...SETUP_DIALOGS], question).stdout === "Mordecai (last published 2026-12-01)\n");
+  expect("a chooseMatch no item matches is a problem", /no choice matching/.test(answerDialog([{ match: "^Your account", chooseMatch: "^Nothing$", click: "OK" }], question).problem ?? ""));
+  const before = answerDialog(SETUP_DIALOGS, dialog("dialog", downloadWords("Mordecai", "mac", "harness@contoso.example"), ["OK"]));
+  expect("the default rules answer the words before the download with OK", before.problem === null && before.record.click === "OK" && !before.record.symptom);
+  expect("the twins' saw words are the Module's", new RegExp(SCENARIOS["second-computer"].phases[1].saw[1].replace(/^dialog: /, "")).test(listed.text));
+  expect("the new computer's checks count app clone among the calls that must keep the Terminal", testMsConsole([{ argv: ["app", "clone", "--app", "x", "/t"], stdout: "redirected" }]).length === 1);
+}
 // old-module (#383): the app folder's setup Module becomes one that knows retry-env but not curl-stop, the word the Update icon looks
 // for; run anyway, it would answer a proxy and a line.
 const oldApp = fresh("old-module-app");

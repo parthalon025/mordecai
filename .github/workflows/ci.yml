@@ -810,6 +810,33 @@ jobs:
           run_one update-overwrote-config 0
           exit $status
 
+      # A new computer, or a second publisher (spec #344, ticket #351): the Mac twins of second-computer, second-computer-resume,
+      # second-computer-not-mordecai, fault-clone and fault-list. second-computer was recorded red by #351 on the code before the fix (a
+      # second app init); each is green (exit 0) since.
+      - name: The new computer scenarios (#351)
+        if: ${{ !cancelled() }}
+        timeout-minutes: 15
+        env:
+          MORDECAI_MAC_HARNESS_DIR: ${{ runner.temp }}/mordecai-mac-harness
+        run: |
+          status=0
+          run_one() {
+            echo "::group::$1"
+            code=0
+            node tests/installer/mac-run.mjs --scenario "$1" || code=$?
+            echo "::endgroup::"
+            if [ "$code" != "$2" ]; then
+              echo "::error::Mac scenario $1 exited $code, not $2 (0 green, 1 red as it must be, 2 the harness failed, 3 not what the scenario expects). Its log is in this job's artifact."
+              status=1
+            fi
+          }
+          run_one second-computer 0
+          run_one second-computer-resume 0
+          run_one second-computer-not-mordecai 0
+          run_one fault-clone 0
+          run_one fault-list 0
+          exit $status
+
       # The question before registering (spec #354, ticket #358): another organization's account held and active, two accounts with none
       # chosen, and a sign-out that fails, each with its Windows twin of the same name. Recorded red by #358 on the code before the fix (no
       # question); each is green (exit 0) since.
