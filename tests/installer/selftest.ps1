@@ -91,6 +91,15 @@ Expect "two deploys where one is wanted are reported, naming the count (got: $tw
 $none = @(Test-MsCallCounts @($play) @{ '^app deploy$' = 1 })
 Expect "no deploy where one is wanted is reported (got: $none)" ($none.Count -eq 1 -and $none[0] -match '0 time')
 Expect 'no counts asked for: no problem' (@(Test-MsCallCounts @($deploy, $deploy) $null).Count -eq 0)
+# Every phase that runs the Update icon to the end publishes once and holds the shared not-shown lines (spec #330, story 17), as the
+# Mac self-test holds its update-icon phases: a scenario added without them would let an icon that ran the update twice pass.
+$Scenarios = . (Join-Path $PSScriptRoot 'scenarios.ps1')
+foreach ($name in $Scenarios.Keys) {
+  foreach ($ph in @($Scenarios[$name].Phases | Where-Object { $_.Entry -eq 'update-icon' -and -not $_.ExpectStop })) {
+    $missing = @($UpdateIconNotShown | Where-Object { $_ -notin @($ph.NotSaw) })
+    Expect "$name holds one app deploy and the shared not-shown lines (`$OneDeploy, `$UpdateIconNotShown) in its update-icon phase" ($ph.MsCallCounts -and $ph.MsCallCounts['^app deploy$'] -eq 1 -and -not $missing.Count)
+  }
+}
 
 # ---- The verdict of a run that didn't finish ----
 

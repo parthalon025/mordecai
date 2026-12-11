@@ -917,12 +917,6 @@ export function updateIconText(source, route) {
   throw new Error(`Unknown route '${route}' (ps or node).`);
 }
 
-/** The Update icon text release tag (or any git revision) `rev`'s installer for `route` wrote; null where git has no such file. */
-export function releasedUpdateIconText(rev, route) {
-  const source = gitShow(rev, UPDATE_ICON_WRITERS[route]);
-  return source === null ? null : updateIconText(source, route);
-}
-
 /**
  * Writes the icon text `source` (a Windows installer's text) writes for `route` to `out`, CRLF, byte for byte. Refuses a text
  * that starts PowerShell (1.8.0 to 1.13.0's pop-up icon downloads a script and runs it, which Microsoft Defender flags), and a
@@ -2891,7 +2885,7 @@ function lint() {
     }
     // Where the release tags are present: 1.13.1's icon, the same from both installers, 625 bytes.
     if (gitShow("v1.13.1", UPDATE_ICON_WRITERS.ps) !== null) {
-      const texts = ["ps", "node"].map((route) => releasedUpdateIconText("v1.13.1", route));
+      const texts = ["ps", "node"].map((route) => updateIconText(gitShow("v1.13.1", UPDATE_ICON_WRITERS[route]) ?? "", route));
       if (texts.some((t) => t?.length !== 625) || texts[0] !== texts[1]) failures.push(`self-test: release v1.13.1's Update icon must be 625 bytes and the same from both installers (got ${texts.map((t) => t?.length).join(" and ")})`);
     }
   }
