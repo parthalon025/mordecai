@@ -53,6 +53,10 @@
 //   <ms auth status --json> | node scripts/install/setup-check.mjs account
 //     0  the account the tool says is signed in is printed (activeAccount below), for the words before the upload
 //     1  it names none: the words say "the same work or school account you used at the start"
+//     3  more than one account is held and none is chosen (accountState below: several)
+//   node scripts/install/setup-check.mjs account-words <named|unnamed|several|logout-failed> [<account>]
+//     0  the question before registering is printed (accountWords): its paragraphs one a line, an empty line, then its options one
+//        a line (none for several and logout-failed); 2  usage (an unknown kind)
 //   <what git push printed on its error stream> | node scripts/install/setup-check.mjs git-retry [<kinds already tried>]
 //     0  setup uploads once more (uploadRetry below): "<kind> <seconds to wait> <line to show>" is printed, the kind "sign-in"
 //        (the host refused a sign-in and no sign-in window was closed) or "check-timeout" (a check on Microsoft's side timed
@@ -862,6 +866,75 @@ export function activeAccount(text) {
 }
 
 const accountName = (name) => (typeof name === "string" && /^[\w.+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}$/.test(name) ? name : "");
+
+/**
+ * Which accounts `ms auth status --json` says the setup tool holds (spec #354): { state, account }, the state one of
+ *   signed-out  it says nobody is signed in, or the text isn't that JSON
+ *   named       an account is active (or the only one held), and `account` is its plain name (accountName)
+ *   unnamed     signed in, but with no name setup can use (a name a shell or cmd.exe could read, or none listed)
+ *   several     more than one account is held and none is active: every call that needs a token fails then
+ * The routes ask before registering only after the tool said someone is signed in, and ask the unnamed question for anything but
+ * named and several then. `account` is "" for every state but named.
+ */
+export function accountState(text) {
+  const all = String(text ?? "");
+  const tries = all.split(/\r?\n/).map((line) => line.trim()).filter((line) => line.startsWith("{"));
+  if (all.includes("{")) tries.push(all.slice(all.indexOf("{"), all.lastIndexOf("}") + 1));
+  for (const json of tries) {
+    let status;
+    try {
+      status = JSON.parse(json);
+    } catch {
+      continue;
+    }
+    if (!status || typeof status !== "object" || status.signedIn === false) break;
+    const held = Array.isArray(status.accounts) ? status.accounts.filter((a) => a && typeof a === "object") : [];
+    const active = status.activeAccount ?? held.find((a) => a.isActive) ?? (held.length === 1 ? held[0] : null);
+    if (active) {
+      const account = accountName(active.username);
+      return { state: account ? "named" : "unnamed", account };
+    }
+    if (held.length > 1) return { state: "several", account: "" };
+    return { state: held.length || status.signedIn === true ? "unnamed" : "signed-out", account: "" };
+  }
+  return { state: "signed-out", account: "" };
+}
+
+/** The kinds of words accountWords gives (the account-words command's first word). */
+export const ACCOUNT_WORD_KINDS = ["named", "unnamed", "several", "logout-failed"];
+
+/**
+ * The question setup asks before registering when the setup tool already holds an account this run didn't sign in (spec #354): the
+ * question's paragraphs and its options, in order (none for several, which a route asks as a yes-or-no question, and for
+ * logout-failed, a line in the window after a sign-out that failed). `account` is the name accountState read; a named question
+ * with no plain name gives the unnamed words. The PowerShell and Mac routes read them through the account-words command.
+ */
+export function accountWords(kind, account = "") {
+  if (!ACCOUNT_WORD_KINDS.includes(kind)) throw new Error(`accountWords: unknown kind ${JSON.stringify(kind)}`);
+  const useOther = '"Use a different account" signs Microsoft\'s setup tool on this computer out of every account it holds, then opens a browser for you to sign in.';
+  const name = kind === "named" ? accountName(account) : "";
+  if (name) {
+    return {
+      question: [`Microsoft's setup tool on this computer is signed in as ${name}. Setup registers Mordecai with this account. Is this your Microsoft 365 work or school account?`, useOther],
+      options: [`Continue as ${name}`, "Use a different account"],
+    };
+  }
+  if (kind === "named" || kind === "unnamed") {
+    return {
+      question: ["Microsoft's setup tool on this computer is already signed in. Setup registers Mordecai with that account. Is it your Microsoft 365 work or school account?", useOther],
+      options: ["Continue with that account", "Use a different account"],
+    };
+  }
+  if (kind === "several") {
+    return {
+      question: [
+        "More than one account is signed in to Microsoft's setup tool on this computer, and none is chosen. Setup signs Microsoft's setup tool out of every account it holds. Then a browser opens for you to sign in with your Microsoft 365 work or school account. Sign them out and sign in again?",
+      ],
+      options: [],
+    };
+  }
+  return { question: ["Microsoft's setup tool couldn't sign out. The account you sign in with next is the one setup uses."], options: [] };
+}
 
 // What Git and Git Credential Manager print at the start of a line of their own. Any other line continues the one before it:
 // Git Credential Manager 3 wraps its messages at 80 columns when its error stream isn't a console.
@@ -2945,9 +3018,14 @@ function main([command, ...args]) {
     return line ? 0 : 1;
   }
   if (command === "account") {
-    const name = activeAccount(readStdin());
-    if (name) console.log(name);
-    return name ? 0 : 1;
+    const { state, account } = accountState(readStdin());
+    if (account) console.log(account);
+    return state === "named" ? 0 : state === "several" ? 3 : 1;
+  }
+  if (command === "account-words" && ACCOUNT_WORD_KINDS.includes(args[0])) {
+    const { question, options } = accountWords(args[0], args[1] ?? "");
+    for (const line of [...question, "", ...options]) console.log(line);
+    return 0;
   }
   if (command === "git-retry") {
     // The kinds of retry this run already made, as separate words or as one list (the Mac installer hands them as one).
@@ -3152,7 +3230,7 @@ function main([command, ...args]) {
     return 0;
   }
   console.log(
-    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | npm-rerun-line | app-skip <ps|node|mac> <npm error file> | build-report <checked|skipped> | publish-stop <reported|unreported> <ps|node|mac> (reads the deploy's Microsoft said line) | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
+    "Usage: node setup-check.mjs tool <setup folder> <package spec> [<lock folder>] | sdk <app folder> | auth (reads ms auth status --json) | gestalt <app folder> | error-line (reads what ms printed on its error stream) | account (reads ms auth status --json) | account-words <named|unnamed|several|logout-failed> [<account>] | git-retry [<kinds already tried>] | upload-stop [<account>] (read what git push printed on its error stream) | upload-words <first|update> <window> [<account>] | mac-line <owner/name> <install|gestalt|uninstall> | updates-words <question|warning|closing> <windows|mac> <setup folder> <program> (reads the part states) | git-floor (reads git --version) | gcm-stop <windows|mac> <missing|not-set-up|wont-start|download|mismatch|unchecked|unpack|wont-run> [<curl exit code>] | gcm-macos <macOS version> | gcm-ask mac <missing|replace> | gcm-said <windows|mac> (reads what ms printed on its error stream) | ms-stop register <with-id|no-id> [<windows|mac> [<fallback clause>]] | ms-stop sign-in [<windows|mac> [<fallback clause>]] (reads what ms printed on its error stream) | blocked-tool [<setup folder as shown>] (reads what ms printed on its error stream) | gcm-state | gcm-helper <full path> | folder-stop <words file> <app folder> <setup folder> <user folder> <system drive> | actions <app folder> | actions-connectors <app folder> [<connector id> ...] | actions-again <connector id> | actions-again-failed <connector id> | npm-log <since> <command word> <setup folder> | npm-stop <ps|node|mac> <tool|app> <setup folder> [<spec>] [<folder>] [<entry>] | rerun-words <windows|mac> <entry> <folder> | npm-rerun-line | app-skip <ps|node|mac> <npm error file> | build-report <checked|skipped> | publish-stop <reported|unreported> <ps|node|mac> (reads the deploy's Microsoft said line) | retry-env <npm|tool|curl> [certificate|network|proxy-refused|<curl exit code>] [sign-in] [update-icon] | retry-env git (reads what git push printed on its error stream) | curl-stop update-icon <curl exit code> | proxy-settings (needs MORDECAI_PROXY_SETTINGS) | tool-cause | tool-lead (read the line error-line printed)",
   );
   return 2;
 }

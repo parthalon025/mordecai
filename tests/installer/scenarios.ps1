@@ -94,13 +94,15 @@
 #   MsCalls     regexes for ms calls this run must have made, matched against each call's arguments joined by spaces
 #   MsCallCounts  @{ <regex> = <count> }: the exact number of ms calls of each kind this run must make, matched as MsCalls
 #               ('^app deploy$' = 1: an Update icon that misreads its own rewritten text runs a second update and publishes twice)
+#   MsOrder     regexes, matched as MsCalls, whose first calls this run made in that order (#356: '^auth logout$' before '^auth login$')
 #   LockKept    $true: the uploaded commit (the last app deploy that found its commit pushed) carries the release's package-lock.json
 #               (#386: a lock an earlier run changed never reaches Microsoft's build). Every phase is also held to the guard by its last
 #               app install: one npm run build after it when it worked, and no git push or app deploy after it when it failed and a
 #               stop ended the phase (harness.psm1 Test-AppBuild); when it failed and the window shows the skip words (#387), no npm run
 #               build after it and the uploaded lock is the release's
 #   NpmBuilds   the exact number of npm run build calls this run must make (0: setup skipped its own check, or stopped before it)
-#   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase
+#   Before      { param($Sandbox, $AppDir) ... }: what an earlier run left behind, made just before this phase (Set-FakeMsAccounts $Sandbox
+#               <accounts> <active> seeds the accounts the stand-in setup tool holds, #356)
 #   AppFilesKept    files in the app folder this phase must leave as they were (gestalt.config.json on an update)
 #   AppFilesPresent files that must be in the app folder afterwards (gestalt.config.json, which a copy set up with 1.13.2
 #               or earlier lacks: the update brings in the release's empty one)
@@ -171,6 +173,9 @@ $SetupDialogs = @(
   # only with the sandbox's download folder); any other run that reaches it cancels, and that is its symptom.
   @{ Match = 'Setup can download Node\.js'; Click = 'Cancel'; Symptom = $true }
   @{ Match = '^Next, a browser opens'; Click = 'OK' }
+  # The question before registering (#356): the first option, as a Manager whose account is right answers it.
+  @{ Match = "^Microsoft's setup tool on this computer is (signed in as|already signed in)"; Click = 'OK' }
+  @{ Match = "^More than one account is signed in to Microsoft's setup tool"; Click = 'Sign in again' }
   @{ Match = '^What should the app be called'; Fill = 'Mordecai'; Click = 'OK' }
   @{ Match = '^Did your IT admin give you an environment ID'; Fill = ''; Click = 'OK' }
   @{ Match = '^Next, Mordecai connects to'; Click = 'OK' }
@@ -197,6 +202,8 @@ $ConsoleAnswers = @(
   @{ Prompt = 'Install it now\? Press Y to install or N to cancel: '; Send = 'N'; Symptom = $true }
   @{ Prompt = 'Download it now\? Press Y to download or N to cancel: '; Send = 'N'; Symptom = $true }
   @{ Prompt = 'Next, a browser opens\.[\s\S]*Press Enter to go on\. '; Send = "`r`n" }
+  @{ Prompt = 'Type 1 or 2 \[1\]: '; Send = "1`r`n" }
+  @{ Prompt = "Sign them out and sign in again\? Press Y and Enter for yes, or just Enter for no: "; Send = "Y`r`n" }
   @{ Prompt = 'What should the app be called\?[^\n]*: '; Send = "`r`n" }
   @{ Prompt = 'developer environment: '; Send = "`r`n" }
   @{ Prompt = 'Next, Mordecai connects to[\s\S]*Press Enter to go on\. '; Send = "`r`n" }
@@ -272,6 +279,9 @@ $BuildStop = "The app didn't build"
 $InMordecaiFolder = 'Install-Mordecai in your Mordecai folder \("[^"]+"\)'
 $GetterFirstStopWords = "Fix the problem and double-click Get-Mordecai again, or $InMordecaiFolder`: it picks up where it stopped\."
 $GetterUpdateStopWords = "Fix the problem and double-click Get-Mordecai \(or Update Mordecai\) again, or $InMordecaiFolder`: it picks up where it stopped\."
+# The PowerShell route's pop-up ends the same way (spec #305, ticket #313): "You can fix the problem and ..." where the black window says "Fix the problem and ...".
+$GetterFirstPopupWords = $GetterFirstStopWords -replace "^Fix", "You can fix"
+$GetterUpdatePopupWords = $GetterUpdateStopWords -replace "^Fix", "You can fix"
 # What a person must be told when Copilot Studio was asked for (MORDECAI_GESTALT=1) and Microsoft refused it: Ask Gestalt is off,
 # everything else works, and setup went on. A default install never mentions Copilot Studio at all.
 $GestaltOffWords = @('Ask Gestalt is off')
@@ -368,6 +378,23 @@ $SaidAccounts = 'Microsoft said: Multiple accounts are cached and no active acco
 $NoGuid = @('[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 $NoSessionId = @('Session ID', 'Operation ID')
 $WindowShowsSessionId = @('Session ID: [0-9a-f-]{36}')
+# The question before registering when Microsoft's setup tool already holds an account this run didn't sign in (spec #354, ticket #356):
+# its words (setup-check.mjs accountWords), a made-up account of another organization and two made-up accounts with none active, each
+# seeded in the stand-in tool's state before a phase (harness.psm1 Set-FakeMsAccounts), and the answers that use a different account.
+$OtherAccount = 'other.person@fabrikam.example'
+$SeedOtherAccount = { param($Sandbox, $AppDir) Set-FakeMsAccounts $Sandbox @('other.person@fabrikam.example') 'other.person@fabrikam.example' }
+$SeedNoneActive = { param($Sandbox, $AppDir) Set-FakeMsAccounts $Sandbox @('ana@contoso.example', 'ben@fabrikam.example') '' }
+$AskedOtherAccount = "Microsoft's setup tool on this computer is signed in as other\.person@fabrikam\.example\. Setup registers Mordecai with this account\."
+$AskedSeveral = "More than one account is signed in to Microsoft's setup tool on this computer, and none is chosen\."
+$AccountQuestionNotSaw = @("Microsoft's setup tool on this computer is (signed in as|already signed in)", "More than one account is signed in to Microsoft's setup tool", 'Type 1 or 2')
+$SigningOutStep = "==== Signing every account out of Microsoft's setup tool"
+$LogoutFailedLine = "Microsoft's setup tool couldn't sign out\. The account you sign in with next is the one setup uses\."
+$UseOtherDialogs = @(@{ Match = "^Microsoft's setup tool on this computer is signed in as"; Choose = 'Use a different account'; Click = 'OK' })
+$UseOtherConsole = @(@{ Prompt = 'Type 1 or 2 \[1\]: '; Send = "2`r`n" })
+$SeveralQuestion = "Sign them out and sign in again\? Press Y and Enter for yes, or just Enter for no: "
+$SignOutFirst = @('^auth logout$', '^auth login$')
+$OneSignOutOneSignIn = @{ '^auth logout$' = 1; '^auth login$' = 1 }
+
 # A made-up environment ID, and made-up people to share with.
 $MadeUpEnvId = '11111111-2222-4333-8444-555555555555'
 $EnvIdDialogs = @(@{ Match = '^Did your IT admin give you an environment ID'; Fill = $MadeUpEnvId; Click = 'OK' })
@@ -474,7 +501,7 @@ $Scenarios = @{
   'fresh-ps' = @{
     Description = 'First install from the unzipped release (Install-Mordecai.cmd), PowerShell dialogs, fake build.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords + $NoRouteLines + @($NpmRerunLine); SetupLacks = @('npm-error.txt'); LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; NotSaw = $NoCopilotStudioWords + $NoRouteLines + @($NpmRerunLine) + $AccountQuestionNotSaw; SetupLacks = @('npm-error.txt'); LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'fault-deploy' = @{
     Description = 'fresh-ps where publishing fails (FAKE_MS_FAIL=deploy): setup stops in plain words, adds what Microsoft said with its details on one line and never the session ID, and goes no further.'
@@ -576,7 +603,7 @@ $Scenarios = @{
   'update-icon' = @{
     Description = 'fresh-ps, then the Update Mordecai icon (Update Mordecai.cmd -> a copy of Get-Mordecai.cmd), local zip.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown; MsCallCounts = $OneDeploy; Check = 'update' })
+    Phases = @(@{ Entry = 'package'; NotSaw = $AccountQuestionNotSaw; Check = 'fresh' }, @{ Entry = 'update-icon'; Saw = $UpdateWordsPs; NotSaw = $NoFirstInstallWords + $UpdateIconNotShown + $AccountQuestionNotSaw; MsCallCounts = $OneDeploy; Check = 'update' })
   }
   'update-icon-from-1.13.1' = @{
     Description = 'fresh-ps, then release 1.13.1''s Update icon (rebuilt from its tag) over the setup folder''s, then that icon: the update writes this release''s icon over the running one, and cmd reads on in it at byte 486, where 1.13.1''s call line ended.'
@@ -611,7 +638,7 @@ $Scenarios = @{
   'fresh-node' = @{
     Description = 'First install where PowerShell is blocked by a file Windows refuses to start (the others record every start instead): Install-Mordecai.cmd takes install-windows.cmd + .mjs.'
     Expect = 'green'
-    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked-file'; NotSaw = $NoCopilotStudioWords + $NoRouteLines + @($NpmRerunLine); SetupLacks = @('npm-error.txt'); LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
+    Phases = @(@{ Entry = 'package'; PowerShell = 'blocked-file'; NotSaw = $NoCopilotStudioWords + $NoRouteLines + @($NpmRerunLine) + $AccountQuestionNotSaw; SetupLacks = @('npm-error.txt'); LastSaw = $ClosingJustMe; LastNotSaw = $NoPasteWords; Check = 'fresh' })
   }
   'update-node' = @{
     Description = 'A first install where PowerShell is blocked, then Install-Mordecai.cmd again with PowerShell still blocked.'
@@ -665,6 +692,31 @@ $Scenarios = @{
         LastNotSaw = @('double-click Install-Mordecai again')
         NoMsCalls = $EveryMsVerb
       })
+  }
+  # The PowerShell route's pop-ups name the way the Manager came in (spec #305, ticket #313): the same entries as the black-window
+  # route above (Get-Mordecai.cmd sets MORDECAI_ENTRY), read by install-windows.ps1. The Git, Node.js and no-winget stops that run
+  # before setup can call its Module open a real browser or need a click on Install, which the harness never gives: the gate's lint
+  # (tests/lint/installer-rerun.mjs) holds those.
+  'getter-stop-build-ps' = @{
+    Description = 'Get-Mordecai.cmd (local zip), a first install on the PowerShell route with the build failing (FAKE_NPM_FAIL=build): the "Setup stopped" pop-up tells the Manager to double-click Get-Mordecai again, or Install-Mordecai in the Mordecai folder, and never names the Update Mordecai icon (a first install has none).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; LastSaw = @($GetterFirstPopupWords); LastNotSaw = @('Update Mordecai') })
+  }
+  'update-icon-stop-ps' = @{
+    Description = 'A green first install through Get-Mordecai.cmd on the PowerShell route, then the Update Mordecai icon with the build failing: the pop-up adds (or Update Mordecai) to the Get-Mordecai words.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; Check = 'fresh' },
+      @{ Entry = 'update-icon'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; LastSaw = @($GetterUpdatePopupWords) })
+  }
+  'package-stop-keeps-words-ps' = @{
+    Description = 'The guard of the two above: Install-Mordecai.cmd on the PowerShell route, the same fault. It sets no entry, so the pop-up keeps today''s words: double-click Install-Mordecai again, never Get-Mordecai.'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'package'; Env = @{ FAKE_NPM_FAIL = 'build' }; ExpectStop = $BuildStop; LastSaw = @('You can fix the problem and double-click Install-Mordecai again: it picks up where it stopped\.'); LastNotSaw = @('Get-Mordecai', 'Mordecai folder') })
+  }
+  'getter-git-too-old-ps' = @{
+    Description = 'git-too-old through Get-Mordecai.cmd on the PowerShell route: the Git floor''s stop, which ends in the Module''s "then run setup again", ends in the entry''s words instead (git-too-old keeps the Module''s own words under Install-Mordecai).'
+    Expect = 'green'
+    Phases = @(@{ Entry = 'get-mordecai'; Git = 'old'; ExpectStop = $GitTooOldStop; LastSaw = $GitTooOldMove + @("then double-click Get-Mordecai again, or $InMordecaiFolder\."); LastNotSaw = @('run setup again'); NoMsCalls = $NothingAfterAFailedSave })
   }
   'signin-cli-1.1' = @{
     Description = 'Signed out, with "ms auth status" answering the way cmr-cli 1.1.0 does (exit 0, a warning; --json says signedIn false): the sign-in step must run.'
@@ -1202,6 +1254,30 @@ Add-RouteScenario $Register 'fault-register-id-creation-off' 'An environment ID 
   @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-creation-off' }; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); ExpectStop = $StopCreationOff; LastSaw = @($SaidCreationOff); LastNotSaw = $NoSessionId + $NoGuid + $NoOldIdAdvice; Saw = $WindowShowsSessionId; NoMsCalls = @('app add data-source', 'app deploy') },
   @{ Entry = 'package'; Dialogs = $EnvIdDialogs; Console = $EnvIdConsole; MsCalls = @($EnvIdCall); MsCallCounts = @{ '^app init' = 1 }; Check = 'fresh' }) -BarePs
 foreach ($k in $Register.Keys) { $Scenarios[$k] = $Register[$k] }
+
+# ---- Before registering: "Continue as <account>?" and a way to use a different account (spec #354, ticket #356) ----
+# Asked only when the setup tool already holds an account, this run didn't sign in, and this copy isn't registered as the Manager's own.
+# "Use a different account" (and yes to several accounts) signs every account out before the new sign-in. Each on both routes
+# (<name> and <name>-node), but the cancel and the stray answer, which only the numbered question has.
+$Accounts = @{}
+Add-RouteScenario $Accounts 'signin-other-account' 'Microsoft''s setup tool holds another organization''s account, active, and registering refuses it (FAKE_MS_FAIL=init-other-account): setup asks "Continue as <that account>?", the first option goes on and stops at registering, with no sign-out and no sign-in. Run again and choose "Use a different account": the tool is signed out before the new sign-in, and the run finishes with one registration.' @(
+  @{ Entry = 'package'; Before = $SeedOtherAccount; Env = @{ FAKE_MS_FAIL = 'init-other-account' }; Saw = @($AskedOtherAccount); ExpectStop = "Microsoft didn't register the app"; NoMsCalls = @('auth logout', 'auth login', 'app add data-source', 'app deploy') },
+  @{ Entry = 'package'; Env = @{ FAKE_MS_FAIL = 'init-other-account' }; Dialogs = $UseOtherDialogs; Console = $UseOtherConsole; Saw = @($AskedOtherAccount, $SigningOutStep); MsOrder = $SignOutFirst; MsCallCounts = $OneSignOutOneSignIn; Check = 'fresh' }) -BarePs
+Add-RouteScenario $Accounts 'signin-accounts-none-active' 'Microsoft''s setup tool holds two accounts and none is chosen (registering then fails, FAKE_MS_FAIL=init-other-account): setup says so, signs them out, signs in and finishes with one registration.' @(
+  @{ Entry = 'package'; Before = $SeedNoneActive; Env = @{ FAKE_MS_FAIL = 'init-other-account' }; Saw = @($AskedSeveral, $SigningOutStep); MsOrder = $SignOutFirst; MsCallCounts = $OneSignOutOneSignIn; Check = 'fresh' }) -BarePs
+Add-RouteScenario $Accounts 'signin-logout-fails' 'signin-other-account''s second run where the sign-out fails (FAKE_MS_FAIL=logout): the window says the tool couldn''t sign out and the next sign-in is the one setup uses, and the run finishes with one registration.' @(
+  @{ Entry = 'package'; Before = $SeedOtherAccount; Env = @{ FAKE_MS_FAIL = 'init-other-account,logout' }; Dialogs = $UseOtherDialogs; Console = $UseOtherConsole; Saw = @($AskedOtherAccount, $LogoutFailedLine); MsOrder = $SignOutFirst; MsCallCounts = $OneSignOutOneSignIn; Check = 'fresh' }) -BarePs
+$Accounts['signin-accounts-cancel-node'] = @{
+  Description = 'signin-accounts-none-active where PowerShell is blocked, answered with an empty line: setup cancels with nothing more changed, and never signs anything out.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $SeedNoneActive; Env = @{ FAKE_MS_FAIL = 'init-other-account' }; Console = @(@{ Prompt = $SeveralQuestion; Send = "`r`n" }); Saw = @($AskedSeveral); ExpectStop = 'Setup cancelled\. Nothing more was changed\.'; NoMsCalls = @('auth logout', 'auth login', 'app init') })
+}
+$Accounts['signin-other-account-stray-node'] = @{
+  Description = 'signin-other-account where PowerShell is blocked, the numbered question answered with "x": setup goes on with the account it holds, signs nothing out and finishes.'
+  Expect = 'green'
+  Phases = @(@{ Entry = 'package'; PowerShell = 'blocked'; Before = $SeedOtherAccount; Console = @(@{ Prompt = 'Type 1 or 2 \[1\]: '; Send = "x`r`n" }); Saw = @($AskedOtherAccount); NoMsCalls = @('auth logout', 'auth login'); Check = 'fresh' })
+}
+foreach ($k in $Accounts.Keys) { $Scenarios[$k] = $Accounts[$k] }
 
 # ---- Sharing (spec #295): who can open the link, and the question an update asks only when sharing is open ----
 # Each scenario runs on the PowerShell route (-ps) and the Node.js route (-node), declared through one helper so a Mac self-test can
