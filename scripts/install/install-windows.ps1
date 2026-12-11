@@ -212,6 +212,15 @@ $RetryNames = @('HTTPS_PROXY', 'HTTP_PROXY', 'NO_PROXY', 'NODE_USE_ENV_PROXY', '
 $MsErrors = Join-Path $Tools 'ms-error.txt'
 $MsSaid = ''
 $MsErrorText = ''
+# What retry-env printed ($Retry), for the rest of this run: each NAME=value line sets that variable in this process, and every
+# other line is shown on the black window. The one reader of retry-env's output (Invoke-Ms and Invoke-Npm call it). Not named
+# for a retry: to the installer lint, a PowerShell function whose name holds retry is a curl retry.
+function Set-RunVariables([string]$Retry) {
+  foreach ($line in ($Retry -split "`r?`n")) {
+    if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { if ($RetryNames -ccontains $Matches[1]) { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] } }
+    elseif ($line) { Write-Host $line }
+  }
+}
 function Invoke-Ms {
   param([switch]$Read)
   $callArgs = @($args)
@@ -255,10 +264,7 @@ function Invoke-Ms {
     if ((Read-ToolLine tool-cause $script:MsSaid) -ne 'certificate') { break }
     $retry = if ($verb -eq 'auth login') { Read-SetupCheck retry-env tool sign-in } else { Read-SetupCheck retry-env tool }
     if ($LASTEXITCODE -ne 0) { break }
-    foreach ($line in ($retry -split "`r?`n")) {
-      if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { if ($RetryNames -ccontains $Matches[1]) { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] } }
-      elseif ($line) { Write-Host $line }
-    }
+    Set-RunVariables $retry
   }
   $global:LASTEXITCODE = $code
   if ($Read) { return (Remove-Ansi $out) }
@@ -385,15 +391,18 @@ function Invoke-Npm([string]$Kind) {
   if ($cause -cin 'certificate', 'network', 'proxy-refused') {
     $retry = Read-SetupCheck retry-env npm $cause
     if ($LASTEXITCODE -eq 0) {
-      foreach ($line in ($retry -split "`r?`n")) {
-        if ($line -match '^([A-Za-z_][A-Za-z0-9_]*)=(.*)$') { if ($RetryNames -ccontains $Matches[1]) { Set-Item -LiteralPath "Env:$($Matches[1])" -Value $Matches[2] } }
-        elseif ($line) { Write-Host $line }
-      }
+      Set-RunVariables $retry
       & node $SetupCheck tee-errors $NpmErrors npm @npmArgs
       $code = $LASTEXITCODE
     }
   }
-  if ($code -ne 0) { $script:NpmStop = Read-SetupCheck npm-stop ps $Kind $Tools $CliPackage }
+  if ($code -ne 0) {
+    $script:NpmStop = Read-SetupCheck npm-stop ps $Kind $Tools $CliPackage
+    if (-not $script:NpmStop) {
+      $what = if ($Kind -eq 'tool') { "Microsoft's setup tool ($CliPackage)" } else { 'the parts the app is built from' }
+      $script:NpmStop = "Couldn't download $what. Check your internet connection, or ask your IT admin whether a proxy is in the way. The lines starting with ""npm error"" in the black window say what went wrong."
+    }
+  }
   Remove-Item -LiteralPath $NpmErrors -Force -ErrorAction SilentlyContinue
   $global:LASTEXITCODE = $code
 }
@@ -628,6 +637,7 @@ function Install-OwnNode([int]$OldMajor, [string]$Hex, [switch]$NoWinget) {
 # can't be reached, as the browser does, and still refuses a withdrawn one. Silent but for curl's error, which the window shows.
 # Returns $true when the download worked; stops with the certificate stop when the retry ended with 60, or with 35 and curl's line
 # names a certificate, or with 2 (curl older than 7.70 refused the option) after a first try that ended with 60; $false otherwise.
+# The installer lint holds these codes and names to CERTIFICATE_STOP_CODES and CERTIFICATE_STOP_NAMES (tests/lint/installer-network.mjs).
 # Runs in the setup folder, with curl's certificate and settings variables unset for the call alone. --ssl-revoke-best-effort is
 # written nowhere else in this file (tests/lint/installer-network.mjs).
 function Invoke-NodeDownloadRetry($Pin, [int]$FirstCode) {
@@ -708,8 +718,7 @@ try {
   $FolderWords = [IO.Path]::GetTempFileName()
   & node $SetupCheck folder-stop $FolderWords $AppDir $Tools $env:USERPROFILE $env:SystemDrive *> $null
   if ($LASTEXITCODE -eq 3) { $FolderStop = ([IO.File]::ReadAllText($FolderWords, (New-Object Text.UTF8Encoding $false))).Trim() }
-  Remove-Item -LiteralPath $FolderWords -Force -ErrorAction SilentlyContinue
-} catch { $FolderStop = '' }
+} catch { $FolderStop = '' } finally { if ($FolderWords) { Remove-Item -LiteralPath $FolderWords -Force -ErrorAction SilentlyContinue } }
 if ($FolderStop) { Stop-Setup -FreshStart $FolderStop }
 
 # Git Credential Manager, checked the setup tool's way (setup-check.mjs gcm-state; spec #369): the tool won't register the app without
@@ -739,10 +748,10 @@ if ($toolCheck -eq 2) { Stop-Setup "Couldn't replace Microsoft's setup tool in $
 if ($toolCheck -eq 1) {
   New-Item -ItemType Directory -Force -Path $Tools | Out-Null
   Invoke-Npm tool install --prefix $Tools $CliPackage --no-fund --no-audit
-  if ($NpmStop) { Stop-Setup $NpmStop }
+  if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }
 } elseif ($toolCheck -eq 3) {
   Invoke-Npm tool ci --prefix $Tools --no-fund --no-audit --ignore-scripts
-  if ($NpmStop) { Stop-Setup $NpmStop }
+  if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }
 } elseif ($toolCheck -ne 0) {
   Stop-Setup -FreshStart ("This copy of Mordecai can't install Microsoft's setup tool: the list of the tool's parts in scripts\install\cli is missing or was changed. The black window says what is wrong.`r`n`r`n" +
     'Download the newest Get-Mordecai.cmd and double-click it.')
@@ -919,7 +928,7 @@ if ($sdkCheck -ne 0) {
     "Delete this folder:`r`n$AppDir`r`nand the setup folder:`r`n$Tools`r`n`r`nThen download Get-Mordecai.cmd again and double-click it.")
 }
 Invoke-Npm app install --no-fund --no-audit
-if ($NpmStop) { Stop-Setup $NpmStop }
+if ($LASTEXITCODE -ne 0) { Stop-Setup $NpmStop }
 & npm run build
 if ($LASTEXITCODE -ne 0) { Stop-Setup "The app didn't build. Please open an issue on Mordecai's GitHub page with the text in the black window." }
 
@@ -1137,7 +1146,7 @@ function Set-Updates {
   # The weekly task, in its own try: denied only by the access-denied number, else failed with the message line.
   try {
     $checker = Join-Path $Tools 'check-update.ps1'
-    Copy-Item -Path (Join-Path $PSScriptRoot 'check-update-windows.ps1') -Destination $checker -Force -ErrorAction Stop
+    Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'check-update-windows.ps1') -Destination $checker -Force -ErrorAction Stop
     $action = New-ScheduledTaskAction -Execute 'powershell.exe' -Argument ('-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + $checker + '"')
     $trigger = New-ScheduledTaskTrigger -Weekly -DaysOfWeek Monday -At '10:00'
     $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
