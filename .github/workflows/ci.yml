@@ -575,6 +575,9 @@ jobs:
           run_one fault-signin 0
           run_one fault-register 0
           run_one fault-register-no-environment 0
+          run_one fault-register-timeout 0
+          run_one fault-register-refused-code 0
+          run_one fault-register-accounts 0
           exit $status
 
       # Who can open the link, and the sharing question an update asks only when sharing is open (spec #295, #301): the Mac twins of the Windows

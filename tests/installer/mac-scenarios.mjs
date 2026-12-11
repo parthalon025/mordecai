@@ -1471,10 +1471,36 @@ export const PROXY_UPLOAD_SCENARIOS = {
 };
 Object.assign(SCENARIOS, PROXY_UPLOAD_SCENARIOS);
 
-// ---- Microsoft's setup tool refuses sign-in or registering (#342): today's words, held so the certificate stops change no other ----
+// ---- Microsoft's setup tool refuses sign-in or registering (#342, #291): today's sign-in words, and the registration stops of spec #281 ----
 // The Windows harness's fault-signin and fault-register, on the Mac: the stop's words with Copilot Managed Runtime, "Microsoft said:" with
 // the tool's line (never its session ID, which the Terminal shows), and nothing after the stop.
 const SAID_NO_ENVIRONMENT = "Microsoft said: Failed to resolve a developer environment\\. Could not provision a Developer environment for your tenant \\(status 403\\): Routing is off \\(fake, FAKE_MS_FAIL=init-no-environment\\)\\. To retry, run the same command again\\. Alternatively, pass --environment-id <id> to use a known environment\\.";
+// The registration stops of the path with no environment ID (spec #281, ticket #291), as the Module words them (the same words as the Windows
+// scenarios' $Stop* and $Said*), with "Terminal window" where the Mac differs.
+const STOP_NOTHING_PLACED_NO_ID = "Microsoft didn't register the app\\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\\. If it is, ask them for an environment ID for Mordecai, then run setup again and paste it when it asks\\. This is for your IT admin: show them this message\\.";
+const STOP_NO_ENVIRONMENT = "Microsoft didn't register the app: it couldn't give you a developer environment\\. This is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks\\. If your organization uses environment routing, they can also add you to a group that a routing rule covers, so that you get an environment of your own\\.";
+const STOP_TIMEOUT = "Microsoft didn't register the app: it took too long to set up your developer environment\\. It is your move: wait a few minutes, then run setup again\\. If it stops here again, this is for your IT admin: ask them for an environment ID for Mordecai, then run setup again and paste it when it asks\\.";
+const STOP_REFUSED_CODE = "Microsoft didn't register the app: Microsoft refused the request\\. This is for your IT admin: give them the line below, because its AADSTS code is what they look up in the sign-in logs\\.";
+const STOP_ACCOUNTS = "Microsoft didn't register the app: more than one account is signed in to Microsoft's setup tool on this computer, and none is chosen\\. It is your move: send the line below to whoever supports Mordecai, who can clear the extra accounts\\.";
+const SAID_TIMEOUT = "Microsoft said: Failed to resolve a developer environment\\. Timed out waiting for a Developer environment to provision\\. Try again\\. To retry, run the same command again\\. Alternatively, pass --environment-id <id> to use a known environment\\.";
+const SAID_REFUSED_CODE = "Microsoft said: AADSTS53003: Access has been blocked by Conditional Access policies\\. The access policy does not allow token issuance\\. Timestamp: 2026-12-10 09:41:07Z \\(fake, FAKE_MS_FAIL=init-aadsts\\)";
+const SAID_ACCOUNTS = "Microsoft said: Multiple accounts are cached and no active account is selected\\. <email> <email> Run `ms auth switch` to choose the account to use \\(fake, FAKE_MS_FAIL=init-accounts\\)\\.";
+const NO_GUID = "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
+// A register fault on the Mac: the stop dialog (the stop, then the "Microsoft said:" paragraph), nothing connected or published, and a second
+// phase that removes the fault, uses the fresh check and so asserts exactly one registration in that phase.
+const registerFault = (description, fail, stop, said, { notSaw = [] } = {}) => ({
+  description,
+  expect: "green",
+  phases: [
+    {
+      entry: "package", env: { FAKE_MS_FAIL: fail },
+      stopDialog: [`^Setup stopped\\.\\n\\n${stop}\\n\\n${said}\\n\\nThe Terminal window shows the details\\.`],
+      expectStop: stop, lastNotSaw: ["Session ID", NO_GUID, ...notSaw], sawInWindow: ["Session ID: [0-9a-f-]{36}"],
+      msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
+    },
+    { entry: "package", check: "fresh" },
+  ],
+});
 export const FAULT_SCENARIOS = {
   "fault-signin": {
     description: "Microsoft refuses the sign-in (FAKE_MS_FAIL=login): setup stops asking about Copilot Managed Runtime, adds what Microsoft said, and registers nothing.",
@@ -1488,31 +1514,35 @@ export const FAULT_SCENARIOS = {
     ],
   },
   "fault-register": {
-    description: "Microsoft refuses to register the app (FAKE_MS_FAIL=init): setup stops in plain words, adds what Microsoft said, and connects nothing.",
+    description: "Microsoft refuses to register the app (FAKE_MS_FAIL=init): setup stops in plain words, adds what Microsoft said, and connects nothing. Run again with the fault gone: one registration.",
     expect: "green",
     phases: [
       {
         entry: "package", env: { FAKE_MS_FAIL: "init" },
-        stopDialog: ["^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\\.\\n\\nMicrosoft said: The environment is not enabled for Copilot Managed Runtime \\(fake, FAKE_MS_FAIL=init\\)\\.\\n\\nThe Terminal window shows the details\\."],
-        expectStop: "Microsoft didn't register the app\\. Ask your IT admin", lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
-      },
-    ],
-  },
-  // Microsoft's tool gives the Manager no developer environment (#284): with no ID typed, its two red prints; the stop's lead is still today's, and the
-  // line after "Microsoft said:" holds the status, the service's words and the way past it, never the session ID. Run again with the fault gone: one registration.
-  "fault-register-no-environment": {
-    description: "Microsoft gives the Manager no developer environment (FAKE_MS_FAIL=init-no-environment, no ID typed): setup stops with today's lead sentence, the line after \"Microsoft said:\" holds the status, the service's words and the way past it (never the session ID), and nothing is connected. Run again with the fault gone: one registration.",
-    expect: "green",
-    phases: [
-      {
-        entry: "package", env: { FAKE_MS_FAIL: "init-no-environment" },
-        stopDialog: [`^Setup stopped\\.\\n\\nMicrosoft didn't register the app\\. Ask your IT admin whether Copilot Managed Runtime is turned on for you\\.\\n\\n${SAID_NO_ENVIRONMENT}\\n\\nThe Terminal window shows the details\\.`],
-        expectStop: "Microsoft didn't register the app\\. Ask your IT admin", lastNotSaw: ["Session ID", "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"], sawInWindow: ["Session ID: [0-9a-f-]{36}"],
-        msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
+        stopDialog: [`^Setup stopped\\.\\n\\n${STOP_NOTHING_PLACED_NO_ID}\\n\\nMicrosoft said: The environment is not enabled for Copilot Managed Runtime \\(fake, FAKE_MS_FAIL=init\\)\\.\\n\\nThe Terminal window shows the details\\.`],
+        expectStop: "Microsoft didn't register the app\\. Ask your IT admin", lastSaw: ["If it is, ask them for an environment ID for Mordecai", "This is for your IT admin:"], lastNotSaw: ["Session ID"], sawInWindow: ["Session ID: [0-9a-f-]{36}"], msCallCounts: { "^app init": 1 }, noMsCalls: ["app add data-source", "app deploy"],
       },
       { entry: "package", check: "fresh" },
     ],
   },
+  // Microsoft's tool gives the Manager no developer environment (#284): with no ID typed, its two red prints; the stop's lead is still today's, and the
+  // line after "Microsoft said:" holds the status, the service's words and the way past it, never the session ID. Run again with the fault gone: one registration.
+  "fault-register-no-environment": registerFault(
+    "Microsoft gives the Manager no developer environment (FAKE_MS_FAIL=init-no-environment, no ID typed): setup stops with the no-developer-environment sentence (ask IT for an environment ID, and the routing group), the line after \"Microsoft said:\" holds the status, the service's words and the way past it (never the session ID), and nothing is connected. Run again with the fault gone: one registration.",
+    "init-no-environment", STOP_NO_ENVIRONMENT, SAID_NO_ENVIRONMENT,
+  ),
+  "fault-register-timeout": registerFault(
+    "The developer environment took too long (FAKE_MS_FAIL=init-timeout, no ID typed): setup stops with the too-slow sentence (wait, run again, then ask IT for an environment ID), the line after \"Microsoft said:\" keeps the tool's timeout sentence, and nothing is connected. Run again with the fault gone: one registration.",
+    "init-timeout", STOP_TIMEOUT, SAID_TIMEOUT,
+  ),
+  "fault-register-refused-code": registerFault(
+    "Microsoft refuses registering with a Microsoft error code (FAKE_MS_FAIL=init-aadsts): setup stops with the AADSTS sentence, the code whole in the line after \"Microsoft said:\" (no trace or correlation id, no session id), and nothing is connected. Run again with the fault gone: one registration.",
+    "init-aadsts", STOP_REFUSED_CODE, SAID_REFUSED_CODE, { notSaw: ["Trace ID", "Correlation ID"] },
+  ),
+  "fault-register-accounts": registerFault(
+    "Microsoft's setup tool holds several accounts and none is chosen (FAKE_MS_FAIL=init-accounts): setup stops with the several-accounts sentence (the Manager's move), the line after \"Microsoft said:\" shows both addresses as <email> and never in full, and nothing is connected. Run again with the fault gone: one registration.",
+    "init-accounts", STOP_ACCOUNTS, SAID_ACCOUNTS, { notSaw: ["ana@contoso\\.example", "ben@fabrikam\\.example"] },
+  ),
 };
 Object.assign(SCENARIOS, FAULT_SCENARIOS);
 
